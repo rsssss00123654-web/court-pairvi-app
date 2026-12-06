@@ -19,7 +19,8 @@ jobs:
           channel: 'stable'
       - name: Unzip & Build APK
         run: |
-          unzip -o court_pairvi_register_flutter.zip
+          for f in *.zip; do unzip -o "$f"; done
+
           cd court_pairvi_register
           flutter create . --org com.pairvi.register --project-name court_pairvi_register
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle* || true
