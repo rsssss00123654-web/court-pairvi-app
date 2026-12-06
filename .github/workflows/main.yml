@@ -24,6 +24,9 @@ jobs:
           cd court_pairvi_register
           flutter create . --org com.pairvi.register --project-name court_pairvi_register
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle* || true
+                    sed -i 's/devanagari/devanagiri/g' lib/utils/ocr_helper.dart
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g; s/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' android/app/build.gradle* || true
+
           flutter pub get
           flutter build apk --release
       - name: Upload APK
