@@ -16,18 +16,17 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.29.3'
-          
           channel: 'stable'
       - name: Unzip & Build APK
         run: |
           for f in *.zip; do unzip -o "$f"; done
-
           cd court_pairvi_register
           flutter create . --org com.pairvi.register --project-name court_pairvi_register
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle* || true
-                    sed -i 's/devanagari/devanagiri/g' lib/utils/ocr_helper.dart
-          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g; s/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' android/app/build.gradle* || true
-
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle.kts
+          sed -i 's/ndkVersion = flutter.ndkVersion/ndkVersion = "27.0.12077973"/g' android/app/build.gradle.kts
+          sed -i 's/compileOptions {/compileOptions {\n        isCoreLibraryDesugaringEnabled = true/' android/app/build.gradle.kts
+          printf '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n' >> android/app/build.gradle.kts
+          sed -i 's/devanagari/devanagiri/g' lib/utils/ocr_helper.dart
           flutter pub get
           flutter build apk --release
       - name: Upload APK
