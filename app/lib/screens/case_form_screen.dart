@@ -348,9 +348,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('केस सुरक्षित नहीं हुआ: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('केस सुरक्षित नहीं हुआ: $e')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -608,12 +610,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                     onDeleted: () {
                                       setState(() => _pendingAttachments.remove(a));
                                       final path = a['path'];
-                                      if (path != null) unawaited(() async {
-                                        try {
-                                          final file = File(path);
-                                          if (await file.exists()) await file.delete();
-                                        } catch (_) {}
-                                      }());
+                                      if (path != null) {
+                                        unawaited(() async {
+                                          try {
+                                            final file = File(path);
+                                            if (await file.exists()) await file.delete();
+                                          } catch (_) {}
+                                        }());
+                                      }
                                     },
                                   ))
                               .toList(),
