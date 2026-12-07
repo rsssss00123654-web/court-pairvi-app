@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../database/database_helper.dart';
@@ -77,6 +78,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   final List<_AccusedDraft> _accusedDrafts = [];
   final List<_WitnessDraft> _witnessDrafts = [];
   final List<Map<String, String>> _pendingAttachments = [];
+  List<AttachmentItem> _savedAttachments = [];
 
   bool _saving = false;
   bool _scanning = false;
@@ -127,6 +129,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   Future<void> _loadRelated(int caseId) async {
     final acc = await DatabaseHelper.instance.getAccused(caseId);
     final wits = await DatabaseHelper.instance.getWitnesses(caseId);
+    final attachments = await DatabaseHelper.instance.getAttachments(caseId);
     if (!mounted) return;
     setState(() {
       _accusedDrafts.clear();
@@ -137,6 +140,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           _accusedDrafts.add(_AccusedDraft(name: a.name, custody: a.custodyStatus));
         }
       }
+      _savedAttachments = attachments;
       _witnessDrafts.clear();
       if (wits.isEmpty) {
         _witnessDrafts.add(_WitnessDraft(role: 'PW-1 (वादी)'));
@@ -278,6 +282,28 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('फ़ाइल जोड़ने में समस्या: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openSavedAttachment(AttachmentItem attachment) async {
+    try {
+      final file = File(attachment.filePath);
+      if (!await file.exists()) {
+        throw Exception('यह फ़ाइल फ़ोन में उपलब्ध नहीं है');
+      }
+      final result = await OpenFilex.open(attachment.filePath);
+      if (!mounted) return;
+      if (result.type != ResultType.done) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('फ़ाइल नहीं खुली: ${result.message}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('फ़ाइल खोलने में समस्या: $e')),
         );
       }
     }
@@ -599,6 +625,22 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                         OutlinedButton.icon(onPressed: () => _pickAttachment(false), icon: const Icon(Icons.attach_file, size: 16), label: const Text('PDF / फ़ोटो चुनें')),
                       ],
                     ),
+                    if (_savedAttachments.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      const Text('पहले से सुरक्षित फ़ोटो / PDF', style: TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      ..._savedAttachments.map((a) => Card(
+                            margin: const EdgeInsets.only(top: 4),
+                            child: ListTile(
+                              dense: true,
+                              leading: Icon(a.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
+                              title: Text(a.fileName),
+                              subtitle: const Text('देखने / खोलने के लिए टैप करें'),
+                              trailing: const Icon(Icons.open_in_new, size: 18),
+                              onTap: () => _openSavedAttachment(a),
+                            ),
+                          )),
+                    ],
                     if (_pendingAttachments.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
