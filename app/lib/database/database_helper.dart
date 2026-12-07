@@ -30,7 +30,7 @@ class DatabaseHelper {
 
   static Database? _database;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 4;
+  static const int _dbVersion = 5;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
@@ -68,6 +68,7 @@ class DatabaseHelper {
         next_date TEXT NOT NULL,
         prosecution_officer TEXT DEFAULT '',
         file_category TEXT NOT NULL,
+        summon_status TEXT DEFAULT 'Not Issued',
         custody_status TEXT DEFAULT 'ज़मानत पर',
         disposal_status TEXT DEFAULT 'लंबित',
         disposal_note TEXT DEFAULT '',
@@ -133,36 +134,109 @@ class DatabaseHelper {
     await db.execute('CREATE INDEX idx_cases_disposal ON $tableCases(disposal_status)');
   }
 
-  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    final alters = [
-      "ALTER TABLE $tableCases ADD COLUMN cnr_no TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN pairvi_done_date TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN suchna_tag TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN summon_status TEXT DEFAULT 'Not Issued'",
-      "ALTER TABLE $tableCases ADD COLUMN thana TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN chargesheet_date TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN cognizance_date TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN charge_frame_date TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN chief_exam TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN cross_exam TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN re_exam TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN remaining_witnesses TEXT DEFAULT ''",
-      "ALTER TABLE $tableCases ADD COLUMN next_action TEXT DEFAULT ''",
-      "ALTER TABLE $tableWitnesses ADD COLUMN exam_status TEXT DEFAULT 'अपरीक्षित'",
-    ];
-    for (final sql in alters) {
-      try { await db.execute(sql); } catch (_) {}
+  Future<void> _ensureColumn(
+    DatabaseExecutor db,
+    String table,
+    String column,
+    String definition,
+  ) async {
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    if (!columns.any((row) => row['name'] == column)) {
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
     }
-    try {
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS $tableAccused (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          case_id INTEGER NOT NULL,
-          name TEXT NOT NULL,
-          custody_status TEXT DEFAULT 'ज़मानत पर'
-        )
-      ''');
-    } catch (_) {}
+  }
+
+  Future<void> _createMissingRelatedTables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableHistory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        hearing_date TEXT NOT NULL DEFAULT '',
+        stage TEXT NOT NULL DEFAULT '',
+        order_note TEXT NOT NULL DEFAULT '',
+        next_date TEXT DEFAULT ''
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableWitnesses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        role TEXT NOT NULL DEFAULT '',
+        phone TEXT DEFAULT '',
+        summon_status TEXT DEFAULT 'लंबित',
+        exam_status TEXT DEFAULT 'अपरीक्षित'
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableAccused (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        custody_status TEXT DEFAULT 'ज़मानत पर'
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableAttachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        file_name TEXT NOT NULL DEFAULT '',
+        file_path TEXT NOT NULL DEFAULT '',
+        file_type TEXT DEFAULT 'image'
+      )
+    ''');
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    // SQLite runs onUpgrade in a transaction. Do not swallow migration errors:
+    // a failed migration must abort so the database version is not advanced.
+    await _createMissingRelatedTables(db);
+
+    const caseColumns = <String, String>{
+      'thana': "TEXT DEFAULT ''",
+      'prosecution_officer': "TEXT DEFAULT ''",
+      'summon_status': "TEXT DEFAULT 'Not Issued'",
+      'custody_status': "TEXT DEFAULT 'ज़मानत पर'",
+      'disposal_status': "TEXT DEFAULT 'लंबित'",
+      'disposal_note': "TEXT DEFAULT ''",
+      'chargesheet_date': "TEXT DEFAULT ''",
+      'cognizance_date': "TEXT DEFAULT ''",
+      'charge_frame_date': "TEXT DEFAULT ''",
+      'chief_exam': "TEXT DEFAULT ''",
+      'cross_exam': "TEXT DEFAULT ''",
+      're_exam': "TEXT DEFAULT ''",
+      'remaining_witnesses': "TEXT DEFAULT ''",
+      'next_action': "TEXT DEFAULT ''",
+      'cnr_no': "TEXT DEFAULT ''",
+      'pairvi_done_date': "TEXT DEFAULT ''",
+      'suchna_tag': "TEXT DEFAULT ''",
+      'remarks': "TEXT DEFAULT ''",
+    };
+    for (final entry in caseColumns.entries) {
+      await _ensureColumn(db, tableCases, entry.key, entry.value);
+    }
+    await _ensureColumn(
+      db, tableWitnesses, 'exam_status', "TEXT DEFAULT 'अपरीक्षित'",
+    );
+    await _ensureColumn(
+      db, tableHistory, 'next_date', "TEXT DEFAULT ''",
+    );
+    await _ensureColumn(
+      db, tableAttachments, 'file_type', "TEXT DEFAULT 'image'",
+    );
+    await _ensureColumn(
+      db, tableAccused, 'custody_status', "TEXT DEFAULT 'ज़मानत पर'",
+    );
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cases_next_date ON $tableCases(next_date)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cases_court ON $tableCases(court_name)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cases_disposal ON $tableCases(disposal_status)',
+    );
   }
 
   Future<void> updateSuchnaTag(int caseId, String tag) async {
@@ -190,7 +264,7 @@ class DatabaseHelper {
   Future<int> insertCase(CaseModel item) async {
     final db = await database;
     final map = item.toMap()..remove('id');
-    return db.insert(tableCases, map, conflictAlgorithm: ConflictAlgorithm.replace);
+    return db.insert(tableCases, map, conflictAlgorithm: ConflictAlgorithm.abort);
   }
 
   Future<List<CaseModel>> getAllCases({bool ascending = true}) async {
@@ -226,22 +300,18 @@ class DatabaseHelper {
     });
   }
 
-  // Import cases atomically so a failed restore never leaves partial data.
-  Future<int> importCases(List<CaseModel> items, {required bool replace}) async {
+  // CSV contains case rows only. Never delete related records during CSV import.
+  Future<int> importCases(List<CaseModel> items) async {
     final db = await database;
     return db.transaction((txn) async {
-      if (replace) {
-        await txn.delete(tableHistory);
-        await txn.delete(tableWitnesses);
-        await txn.delete(tableAccused);
-        await txn.delete(tableAttachments);
-        await txn.delete(tableCases);
-      }
-
       int count = 0;
       for (final item in items) {
         final map = item.toMap()..remove('id');
-        await txn.insert(tableCases, map);
+        await txn.insert(
+          tableCases,
+          map,
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
         count++;
       }
       return count;
