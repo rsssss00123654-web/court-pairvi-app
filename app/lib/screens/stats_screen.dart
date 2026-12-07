@@ -99,7 +99,7 @@ class _StatsScreenState extends State<StatsScreen> {
           _card('न्यायालय-वार (Court-wise)', _byCourt, (l) => widget.onSelectFilter(RegisterFilter(courtName: l))),
           _card('केस स्टेज-वार (Stage-wise)', _byStage, (l) => widget.onSelectFilter(RegisterFilter(caseStage: l))),
           _card('फ़ाइल श्रेणी-वार (File Category)', _byCategory, (l) => widget.onSelectFilter(RegisterFilter(fileCategory: l))),
-          _card('समन स्टेटस-वार (Summon Status)', _bySummon, (l) => widget.onSelectFilter(RegisterFilter(search: l == 'अनिर्दिष्ट' ? '' : l))),
+          _card('समन स्टेटस-वार (Summon Status)', _bySummon, (l) => widget.onSelectFilter(RegisterFilter(summonStatus: l))),
           _card('अभियोजन अधिकारी-वार (Officer-wise)', _byOfficer, (l) => widget.onSelectFilter(RegisterFilter(search: l == 'अनिर्दिष्ट' ? '' : l))),
           _card('निस्तारण स्थिति (Conviction / Acquittal)', _byDisposal, (l) => widget.onSelectFilter(RegisterFilter(disposalStatus: l))),
           _card('अभियुक्त स्थिति (Custody)', _byCustody, (l) => widget.onSelectFilter(RegisterFilter(custodyStatus: l))),

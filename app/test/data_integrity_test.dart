@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/models/case_model.dart';
 import 'package:court_pairvi_register/utils/ocr_helper.dart';
+import 'package:court_pairvi_register/screens/register_screen.dart';
 
 void main() {
   group('CaseModel persistence', () {
@@ -19,6 +20,28 @@ void main() {
 
       expect(item.toMap()['summon_status'], 'Not Issued');
       expect(CaseModel.fromMap(item.toMap()).summonStatus, 'Not Issued');
+    });
+  });
+
+  group('Case update safety', () {
+    test('changing hearing fields preserves existing remarks', () {
+      const item = CaseModel(mukadmaNo: '12/2026', crimeNo: '34/2026', year: 2026,
+        sections: 'BNS', parties: 'राज्य बनाम परीक्षण', courtName: 'ASJ',
+        caseStage: 'साक्ष्य', nextDate: '2026-12-10', fileCategory: 'General',
+        remarks: 'पहले से दर्ज महत्वपूर्ण टिप्पणी');
+      final updated = item.copyWith(nextDate: '2026-12-20', caseStage: 'बहस');
+      expect(updated.remarks, 'पहले से दर्ज महत्वपूर्ण टिप्पणी');
+      expect(updated.nextDate, '2026-12-20');
+      expect(updated.caseStage, 'बहस');
+    });
+  });
+
+  group('Register filter', () {
+    test('summon status remains a dedicated filter when copied', () {
+      const filter = RegisterFilter(summonStatus: 'जारी');
+      final copied = filter.copyWith(search: '12/2026');
+      expect(copied.summonStatus, 'जारी');
+      expect(copied.search, '12/2026');
     });
   });
 
