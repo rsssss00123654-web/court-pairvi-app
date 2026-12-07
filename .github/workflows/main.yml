@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+  pull_request:
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -15,6 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout source
@@ -40,6 +43,22 @@ jobs:
 
           SOURCE_ZIP="court_pairvi_register_flutter (5).zip"
           test -f "$SOURCE_ZIP"
+          unzip -tq "$SOURCE_ZIP"
+
+          while IFS= read -r entry; do
+            case "$entry" in
+              /*|../*|*/../*|*/..)
+                echo "Unsafe ZIP path: $entry" >&2
+                exit 1
+                ;;
+              court_pairvi_register/*)
+                ;;
+              *)
+                echo "Unexpected ZIP root entry: $entry" >&2
+                exit 1
+                ;;
+            esac
+          done < <(unzip -Z1 "$SOURCE_ZIP")
 
           mkdir extracted
           unzip -q "$SOURCE_ZIP" -d extracted
@@ -79,11 +98,14 @@ jobs:
 
           flutter pub get
           flutter build apk --release
+          sha256sum build/app/outputs/flutter-apk/app-release.apk > build/app/outputs/flutter-apk/app-release.apk.sha256
 
       - name: Upload APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: court-pairvi-register-apk
-          path: extracted/court_pairvi_register/build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            extracted/court_pairvi_register/build/app/outputs/flutter-apk/app-release.apk
+            extracted/court_pairvi_register/build/app/outputs/flutter-apk/app-release.apk.sha256
           if-no-files-found: error
           retention-days: 7
