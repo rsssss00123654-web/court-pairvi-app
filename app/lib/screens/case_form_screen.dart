@@ -309,9 +309,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         const SnackBar(content: Text('अटैचमेंट हटा दिया गया')),
       );
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('अटैचमेंट नहीं हटाया जा सका: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('अटैचमेंट नहीं हटाया जा सका: $e')),
+        );
+      }
     }
   }
 
