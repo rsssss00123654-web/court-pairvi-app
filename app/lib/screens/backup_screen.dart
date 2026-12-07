@@ -175,6 +175,7 @@ class _BackupScreenState extends State<BackupScreen> {
                     OutlinedButton(
                       onPressed: () async {
                         final t = await showTimePicker(context: context, initialTime: _alertTime);
+                        if (!mounted) return;
                         if (t != null) setState(() => _alertTime = t);
                       },
                       child: Text('समय: ${_alertTime.format(context)}'),
@@ -182,11 +183,17 @@ class _BackupScreenState extends State<BackupScreen> {
                     const SizedBox(width: 8),
                     FilledButton(
                       onPressed: () async {
+                        final alertTime = _alertTime;
+                        final alertTimeLabel = alertTime.format(context);
                         final sum = await DatabaseHelper.instance.getDashboardSummary();
+                        if (!mounted) return;
                         await NotificationHelper.scheduleDailyMorningReminder(
-                          hour: _alertTime.hour, minute: _alertTime.minute, todayCaseCount: sum.todayCount,
+                          hour: alertTime.hour,
+                          minute: alertTime.minute,
+                          todayCaseCount: sum.todayCount,
                         );
-                        _snack('सुबह ${_alertTime.format(context)} का दैनिक अलर्ट सेट हो गया।');
+                        if (!mounted) return;
+                        _snack('सुबह $alertTimeLabel का दैनिक अलर्ट सेट हो गया।');
                       },
                       child: const Text('अलर्ट सेट करें'),
                     ),
