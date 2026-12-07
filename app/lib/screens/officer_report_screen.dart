@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:csv/csv.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -106,18 +107,21 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
   Future<void> _exportLandscapePdf() async {
     final list = _selectedCases;
     if (list.isEmpty) return;
+    final regularFont = pw.Font.ttf(await rootBundle.load('assets/fonts/Hind-Regular.ttf'));
+    final boldFont = pw.Font.ttf(await rootBundle.load('assets/fonts/Hind-SemiBold.ttf'));
     final doc = pw.Document();
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4.landscape,
         margin: const pw.EdgeInsets.all(14),
+        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
         build: (_) => [
-          pw.Text('Officer Case Status Proforma (${AppConstants.formatDisplayDate(AppConstants.todayYmd())})', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+          pw.Text('अधिकारी सूचना प्रारूप (${AppConstants.formatDisplayDate(AppConstants.todayYmd())})', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
           pw.SizedBox(height: 8),
           pw.TableHelper.fromTextArray(
-            headerStyle: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
-            cellStyle: const pw.TextStyle(fontSize: 7.5),
-            headers: ['S.No', 'Thana', 'Crime No', 'Sections', 'CS Date', 'Cog Date', 'Charge Date', 'Chief', 'Cross', 'Re-Exam', 'Rem Wit', 'Next Action', 'Next Date'],
+            headerStyle: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold),
+            cellStyle: const pw.TextStyle(fontSize: 7),
+            headers: ['क्र.सं.', 'थाना', 'मु.अ.सं.', 'धाराएँ', 'आरोप पत्र दिनांक', 'न्यायालय में संज्ञान दिनांक', 'आरोप तय दिनांक', 'मुख्य परीक्षा', 'प्रति परीक्षा', 'पुनः परीक्षा', 'शेष गवाह', 'अग्रिम कार्यवाही', 'अग्रिम तिथि'],
             data: List.generate(list.length, (i) {
               final c = list[i];
               return [
