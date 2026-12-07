@@ -15,19 +15,22 @@ class RegisterFilter {
   final String? fileCategory;
   final String? custodyStatus;
   final String? disposalStatus;
+  final String? summonStatus;
   final int? year;
   final bool ascending;
 
   const RegisterFilter({
     this.search = '', this.preset = 'all', this.dateFrom, this.dateTo,
     this.courtName, this.caseStage, this.fileCategory,
-    this.custodyStatus, this.disposalStatus, this.year, this.ascending = true,
+    this.custodyStatus, this.disposalStatus, this.summonStatus,
+    this.year, this.ascending = true,
   });
 
   RegisterFilter copyWith({
     String? search, String? preset, String? dateFrom, String? dateTo,
     String? courtName, String? caseStage, String? fileCategory,
-    String? custodyStatus, String? disposalStatus, int? year, bool? ascending,
+    String? custodyStatus, String? disposalStatus, String? summonStatus,
+    int? year, bool? ascending,
     bool clearDates = false,
   }) =>
       RegisterFilter(
@@ -40,6 +43,7 @@ class RegisterFilter {
         fileCategory: fileCategory ?? this.fileCategory,
         custodyStatus: custodyStatus ?? this.custodyStatus,
         disposalStatus: disposalStatus ?? this.disposalStatus,
+        summonStatus: summonStatus ?? this.summonStatus,
         year: year ?? this.year,
         ascending: ascending ?? this.ascending,
       );
@@ -91,7 +95,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
       query: _filter.search, dateFrom: from, dateTo: to, overdueOnly: overdueOnly,
       courtName: _filter.courtName, caseStage: _filter.caseStage,
       fileCategory: _filter.fileCategory, custodyStatus: _filter.custodyStatus,
-      disposalStatus: _filter.disposalStatus, year: _filter.year, ascending: _filter.ascending,
+      disposalStatus: _filter.disposalStatus, summonStatus: _filter.summonStatus,
+      year: _filter.year, ascending: _filter.ascending,
     );
     if (!mounted) return;
     setState(() { _cases = results; _loading = false; });

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/case_model.dart';
@@ -278,19 +279,35 @@ class DatabaseHelper {
     return db.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [item.id]);
   }
 
+  Future<void> _deleteAttachmentFiles(Iterable<String> paths) async {
+    for (final path in paths) {
+      if (path.isEmpty) continue;
+      try {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (_) {
+        // File cleanup is best-effort after the database transaction commits.
+      }
+    }
+  }
+
   Future<int> deleteCase(int id) async {
     final db = await database;
-    return db.transaction((txn) async {
+    final rows = await db.query(tableAttachments, columns: ['file_path'], where: 'case_id = ?', whereArgs: [id]);
+    final deleted = await db.transaction((txn) async {
       await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
       return txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
     });
+    await _deleteAttachmentFiles(rows.map((r) => (r['file_path'] ?? '').toString()));
+    return deleted;
   }
 
   Future<void> deleteAllCases() async {
     final db = await database;
+    final rows = await db.query(tableAttachments, columns: ['file_path']);
     await db.transaction((txn) async {
       await txn.delete(tableHistory);
       await txn.delete(tableWitnesses);
@@ -298,6 +315,7 @@ class DatabaseHelper {
       await txn.delete(tableAttachments);
       await txn.delete(tableCases);
     });
+    await _deleteAttachmentFiles(rows.map((r) => (r['file_path'] ?? '').toString()));
   }
 
   // CSV contains case rows only. Never delete related records during CSV import.
@@ -322,6 +340,15 @@ class DatabaseHelper {
   Future<int> addHearingHistory(HearingHistoryItem item) async {
     final db = await database;
     return db.insert(tableHistory, item.toMap()..remove('id'));
+  }
+
+  Future<void> addHearingEntryAndUpdateCase(HearingHistoryItem item, {required String nextDate, required String caseStage}) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.insert(tableHistory, item.toMap()..remove('id'));
+      final updated = await txn.update(tableCases, {'next_date': nextDate, 'case_stage': caseStage}, where: 'id = ?', whereArgs: [item.caseId]);
+      if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; कार्यवाही सुरक्षित नहीं हुई');
+    });
   }
 
   Future<List<HearingHistoryItem>> getHearingHistory(int caseId) async {
@@ -391,7 +418,12 @@ class DatabaseHelper {
 
   Future<int> deleteAttachment(int id) async {
     final db = await database;
-    return db.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+    final rows = await db.query(tableAttachments, columns: ['file_path'], where: 'id = ?', whereArgs: [id], limit: 1);
+    final deleted = await db.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+    if (deleted > 0 && rows.isNotEmpty) {
+      await _deleteAttachmentFiles([(rows.first['file_path'] ?? '').toString()]);
+    }
+    return deleted;
   }
 
   Future<List<AttachmentItem>> getAttachments(int caseId) async {
@@ -403,7 +435,8 @@ class DatabaseHelper {
   Future<List<CaseModel>> getFilteredCases({
     String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
     String? courtName, String? caseStage, String? fileCategory,
-    String? custodyStatus, String? disposalStatus, int? year, bool ascending = true,
+    String? custodyStatus, String? disposalStatus, String? summonStatus,
+    int? year, bool ascending = true,
   }) async {
     final db = await database;
     final where = <String>[];
@@ -421,6 +454,10 @@ class DatabaseHelper {
     if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
     if (custodyStatus != null && custodyStatus.isNotEmpty) { where.add('custody_status = ?'); args.add(custodyStatus); }
     if (disposalStatus != null && disposalStatus.isNotEmpty) { where.add('disposal_status = ?'); args.add(disposalStatus); }
+    if (summonStatus != null && summonStatus.isNotEmpty) {
+      where.add("COALESCE(NULLIF(TRIM(summon_status), ''), 'अनिर्दिष्ट') = ?");
+      args.add(summonStatus);
+    }
     if (year != null) { where.add('year = ?'); args.add(year); }
     if (query != null && query.trim().isNotEmpty) {
       final like = '%${query.trim()}%';

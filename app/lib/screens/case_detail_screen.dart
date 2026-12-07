@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -91,7 +92,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     );
 
     if (ok == true && noteCtrl.text.trim().isNotEmpty && widget.caseItem.id != null) {
-      await DatabaseHelper.instance.addHearingHistory(
+      await DatabaseHelper.instance.addHearingEntryAndUpdateCase(
         HearingHistoryItem(
           caseId: widget.caseItem.id!,
           hearingDate: AppConstants.todayYmd(),
@@ -99,9 +100,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
           orderNote: noteCtrl.text.trim(),
           nextDate: AppConstants.toYmd(nextDt),
         ),
-      );
-      await DatabaseHelper.instance.updateCase(
-        widget.caseItem.copyWith(nextDate: AppConstants.toYmd(nextDt), caseStage: stage, remarks: noteCtrl.text.trim()),
+        nextDate: AppConstants.toYmd(nextDt),
+        caseStage: stage,
       );
       widget.onUpdated();
       _loadAll();
@@ -229,6 +229,19 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     }
   }
 
+  Future<void> _openAttachment(AttachmentItem attachment) async {
+    try {
+      if (!await File(attachment.filePath).exists()) throw Exception('यह फ़ाइल फ़ोन में उपलब्ध नहीं है');
+      final result = await OpenFilex.open(attachment.filePath);
+      if (!mounted) return;
+      if (result.type != ResultType.done) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('फ़ाइल नहीं खुली: ${result.message}')));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('फ़ाइल खोलने में समस्या: $e')));
+    }
+  }
+
   Future<void> _openWhatsApp(WitnessItem w) async {
     final clean = w.phone.replaceAll(RegExp(r'[^0-9]'), '');
     if (clean.isEmpty) return;
@@ -343,11 +356,26 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 child: ListTile(
                   leading: Icon(a.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image, color: a.fileType == 'pdf' ? Colors.red : Colors.blue),
                   title: Text(a.fileName),
+                  subtitle: const Text('खोलने के लिए टैप करें'),
+                  onTap: () => _openAttachment(a),
                   trailing: IconButton(
                     icon: const Icon(Icons.delete_outline, color: Colors.red),
+                    tooltip: 'अटैचमेंट हटाएँ',
                     onPressed: () async {
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('अटैचमेंट हटाएँ?'),
+                          content: Text('क्या "${a.fileName}" फ़ाइल और उसकी सेव कॉपी हटानी है?'),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
+                            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('हटाएँ')),
+                          ],
+                        ),
+                      );
+                      if (confirmed != true) return;
                       await DatabaseHelper.instance.deleteAttachment(a.id!);
-                      _loadAll();
+                      if (mounted) await _loadAll();
                     },
                   ),
                 ),
