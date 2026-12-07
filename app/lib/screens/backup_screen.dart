@@ -189,13 +189,18 @@ class _BackupScreenState extends State<BackupScreen> {
                         final alertTimeLabel = alertTime.format(context);
                         final sum = await DatabaseHelper.instance.getDashboardSummary();
                         if (!mounted) return;
-                        await NotificationHelper.scheduleDailyMorningReminder(
-                          hour: alertTime.hour,
-                          minute: alertTime.minute,
-                          todayCaseCount: sum.todayCount,
-                        );
-                        if (!mounted) return;
-                        _snack('सुबह $alertTimeLabel का दैनिक अलर्ट सेट हो गया।');
+                        try {
+                          final scheduled = await NotificationHelper.scheduleDailyMorningReminder(
+                            hour: alertTime.hour, minute: alertTime.minute,
+                            todayCaseCount: sum.todayCount,
+                          );
+                          if (!mounted) return;
+                          _snack(scheduled
+                              ? 'सुबह $alertTimeLabel का दैनिक अलर्ट सेट हो गया।'
+                              : 'नोटिफ़िकेशन अनुमति नहीं मिली। फ़ोन की Settings में अनुमति दें।');
+                        } catch (e) {
+                          if (mounted) _snack('अलर्ट सेट नहीं हुआ: $e');
+                        }
                       },
                       child: const Text('अलर्ट सेट करें'),
                     ),

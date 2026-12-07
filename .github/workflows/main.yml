@@ -49,6 +49,14 @@ jobs:
 
           flutter create . --org com.pairvi.register --project-name court_pairvi_register
 
+          # Android 13+ notification permission.
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          test -f "$MANIFEST"
+          if ! grep -Fq 'android.permission.POST_NOTIFICATIONS' "$MANIFEST"; then
+            sed -i '/<application/i\    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>' "$MANIFEST"
+          fi
+          grep -Fq 'android.permission.POST_NOTIFICATIONS' "$MANIFEST"
+
           # Remove only Flutter's generated placeholder test, not real project tests.
           if [ -f test/widget_test.dart ] && grep -q 'MyApp' test/widget_test.dart; then
             rm -f test/widget_test.dart

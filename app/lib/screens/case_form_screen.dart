@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -155,6 +156,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   @override
   void dispose() {
+    unawaited(_deletePendingAttachmentFiles());
     for (final c in [
       _thanaCtrl, _customCourtCtrl, _cnrCtrl, _mukadmaCtrl, _crimeCtrl, _yearCtrl, _sectionsCtrl, _partiesCtrl,
       _officerCtrl, _disposalNoteCtrl, _remarksCtrl, _csDateCtrl, _cogDateCtrl,
@@ -173,6 +175,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     super.dispose();
   }
 
+
+  Future<void> _deletePendingAttachmentFiles() async {
+    for (final attachment in _pendingAttachments) {
+      final path = attachment['path'];
+      if (path == null || path.isEmpty) continue;
+      try {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
+  }
 
   Future<void> _runOcr(ImageSource source) async {
     if (!mounted || _scanning) return;
@@ -308,47 +321,39 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       nextAction: _nextActionCtrl.text.trim(),
       cnrNo: _cnrCtrl.text.trim().toUpperCase(),
       pairviDoneDate: widget.existingCase?.pairviDoneDate ?? '',
+      suchnaTag: widget.existingCase?.suchnaTag ?? '',
       remarks: _remarksCtrl.text.trim(),
     );
 
-    int caseId;
-    if (widget.existingCase == null) {
-      caseId = await DatabaseHelper.instance.insertCase(model);
-    } else {
-      caseId = widget.existingCase!.id!;
-      await DatabaseHelper.instance.updateCase(model);
-    }
-
-    await DatabaseHelper.instance.replaceAccusedForCase(
-      caseId,
-      validAccused
-          .map((a) => AccusedItem(caseId: caseId, name: a.nameCtrl.text.trim(), custodyStatus: a.custody))
-          .toList(),
-    );
-
     final validWitnesses = _witnessDrafts.where((w) => w.nameCtrl.text.trim().isNotEmpty).toList();
-    await DatabaseHelper.instance.replaceWitnessesForCase(
-      caseId,
-      validWitnesses
-          .map((w) => WitnessItem(
-                caseId: caseId,
-                name: w.nameCtrl.text.trim(),
-                role: w.roleCtrl.text.trim().isEmpty ? 'साक्षी' : w.roleCtrl.text.trim(),
-                phone: w.phoneCtrl.text.trim(),
-                summonStatus: w.examStatus == 'परीक्षित' ? 'गवाही पूर्ण' : w.summonStatus,
-                examStatus: w.examStatus,
-              ))
-          .toList(),
-    );
-
-    for (final att in _pendingAttachments) {
-      await DatabaseHelper.instance.addAttachment(
-        AttachmentItem(caseId: caseId, fileName: att['name']!, filePath: att['path']!, fileType: att['type']!),
+    final pendingAttachments = _pendingAttachments.map((att) => AttachmentItem(
+      caseId: model.id ?? 0, fileName: att['name']!, filePath: att['path']!, fileType: att['type']!,
+    )).toList();
+    try {
+      await DatabaseHelper.instance.saveCaseWithRelatedData(
+        item: model,
+        accused: validAccused.map((a) => AccusedItem(
+          caseId: model.id ?? 0, name: a.nameCtrl.text.trim(), custodyStatus: a.custody,
+        )).toList(),
+        witnesses: validWitnesses.map((w) => WitnessItem(
+          caseId: model.id ?? 0, name: w.nameCtrl.text.trim(),
+          role: w.roleCtrl.text.trim().isEmpty ? 'साक्षी' : w.roleCtrl.text.trim(),
+          phone: w.phoneCtrl.text.trim(),
+          summonStatus: w.examStatus == 'परीक्षित' ? 'गवाही पूर्ण' : w.summonStatus,
+          examStatus: w.examStatus,
+        )).toList(),
+        attachments: pendingAttachments,
       );
+      _pendingAttachments.clear();
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('केस सुरक्षित नहीं हुआ: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-
-    if (!mounted) return;
-    Navigator.pop(context, true);
   }
 
   @override
@@ -600,7 +605,16 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                           children: _pendingAttachments
                               .map((a) => Chip(
                                     label: Text(a['name']!, style: const TextStyle(fontSize: 11)),
-                                    onDeleted: () => setState(() => _pendingAttachments.remove(a)),
+                                    onDeleted: () {
+                                      setState(() => _pendingAttachments.remove(a));
+                                      final path = a['path'];
+                                      if (path != null) unawaited(() async {
+                                        try {
+                                          final file = File(path);
+                                          if (await file.exists()) await file.delete();
+                                        } catch (_) {}
+                                      }());
+                                    },
                                   ))
                               .toList(),
                         ),
