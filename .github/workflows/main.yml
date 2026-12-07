@@ -36,6 +36,16 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Download Hindi PDF fonts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/assets/fonts
+          curl --fail --location --retry 3 --output app/assets/fonts/Hind-Regular.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/hind/Hind-Regular.ttf
+          curl --fail --location --retry 3 --output app/assets/fonts/Hind-SemiBold.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/hind/Hind-SemiBold.ttf
+          test -s app/assets/fonts/Hind-Regular.ttf
+          test -s app/assets/fonts/Hind-SemiBold.ttf
+
       - name: Analyze and build APK
         shell: bash
         run: |
