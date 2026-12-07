@@ -134,14 +134,6 @@ class DatabaseHelper {
     await db.execute('CREATE INDEX idx_cases_disposal ON $tableCases(disposal_status)');
   }
 
-  Future<bool> _tableExists(DatabaseExecutor db, String table) async {
-    final rows = await db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-      [table],
-    );
-    return rows.isNotEmpty;
-  }
-
   Future<void> _ensureColumn(
     DatabaseExecutor db,
     String table,
