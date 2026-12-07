@@ -7,6 +7,8 @@ class NotificationHelper {
 
   static Future<void> init() async {
     tz.initializeTimeZones();
+    // This app is intended for Indian court workflows; schedule in IST.
+    tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
     const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: androidSettings);
     await _plugin.initialize(settings);

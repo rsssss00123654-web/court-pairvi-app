@@ -21,7 +21,6 @@ class BackupScreen extends StatefulWidget {
 
 class _BackupScreenState extends State<BackupScreen> {
   bool _busy = false;
-  bool _replaceOnImport = false;
   TimeOfDay _alertTime = const TimeOfDay(hour: 8, minute: 0);
 
   Future<void> _exportCsv() async {
@@ -47,7 +46,8 @@ class _BackupScreenState extends State<BackupScreen> {
         type: FileType.custom,
         allowedExtensions: ['csv'],
       );
-      if (picked == null || picked.files.single.path == null) return;
+      if (!mounted || picked == null || picked.files.isEmpty ||
+          picked.files.single.path == null) return;
 
       final raw = await File(picked.files.single.path!).readAsString(encoding: utf8);
       final clean = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
@@ -97,13 +97,13 @@ class _BackupScreenState extends State<BackupScreen> {
         return;
       }
 
-      final count = await DatabaseHelper.instance.importCases(
-        importedCases,
-        replace: _replaceOnImport,
-      );
+      final count = await DatabaseHelper.instance.importCases(importedCases);
 
       widget.onDataChanged();
-      _snack('$count केस इम्पोर्ट हो गए।');
+      _snack(
+        '$count केस इम्पोर्ट हुए। CSV में केवल केस विवरण होते हैं; '
+        'गवाह, आरोपी, सुनवाई इतिहास और अटैचमेंट शामिल नहीं होते।',
+      );
     } catch (e) {
       _snack('CSV इम्पोर्ट नहीं हुआ: $e');
     } finally {
@@ -210,15 +210,14 @@ class _BackupScreenState extends State<BackupScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('CSV / Excel बैकअप व रिस्टोर', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const Text('केस CSV एक्सपोर्ट / इम्पोर्ट', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                const Text(
+                  'इस CSV में केवल केस विवरण आते हैं। गवाह, आरोपी, सुनवाई इतिहास और अटैचमेंट शामिल नहीं होते। इम्पोर्ट पुराने डेटा को नहीं मिटाता।',
+                  style: TextStyle(fontSize: 12),
+                ),
                 const SizedBox(height: 8),
                 FilledButton.icon(onPressed: _busy ? null : _exportCsv, icon: const Icon(Icons.download), label: const Text('CSV एक्सपोर्ट व शेयर करें')),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('इम्पोर्ट पर पुराना डेटा बदलें (Replace)'),
-                  value: _replaceOnImport,
-                  onChanged: (v) => setState(() => _replaceOnImport = v),
-                ),
                 OutlinedButton.icon(onPressed: _busy ? null : _importCsv, icon: const Icon(Icons.upload_file), label: const Text('CSV इम्पोर्ट करें')),
               ],
             ),

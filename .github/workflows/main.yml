@@ -86,6 +86,7 @@ jobs:
 
           flutter pub get
           flutter analyze
+          flutter test
           flutter build apk --release
 
           APK="build/app/outputs/flutter-apk/app-release.apk"
