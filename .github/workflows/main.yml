@@ -36,39 +36,22 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Extract and build APK
+      - name: Analyze and build APK
         shell: bash
         run: |
           set -euo pipefail
 
-          SOURCE_ZIP="court_pairvi_register_flutter (5).zip"
-          test -f "$SOURCE_ZIP"
-          unzip -tq "$SOURCE_ZIP"
-
-          while IFS= read -r entry; do
-            case "$entry" in
-              /*|../*|*/../*|*/..)
-                echo "Unsafe ZIP path: $entry" >&2
-                exit 1
-                ;;
-              court_pairvi_register/*)
-                ;;
-              *)
-                echo "Unexpected ZIP root entry: $entry" >&2
-                exit 1
-                ;;
-            esac
-          done < <(unzip -Z1 "$SOURCE_ZIP")
-
-          mkdir extracted
-          unzip -q "$SOURCE_ZIP" -d extracted
-          cd extracted/court_pairvi_register
+          cd app
 
           test -f pubspec.yaml
+          test -f lib/main.dart
+          test -f lib/database/database_helper.dart
+
           flutter create . --org com.pairvi.register --project-name court_pairvi_register
 
           GRADLE_FILE="android/app/build.gradle.kts"
           test -f "$GRADLE_FILE"
+
           grep -Fq 'minSdk = flutter.minSdkVersion' "$GRADLE_FILE"
           grep -Fq 'ndkVersion = flutter.ndkVersion' "$GRADLE_FILE"
           grep -Fq 'compileOptions {' "$GRADLE_FILE"
@@ -97,15 +80,19 @@ jobs:
           grep -Fq 'isShrinkResources = false' "$GRADLE_FILE"
 
           flutter pub get
+          flutter analyze
           flutter build apk --release
-          sha256sum build/app/outputs/flutter-apk/app-release.apk > build/app/outputs/flutter-apk/app-release.apk.sha256
+
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          sha256sum "$APK" > "$APK.sha256"
 
       - name: Upload APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: court-pairvi-register-apk
           path: |
-            extracted/court_pairvi_register/build/app/outputs/flutter-apk/app-release.apk
-            extracted/court_pairvi_register/build/app/outputs/flutter-apk/app-release.apk.sha256
+            app/build/app/outputs/flutter-apk/app-release.apk
+            app/build/app/outputs/flutter-apk/app-release.apk.sha256
           if-no-files-found: error
           retention-days: 7
