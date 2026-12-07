@@ -18,16 +18,16 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           flutter-version: '3.29.3'
           channel: stable
@@ -48,11 +48,18 @@ jobs:
           test -f pubspec.yaml
           flutter create . --org com.pairvi.register --project-name court_pairvi_register
 
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' android/app/build.gradle.kts
-          sed -i 's/ndkVersion = flutter.ndkVersion/ndkVersion = "27.0.12077973"/g' android/app/build.gradle.kts
-          sed -i 's/compileOptions {/compileOptions {\n        isCoreLibraryDesugaringEnabled = true/' android/app/build.gradle.kts
+          GRADLE_FILE="android/app/build.gradle.kts"
+          test -f "$GRADLE_FILE"
+          grep -Fq 'minSdk = flutter.minSdkVersion' "$GRADLE_FILE"
+          grep -Fq 'ndkVersion = flutter.ndkVersion' "$GRADLE_FILE"
+          grep -Fq 'compileOptions {' "$GRADLE_FILE"
+          grep -Fq 'signingConfig = signingConfigs.getByName("debug")' "$GRADLE_FILE"
 
-          cat >> android/app/build.gradle.kts <<'GRADLE'
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' "$GRADLE_FILE"
+          sed -i 's/ndkVersion = flutter.ndkVersion/ndkVersion = "27.0.12077973"/g' "$GRADLE_FILE"
+          sed -i 's/compileOptions {/compileOptions {\n        isCoreLibraryDesugaringEnabled = true/' "$GRADLE_FILE"
+
+          cat >> "$GRADLE_FILE" <<'GRADLE'
 
           dependencies {
               coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
@@ -60,13 +67,21 @@ jobs:
           }
           GRADLE
 
-          sed -i '/signingConfig = signingConfigs.getByName("debug")/a\            isMinifyEnabled = false\n            isShrinkResources = false' android/app/build.gradle.kts
+          sed -i '/signingConfig = signingConfigs.getByName("debug")/a\            isMinifyEnabled = false\n            isShrinkResources = false' "$GRADLE_FILE"
+
+          grep -Fq 'minSdk = 21' "$GRADLE_FILE"
+          grep -Fq 'ndkVersion = "27.0.12077973"' "$GRADLE_FILE"
+          grep -Fq 'isCoreLibraryDesugaringEnabled = true' "$GRADLE_FILE"
+          grep -Fq 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")' "$GRADLE_FILE"
+          grep -Fq 'implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")' "$GRADLE_FILE"
+          grep -Fq 'isMinifyEnabled = false' "$GRADLE_FILE"
+          grep -Fq 'isShrinkResources = false' "$GRADLE_FILE"
 
           flutter pub get
           flutter build apk --release
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: court-pairvi-register-apk
           path: extracted/court_pairvi_register/build/app/outputs/flutter-apk/app-release.apk
