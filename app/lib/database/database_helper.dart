@@ -279,6 +279,45 @@ class DatabaseHelper {
     return db.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [item.id]);
   }
 
+  /// Saves the case and its edited related records in one transaction.
+  Future<int> saveCaseWithRelatedData({
+    required CaseModel item,
+    required List<AccusedItem> accused,
+    required List<WitnessItem> witnesses,
+    required List<AttachmentItem> attachments,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final values = item.toMap()..remove('id');
+      late final int caseId;
+      if (item.id == null) {
+        caseId = await txn.insert(tableCases, values, conflictAlgorithm: ConflictAlgorithm.abort);
+      } else {
+        caseId = item.id!;
+        final updated = await txn.update(tableCases, values, where: 'id = ?', whereArgs: [caseId]);
+        if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; बदलाव सुरक्षित नहीं हुए');
+      }
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final person in accused) {
+        final values = person.toMap()..remove('id');
+        values['case_id'] = caseId;
+        await txn.insert(tableAccused, values);
+      }
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final witness in witnesses) {
+        final values = witness.toMap()..remove('id');
+        values['case_id'] = caseId;
+        await txn.insert(tableWitnesses, values);
+      }
+      for (final attachment in attachments) {
+        final values = attachment.toMap()..remove('id');
+        values['case_id'] = caseId;
+        await txn.insert(tableAttachments, values);
+      }
+      return caseId;
+    });
+  }
+
   Future<void> _deleteAttachmentFiles(Iterable<String> paths) async {
     for (final path in paths) {
       if (path.isEmpty) continue;

@@ -14,12 +14,20 @@ class NotificationHelper {
     await _plugin.initialize(settings);
   }
 
+  static Future<bool> requestNotificationPermission() async {
+    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (android == null) return true;
+    return await android.requestNotificationsPermission() ??
+        await android.areNotificationsEnabled() ?? true;
+  }
+
   /// सुबह तय समय पर दैनिक पैरवी रिमाइंडर शेड्यूल करता है
-  static Future<void> scheduleDailyMorningReminder({
+  static Future<bool> scheduleDailyMorningReminder({
     required int hour,
     required int minute,
     required int todayCaseCount,
   }) async {
+    if (!await requestNotificationPermission()) return false;
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
         'pairvi_daily_channel',
@@ -46,6 +54,7 @@ class NotificationHelper {
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
       matchDateTimeComponents: DateTimeComponents.time,
     );
+    return true;
   }
 
   static Future<void> showInstantTestAlert(int todayCount) async {

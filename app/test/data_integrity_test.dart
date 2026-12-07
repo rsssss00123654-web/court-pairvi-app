@@ -21,6 +21,18 @@ void main() {
       expect(item.toMap()['summon_status'], 'Not Issued');
       expect(CaseModel.fromMap(item.toMap()).summonStatus, 'Not Issued');
     });
+
+    test('editing a case preserves its officer information tag', () {
+      const item = CaseModel(
+        mukadmaNo: '12/2026', crimeNo: '34/2026', year: 2026,
+        sections: 'BNS', parties: 'राज्य बनाम परीक्षण', courtName: 'ASJ',
+        caseStage: 'साक्ष्य', nextDate: '2026-12-10',
+        fileCategory: 'General', suchnaTag: 'महत्वपूर्ण सूचना',
+      );
+      final edited = item.copyWith(nextDate: '2026-12-20');
+      expect(edited.toMap()['suchna_tag'], 'महत्वपूर्ण सूचना');
+      expect(CaseModel.fromMap(edited.toMap()).suchnaTag, 'महत्वपूर्ण सूचना');
+    });
   });
 
   group('Case update safety', () {
