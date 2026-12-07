@@ -240,9 +240,9 @@ class DatabaseHelper {
     );
   }
 
-  Future<void> updateSuchnaTag(int caseId, String tag) async {
+  Future<int> updateSuchnaTag(int caseId, String tag) async {
     final db = await database;
-    await db.update(tableCases, {'suchna_tag': tag}, where: 'id = ?', whereArgs: [caseId]);
+    return db.update(tableCases, {'suchna_tag': tag}, where: 'id = ?', whereArgs: [caseId]);
   }
 
   Future<void> togglePairviDone(int caseId, String doneDateOrEmpty) async {
