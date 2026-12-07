@@ -287,6 +287,34 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
+  Future<void> _removeSavedAttachment(AttachmentItem attachment) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('अटैचमेंट हटाएँ?'),
+        content: Text('क्या "${attachment.fileName}" को इस मुकदमे से हटाना चाहते हैं?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रहने दें')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('हटाएँ')),
+        ],
+      ),
+    );
+    if (confirmed != true || attachment.id == null) return;
+    try {
+      final deleted = await DatabaseHelper.instance.deleteAttachment(attachment.id!);
+      if (!mounted) return;
+      if (deleted != 1) throw StateError('अटैचमेंट रिकॉर्ड नहीं मिला');
+      setState(() => _savedAttachments.removeWhere((a) => a.id == attachment.id));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('अटैचमेंट हटा दिया गया')),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('अटैचमेंट नहीं हटाया जा सका: $e')),
+      );
+    }
+  }
+
   Future<void> _openSavedAttachment(AttachmentItem attachment) async {
     try {
       final file = File(attachment.filePath);
@@ -466,7 +494,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                             ),
                             IconButton(
                               icon: const Icon(Icons.close, color: Colors.red, size: 18),
-                              onPressed: () => setState(() => _accusedDrafts.removeAt(i)),
+                              onPressed: () => setState(() { _accusedDrafts.removeAt(i).nameCtrl.dispose(); }),
                             ),
                           ],
                         ),
@@ -515,7 +543,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.close, color: Colors.red, size: 18),
-                                  onPressed: () => setState(() => _witnessDrafts.removeAt(i)),
+                                  onPressed: () => setState(() {
+                                final removed = _witnessDrafts.removeAt(i);
+                                removed.nameCtrl.dispose();
+                                removed.roleCtrl.dispose();
+                                removed.phoneCtrl.dispose();
+                              }),
                                 ),
                               ],
                             ),
@@ -636,7 +669,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                               leading: Icon(a.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
                               title: Text(a.fileName),
                               subtitle: const Text('देखने / खोलने के लिए टैप करें'),
-                              trailing: const Icon(Icons.open_in_new, size: 18),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.open_in_new, size: 18),
+                                  IconButton(
+                                    tooltip: 'अटैचमेंट हटाएँ',
+                                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                    onPressed: () => _removeSavedAttachment(a),
+                                  ),
+                                ],
+                              ),
                               onTap: () => _openSavedAttachment(a),
                             ),
                           )),
