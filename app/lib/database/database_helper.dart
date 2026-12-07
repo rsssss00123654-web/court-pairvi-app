@@ -1,0 +1,453 @@
+import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
+import '../models/case_model.dart';
+import '../utils/constants.dart';
+
+class DashboardSummary {
+  final int totalCount;
+  final int todayCount;
+  final int next7DaysCount;
+  final int overdueCount;
+  final List<CaseModel> todayCases;
+  final List<CaseModel> upcomingCases;
+
+  const DashboardSummary({
+    required this.totalCount, required this.todayCount,
+    required this.next7DaysCount, required this.overdueCount,
+    required this.todayCases, required this.upcomingCases,
+  });
+}
+
+class StatItem {
+  final String label;
+  final int count;
+  const StatItem({required this.label, required this.count});
+}
+
+class DatabaseHelper {
+  DatabaseHelper._privateConstructor();
+  static final DatabaseHelper instance = DatabaseHelper._privateConstructor();
+
+  static Database? _database;
+  static const String _dbName = 'court_pairvi_register_v2.db';
+  static const int _dbVersion = 4;
+  static const String tableCases = 'cases';
+  static const String tableHistory = 'hearing_history';
+  static const String tableWitnesses = 'witnesses';
+  static const String tableAccused = 'accused';
+  static const String tableAttachments = 'case_attachments';
+
+  Future<Database> get database async {
+    if (_database != null) return _database!;
+    _database = await _initDatabase();
+    return _database!;
+  }
+
+  Future<Database> _initDatabase() async {
+    final dbPath = await getDatabasesPath();
+    return openDatabase(
+      join(dbPath, _dbName),
+      version: _dbVersion,
+      onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
+    );
+  }
+
+  Future<void> _onCreate(Database db, int version) async {
+    await db.execute('''
+      CREATE TABLE $tableCases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thana TEXT DEFAULT '',
+        mukadma_no TEXT NOT NULL,
+        crime_no TEXT NOT NULL,
+        year INTEGER NOT NULL,
+        sections TEXT NOT NULL,
+        parties TEXT NOT NULL,
+        court_name TEXT NOT NULL,
+        case_stage TEXT NOT NULL,
+        next_date TEXT NOT NULL,
+        prosecution_officer TEXT DEFAULT '',
+        file_category TEXT NOT NULL,
+        custody_status TEXT DEFAULT 'ज़मानत पर',
+        disposal_status TEXT DEFAULT 'लंबित',
+        disposal_note TEXT DEFAULT '',
+        chargesheet_date TEXT DEFAULT '',
+        cognizance_date TEXT DEFAULT '',
+        charge_frame_date TEXT DEFAULT '',
+        chief_exam TEXT DEFAULT '',
+        cross_exam TEXT DEFAULT '',
+        re_exam TEXT DEFAULT '',
+        remaining_witnesses TEXT DEFAULT '',
+        next_action TEXT DEFAULT '',
+        cnr_no TEXT DEFAULT '',
+        pairvi_done_date TEXT DEFAULT '',
+        suchna_tag TEXT DEFAULT '',
+        remarks TEXT DEFAULT ''
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE $tableHistory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        hearing_date TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        order_note TEXT NOT NULL,
+        next_date TEXT DEFAULT ''
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE $tableWitnesses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        phone TEXT DEFAULT '',
+        summon_status TEXT DEFAULT 'लंबित',
+        exam_status TEXT DEFAULT 'अपरीक्षित'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE $tableAccused (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        custody_status TEXT DEFAULT 'ज़मानत पर'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE $tableAttachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        file_name TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        file_type TEXT DEFAULT 'image'
+      )
+    ''');
+
+    await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
+    await db.execute('CREATE INDEX idx_cases_court ON $tableCases(court_name)');
+    await db.execute('CREATE INDEX idx_cases_disposal ON $tableCases(disposal_status)');
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    final alters = [
+      "ALTER TABLE $tableCases ADD COLUMN cnr_no TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN pairvi_done_date TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN suchna_tag TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN summon_status TEXT DEFAULT 'Not Issued'",
+      "ALTER TABLE $tableCases ADD COLUMN thana TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN chargesheet_date TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN cognizance_date TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN charge_frame_date TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN chief_exam TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN cross_exam TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN re_exam TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN remaining_witnesses TEXT DEFAULT ''",
+      "ALTER TABLE $tableCases ADD COLUMN next_action TEXT DEFAULT ''",
+      "ALTER TABLE $tableWitnesses ADD COLUMN exam_status TEXT DEFAULT 'अपरीक्षित'",
+    ];
+    for (final sql in alters) {
+      try { await db.execute(sql); } catch (_) {}
+    }
+    try {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS $tableAccused (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          case_id INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          custody_status TEXT DEFAULT 'ज़मानत पर'
+        )
+      ''');
+    } catch (_) {}
+  }
+
+  Future<void> updateSuchnaTag(int caseId, String tag) async {
+    final db = await database;
+    await db.update(tableCases, {'suchna_tag': tag}, where: 'id = ?', whereArgs: [caseId]);
+  }
+
+  Future<void> togglePairviDone(int caseId, String doneDateOrEmpty) async {
+    final db = await database;
+    await db.update(tableCases, {'pairvi_done_date': doneDateOrEmpty}, where: 'id = ?', whereArgs: [caseId]);
+  }
+
+  Future<List<CaseModel>> getCasesByMonth(int year, int month) async {
+    final db = await database;
+    final prefix = '$year-${month.toString().padLeft(2, '0')}-';
+    final rows = await db.query(
+      tableCases,
+      where: 'next_date LIKE ?',
+      whereArgs: ['$prefix%'],
+      orderBy: 'next_date ASC, court_name ASC',
+    );
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<int> insertCase(CaseModel item) async {
+    final db = await database;
+    final map = item.toMap()..remove('id');
+    return db.insert(tableCases, map, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<List<CaseModel>> getAllCases({bool ascending = true}) async {
+    final db = await database;
+    final rows = await db.query(tableCases, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC');
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<int> updateCase(CaseModel item) async {
+    final db = await database;
+    return db.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [item.id]);
+  }
+
+  Future<int> deleteCase(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
+      return txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  Future<void> deleteAllCases() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(tableHistory);
+      await txn.delete(tableWitnesses);
+      await txn.delete(tableAccused);
+      await txn.delete(tableAttachments);
+      await txn.delete(tableCases);
+    });
+  }
+
+  // Import cases atomically so a failed restore never leaves partial data.
+  Future<int> importCases(List<CaseModel> items, {required bool replace}) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      if (replace) {
+        await txn.delete(tableHistory);
+        await txn.delete(tableWitnesses);
+        await txn.delete(tableAccused);
+        await txn.delete(tableAttachments);
+        await txn.delete(tableCases);
+      }
+
+      int count = 0;
+      for (final item in items) {
+        final map = item.toMap()..remove('id');
+        await txn.insert(tableCases, map);
+        count++;
+      }
+      return count;
+    });
+  }
+
+  // Hearing History CRUD
+  Future<int> addHearingHistory(HearingHistoryItem item) async {
+    final db = await database;
+    return db.insert(tableHistory, item.toMap()..remove('id'));
+  }
+
+  Future<List<HearingHistoryItem>> getHearingHistory(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableHistory, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'hearing_date DESC, id DESC');
+    return rows.map(HearingHistoryItem.fromMap).toList();
+  }
+
+  // Witness CRUD
+  Future<void> replaceAccusedForCase(int caseId, List<AccusedItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final a in list) {
+        await txn.insert(tableAccused, a.toMap()..remove('id'));
+      }
+    });
+  }
+
+  Future<List<AccusedItem>> getAccused(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAccused, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(AccusedItem.fromMap).toList();
+  }
+
+  Future<int> updateWitnessExamStatus(int id, String examStatus) async {
+    final db = await database;
+    return db.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final w in list) {
+        await txn.insert(tableWitnesses, w.toMap()..remove('id'));
+      }
+    });
+  }
+
+  Future<int> addWitness(WitnessItem item) async {
+    final db = await database;
+    return db.insert(tableWitnesses, item.toMap()..remove('id'));
+  }
+
+  Future<int> updateWitnessStatus(int id, String status) async {
+    final db = await database;
+    return db.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> deleteWitness(int id) async {
+    final db = await database;
+    return db.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<WitnessItem>> getWitnesses(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(WitnessItem.fromMap).toList();
+  }
+
+  // Attachment CRUD
+  Future<int> addAttachment(AttachmentItem item) async {
+    final db = await database;
+    return db.insert(tableAttachments, item.toMap()..remove('id'));
+  }
+
+  Future<int> deleteAttachment(int id) async {
+    final db = await database;
+    return db.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<AttachmentItem>> getAttachments(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id DESC');
+    return rows.map(AttachmentItem.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> getFilteredCases({
+    String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
+    String? courtName, String? caseStage, String? fileCategory,
+    String? custodyStatus, String? disposalStatus, int? year, bool ascending = true,
+  }) async {
+    final db = await database;
+    final where = <String>[];
+    final args = <Object?>[];
+
+    if (overdueOnly) {
+      where.add("next_date < ? AND disposal_status = 'लंबित'");
+      args.add(AppConstants.todayYmd());
+    } else {
+      if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
+      if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
+    }
+    if (courtName != null && courtName.isNotEmpty) { where.add('court_name = ?'); args.add(courtName); }
+    if (caseStage != null && caseStage.isNotEmpty) { where.add('case_stage = ?'); args.add(caseStage); }
+    if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
+    if (custodyStatus != null && custodyStatus.isNotEmpty) { where.add('custody_status = ?'); args.add(custodyStatus); }
+    if (disposalStatus != null && disposalStatus.isNotEmpty) { where.add('disposal_status = ?'); args.add(disposalStatus); }
+    if (year != null) { where.add('year = ?'); args.add(year); }
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+
+    final rows = await db.query(
+      tableCases,
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+    );
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<DashboardSummary> getDashboardSummary() async {
+    final db = await database;
+    final today = AppConstants.todayYmd();
+    final weekEnd = AppConstants.addDaysYmd(7);
+
+    final totalRes = await db.rawQuery('SELECT COUNT(*) AS cnt FROM $tableCases');
+    final overdueRes = await db.rawQuery("SELECT COUNT(*) AS cnt FROM $tableCases WHERE next_date < ? AND disposal_status = 'लंबित'", [today]);
+    final weekRes = await db.rawQuery("SELECT COUNT(*) AS cnt FROM $tableCases WHERE next_date >= ? AND next_date <= ? AND disposal_status = 'लंबित'", [today, weekEnd]);
+
+    final todayRows = await db.query(tableCases, where: "next_date = ? AND disposal_status = 'लंबित'", whereArgs: [today], orderBy: 'court_name ASC');
+    final upcomingRows = await db.query(tableCases, where: "next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'", whereArgs: [today, weekEnd], orderBy: 'next_date ASC');
+
+    return DashboardSummary(
+      totalCount: Sqflite.firstIntValue(totalRes) ?? 0,
+      todayCount: todayRows.length,
+      next7DaysCount: Sqflite.firstIntValue(weekRes) ?? 0,
+      overdueCount: Sqflite.firstIntValue(overdueRes) ?? 0,
+      todayCases: todayRows.map(CaseModel.fromMap).toList(),
+      upcomingCases: upcomingRows.map(CaseModel.fromMap).toList(),
+    );
+  }
+
+  Future<List<StatItem>> getGroupedCounts(String column) async {
+    const allowed = {
+      'court_name', 'year', 'case_stage', 'file_category',
+      'disposal_status', 'custody_status', 'summon_status',
+      'prosecution_officer', 'suchna_tag',
+    };
+    if (!allowed.contains(column)) return [];
+    try {
+      final db = await database;
+      final labelExpr = column == 'year'
+          ? 'CAST(year AS TEXT)'
+          : "COALESCE(NULLIF(TRIM($column), ''), 'अनिर्दिष्ट')";
+      final orderBy = column == 'year' ? 'year DESC' : 'total DESC';
+      final rows = await db.rawQuery(
+        'SELECT $labelExpr AS label, COUNT(*) AS total FROM $tableCases GROUP BY $labelExpr ORDER BY $orderBy',
+      );
+      return rows
+          .map((r) => StatItem(label: '${r['label'] ?? 'अनिर्दिष्ट'}', count: (r['total'] as int?) ?? 0))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<int>> getDistinctYears() async {
+    final db = await database;
+    final rows = await db.rawQuery('SELECT DISTINCT year FROM $tableCases ORDER BY year DESC');
+    return rows.map((r) => (r['year'] as int?) ?? 0).where((y) => y > 0).toList();
+  }
+
+  Future<void> insertSampleCases() async {
+    final today = AppConstants.todayYmd();
+    final samples = [
+      CaseModel(
+        mukadmaNo: '142/2025', crimeNo: '218/2024', year: 2024,
+        sections: '103(1), 3(5) BNS', parties: 'राज्य बनाम राजेश कुमार आदि',
+        courtName: 'ASJ', caseStage: 'साक्ष्य', nextDate: today,
+        prosecutionOfficer: 'श्री अनिल मिश्रा (DGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'गवाह PW-2 को समन तामील कराया गया।',
+      ),
+      CaseModel(
+        mukadmaNo: '89/2025', crimeNo: '104/2025', year: 2025,
+        sections: '65(1) BNS व 5/6 POCSO Act', parties: 'राज्य बनाम सोनू उर्फ़ दीपक',
+        courtName: 'POCSO', caseStage: 'बहस', nextDate: today,
+        prosecutionOfficer: 'श्रीमती कविता शर्मा (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'अंतिम बहस हेतु नियत।',
+      ),
+      CaseModel(
+        mukadmaNo: '225/2024', crimeNo: '176/2024', year: 2024,
+        sections: '376, 506 IPC', parties: 'राज्य बनाम अजय पाल',
+        courtName: 'FTC', caseStage: 'निर्णय', nextDate: AppConstants.addDaysYmd(5),
+        prosecutionOfficer: 'श्री प्रदीप दुबे (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', disposalStatus: 'सज़ा (Conviction)',
+        disposalNote: '10 वर्ष कठोर कारावास व ₹50,000 अर्थदंड',
+        remarks: 'दोषसिद्ध।',
+      ),
+    ];
+    for (final s in samples) {
+      await insertCase(s);
+    }
+  }
+}
