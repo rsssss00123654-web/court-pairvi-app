@@ -49,6 +49,11 @@ jobs:
 
           flutter create . --org com.pairvi.register --project-name court_pairvi_register
 
+          # Remove only Flutter's generated placeholder test, not real project tests.
+          if [ -f test/widget_test.dart ] && grep -q 'MyApp' test/widget_test.dart; then
+            rm -f test/widget_test.dart
+          fi
+
           GRADLE_FILE="android/app/build.gradle.kts"
           test -f "$GRADLE_FILE"
 

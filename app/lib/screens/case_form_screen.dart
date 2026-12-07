@@ -211,7 +211,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   Future<void> _pickAttachment(bool fromCamera) async {
     try {
-      String? srcPath;
+      late String srcPath;
       String name = '';
       String type = 'image';
 
@@ -228,14 +228,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           type: FileType.custom,
           allowedExtensions: ['jpg', 'jpeg', 'png', 'pdf'],
         );
-        if (!mounted || res == null || res.files.isEmpty ||
-            res.files.single.path == null) return;
-        srcPath = res.files.single.path!;
+        if (!mounted || res == null || res.files.isEmpty) return;
+        final selectedPath = res.files.single.path;
+        if (selectedPath == null) return;
+        srcPath = selectedPath;
         name = p.basename(res.files.single.name);
         type = name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'image';
       }
 
-      if (srcPath == null || !await File(srcPath).exists()) {
+      if (!await File(srcPath).exists()) {
         throw Exception('चुनी गई फ़ाइल उपलब्ध नहीं है');
       }
       if (!mounted) return;
