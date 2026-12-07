@@ -184,6 +184,7 @@ class _BackupScreenState extends State<BackupScreen> {
                     FilledButton(
                       onPressed: () async {
                         final alertTime = _alertTime;
+                        final alertTimeLabel = alertTime.format(context);
                         final sum = await DatabaseHelper.instance.getDashboardSummary();
                         if (!mounted) return;
                         await NotificationHelper.scheduleDailyMorningReminder(
@@ -192,7 +193,7 @@ class _BackupScreenState extends State<BackupScreen> {
                           todayCaseCount: sum.todayCount,
                         );
                         if (!mounted) return;
-                        _snack('सुबह ${alertTime.format(context)} का दैनिक अलर्ट सेट हो गया।');
+                        _snack('सुबह $alertTimeLabel का दैनिक अलर्ट सेट हो गया।');
                       },
                       child: const Text('अलर्ट सेट करें'),
                     ),
