@@ -22,7 +22,7 @@ class NotificationHelper {
   }
 
   /// सुबह तय समय पर दैनिक पैरवी रिमाइंडर शेड्यूल करता है
-  static Future<void> scheduleDailyMorningReminder({
+  static Future<bool> scheduleDailyMorningReminder({
     required int hour,
     required int minute,
     required int todayCaseCount,
