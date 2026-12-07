@@ -201,9 +201,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ? 'मुकदमा सूचना फ़ाइल से हटा दिया गया'
           : 'मुकदमा "$newTag" सूचना फ़ाइल में जुड़ गया')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('सूचना अपडेट नहीं हुई: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('सूचना अपडेट नहीं हुई: $e')),
+        );
+      }
     }
   }
 
@@ -215,13 +217,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला');
       widget.onDataChanged();
       await _loadData();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('मुकदमा सूचना फ़ाइल से हटा दिया गया')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('मुकदमा सूचना फ़ाइल से हटा दिया गया')),
+        );
+      }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('सूचना नहीं हटाई जा सकी: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('सूचना नहीं हटाई जा सकी: $e')),
+        );
+      }
     }
   }
 
