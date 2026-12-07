@@ -47,7 +47,9 @@ class _BackupScreenState extends State<BackupScreen> {
         allowedExtensions: ['csv'],
       );
       if (!mounted || picked == null || picked.files.isEmpty ||
-          picked.files.single.path == null) return;
+          picked.files.single.path == null) {
+        return;
+      }
 
       final raw = await File(picked.files.single.path!).readAsString(encoding: utf8);
       final clean = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;

@@ -5,7 +5,7 @@ import 'package:court_pairvi_register/utils/ocr_helper.dart';
 void main() {
   group('CaseModel persistence', () {
     test('new case map includes summon_status for fresh database schema', () {
-      final item = CaseModel(
+      const item = CaseModel(
         mukadmaNo: '12/2026',
         crimeNo: '34/2026',
         year: 2026,
