@@ -1,0 +1,223 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:csv/csv.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import '../database/database_helper.dart';
+import '../models/case_model.dart';
+import '../utils/constants.dart';
+import '../utils/notification_helper.dart';
+import '../utils/pdf_report_helper.dart';
+
+class BackupScreen extends StatefulWidget {
+  final VoidCallback onDataChanged;
+  const BackupScreen({super.key, required this.onDataChanged});
+
+  @override
+  State<BackupScreen> createState() => _BackupScreenState();
+}
+
+class _BackupScreenState extends State<BackupScreen> {
+  bool _busy = false;
+  bool _replaceOnImport = false;
+  TimeOfDay _alertTime = const TimeOfDay(hour: 8, minute: 0);
+
+  Future<void> _exportCsv() async {
+    setState(() => _busy = true);
+    try {
+      final cases = await DatabaseHelper.instance.getAllCases();
+      if (cases.isEmpty) { _snack('कोई केस उपलब्ध नहीं है।'); return; }
+      final rows = <List<dynamic>>[CaseModel.csvHeaders, ...cases.map((c) => c.toCsvRow())];
+      final csvText = '\uFEFF${const ListToCsvConverter().convert(rows)}';
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/court_pairvi_register_${AppConstants.todayYmd()}.csv');
+      await file.writeAsString(csvText, encoding: utf8);
+      await Share.shareXFiles([XFile(file.path)], subject: 'कोर्ट पैरवी रजिस्टर बैकअप');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importCsv() async {
+    setState(() => _busy = true);
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv'],
+      );
+      if (picked == null || picked.files.single.path == null) return;
+
+      final raw = await File(picked.files.single.path!).readAsString(encoding: utf8);
+      final clean = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
+      final rows = const CsvToListConverter().convert(clean);
+
+      if (rows.length < 2) {
+        _snack('CSV खाली है या उसमें केस रिकॉर्ड नहीं हैं।');
+        return;
+      }
+
+      final headers = rows.first
+          .map((value) => value.toString().trim().toLowerCase())
+          .toList();
+
+      const requiredHeaders = [
+        'thana', 'mukadma_no', 'crime_no', 'year', 'sections',
+        'parties', 'court_name', 'case_stage', 'next_date',
+      ];
+
+      if (headers.toSet().length != headers.length ||
+          requiredHeaders.any((name) => !headers.contains(name))) {
+        _snack('यह CSV इस ऐप के बैकअप प्रारूप से मेल नहीं खाती।');
+        return;
+      }
+
+      final importedCases = <CaseModel>[];
+      for (int i = 1; i < rows.length; i++) {
+        final row = rows[i];
+        if (row.every((value) => value.toString().trim().isEmpty)) continue;
+
+        if (row.length < headers.length) {
+          throw FormatException('CSV की पंक्ति ${i + 1} अधूरी है।');
+        }
+
+        final data = <String, dynamic>{};
+        for (int j = 0; j < headers.length; j++) {
+          data[headers[j]] = row[j].toString().trim();
+        }
+
+        // Never reuse database IDs from an external CSV file.
+        data.remove('id');
+        importedCases.add(CaseModel.fromMap(data));
+      }
+
+      if (importedCases.isEmpty) {
+        _snack('CSV में कोई वैध केस रिकॉर्ड नहीं मिला।');
+        return;
+      }
+
+      final count = await DatabaseHelper.instance.importCases(
+        importedCases,
+        replace: _replaceOnImport,
+      );
+
+      widget.onDataChanged();
+      _snack('$count केस इम्पोर्ट हो गए।');
+    } catch (e) {
+      _snack('CSV इम्पोर्ट नहीं हुआ: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportPdf(String mode) async {
+    setState(() => _busy = true);
+    try {
+      List<CaseModel> list;
+      String title;
+      if (mode == 'today') {
+        list = await DatabaseHelper.instance.getFilteredCases(dateFrom: AppConstants.todayYmd(), dateTo: AppConstants.todayYmd());
+        title = 'Today Cause List';
+      } else if (mode == 'week') {
+        list = await DatabaseHelper.instance.getFilteredCases(dateFrom: AppConstants.todayYmd(), dateTo: AppConstants.addDaysYmd(7));
+        title = 'Next 7 Days Cause List';
+      } else {
+        list = await DatabaseHelper.instance.getFilteredCases(fileCategory: 'Operation Conviction');
+        title = 'Operation Conviction Progress';
+      }
+      await PdfReportHelper.generateAndShareReport(title: title, cases: list);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _snack(String msg) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('वन-क्लिक PDF रिपोर्ट (Cause List / Progress)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8, runSpacing: 8,
+                  children: [
+                    FilledButton(onPressed: _busy ? null : () => _exportPdf('today'), child: const Text('आज की कॉज़-लिस्ट PDF')),
+                    OutlinedButton(onPressed: _busy ? null : () => _exportPdf('week'), child: const Text('7 दिन की सूची PDF')),
+                    OutlinedButton(onPressed: _busy ? null : () => _exportPdf('op'), child: const Text('Operation Conviction PDF')),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('दैनिक सुबह का अलर्ट (Local Notification)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    OutlinedButton(
+                      onPressed: () async {
+                        final t = await showTimePicker(context: context, initialTime: _alertTime);
+                        if (t != null) setState(() => _alertTime = t);
+                      },
+                      child: Text('समय: ${_alertTime.format(context)}'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () async {
+                        final sum = await DatabaseHelper.instance.getDashboardSummary();
+                        await NotificationHelper.scheduleDailyMorningReminder(
+                          hour: _alertTime.hour, minute: _alertTime.minute, todayCaseCount: sum.todayCount,
+                        );
+                        _snack('सुबह ${_alertTime.format(context)} का दैनिक अलर्ट सेट हो गया।');
+                      },
+                      child: const Text('अलर्ट सेट करें'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('CSV / Excel बैकअप व रिस्टोर', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                FilledButton.icon(onPressed: _busy ? null : _exportCsv, icon: const Icon(Icons.download), label: const Text('CSV एक्सपोर्ट व शेयर करें')),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('इम्पोर्ट पर पुराना डेटा बदलें (Replace)'),
+                  value: _replaceOnImport,
+                  onChanged: (v) => setState(() => _replaceOnImport = v),
+                ),
+                OutlinedButton.icon(onPressed: _busy ? null : _importCsv, icon: const Icon(Icons.upload_file), label: const Text('CSV इम्पोर्ट करें')),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
