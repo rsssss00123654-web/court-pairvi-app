@@ -187,6 +187,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  Future<void> _clearSuchnaTag(CaseModel c) async {
+    if (c.id == null || c.suchnaTag.isEmpty) return;
+    await DatabaseHelper.instance.updateSuchnaTag(c.id!, '');
+    widget.onDataChanged();
+    await _loadData();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('मुकदमा सूचना फ़ाइल से हटा दिया गया')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -301,8 +313,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                   onPressed: () => _openSuchnaPicker(c),
                   icon: Icon(inSuchna ? Icons.check : Icons.assignment_add, size: 16),
-                  label: Text(inSuchna ? 'सूचना ✓' : 'सूचना'),
+                  label: Text(inSuchna ? 'सूचना बदलें ✓' : 'सूचना जोड़ें'),
                 ),
+                if (inSuchna)
+                  IconButton(
+                    tooltip: 'सूचना से हटाएँ',
+                    icon: const Icon(Icons.remove_circle_outline, color: Colors.red),
+                    onPressed: () => _clearSuchnaTag(c),
+                  ),
                 OutlinedButton(
                   onPressed: () async {
                     final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => CaseFormScreen(existingCase: c)));
