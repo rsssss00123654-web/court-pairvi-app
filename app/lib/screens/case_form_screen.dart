@@ -317,7 +317,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 final value = controller.text.trim();
                 if (value.isEmpty ||
                     value.contains('/') ||
-                    value.contains(r'\\') ||
+                    value.contains(String.fromCharCode(92)) ||
                     value == '.' ||
                     value == '..') {
                   return;
