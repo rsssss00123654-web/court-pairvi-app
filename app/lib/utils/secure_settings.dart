@@ -36,6 +36,9 @@ class SecureSettings {
   static const SecureValueStore _defaultStore =
       _FlutterSecureValueStore(_storage);
 
+  /// Existing protected store shared by independent key managers.
+  static SecureValueStore get valueStore => _defaultStore;
+
   static Future<String?> read(String key) => _defaultStore.read(key);
 
   static Future<void> write(String key, String value) =>
