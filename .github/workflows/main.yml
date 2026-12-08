@@ -94,11 +94,6 @@ jobs:
           grep -Fq 'android.permission.USE_BIOMETRIC' "$MANIFEST"
 
           # local_auth requires FragmentActivity and an AppCompat launch theme.
-          if ! grep -Fq 'android.permission.USE_BIOMETRIC' "$MANIFEST"; then
-            sed -i '/<application/i\    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>' "$MANIFEST"
-          fi
-          grep -Fq 'android.permission.USE_BIOMETRIC' "$MANIFEST"
-
           ACTIVITY_FILE="$(find android/app/src/main/kotlin -type f -name 'MainActivity.kt' -print -quit)"
           test -n "$ACTIVITY_FILE"
           python3 - "$ACTIVITY_FILE" <<'PY'
