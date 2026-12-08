@@ -130,9 +130,9 @@ void main() {
 
     setUp(() async {
       final base = await Directory.systemTemp.createTemp('pairvi-vault-test-');
-      root = Directory(base.path + '/vault');
-      temporary = Directory(base.path + '/temporary');
-      sourceDirectory = Directory(base.path + '/source');
+      root = Directory('${base.path}/vault');
+      temporary = Directory('${base.path}/temporary');
+      sourceDirectory = Directory('${base.path}/source');
       await root.create();
       await temporary.create();
       await sourceDirectory.create();
@@ -152,7 +152,7 @@ void main() {
     });
 
     test('uses an opaque name and creates a disposable decrypted preview', () async {
-      final source = File(sourceDirectory.path + '/court-order.pdf');
+      final source = File('${sourceDirectory.path}/court-order.pdf');
       await source.writeAsBytes([1, 2, 3, 4]);
 
       final stored = await vault.encryptFile(source.path);
@@ -180,11 +180,11 @@ void main() {
 
     test('startup cleanup removes interrupted staging but keeps vault files', () async {
       final opaque = 'a' * 32;
-      final committed = File(root.path + '/v_' + opaque + '.cpv');
+      final committed = File('${root.path}/v_${opaque}.cpv');
       await committed.writeAsBytes([1]);
-      final staging = Directory(root.path + '/.staging');
+      final staging = Directory('${root.path}/.staging');
       await staging.create();
-      final pending = File(staging.path + '/interrupted.pending');
+      final pending = File('${staging.path}/interrupted.pending');
       await pending.writeAsBytes([2]);
 
       await vault.initialize();
@@ -194,7 +194,7 @@ void main() {
     });
 
     test('rejects arbitrary paths outside the vault', () async {
-      final outside = File(sourceDirectory.path + '/not-a-vault-file.cpv');
+      final outside = File('${sourceDirectory.path}/not-a-vault-file.cpv');
       await outside.writeAsBytes([1]);
 
       await expectLater(
