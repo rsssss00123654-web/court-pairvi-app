@@ -94,6 +94,11 @@ jobs:
           grep -Fq 'android.permission.USE_BIOMETRIC' "$MANIFEST"
 
           # local_auth requires FragmentActivity and an AppCompat launch theme.
+          if ! grep -Fq 'android.permission.USE_BIOMETRIC' "$MANIFEST"; then
+            sed -i '/<application/i\    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>' "$MANIFEST"
+          fi
+          grep -Fq 'android.permission.USE_BIOMETRIC' "$MANIFEST"
+
           ACTIVITY_FILE="$(find android/app/src/main/kotlin -type f -name 'MainActivity.kt' -print -quit)"
           test -n "$ACTIVITY_FILE"
           python3 - "$ACTIVITY_FILE" <<'PY'
@@ -105,14 +110,14 @@ jobs:
           source = path.read_text()
           if "FlutterFragmentActivity" not in source:
               source, import_count = re.subn(
-                  r"import io\\.flutter\\.embedding\\.android\\.FlutterActivity",
+                  r"import io\.flutter\.embedding\.android\.FlutterActivity",
                   "import io.flutter.embedding.android.FlutterFragmentActivity",
                   source,
                   count=1,
               )
               source, class_count = re.subn(
-                  r"(class\\s+MainActivity\\s*:\\s*)FlutterActivity(\\s*\\(\\s*\\))",
-                  r"\\g<1>FlutterFragmentActivity\\2",
+                  r"(class\s+MainActivity\s*:\s*)FlutterActivity(\s*\(\s*\))",
+                  r"\g<1>FlutterFragmentActivity\2",
                   source,
                   count=1,
               )
@@ -120,7 +125,7 @@ jobs:
                   raise SystemExit("Could not convert generated MainActivity to FlutterFragmentActivity")
           if "import io.flutter.embedding.android.FlutterFragmentActivity" not in source:
               raise SystemExit("FlutterFragmentActivity import is missing")
-          if re.search(r"class\\s+MainActivity\\s*:\\s*FlutterFragmentActivity\\s*\\(\\s*\\)", source) is None:
+          if re.search(r"class\s+MainActivity\s*:\s*FlutterFragmentActivity\s*\(\s*\)", source) is None:
               raise SystemExit("MainActivity does not extend FlutterFragmentActivity")
           path.write_text(source)
           PY
@@ -140,8 +145,8 @@ jobs:
                   continue
               source = path.read_text()
               updated, count = re.subn(
-                  r'(<style\\s+name="LaunchTheme"\\s+parent=")[^"]+(")',
-                  r'\\g<1>Theme.AppCompat.DayNight\\2',
+                  r'(<style\s+name="LaunchTheme"\s+parent=")[^"]+(")',
+                  r'\g<1>Theme.AppCompat.DayNight\2',
                   source,
                   count=1,
               )
