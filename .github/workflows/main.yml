@@ -5,7 +5,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, 'feature/sqlcipher-safe-migration']
 
 permissions:
   contents: read
@@ -62,6 +62,24 @@ jobs:
         run: |
           set -euo pipefail
           cd app
+
+          # SQLCipher ships Kotlin 2.1 metadata; align the generated Android
+          # project compiler before compiling native plugin sources.
+          SETTINGS_FILE="android/settings.gradle.kts"
+          test -f "$SETTINGS_FILE"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("android/settings.gradle.kts")
+          source = path.read_text()
+          pattern = r'(id\(["\']org\.jetbrains\.kotlin\.android["\']\)\s+version\s+["\'])([^"\']+)(["\'])'
+          updated, count = re.subn(pattern, r'\g<1>2.1.10\g<3>', source, count=1)
+          if count != 1:
+              raise SystemExit("Could not locate generated Kotlin Android plugin version")
+          path.write_text(updated)
+          PY
+          grep -Fq 'id("org.jetbrains.kotlin.android") version "2.1.10"' "$SETTINGS_FILE"
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           test -f "$MANIFEST"
