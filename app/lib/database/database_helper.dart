@@ -140,9 +140,7 @@ class DatabaseHelper {
     final encryptedExists = await File(encryptedPath).exists();
 
     if (!encryptedExists &&
-        await SecureSettings.storage.read(
-          key: 'encrypted_database_initialized',
-        ) == 'yes') {
+        await SecureSettings.read('encrypted_database_initialized') == 'yes') {
       throw StateError(
         'एन्क्रिप्टेड डेटाबेस नहीं मिला; पुराने डेटा पर स्वतः वापस नहीं जाएंगे। सुरक्षित बैकअप से पुनर्स्थापित करें।',
       );
@@ -155,10 +153,7 @@ class DatabaseHelper {
     Future<Database> openFinal() async {
       final db = await _openEncrypted(encryptedPath, password);
       try {
-        await SecureSettings.storage.write(
-          key: 'encrypted_database_initialized',
-          value: 'yes',
-        );
+        await SecureSettings.write('encrypted_database_initialized', 'yes');
         return db;
       } catch (_) {
         await db.close();
