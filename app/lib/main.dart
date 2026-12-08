@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'screens/app_lock_screen.dart';
-import 'services/device_authentication_service.dart';
+
 import 'models/case_model.dart';
+import 'screens/app_lock_screen.dart';
 import 'screens/backup_screen.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/case_form_screen.dart';
@@ -10,6 +10,7 @@ import 'screens/home_screen.dart';
 import 'screens/officer_report_screen.dart';
 import 'screens/register_screen.dart';
 import 'screens/stats_screen.dart';
+import 'services/device_authentication_service.dart';
 import 'utils/constants.dart';
 import 'utils/notification_helper.dart';
 
