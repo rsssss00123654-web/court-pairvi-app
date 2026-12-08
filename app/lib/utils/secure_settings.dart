@@ -34,7 +34,7 @@ class SecureSettings {
   );
 
   static final SecureValueStore _defaultStore =
-      _FlutterSecureValueStore(_storage);
+      const _FlutterSecureValueStore(_storage);
 
   static Future<String?> read(String key) => _defaultStore.read(key);
 
