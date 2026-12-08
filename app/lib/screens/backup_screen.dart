@@ -79,7 +79,9 @@ class _BackupScreenState extends State<BackupScreen> {
           allowedExtensions: ['pairvi'],
         );
         if (!mounted || picked == null || picked.files.isEmpty ||
-            picked.files.single.path == null) {\n          return;\n        }
+            picked.files.single.path == null) {
+          return;
+        }
         await FullBackup.restore(File(picked.files.single.path!), password);
         widget.onDataChanged();
         _snack('एन्क्रिप्टेड बैकअप Restore हो गया।');
