@@ -357,6 +357,82 @@ class DatabaseHelper {
     await _deleteAttachmentFiles(rows.map((r) => (r['file_path'] ?? '').toString()));
   }
 
+  /// Returns a consistent snapshot of every user-data table for a full backup.
+  Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
+    final db = await database;
+    final cases = await db.query(tableCases, orderBy: 'id ASC');
+    final accused = await db.query(tableAccused, orderBy: 'id ASC');
+    final witnesses = await db.query(tableWitnesses, orderBy: 'id ASC');
+    final history = await db.query(tableHistory, orderBy: 'id ASC');
+    final attachments = await db.query(tableAttachments, orderBy: 'id ASC');
+    return {
+      'cases': cases,
+      'accused': accused,
+      'witnesses': witnesses,
+      'hearing_history': history,
+      'attachments': attachments,
+    };
+  }
+
+  Future<List<String>> getAllAttachmentPaths() async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, columns: ['file_path']);
+    return rows.map((row) => (row['file_path'] ?? '').toString())
+        .where((path) => path.isNotEmpty).toList();
+  }
+
+  /// Replaces all user data atomically. Attachment paths are mapped to files
+  /// already copied and verified in the app's private documents directory.
+  Future<void> restoreBackupTables(
+    Map<String, dynamic> data,
+    Map<String, String> restoredAttachmentPaths,
+  ) async {
+    final db = await database;
+    List<Map<String, Object?>> rows(String key) {
+      final value = data[key];
+      if (value is! List) throw FormatException('बैकअप में $key सूची उपलब्ध नहीं है');
+      return value.map((row) {
+        if (row is! Map) throw FormatException('बैकअप में $key का रिकॉर्ड अमान्य है');
+        return Map<String, Object?>.from(row);
+      }).toList();
+    }
+
+    final cases = rows('cases');
+    final accused = rows('accused');
+    final witnesses = rows('witnesses');
+    final history = rows('hearing_history');
+    final attachments = rows('attachments');
+
+    await db.transaction((txn) async {
+      await txn.delete(tableAttachments);
+      await txn.delete(tableHistory);
+      await txn.delete(tableWitnesses);
+      await txn.delete(tableAccused);
+      await txn.delete(tableCases);
+
+      Future<void> insertRows(String table, List<Map<String, Object?>> values) async {
+        for (final row in values) {
+          await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.abort);
+        }
+      }
+
+      await insertRows(tableCases, cases);
+      await insertRows(tableAccused, accused);
+      await insertRows(tableWitnesses, witnesses);
+      await insertRows(tableHistory, history);
+
+      for (final row in attachments) {
+        final archivePath = (row['file_path'] ?? '').toString();
+        final localPath = restoredAttachmentPaths[archivePath];
+        if (localPath == null) {
+          throw FormatException('बैकअप की अटैचमेंट फ़ाइल उपलब्ध नहीं है');
+        }
+        row['file_path'] = localPath;
+        await txn.insert(tableAttachments, row, conflictAlgorithm: ConflictAlgorithm.abort);
+      }
+    });
+  }
+
   // CSV contains case rows only. Never delete related records during CSV import.
   Future<int> importCases(List<CaseModel> items) async {
     final db = await database;
