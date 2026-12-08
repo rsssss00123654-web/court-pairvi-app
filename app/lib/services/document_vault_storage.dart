@@ -275,7 +275,7 @@ class DocumentVaultStorage {
     final previews = await _previewDirectory();
     await previews.create(recursive: true);
     final preview = File(
-      p.join(previews.path, 'preview_' + id + '_' + _newOpaqueId() + extension),
+      p.join(previews.path, 'preview_${id}_${_newOpaqueId()}$extension'),
     );
 
     try {
