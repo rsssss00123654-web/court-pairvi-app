@@ -243,8 +243,6 @@ class DatabaseHelper {
 
   /// Rejects a case whose stable identity already exists. A shared FIR alone
   /// is not sufficient when two court cases have different CNRs.
-  /// Rejects a case whose stable identity already exists. A shared FIR alone
-  /// is not sufficient when two court cases have different CNRs.
   Future<void> _rejectDuplicate(DatabaseExecutor db, CaseModel item) async {
     final candidate = item.toMap();
     final cnr = CaseIdentity.normalize(candidate['cnr_no']);
