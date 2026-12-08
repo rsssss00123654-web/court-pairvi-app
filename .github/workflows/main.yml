@@ -46,7 +46,7 @@ jobs:
           test -s app/assets/fonts/Hind-Regular.ttf
           test -s app/assets/fonts/Hind-SemiBold.ttf
 
-      - name: Analyze and build APK
+      - name: Generate Android project
         shell: bash
         run: |
           set -euo pipefail
@@ -74,27 +74,26 @@ jobs:
           # APK artifacts are never published from pull-request builds.
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             echo "BUILD_SIGNING_MODE=debug" >> "$GITHUB_ENV"
-            exit 0
-          fi
+          else
+            # Main-branch and manual release builds must use the persistent key.
+            test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 repository secret"; exit 1; }
+            test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD repository secret"; exit 1; }
+            test -n "$ANDROID_KEY_ALIAS" || { echo "Missing ANDROID_KEY_ALIAS repository secret"; exit 1; }
+            test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD repository secret"; exit 1; }
 
-          # Main-branch and manual release builds must use the persistent key.
-          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 repository secret"; exit 1; }
-          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD repository secret"; exit 1; }
-          test -n "$ANDROID_KEY_ALIAS" || { echo "Missing ANDROID_KEY_ALIAS repository secret"; exit 1; }
-          test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD repository secret"; exit 1; }
-
-          mkdir -p android/app
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
-          test -s android/app/upload-keystore.jks
-          chmod 600 android/app/upload-keystore.jks
-          cat > android/key.properties <<EOF
+            mkdir -p android/app
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            test -s android/app/upload-keystore.jks
+            chmod 600 android/app/upload-keystore.jks
+            cat > android/key.properties <<EOF
           storePassword=$ANDROID_KEYSTORE_PASSWORD
           keyPassword=$ANDROID_KEY_PASSWORD
           keyAlias=$ANDROID_KEY_ALIAS
           storeFile=app/upload-keystore.jks
           EOF
-          chmod 600 android/key.properties
-          echo "BUILD_SIGNING_MODE=release" >> "$GITHUB_ENV"
+            chmod 600 android/key.properties
+            echo "BUILD_SIGNING_MODE=release" >> "$GITHUB_ENV"
+          fi
 
           # Android 13+ notification permission.
           MANIFEST="android/app/src/main/AndroidManifest.xml"
@@ -169,7 +168,7 @@ jobs:
           }
           GRADLE
 
-          sed -i '/signingConfig = signingConfigs.getByName("debug")/a\            isMinifyEnabled = false\n            isShrinkResources = false' "$GRADLE_FILE"
+          sed -i '/signingConfig = signingConfigs.getByName/a\            isMinifyEnabled = false\n            isShrinkResources = false' "$GRADLE_FILE"
 
           grep -Fq 'minSdk = 21' "$GRADLE_FILE"
           grep -Fq 'ndkVersion = "27.0.12077973"' "$GRADLE_FILE"
