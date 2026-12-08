@@ -117,7 +117,7 @@ class _BackupScreenState extends State<BackupScreen> {
       for (final entry in decoded.files) {
         if (!entry.isFile) continue;
         final name = entry.name;
-        if (name.startsWith('/') || name.contains(r'\') ||
+        if (name.startsWith('/') || name.contains(String.fromCharCode(92)) ||
             name.split('/').any((part) => part == '..') ||
             !(name == 'manifest.json' || name == 'data.json' ||
               RegExp(r'^attachments/[A-Za-z0-9_. -]+
