@@ -29,12 +29,12 @@ class _FlutterSecureValueStore implements SecureValueStore {
 /// storage, and never silently replaced when an encrypted database may depend
 /// on it. Callers should not log or display returned secret values.
 class SecureSettings {
-  static const storage = FlutterSecureStorage(
+  static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
 
   static final SecureValueStore _defaultStore =
-      _FlutterSecureValueStore(storage);
+      _FlutterSecureValueStore(_storage);
 
   static Future<String?> read(String key) => _defaultStore.read(key);
 
