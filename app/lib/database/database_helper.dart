@@ -243,17 +243,35 @@ class DatabaseHelper {
 
   /// Rejects a case whose stable identity already exists. A shared FIR alone
   /// is not sufficient when two court cases have different CNRs.
+  /// Rejects a case whose stable identity already exists. A shared FIR alone
+  /// is not sufficient when two court cases have different CNRs.
   Future<void> _rejectDuplicate(DatabaseExecutor db, CaseModel item) async {
     final candidate = item.toMap();
     final cnr = CaseIdentity.normalize(candidate['cnr_no']);
-    final year = candidate['year'];
     final thana = CaseIdentity.normalize(candidate['thana']);
     final crimeNo = CaseIdentity.normalize(candidate['crime_no']);
+    final predicates = <String>[];
+    final args = <Object?>[item.id ?? -1];
+
+    if (cnr.isNotEmpty) {
+      predicates.add(
+        "lower(replace(replace(trim(cnr_no), ' ', ''), char(9), '')) = ?",
+      );
+      args.add(cnr);
+    }
+    if (candidate['year'] != null && thana.isNotEmpty && crimeNo.isNotEmpty) {
+      predicates.add(
+        "(year = ? AND lower(replace(trim(thana), ' ', '')) = ? AND lower(replace(trim(crime_no), ' ', '')) = ?)",
+      );
+      args.addAll([candidate['year'], thana, crimeNo]);
+    }
+    if (predicates.isEmpty) return;
+
     final rows = await db.query(
       tableCases,
       columns: ['id', 'cnr_no', 'year', 'court_name', 'mukadma_no', 'thana', 'crime_no'],
-      where: "id != ? AND ((? != '' AND lower(replace(trim(cnr_no), ' ', '')) = ?) OR (year = ? AND lower(replace(trim(thana), ' ', '')) = ? AND lower(replace(trim(crime_no), ' ', '')) = ?))",
-      whereArgs: [item.id ?? -1, cnr, cnr, year, thana, crimeNo],
+      where: 'id != ? AND (${predicates.join(' OR ')})',
+      whereArgs: args,
     );
     if (rows.any((row) => CaseIdentity.matches(candidate, row))) {
       throw StateError('समान CNR / मुकदमा पहचान वाला रिकॉर्ड पहले से मौजूद है।');
