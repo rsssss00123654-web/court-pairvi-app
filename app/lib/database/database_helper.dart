@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:path/path.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart';
+import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
@@ -45,15 +46,155 @@ class DatabaseHelper {
     return _database!;
   }
 
+  Future<Database> _openEncrypted(String path, String password) => openDatabase(
+    path,
+    password: password,
+    version: _dbVersion,
+    onCreate: _onCreate,
+    onUpgrade: _onUpgrade,
+    onConfigure: (db) async {
+      await db.rawQuery('PRAGMA journal_mode=DELETE');
+    },
+  );
+
+  /// Opens the legacy plaintext database without version callbacks or onOpen
+  /// hooks. It must remain strictly read-only until the encrypted copy passes
+  /// row-count and integrity checks.
+  Future<Database> _openLegacyReadOnly(String path) => openDatabase(
+    path,
+    readOnly: true,
+    singleInstance: false,
+  );
+
+  Future<bool> _tableExists(DatabaseExecutor db, String table) async {
+    final rows = await db.rawQuery(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+      [table],
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<void> _copyLegacyTables(Database source, Database destination) async {
+    const tables = [
+      tableCases,
+      tableHistory,
+      tableWitnesses,
+      tableAccused,
+      tableAttachments,
+    ];
+
+    if (!await _tableExists(source, tableCases)) {
+      throw StateError('पुराने रजिस्टर में cases तालिका नहीं मिली; मूल डेटा सुरक्षित रखा गया।');
+    }
+
+    await destination.transaction((txn) async {
+      for (final table in tables) {
+        // Older schema versions may not have every related table. The fresh
+        // encrypted database already contains these tables, so absent optional
+        // tables correctly remain empty.
+        if (!await _tableExists(source, table)) continue;
+
+        final rows = await source.query(table);
+        for (final row in rows) {
+          await txn.insert(
+            table,
+            Map<String, Object?>.from(row),
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
+        }
+
+        final copied = Sqflite.firstIntValue(
+          await txn.rawQuery('SELECT COUNT(*) FROM $table'),
+        ) ?? 0;
+        if (copied != rows.length) {
+          throw StateError('डेटाबेस माइग्रेशन में $table रिकॉर्ड की संख्या मेल नहीं खाती।');
+        }
+      }
+    });
+  }
+
+  Future<void> _verifyEncryptedDatabase(String path, String password) async {
+    final checked = await _openEncrypted(path, password);
+    try {
+      final result = await checked.rawQuery('PRAGMA integrity_check');
+      if (result.length != 1 ||
+          result.first.values.first.toString().toLowerCase() != 'ok') {
+        throw StateError('एन्क्रिप्टेड डेटाबेस की integrity जाँच असफल हुई।');
+      }
+      final cases = await checked.rawQuery('SELECT COUNT(*) AS count FROM $tableCases');
+      if (Sqflite.firstIntValue(cases) == null) {
+        throw StateError('एन्क्रिप्टेड डेटाबेस में केस रिकॉर्ड सत्यापित नहीं हुए।');
+      }
+    } finally {
+      await checked.close();
+    }
+  }
+
   Future<Database> _initDatabase() async {
     final dbPath = await getDatabasesPath();
-    return openDatabase(
-      join(dbPath, _dbName),
-      version: _dbVersion,
-      onCreate: _onCreate,
-      onUpgrade: _onUpgrade,
+    final legacyPath = join(dbPath, _dbName);
+    final encryptedPath = join(dbPath, 'court_pairvi_encrypted.db');
+    final stagingPath = '$encryptedPath.migrating';
+    final encryptedExists = await File(encryptedPath).exists();
+
+    if (!encryptedExists &&
+        await SecureSettings.storage.read(
+          key: 'encrypted_database_initialized',
+        ) == 'yes') {
+      throw StateError(
+        'एन्क्रिप्टेड डेटाबेस नहीं मिला; पुराने डेटा पर स्वतः वापस नहीं जाएंगे। सुरक्षित बैकअप से पुनर्स्थापित करें।',
+      );
+    }
+
+    final password = await SecureSettings.databaseKey(
+      existing: encryptedExists,
     );
+
+    Future<Database> openFinal() async {
+      final db = await _openEncrypted(encryptedPath, password);
+      try {
+        await SecureSettings.storage.write(
+          key: 'encrypted_database_initialized',
+          value: 'yes',
+        );
+        return db;
+      } catch (_) {
+        await db.close();
+        rethrow;
+      }
+    }
+
+    // Never silently fall back to plaintext when an encrypted database exists.
+    if (encryptedExists) return openFinal();
+    if (!await File(legacyPath).exists()) return openFinal();
+
+    // A failed previous attempt may leave only a staging file. It is safe to
+    // discard that incomplete copy because the plaintext source is untouched.
+    await deleteDatabase(stagingPath);
+
+    Database? legacy;
+    Database? staging;
+    try {
+      legacy = await _openLegacyReadOnly(legacyPath);
+      staging = await _openEncrypted(stagingPath, password);
+      await _copyLegacyTables(legacy, staging);
+      await staging.close();
+      staging = null;
+
+      await _verifyEncryptedDatabase(stagingPath, password);
+
+      // Same-directory rename publishes the verified encrypted file atomically.
+      await File(stagingPath).rename(encryptedPath);
+    } finally {
+      if (staging != null) await staging.close();
+      if (legacy != null) await legacy.close();
+    }
+
+    // Keep the original plaintext database untouched. It is removed only after
+    // the owner has made and verified a separate portable backup.
+    return openFinal();
   }
+
 
   Future<void> _onCreate(Database db, int version) async {
     await db.execute('''
