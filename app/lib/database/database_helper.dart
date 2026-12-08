@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'package:path/path.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
+import '../utils/attachment_storage.dart';
 
 class DashboardSummary {
   final int totalCount;
@@ -503,14 +505,16 @@ class DatabaseHelper {
   }
 
   Future<void> _deleteAttachmentFiles(Iterable<String> paths) async {
+    final documents = await getApplicationDocumentsDirectory();
     for (final path in paths) {
       if (path.isEmpty) continue;
-      try {
-        final file = File(path);
-        if (await file.exists()) await file.delete();
-      } catch (_) {
-        // File cleanup is best-effort after the database transaction commits.
-      }
+      // Database paths are data, not filesystem authority. Only remove a file
+      // whose lexical and resolved locations are inside our private attachments
+      // directory; a corrupt row must never delete an arbitrary device file.
+      await AttachmentStorage.deleteManagedFile(
+        documentsDirectoryPath: documents.path,
+        filePath: path,
+      );
     }
   }
 
