@@ -108,7 +108,9 @@ class _BackupScreenState extends State<BackupScreen> {
         allowedExtensions: ['zip'],
       );
       if (!mounted || picked == null || picked.files.isEmpty ||
-          picked.files.single.path == null) return;
+          picked.files.single.path == null) {
+        return;
+      }
 
       final input = await File(picked.files.single.path!).readAsBytes();
       if (input.length > 512 * 1024 * 1024) {
@@ -161,7 +163,7 @@ class _BackupScreenState extends State<BackupScreen> {
       }
       List<Map<String, dynamic>> tableRows(String name) =>
           (data[name] as List).map((row) {
-            if (row is! Map) throw FormatException('बैकअप रिकॉर्ड अमान्य है।');
+            if (row is! Map) throw const FormatException('बैकअप रिकॉर्ड अमान्य है।');
             return Map<String, dynamic>.from(row);
           }).toList();
 
