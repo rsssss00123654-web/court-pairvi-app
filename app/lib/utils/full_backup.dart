@@ -1,0 +1,229 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import '../database/database_helper.dart';
+
+/// Password-protected, authenticated backup. Restore is intentionally limited
+/// to an empty register so an accidental import cannot overwrite live records.
+class FullBackup {
+  static const _tables = [
+    'cases',
+    'hearing_history',
+    'witnesses',
+    'accused',
+    'case_attachments',
+  ];
+  static const _maxPayloadBytes = 64 * 1024 * 1024;
+  static const _maxAttachmentBytes = 40 * 1024 * 1024;
+  static const _iterations = 600000;
+
+  static Future<SecretKey> _deriveKey(String password, List<int> salt) {
+    if (password.length < 12) {
+      throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
+    }
+    return Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: _iterations,
+      bits: 256,
+    ).deriveKey(
+      secretKey: SecretKey(utf8.encode(password)),
+      nonce: salt,
+    );
+  }
+
+  static Future<File> export(String password) async {
+    if (password.length < 12) {
+      throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
+    }
+    final db = await DatabaseHelper.instance.database;
+    var attachmentBytes = 0;
+    final tables = await db.transaction((txn) async {
+      final result = <String, dynamic>{};
+      for (final table in _tables) {
+        final rows = (await txn.query(table))
+            .map((row) => Map<String, dynamic>.from(row))
+            .toList();
+        if (table == 'case_attachments') {
+          for (final row in rows) {
+            final path = (row.remove('file_path') ?? '').toString();
+            if (path.isEmpty) {
+              throw StateError('एक अटैचमेंट का फ़ाइल पथ उपलब्ध नहीं है।');
+            }
+            final file = File(path);
+            if (!await file.exists()) {
+              throw StateError('एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।');
+            }
+            final length = await file.length();
+            attachmentBytes += length;
+            if (attachmentBytes > _maxAttachmentBytes) {
+              throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+            }
+            row['content'] = base64Encode(await file.readAsBytes());
+          }
+        }
+        result[table] = rows;
+      }
+      return result;
+    });
+
+    final payload = utf8.encode(jsonEncode({
+      'format': 'court-pairvi-encrypted-backup',
+      'version': 1,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+      'tables': tables,
+    }));
+    if (payload.length > _maxPayloadBytes) {
+      throw StateError('बैकअप का कुल आकार 64 MB से अधिक है।');
+    }
+
+    final random = Random.secure();
+    final salt = List<int>.generate(16, (_) => random.nextInt(256));
+    final box = await AesGcm.with256bits().encrypt(
+      payload,
+      secretKey: await _deriveKey(password, salt),
+    );
+    final envelope = jsonEncode({
+      'format': 'court-pairvi-encrypted-backup',
+      'version': 1,
+      'kdf': 'PBKDF2-HMAC-SHA256',
+      'iterations': _iterations,
+      'cipher': 'AES-256-GCM',
+      'salt': base64Encode(salt),
+      'nonce': base64Encode(box.nonce),
+      'mac': base64Encode(box.mac.bytes),
+      'data': base64Encode(box.cipherText),
+    });
+
+    final dir = await getTemporaryDirectory();
+    final file = File(p.join(
+      dir.path,
+      'court-pairvi-${DateTime.now().microsecondsSinceEpoch}.pairvi',
+    ));
+    return file.writeAsString(envelope, flush: true);
+  }
+
+  static Future<void> restore(File file, String password) async {
+    if (password.length < 12) {
+      throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
+    }
+    final length = await file.length();
+    if (length == 0 || length > _maxPayloadBytes * 2) {
+      throw FormatException('बैकअप फ़ाइल का आकार अमान्य है।');
+    }
+    final envelope = jsonDecode(await file.readAsString());
+    if (envelope is! Map ||
+        envelope['format'] != 'court-pairvi-encrypted-backup' ||
+        envelope['version'] != 1 ||
+        envelope['kdf'] != 'PBKDF2-HMAC-SHA256' ||
+        envelope['iterations'] != _iterations ||
+        envelope['cipher'] != 'AES-256-GCM') {
+      throw FormatException('यह समर्थित कोर्ट पैरवी बैकअप फ़ाइल नहीं है।');
+    }
+
+    List<int> bytes(String key) {
+      final value = envelope[key];
+      if (value is! String) throw FormatException('बैकअप फ़ील्ड $key अमान्य है।');
+      return base64Decode(value);
+    }
+
+    final clearText = await AesGcm.with256bits().decrypt(
+      SecretBox(
+        bytes('data'),
+        nonce: bytes('nonce'),
+        mac: Mac(bytes('mac')),
+      ),
+      secretKey: await _deriveKey(password, bytes('salt')),
+    );
+    if (clearText.length > _maxPayloadBytes) {
+      throw FormatException('बैकअप का खुला हुआ आकार सीमा से अधिक है।');
+    }
+    final decoded = jsonDecode(utf8.decode(clearText));
+    if (decoded is! Map ||
+        decoded['format'] != 'court-pairvi-encrypted-backup' ||
+        decoded['version'] != 1 ||
+        decoded['tables'] is! Map) {
+      throw FormatException('बैकअप डेटा अमान्य है।');
+    }
+    final rawTables = decoded['tables'] as Map;
+    for (final table in _tables) {
+      if (rawTables[table] is! List) {
+        throw FormatException('बैकअप में $table डेटा उपलब्ध नहीं है।');
+      }
+    }
+
+    final rowsByTable = <String, List<Map<String, dynamic>>>{};
+    for (final table in _tables) {
+      final rawRows = rawTables[table] as List;
+      rowsByTable[table] = rawRows.map((raw) {
+        if (raw is! Map) throw FormatException('बैकअप रिकॉर्ड अमान्य है।');
+        return Map<String, dynamic>.from(raw);
+      }).toList();
+    }
+
+    final caseIds = <int>{};
+    for (final row in rowsByTable['cases']!) {
+      if (row['id'] is! int || !caseIds.add(row['id'] as int)) {
+        throw FormatException('बैकअप में केस ID अमान्य या दोहराई गई है।');
+      }
+    }
+    for (final table in _tables.skip(1)) {
+      for (final row in rowsByTable[table]!) {
+        if (row['case_id'] is! int || !caseIds.contains(row['case_id'])) {
+          throw FormatException('बैकअप में $table का केस लिंक अमान्य है।');
+        }
+      }
+    }
+
+    final db = await DatabaseHelper.instance.database;
+    final root = await getApplicationDocumentsDirectory();
+    final attachmentDir = Directory(p.join(root.path, 'attachments'));
+    await attachmentDir.create(recursive: true);
+    final createdFiles = <File>[];
+    var totalAttachmentBytes = 0;
+    try {
+      await db.transaction((txn) async {
+        for (final table in _tables) {
+          if ((await txn.query(table, limit: 1)).isNotEmpty) {
+            throw StateError('Restore केवल खाली रजिस्टर में किया जा सकता है।');
+          }
+        }
+
+        for (final table in _tables) {
+          for (final rawRow in rowsByTable[table]!) {
+            final row = Map<String, dynamic>.from(rawRow);
+            if (table == 'case_attachments') {
+              final encoded = row.remove('content');
+              if (encoded is! String) {
+                throw FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
+              }
+              final content = base64Decode(encoded);
+              totalAttachmentBytes += content.length;
+              if (totalAttachmentBytes > _maxAttachmentBytes) {
+                throw FormatException('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+              }
+              final random = Random.secure();
+              final suffix = List<int>.generate(
+                12, (_) => random.nextInt(256),
+              ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+              final target = File(p.join(attachmentDir.path, 'restore_$suffix'));
+              await target.writeAsBytes(content, flush: true);
+              createdFiles.add(target);
+              row['file_path'] = target.path;
+            }
+            await txn.insert(table, row);
+          }
+        }
+      });
+      createdFiles.clear();
+    } catch (_) {
+      for (final created in createdFiles) {
+        if (await created.exists()) await created.delete();
+      }
+      rethrow;
+    }
+  }
+}
