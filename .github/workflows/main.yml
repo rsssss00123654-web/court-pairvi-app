@@ -59,6 +59,43 @@ jobs:
 
           flutter create . --org com.pairvi.register --project-name court_pairvi_register
 
+      - name: Prepare Android release signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd app
+
+          # Pull requests use the ephemeral debug key only for CI validation.
+          # APK artifacts are never published from pull-request builds.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo "BUILD_SIGNING_MODE=debug" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          # Main-branch and manual release builds must use the persistent key.
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 repository secret"; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD repository secret"; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "Missing ANDROID_KEY_ALIAS repository secret"; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD repository secret"; exit 1; }
+
+          mkdir -p android/app
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          test -s android/app/upload-keystore.jks
+          chmod 600 android/app/upload-keystore.jks
+          cat > android/key.properties <<EOF
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=app/upload-keystore.jks
+          EOF
+          chmod 600 android/key.properties
+          echo "BUILD_SIGNING_MODE=release" >> "$GITHUB_ENV"
+
           # Android 13+ notification permission.
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           test -f "$MANIFEST"
@@ -79,6 +116,46 @@ jobs:
           grep -Fq 'ndkVersion = flutter.ndkVersion' "$GRADLE_FILE"
           grep -Fq 'compileOptions {' "$GRADLE_FILE"
           grep -Fq 'signingConfig = signingConfigs.getByName("debug")' "$GRADLE_FILE"
+
+          if [ "$BUILD_SIGNING_MODE" = "release" ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("android/app/build.gradle.kts")
+          source = path.read_text()
+          prefix = """import java.util.Properties
+          import java.io.FileInputStream
+
+          val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+
+          """
+          signing = """android {
+              signingConfigs {
+                  create("release") {
+                      keyAlias = keystoreProperties["keyAlias"] as String
+                      keyPassword = keystoreProperties["keyPassword"] as String
+                      storeFile = file(keystoreProperties["storeFile"] as String)
+                      storePassword = keystoreProperties["storePassword"] as String
+                  }
+              }
+          """
+          if "val keystoreProperties = Properties()" in source:
+              raise SystemExit("Signing configuration already exists; refusing duplicate insertion")
+          if "android {\n" not in source:
+              raise SystemExit("Could not find generated android block")
+          source = prefix + source.replace("android {\n", signing + "\n", 1)
+          source = source.replace(
+              'signingConfig = signingConfigs.getByName("debug")',
+              'signingConfig = signingConfigs.getByName("release")',
+              1,
+          )
+          path.write_text(source)
+          PY
+          fi
 
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' "$GRADLE_FILE"
           sed -i 's/ndkVersion = flutter.ndkVersion/ndkVersion = "27.0.12077973"/g' "$GRADLE_FILE"
@@ -101,6 +178,13 @@ jobs:
           grep -Fq 'implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")' "$GRADLE_FILE"
           grep -Fq 'isMinifyEnabled = false' "$GRADLE_FILE"
           grep -Fq 'isShrinkResources = false' "$GRADLE_FILE"
+          if [ "$BUILD_SIGNING_MODE" = "release" ]; then
+            grep -Fq 'signingConfigs.getByName("release")' "$GRADLE_FILE"
+            test -s android/app/upload-keystore.jks
+            test -s android/key.properties
+          else
+            grep -Fq 'signingConfigs.getByName("debug")' "$GRADLE_FILE"
+          fi
 
           flutter pub get
           flutter analyze
@@ -112,6 +196,7 @@ jobs:
           sha256sum "$APK" > "$APK.sha256"
 
       - name: Upload APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: court-pairvi-register-apk
