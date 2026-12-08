@@ -209,7 +209,12 @@ class FullBackup {
               final suffix = List<int>.generate(
                 12, (_) => random.nextInt(256),
               ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-              final target = File(p.join(attachmentDir.path, 'restore_$suffix'));
+              final extension = p.extension((row['file_name'] ?? '').toString())
+                  .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
+              final target = File(p.join(
+                attachmentDir.path,
+                'restore_$suffix$extension',
+              ));
               await target.writeAsBytes(content, flush: true);
               createdFiles.add(target);
               row['file_path'] = target.path;
