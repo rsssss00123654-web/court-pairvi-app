@@ -1,0 +1,72 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:court_pairvi_register/models/case_model.dart';
+import 'package:court_pairvi_register/utils/ocr_helper.dart';
+import 'package:court_pairvi_register/screens/register_screen.dart';
+
+void main() {
+  group('CaseModel persistence', () {
+    test('new case map includes summon_status for fresh database schema', () {
+      const item = CaseModel(
+        mukadmaNo: '12/2026',
+        crimeNo: '34/2026',
+        year: 2026,
+        sections: 'BNS',
+        parties: 'राज्य बनाम परीक्षण',
+        courtName: 'ASJ',
+        caseStage: 'साक्ष्य',
+        nextDate: '2026-12-10',
+        fileCategory: 'General',
+      );
+
+      expect(item.toMap()['summon_status'], 'Not Issued');
+      expect(CaseModel.fromMap(item.toMap()).summonStatus, 'Not Issued');
+    });
+
+    test('editing a case preserves its officer information tag', () {
+      const item = CaseModel(
+        mukadmaNo: '12/2026', crimeNo: '34/2026', year: 2026,
+        sections: 'BNS', parties: 'राज्य बनाम परीक्षण', courtName: 'ASJ',
+        caseStage: 'साक्ष्य', nextDate: '2026-12-10',
+        fileCategory: 'General', suchnaTag: 'महत्वपूर्ण सूचना',
+      );
+      final edited = item.copyWith(nextDate: '2026-12-20');
+      expect(edited.toMap()['suchna_tag'], 'महत्वपूर्ण सूचना');
+      expect(CaseModel.fromMap(edited.toMap()).suchnaTag, 'महत्वपूर्ण सूचना');
+    });
+  });
+
+  group('Case update safety', () {
+    test('changing hearing fields preserves existing remarks', () {
+      const item = CaseModel(mukadmaNo: '12/2026', crimeNo: '34/2026', year: 2026,
+        sections: 'BNS', parties: 'राज्य बनाम परीक्षण', courtName: 'ASJ',
+        caseStage: 'साक्ष्य', nextDate: '2026-12-10', fileCategory: 'General',
+        remarks: 'पहले से दर्ज महत्वपूर्ण टिप्पणी');
+      final updated = item.copyWith(nextDate: '2026-12-20', caseStage: 'बहस');
+      expect(updated.remarks, 'पहले से दर्ज महत्वपूर्ण टिप्पणी');
+      expect(updated.nextDate, '2026-12-20');
+      expect(updated.caseStage, 'बहस');
+    });
+  });
+
+  group('Register filter', () {
+    test('summon status remains a dedicated filter when copied', () {
+      const filter = RegisterFilter(summonStatus: 'जारी');
+      final copied = filter.copyWith(search: '12/2026');
+      expect(copied.summonStatus, 'जारी');
+      expect(copied.search, '12/2026');
+    });
+  });
+
+  group('OCR text parsing', () {
+    test('extracts case number, crime number and year', () {
+      final result = OcrHelper.parseText(
+        'Case No: 12/2026\nCrime No: 34/2026\nSections: 103 BNS',
+      );
+
+      expect(result.mukadmaNo, '12/2026');
+      expect(result.crimeNo, '34/2026');
+      expect(result.year, 2026);
+      expect(result.sections, contains('103 BNS'));
+    });
+  });
+}
