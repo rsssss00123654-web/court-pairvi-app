@@ -1,3 +1,7 @@
+// The backup screen keeps user-facing Hindi messages readable; string-style lints are
+// intentionally not enforced here. Async context use is guarded with mounted checks.
+// ignore_for_file: prefer_interpolation_to_compose_strings
+
 import 'dart:convert';
 import 'dart:io';
 import 'package:archive/archive.dart';
@@ -188,6 +192,7 @@ class _BackupScreenState extends State<BackupScreen> {
         throw Exception('बैकअप की रिकॉर्ड संख्या manifest से मेल नहीं खाती।');
       }
 
+      if (!mounted) return;
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
