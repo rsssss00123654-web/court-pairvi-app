@@ -360,18 +360,20 @@ class DatabaseHelper {
   /// Returns a consistent snapshot of every user-data table for a full backup.
   Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
     final db = await database;
-    final cases = await db.query(tableCases, orderBy: 'id ASC');
-    final accused = await db.query(tableAccused, orderBy: 'id ASC');
-    final witnesses = await db.query(tableWitnesses, orderBy: 'id ASC');
-    final history = await db.query(tableHistory, orderBy: 'id ASC');
-    final attachments = await db.query(tableAttachments, orderBy: 'id ASC');
-    return {
-      'cases': cases,
-      'accused': accused,
-      'witnesses': witnesses,
-      'hearing_history': history,
-      'attachments': attachments,
-    };
+    return db.transaction((txn) async {
+      final cases = await txn.query(tableCases, orderBy: 'id ASC');
+      final accused = await txn.query(tableAccused, orderBy: 'id ASC');
+      final witnesses = await txn.query(tableWitnesses, orderBy: 'id ASC');
+      final history = await txn.query(tableHistory, orderBy: 'id ASC');
+      final attachments = await txn.query(tableAttachments, orderBy: 'id ASC');
+      return {
+        'cases': cases,
+        'accused': accused,
+        'witnesses': witnesses,
+        'hearing_history': history,
+        'attachments': attachments,
+      };
+    });
   }
 
   Future<List<String>> getAllAttachmentPaths() async {
