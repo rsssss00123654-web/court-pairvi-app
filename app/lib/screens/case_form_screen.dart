@@ -287,6 +287,143 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
+  Future<String?> _askAttachmentName(String currentName) async {
+    final extension = p.extension(currentName);
+    final controller = TextEditingController(
+      text: p.basenameWithoutExtension(currentName),
+    );
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('फ़ाइल का नाम बदलें'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: 'नया नाम',
+              suffixText: extension.isEmpty ? null : extension,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द करें'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final value = controller.text.trim();
+                if (value.isEmpty ||
+                    value.contains('/') ||
+                    value.contains(r'\\') ||
+                    value == '.' ||
+                    value == '..') {
+                  return;
+                }
+                Navigator.pop(ctx, '$value$extension');
+              },
+              child: const Text('सुरक्षित करें'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  Future<void> _renamePendingAttachment(Map<String, String> attachment) async {
+    final oldName = attachment['name'] ?? '';
+    final newName = await _askAttachmentName(oldName);
+    if (!mounted || newName == null || newName == oldName) return;
+    final oldPath = attachment['path'];
+    if (oldPath == null || oldPath.isEmpty) return;
+    try {
+      final oldFile = File(oldPath);
+      if (!await oldFile.exists()) {
+        throw Exception('फ़ाइल फ़ोन में उपलब्ध नहीं है');
+      }
+      final newPath = p.join(p.dirname(oldPath), newName);
+      if (newPath != oldPath && await File(newPath).exists()) {
+        throw Exception('इस नाम की फ़ाइल पहले से मौजूद है');
+      }
+      if (newPath != oldPath) await oldFile.rename(newPath);
+      if (!mounted) return;
+      setState(() {
+        attachment['name'] = newName;
+        attachment['path'] = newPath;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('फ़ोटो / PDF का नाम बदल दिया गया')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('नाम नहीं बदला जा सका: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _renameSavedAttachment(AttachmentItem attachment) async {
+    if (attachment.id == null) return;
+    final newName = await _askAttachmentName(attachment.fileName);
+    if (!mounted || newName == null || newName == attachment.fileName) return;
+    final oldPath = attachment.filePath;
+    final oldFile = File(oldPath);
+    var newPath = oldPath;
+    var moved = false;
+    try {
+      if (await oldFile.exists()) {
+        newPath = p.join(p.dirname(oldPath), newName);
+        if (newPath != oldPath && await File(newPath).exists()) {
+          throw Exception('इस नाम की फ़ाइल पहले से मौजूद है');
+        }
+        if (newPath != oldPath) {
+          await oldFile.rename(newPath);
+          moved = true;
+        }
+      }
+      final updated = await DatabaseHelper.instance.renameAttachment(
+        attachment.id!,
+        newName,
+        newPath,
+      );
+      if (updated != 1) {
+        throw StateError('अटैचमेंट रिकॉर्ड अपडेट नहीं हुआ');
+      }
+      if (!mounted) return;
+      setState(() {
+        _savedAttachments = _savedAttachments.map((item) {
+          if (item.id != attachment.id) return item;
+          return AttachmentItem(
+            id: item.id,
+            caseId: item.caseId,
+            fileName: newName,
+            filePath: newPath,
+            fileType: item.fileType,
+          );
+        }).toList();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('फ़ोटो / PDF का नाम बदल दिया गया')),
+      );
+    } catch (e) {
+      if (moved) {
+        try {
+          await File(newPath).rename(oldPath);
+        } catch (_) {}
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('नाम नहीं बदला जा सका: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _removeSavedAttachment(AttachmentItem attachment) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -674,6 +811,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  IconButton(
+                                    tooltip: 'नाम बदलें',
+                                    icon: const Icon(Icons.edit_outlined),
+                                    onPressed: () => _renameSavedAttachment(a),
+                                  ),
                                   const Icon(Icons.open_in_new, size: 18),
                                   IconButton(
                                     tooltip: 'अटैचमेंट हटाएँ',
@@ -692,8 +834,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                         child: Wrap(
                           spacing: 6,
                           children: _pendingAttachments
-                              .map((a) => Chip(
+                              .map((a) => InputChip(
                                     label: Text(a['name']!, style: const TextStyle(fontSize: 11)),
+                                    onPressed: () => _renamePendingAttachment(a),
                                     onDeleted: () {
                                       setState(() => _pendingAttachments.remove(a));
                                       final path = a['path'];
