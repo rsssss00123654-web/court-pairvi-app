@@ -39,38 +39,50 @@ class OcrHelper {
     }
   }
 
+  static String _normalizeDevanagariDigits(String value) {
+    return value.replaceAllMapped(
+      RegExp(r'[०-९]'),
+      (match) => String.fromCharCode(
+        match.group(0)!.codeUnitAt(0) - 0x0966 + 0x30,
+      ),
+    );
+  }
+
   static OcrExtractResult parseText(String text) {
+    // ML Kit can return Hindi numerals depending on the source document.
+    // Normalize only for extraction; preserve the original recognized text.
+    final searchableText = _normalizeDevanagariDigits(text);
     final mukMatch = RegExp(
       r'(?:मुकदमा\s*(?:सं\.?|संख्या)|case\s*no\.?)\s*[:\-]?\s*([0-9]+\s*\/\s*\d{2,4}|\d+)',
       caseSensitive: false,
-    ).firstMatch(text);
+    ).firstMatch(searchableText);
 
     final crimeMatch = RegExp(
       r'(?:अपराध\s*(?:सं\.?|संख्या)|मु\.?अ\.?सं\.?|crime\s*no\.?|fir\s*no\.?)\s*[:\-]?\s*([0-9]+\s*\/\s*\d{2,4}|\d+)',
       caseSensitive: false,
-    ).firstMatch(text);
+    ).firstMatch(searchableText);
 
     final crimeText = crimeMatch?.group(1)?.replaceAll(RegExp(r'\s+'), '');
     final yearFromCrime = crimeText != null
         ? RegExp(r'(20\d{2}|19\d{2})').firstMatch(crimeText)?.group(1)
         : null;
     final yearAny = RegExp(r'(?:वर्ष|year)\s*[:\-]?\s*(20\d{2}|19\d{2})', caseSensitive: false)
-            .firstMatch(text)
+            .firstMatch(searchableText)
             ?.group(1) ??
-        RegExp(r'\b(20\d{2})\b').firstMatch(text)?.group(1);
+        RegExp(r'\b(20\d{2})\b').firstMatch(searchableText)?.group(1);
 
     final secMatch = RegExp(
       r'(?:धारा(?:एँ|एं)?|u\/s|sections?)\s*[:\-]?\s*([^\n;।]+)',
       caseSensitive: false,
-    ).firstMatch(text);
+    ).firstMatch(searchableText);
 
     final partyMatch = RegExp(
       r'(राज्य\s+बनाम\s+[^\n,।]+|state\s+vs\.?\s+[^\n,।]+)',
       caseSensitive: false,
-    ).firstMatch(text);
+    ).firstMatch(searchableText);
 
     String? matchedCourt;
-    final upper = text.toUpperCase();
+    final upper = searchableText.toUpperCase();
     for (final court in AppConstants.courts) {
       if (court != 'अन्य' && upper.contains(court.toUpperCase())) {
         matchedCourt = court;

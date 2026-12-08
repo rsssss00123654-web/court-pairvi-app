@@ -86,6 +86,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(_recoverLostCameraData());
     final c = widget.existingCase;
     if (c != null) {
       _thanaCtrl.text = c.thana;
@@ -123,6 +124,72 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _yearCtrl.text = '${DateTime.now().year}';
       _accusedDrafts.add(_AccusedDraft());
       _witnessDrafts.add(_WitnessDraft(role: 'PW-1 (वादी)'));
+    }
+  }
+
+  /// Android may destroy the Flutter activity while the external camera app
+  /// is open. Recover the returned image on form restoration instead of silently
+  /// losing the user's attachment.
+  Future<void> _recoverLostCameraData() async {
+    final recoveredFiles = <File>[];
+    try {
+      final response = await ImagePicker().retrieveLostData();
+      if (response.isEmpty) return;
+      if (response.exception != null) throw response.exception!;
+      final images = response.files;
+      if (images == null || images.isEmpty) return;
+
+      final appDir = await getApplicationDocumentsDirectory();
+      final attachmentDir = Directory(p.join(appDir.path, 'attachments'));
+      await attachmentDir.create(recursive: true);
+
+      for (final image in images) {
+        final source = File(image.path);
+        if (!await source.exists()) continue;
+        final safeName = p.basename(image.name).replaceAll(
+          RegExp(r'[^A-Za-z0-9._-]'),
+          '_',
+        );
+        final destination = File(p.join(
+          attachmentDir.path,
+          'recovered_${DateTime.now().microsecondsSinceEpoch}_$safeName',
+        ));
+        await source.copy(destination.path);
+        recoveredFiles.add(destination);
+      }
+
+      if (!mounted) {
+        for (final file in recoveredFiles) {
+          if (await file.exists()) await file.delete();
+        }
+        return;
+      }
+      if (recoveredFiles.isEmpty) return;
+
+      setState(() {
+        for (final file in recoveredFiles) {
+          _pendingAttachments.add({
+            'name': p.basename(file.path).replaceFirst(RegExp(r'^recovered_\d+_'), ''),
+            'path': file.path,
+            'type': 'image',
+          });
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            recoveredFiles.length == 1
+                ? 'कैमरे से वापस मिली फ़ोटो अटैचमेंट में जोड़ दी गई है।'
+                : '${recoveredFiles.length} वापस मिली फ़ोटो अटैचमेंट में जोड़ दी गई हैं।',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('कैमरे की अधूरी फ़ोटो वापस नहीं मिल सकी: $e')),
+        );
+      }
     }
   }
 
