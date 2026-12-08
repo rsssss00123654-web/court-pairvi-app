@@ -3,7 +3,7 @@ class CaseIdentity {
       .toString()
       .trim()
       .toLowerCase()
-      .replaceAll(RegExp(r'\\s+'), '');
+      .replaceAll(RegExp(r'\s+'), '');
 
   static bool matches(Map<String, Object?> a, Map<String, Object?> b) {
     String x(String key) => normalize(a[key]);
