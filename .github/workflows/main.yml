@@ -73,6 +73,7 @@ jobs:
           # Pull requests use the ephemeral debug key only for CI validation.
           # APK artifacts are never published from pull-request builds.
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            export BUILD_SIGNING_MODE=debug
             echo "BUILD_SIGNING_MODE=debug" >> "$GITHUB_ENV"
           else
             # Main-branch and manual release builds must use the persistent key.
@@ -92,6 +93,7 @@ jobs:
           storeFile=app/upload-keystore.jks
           EOF
             chmod 600 android/key.properties
+            export BUILD_SIGNING_MODE=release
             echo "BUILD_SIGNING_MODE=release" >> "$GITHUB_ENV"
           fi
 
