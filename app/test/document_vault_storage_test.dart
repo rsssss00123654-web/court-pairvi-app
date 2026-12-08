@@ -1,0 +1,209 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:court_pairvi_register/services/document_vault_storage.dart';
+import 'package:court_pairvi_register/utils/secure_settings.dart';
+
+class _MemorySecureValueStore implements SecureValueStore {
+  final Map<String, String> values = {};
+  int writeCount = 0;
+
+  @override
+  Future<String?> read(String key) async => values[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    writeCount++;
+    values[key] = value;
+  }
+}
+
+class _FakeVaultCryptoBridge implements VaultCryptoBridge {
+  int createKeysetCount = 0;
+  String? lastAssociatedData;
+
+  @override
+  Future<String> createKeyset() async {
+    createKeysetCount++;
+    return 'test-keyset';
+  }
+
+  @override
+  Future<void> encryptFile({
+    required String sourcePath,
+    required String destinationPath,
+    required String keyset,
+    required String associatedData,
+  }) async {
+    lastAssociatedData = associatedData;
+    final source = await File(sourcePath).readAsBytes();
+    await File(destinationPath).writeAsBytes([0xC7, ...source], flush: true);
+  }
+
+  @override
+  Future<void> decryptFile({
+    required String sourcePath,
+    required String destinationPath,
+    required String keyset,
+    required String associatedData,
+  }) async {
+    lastAssociatedData = associatedData;
+    final encrypted = await File(sourcePath).readAsBytes();
+    if (encrypted.isEmpty || encrypted.first != 0xC7) {
+      throw const FormatException('Invalid fake ciphertext.');
+    }
+    await File(destinationPath).writeAsBytes(encrypted.sublist(1), flush: true);
+  }
+}
+
+void main() {
+  group('VaultKeysetManager', () {
+    test('creates a keyset once and reuses the protected stored value', () async {
+      final store = _MemorySecureValueStore();
+      var generationCount = 0;
+      final manager = VaultKeysetManager(
+        store: store,
+        hasVaultArtifacts: () async => false,
+        generateKeyset: () async {
+          generationCount++;
+          return 'protected-test-keyset';
+        },
+      );
+
+      final first = await manager.loadOrCreate();
+      final second = await manager.loadOrCreate();
+
+      expect(first, 'protected-test-keyset');
+      expect(second, first);
+      expect(generationCount, 1);
+      expect(store.writeCount, 1);
+    });
+
+    test('refuses to rotate a missing keyset when vault files exist', () async {
+      final store = _MemorySecureValueStore();
+      var generationCount = 0;
+      final manager = VaultKeysetManager(
+        store: store,
+        hasVaultArtifacts: () async => true,
+        generateKeyset: () async {
+          generationCount++;
+          return 'replacement-keyset';
+        },
+      );
+
+      await expectLater(
+        manager.loadOrCreate(),
+        throwsA(isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('existing encrypted files were preserved'),
+        )),
+      );
+
+      expect(generationCount, 0);
+      expect(store.values, isEmpty);
+      expect(store.writeCount, 0);
+    });
+
+    test('does not accept an empty stored keyset as a new key', () async {
+      final store = _MemorySecureValueStore()
+        ..values[VaultKeysetManager.storageKey] = ' ';
+      final manager = VaultKeysetManager(
+        store: store,
+        hasVaultArtifacts: () async => false,
+        generateKeyset: () async => 'replacement-keyset',
+      );
+
+      await expectLater(manager.loadOrCreate(), throwsStateError);
+      expect(store.writeCount, 0);
+      expect(store.values[VaultKeysetManager.storageKey], ' ');
+    });
+  });
+
+  group('DocumentVaultStorage staging contract', () {
+    late Directory root;
+    late Directory temporary;
+    late Directory sourceDirectory;
+    late _MemorySecureValueStore store;
+    late _FakeVaultCryptoBridge bridge;
+    late DocumentVaultStorage vault;
+
+    setUp(() async {
+      final base = await Directory.systemTemp.createTemp('pairvi-vault-test-');
+      root = Directory(base.path + '/vault');
+      temporary = Directory(base.path + '/temporary');
+      sourceDirectory = Directory(base.path + '/source');
+      await root.create();
+      await temporary.create();
+      await sourceDirectory.create();
+      store = _MemorySecureValueStore();
+      bridge = _FakeVaultCryptoBridge();
+      vault = DocumentVaultStorage(
+        vaultDirectory: root,
+        temporaryDirectory: temporary,
+        secureStore: store,
+        cryptoBridge: bridge,
+      );
+    });
+
+    tearDown(() async {
+      final base = root.parent;
+      if (await base.exists()) await base.delete(recursive: true);
+    });
+
+    test('uses an opaque name and creates a disposable decrypted preview', () async {
+      final source = File(sourceDirectory.path + '/court-order.pdf');
+      await source.writeAsBytes([1, 2, 3, 4]);
+
+      final stored = await vault.encryptFile(source.path);
+      expect(stored.filePath, startsWith(root.path));
+      expect(stored.filePath, endsWith('.cpv'));
+      expect(stored.filePath, isNot(contains('court-order')));
+      expect(await File(stored.filePath).exists(), isTrue);
+      expect(await source.exists(), isTrue);
+      expect(
+        bridge.lastAssociatedData,
+        'court-pairvi:document-vault:v1:' + stored.id,
+      );
+
+      final preview = await vault.decryptToTemporaryFile(
+        vaultPath: stored.filePath,
+        originalFileName: 'court-order.pdf',
+      );
+      expect(preview.file.path, startsWith(temporary.path));
+      expect(preview.file.path, endsWith('.pdf'));
+      expect(await preview.file.readAsBytes(), [1, 2, 3, 4]);
+
+      await preview.dispose();
+      expect(await preview.file.exists(), isFalse);
+    });
+
+    test('startup cleanup removes interrupted staging but keeps vault files', () async {
+      final opaque = 'a' * 32;
+      final committed = File(root.path + '/v_' + opaque + '.cpv');
+      await committed.writeAsBytes([1]);
+      final staging = Directory(root.path + '/.staging');
+      await staging.create();
+      final pending = File(staging.path + '/interrupted.pending');
+      await pending.writeAsBytes([2]);
+
+      await vault.initialize();
+
+      expect(await committed.exists(), isTrue);
+      expect(await pending.exists(), isFalse);
+    });
+
+    test('rejects arbitrary paths outside the vault', () async {
+      final outside = File(sourceDirectory.path + '/not-a-vault-file.cpv');
+      await outside.writeAsBytes([1]);
+
+      await expectLater(
+        vault.decryptToTemporaryFile(
+          vaultPath: outside.path,
+          originalFileName: 'evidence.pdf',
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
+  });
+}
