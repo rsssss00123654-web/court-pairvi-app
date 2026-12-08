@@ -465,6 +465,16 @@ class DatabaseHelper {
     return deleted;
   }
 
+  Future<int> renameAttachment(int id, String fileName, String filePath) async {
+    final db = await database;
+    return db.update(
+      tableAttachments,
+      {'file_name': fileName, 'file_path': filePath},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   Future<List<AttachmentItem>> getAttachments(int caseId) async {
     final db = await database;
     final rows = await db.query(tableAttachments, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id DESC');
