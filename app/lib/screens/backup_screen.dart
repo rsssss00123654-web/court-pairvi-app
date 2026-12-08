@@ -92,7 +92,7 @@ class _BackupScreenState extends State<BackupScreen> {
           text: 'इस बैकअप में केस, आरोपी, गवाह, सुनवाई इतिहास और अटैचमेंट पासवर्ड से सुरक्षित हैं। पासवर्ड अलग सुरक्षित रखें।',
         );
       }
-    } catch (error) {
+    } catch (_) {
       _snack('बैकअप / Restore असफल: पासवर्ड, फ़ाइल और रजिस्टर की स्थिति जाँचें।');
     } finally {
       if (mounted) setState(() => _busy = false);
