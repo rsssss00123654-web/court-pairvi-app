@@ -33,8 +33,8 @@ class SecureSettings {
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
 
-  static final SecureValueStore _defaultStore =
-      const _FlutterSecureValueStore(_storage);
+  static const SecureValueStore _defaultStore =
+      _FlutterSecureValueStore(_storage);
 
   static Future<String?> read(String key) => _defaultStore.read(key);
 
