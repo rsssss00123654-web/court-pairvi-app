@@ -427,7 +427,7 @@ class DatabaseHelper {
         final archivePath = (row['file_path'] ?? '').toString();
         final localPath = restoredAttachmentPaths[archivePath];
         if (localPath == null) {
-          throw FormatException('बैकअप की अटैचमेंट फ़ाइल उपलब्ध नहीं है');
+          throw const FormatException('बैकअप की अटैचमेंट फ़ाइल उपलब्ध नहीं है');
         }
         row['file_path'] = localPath;
         await txn.insert(tableAttachments, row, conflictAlgorithm: ConflictAlgorithm.abort);
