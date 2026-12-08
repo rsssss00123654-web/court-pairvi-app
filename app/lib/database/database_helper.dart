@@ -255,13 +255,13 @@ class DatabaseHelper {
 
     if (cnr.isNotEmpty) {
       predicates.add(
-        "lower(replace(replace(trim(cnr_no), ' ', ''), char(9), '')) = ?",
+        "lower(replace(replace(replace(replace(trim(cnr_no), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ?",
       );
       args.add(cnr);
     }
     if (candidate['year'] != null && thana.isNotEmpty && crimeNo.isNotEmpty) {
       predicates.add(
-        "(year = ? AND lower(replace(trim(thana), ' ', '')) = ? AND lower(replace(trim(crime_no), ' ', '')) = ?)",
+        "(year = ? AND lower(replace(replace(replace(replace(trim(thana), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ? AND lower(replace(replace(replace(replace(trim(crime_no), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ?)",
       );
       args.addAll([candidate['year'], thana, crimeNo]);
     }
