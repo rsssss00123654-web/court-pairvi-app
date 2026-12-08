@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
@@ -63,6 +64,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _searchCtrl = TextEditingController();
   List<CaseModel> _cases = [];
   bool _loading = true;
+  Timer? _searchDebounce;
+  int _loadRequest = 0;
 
   @override
   void initState() {
@@ -82,7 +85,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  void _scheduleSearchLoad() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), _loadData);
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadData() async {
+    if (!mounted) return;
+    final request = ++_loadRequest;
     setState(() => _loading = true);
     String? from = _filter.dateFrom, to = _filter.dateTo;
     bool overdueOnly = false;
@@ -98,7 +115,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       disposalStatus: _filter.disposalStatus, summonStatus: _filter.summonStatus,
       year: _filter.year, ascending: _filter.ascending,
     );
-    if (!mounted) return;
+    if (!mounted || request != _loadRequest) return;
     setState(() { _cases = results; _loading = false; });
   }
 
@@ -173,29 +190,44 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     if (chosen == null) return;
     final newTag = chosen == '__CLEAR__' ? '' : chosen;
-    await DatabaseHelper.instance.updateSuchnaTag(c.id!, newTag);
-    widget.onDataChanged();
-    _loadData();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(newTag.isEmpty
-              ? 'मुकदमा सूचना फ़ाइल से हटा दिया गया'
-              : 'मुकदमा "$newTag" सूचना फ़ाइल में जुड़ गया'),
-        ),
-      );
+    try {
+      final updated = await DatabaseHelper.instance.updateSuchnaTag(c.id!, newTag);
+      if (!mounted) return;
+      if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला');
+      widget.onDataChanged();
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(newTag.isEmpty
+          ? 'मुकदमा सूचना फ़ाइल से हटा दिया गया'
+          : 'मुकदमा "$newTag" सूचना फ़ाइल में जुड़ गया')));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('सूचना अपडेट नहीं हुई: $e')),
+        );
+      }
     }
   }
 
   Future<void> _clearSuchnaTag(CaseModel c) async {
     if (c.id == null || c.suchnaTag.isEmpty) return;
-    await DatabaseHelper.instance.updateSuchnaTag(c.id!, '');
-    widget.onDataChanged();
-    await _loadData();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('मुकदमा सूचना फ़ाइल से हटा दिया गया')),
-      );
+    try {
+      final updated = await DatabaseHelper.instance.updateSuchnaTag(c.id!, '');
+      if (!mounted) return;
+      if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला');
+      widget.onDataChanged();
+      await _loadData();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('मुकदमा सूचना फ़ाइल से हटा दिया गया')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('सूचना नहीं हटाई जा सकी: $e')),
+        );
+      }
     }
   }
 
@@ -219,7 +251,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         isDense: true,
                         border: OutlineInputBorder(),
                       ),
-                      onChanged: (v) { _filter = _filter.copyWith(search: v); _loadData(); },
+                      onChanged: (v) { _filter = _filter.copyWith(search: v); _scheduleSearchLoad(); },
                     ),
                   ),
                   IconButton(
