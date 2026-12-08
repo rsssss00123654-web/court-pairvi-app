@@ -22,3 +22,17 @@ Do not use real judicial records for initial validation. Use a disposable test d
 - CI analysis, unit tests and APK compilation do not prove SQLCipher encryption or migration safety.
 - Attachment files and shared reports are not encrypted by this change.
 - Do not publish a release or migrate production records until every test above passes.
+
+
+## Attachment-at-rest encryption follow-up (not yet implemented)
+- Current SQLCipher protection covers database pages only; files in the private attachments directory remain readable as ordinary files to code running with app access.
+- Do not simply encrypt existing files in place or change database paths before a verified copy exists.
+- A future attachment-encryption change must use a versioned file envelope, a random nonce per file, authenticated AES-GCM, and an installation key held by Android secure storage.
+- Migrate each attachment by writing an encrypted staging file, reopening and authenticating it, verifying the decrypted byte length/hash against the source, updating the database path transactionally, and retaining the plaintext source until the new path is confirmed readable.
+- Include interruption/retry, duplicate filenames, missing key, corrupted ciphertext, PDF/image opening, backup export/restore, and rollback tests. Never silently treat an encrypted file as a missing attachment.
+- The encrypted full-backup format already embeds attachment bytes inside the authenticated encrypted payload; this is separate from encrypting the live attachment directory.
+
+## Additional CI and device checks
+- Unit tests cover Devanagari digit normalization in OCR extraction and rejection of unsupported backup envelope versions.
+- The camera lost-data recovery path is exercised only when Android returns a lost picker result after activity recreation; this requires a physical device/emulator scenario and cannot be simulated by ordinary host unit tests.
+- Keep the existing plaintext database and attachment originals until the encrypted copies and a portable backup have both been verified.

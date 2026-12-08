@@ -58,6 +58,21 @@ void main() {
   });
 
   group('OCR text parsing', () {
+    test('normalizes Devanagari digits before extracting case details', () {
+      final result = OcrHelper.parseText(
+        'मुकदमा संख्या: १२/२०२६\n'
+        'अपराध संख्या: ३४/२०२६\n'
+        'वर्ष: २०२६\n'
+        'धारा: १०३ बीएनएस',
+      );
+
+      expect(result.mukadmaNo, '12/2026');
+      expect(result.crimeNo, '34/2026');
+      expect(result.year, 2026);
+      expect(result.sections, '103 बीएनएस');
+      expect(result.rawText, contains('१२/२०२६'));
+    });
+
     test('extracts case number, crime number and year', () {
       final result = OcrHelper.parseText(
         'Case No: 12/2026\nCrime No: 34/2026\nSections: 103 BNS',
