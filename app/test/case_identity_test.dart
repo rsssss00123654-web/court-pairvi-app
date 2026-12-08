@@ -1,0 +1,57 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:court_pairvi_register/utils/case_identity.dart';
+
+void main() {
+  const existing = <String, Object?>{
+    'cnr_no': 'UPAB 123456789012',
+    'year': 2026,
+    'court_name': 'ASJ',
+    'mukadma_no': '12/2026',
+    'thana': 'Hazratganj',
+    'crime_no': '34/2026',
+  };
+
+  group('CaseIdentity', () {
+    test('normalizes case and whitespace in CNR', () {
+      expect(
+        CaseIdentity.matches(existing, {
+          ...existing,
+          'cnr_no': ' upab 123456789012 ',
+        }),
+        isTrue,
+      );
+    });
+
+    test('does not treat a shared FIR alone as a duplicate', () {
+      expect(
+        CaseIdentity.matches(existing, {
+          ...existing,
+          'cnr_no': '',
+          'mukadma_no': '13/2026',
+        }),
+        isFalse,
+      );
+    });
+
+    test('different known CNR values identify different cases', () {
+      expect(
+        CaseIdentity.matches(existing, {
+          ...existing,
+          'cnr_no': 'OTHER-CNR',
+        }),
+        isFalse,
+      );
+    });
+
+    test('matches complete composite identity when CNR is unavailable', () {
+      expect(
+        CaseIdentity.matches(existing, {...existing, 'cnr_no': ''}),
+        isTrue,
+      );
+    });
+
+    test('incomplete identities are not duplicates', () {
+      expect(CaseIdentity.matches({}, {}), isFalse);
+    });
+  });
+}

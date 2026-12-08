@@ -3,6 +3,7 @@ import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/case_model.dart';
 import '../utils/constants.dart';
+import '../utils/case_identity.dart';
 
 class DashboardSummary {
   final int totalCount;
@@ -240,6 +241,41 @@ class DatabaseHelper {
     );
   }
 
+  /// Rejects a case whose stable identity already exists. A shared FIR alone
+  /// is not sufficient when two court cases have different CNRs.
+  Future<void> _rejectDuplicate(DatabaseExecutor db, CaseModel item) async {
+    final candidate = item.toMap();
+    final cnr = CaseIdentity.normalize(candidate['cnr_no']);
+    final thana = CaseIdentity.normalize(candidate['thana']);
+    final crimeNo = CaseIdentity.normalize(candidate['crime_no']);
+    final predicates = <String>[];
+    final args = <Object?>[item.id ?? -1];
+
+    if (cnr.isNotEmpty) {
+      predicates.add(
+        "lower(replace(replace(replace(replace(trim(cnr_no), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ?",
+      );
+      args.add(cnr);
+    }
+    if (candidate['year'] != null && thana.isNotEmpty && crimeNo.isNotEmpty) {
+      predicates.add(
+        "(year = ? AND lower(replace(replace(replace(replace(trim(thana), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ? AND lower(replace(replace(replace(replace(trim(crime_no), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ?)",
+      );
+      args.addAll([candidate['year'], thana, crimeNo]);
+    }
+    if (predicates.isEmpty) return;
+
+    final rows = await db.query(
+      tableCases,
+      columns: ['id', 'cnr_no', 'year', 'court_name', 'mukadma_no', 'thana', 'crime_no'],
+      where: 'id != ? AND (${predicates.join(' OR ')})',
+      whereArgs: args,
+    );
+    if (rows.any((row) => CaseIdentity.matches(candidate, row))) {
+      throw StateError('समान CNR / मुकदमा पहचान वाला रिकॉर्ड पहले से मौजूद है।');
+    }
+  }
+
   Future<int> updateSuchnaTag(int caseId, String tag) async {
     final db = await database;
     return db.update(tableCases, {'suchna_tag': tag}, where: 'id = ?', whereArgs: [caseId]);
@@ -265,7 +301,10 @@ class DatabaseHelper {
   Future<int> insertCase(CaseModel item) async {
     final db = await database;
     final map = item.toMap()..remove('id');
-    return db.insert(tableCases, map, conflictAlgorithm: ConflictAlgorithm.abort);
+    return db.transaction((txn) async {
+      await _rejectDuplicate(txn, item);
+      return txn.insert(tableCases, map, conflictAlgorithm: ConflictAlgorithm.abort);
+    });
   }
 
   Future<List<CaseModel>> getAllCases({bool ascending = true}) async {
@@ -276,7 +315,10 @@ class DatabaseHelper {
 
   Future<int> updateCase(CaseModel item) async {
     final db = await database;
-    return db.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [item.id]);
+    return db.transaction((txn) async {
+      await _rejectDuplicate(txn, item);
+      return txn.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [item.id]);
+    });
   }
 
   /// Saves the case and its edited related records in one transaction.
@@ -288,6 +330,7 @@ class DatabaseHelper {
   }) async {
     final db = await database;
     return db.transaction((txn) async {
+      await _rejectDuplicate(txn, item);
       final values = item.toMap()..remove('id');
       late final int caseId;
       if (item.id == null) {
@@ -441,6 +484,7 @@ class DatabaseHelper {
     return db.transaction((txn) async {
       int count = 0;
       for (final item in items) {
+        await _rejectDuplicate(txn, item);
         final map = item.toMap()..remove('id');
         await txn.insert(
           tableCases,
