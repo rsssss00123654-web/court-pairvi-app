@@ -4,14 +4,13 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'package:archive/archive.dart';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
+import '../utils/full_backup.dart';
 import '../models/case_model.dart';
 import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
@@ -46,218 +45,55 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
 
-  Future<void> _exportFullBackup() async {
-    setState(() => _busy = true);
-    try {
-      final tables = await DatabaseHelper.instance.exportBackupTables();
-      final archive = Archive();
-      final attachmentRows = tables['attachments']!;
-      for (var i = 0; i < attachmentRows.length; i++) {
-        final row = attachmentRows[i];
-        final sourcePath = (row['file_path'] ?? '').toString();
-        final source = File(sourcePath);
-        if (sourcePath.isEmpty || !await source.exists()) {
-          throw Exception('अटैचमेंट फ़ाइल उपलब्ध नहीं है: ' + (row['file_name'] ?? '').toString());
-        }
-        final safeName = p.basename((row['file_name'] ?? 'file').toString())
-            .replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_');
-        final archivePath = 'attachments/' + i.toString() + '_' + (safeName.isEmpty ? 'file' : safeName);
-        final bytes = await source.readAsBytes();
-        archive.addFile(ArchiveFile(archivePath, bytes.length, bytes));
-        row['file_path'] = archivePath;
-      }
-
-      final manifest = {
-        'format': 'court-pairvi-full-backup',
-        'formatVersion': 1,
-        'databaseVersion': 5,
-        'createdAt': DateTime.now().toUtc().toIso8601String(),
-        'caseCount': tables['cases']!.length,
-        'attachmentCount': attachmentRows.length,
-      };
-      final manifestBytes = utf8.encode(jsonEncode(manifest));
-      final dataBytes = utf8.encode(jsonEncode(tables));
-      archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
-      archive.addFile(ArchiveFile('data.json', dataBytes.length, dataBytes));
-
-      final encoded = ZipEncoder().encode(archive);
-      if (encoded == null) throw Exception('ZIP फ़ाइल तैयार नहीं हो सकी।');
-      final dir = await getApplicationDocumentsDirectory();
-      final stamp = DateTime.now().toIso8601String().replaceAll(':', '-');
-      final file = File(p.join(dir.path, 'court_pairvi_full_backup_' + stamp + '.zip'));
-      await file.writeAsBytes(encoded, flush: true);
-      if (!mounted) return;
-      await Share.shareXFiles(
-        [XFile(file.path)],
-        subject: 'कोर्ट पैरवी रजिस्टर – पूरा बैकअप',
-        text: 'इस ZIP में केस, आरोपी, गवाह, सुनवाई इतिहास और सभी अटैचमेंट शामिल हैं। इसे सुरक्षित रखें।',
-      );
-    } catch (e) {
-      _snack('पूरा बैकअप नहीं बन सका: ' + e.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _restoreFullBackup() async {
-    setState(() => _busy = true);
-    final copiedFiles = <String>[];
-    try {
-      final picked = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['zip'],
-      );
-      if (!mounted || picked == null || picked.files.isEmpty ||
-          picked.files.single.path == null) {
-        return;
-      }
-
-      final input = await File(picked.files.single.path!).readAsBytes();
-      if (input.length > 512 * 1024 * 1024) {
-        throw Exception('बैकअप ZIP 512 MB से बड़ा है।');
-      }
-      final decoded = ZipDecoder().decodeBytes(input, verify: true);
-      if (decoded.files.length > 10002) throw Exception('ZIP में बहुत अधिक फ़ाइलें हैं।');
-
-      final entries = <String, List<int>>{};
-      var totalSize = 0;
-      for (final entry in decoded.files) {
-        if (!entry.isFile) continue;
-        final name = entry.name;
-        final isAttachment = name.startsWith('attachments/') &&
-            !name.substring('attachments/'.length).contains('/') &&
-            RegExp(r'^[A-Za-z0-9_. -]+').stringMatch(
-              name.substring('attachments/'.length),
-            ) == name.substring('attachments/'.length);
-        if (name.startsWith('/') || name.contains(String.fromCharCode(92)) ||
-            name.split('/').any((part) => part == '..') ||
-            !(name == 'manifest.json' || name == 'data.json' || isAttachment)) {
-          throw Exception('ZIP में असुरक्षित या अनजान फ़ाइल पथ मिला।');
-        }
-        if (entries.containsKey(name)) throw Exception('ZIP में दोहराई गई फ़ाइल मिली।');
-        totalSize += entry.size;
-        if (totalSize > 512 * 1024 * 1024) throw Exception('ZIP का खुला हुआ आकार बहुत बड़ा है।');
-        final bytes = entry.content;
-        if (bytes is! List<int>) throw Exception('ZIP की फ़ाइल पढ़ी नहीं जा सकी।');
-        entries[name] = bytes;
-      }
-
-      final manifestBytes = entries['manifest.json'];
-      final dataBytes = entries['data.json'];
-      if (manifestBytes == null || dataBytes == null) {
-        throw Exception('यह पूरा कोर्ट पैरवी बैकअप ZIP नहीं है।');
-      }
-      final manifest = jsonDecode(utf8.decode(manifestBytes));
-      final decodedData = jsonDecode(utf8.decode(dataBytes));
-      if (manifest is! Map || decodedData is! Map ||
-          manifest['format'] != 'court-pairvi-full-backup' ||
-          manifest['formatVersion'] != 1 ||
-          manifest['databaseVersion'] != 5) {
-        throw Exception('बैकअप का प्रारूप या डेटाबेस संस्करण इस ऐप से मेल नहीं खाता।');
-      }
-
-      final data = Map<String, dynamic>.from(decodedData);
-      const requiredTables = ['cases', 'accused', 'witnesses', 'hearing_history', 'attachments'];
-      for (final table in requiredTables) {
-        if (data[table] is! List) throw Exception('बैकअप में ' + table + ' डेटा अधूरा है।');
-      }
-      List<Map<String, dynamic>> tableRows(String name) =>
-          (data[name] as List).map((row) {
-            if (row is! Map) throw const FormatException('बैकअप रिकॉर्ड अमान्य है।');
-            return Map<String, dynamic>.from(row);
-          }).toList();
-
-      final cases = tableRows('cases');
-      final caseIds = <int>{};
-      for (final row in cases) {
-        if (row['id'] is! int || !caseIds.add(row['id'] as int)) {
-          throw Exception('बैकअप में केस ID अमान्य या दोहराई गई है।');
-        }
-      }
-      for (final table in ['accused', 'witnesses', 'hearing_history', 'attachments']) {
-        for (final row in tableRows(table)) {
-          if (row['case_id'] is! int || !caseIds.contains(row['case_id'])) {
-            throw Exception('बैकअप में ' + table + ' का केस लिंक अमान्य है।');
-          }
-        }
-      }
-
-      final attachmentRows = tableRows('attachments');
-      for (final row in attachmentRows) {
-        final archivePath = (row['file_path'] ?? '').toString();
-        if (!archivePath.startsWith('attachments/') || !entries.containsKey(archivePath)) {
-          throw Exception('बैकअप में एक या अधिक अटैचमेंट फ़ाइलें गायब हैं।');
-        }
-      }
-      if (manifest['caseCount'] != cases.length ||
-          manifest['attachmentCount'] != attachmentRows.length) {
-        throw Exception('बैकअप की रिकॉर्ड संख्या manifest से मेल नहीं खाती।');
-      }
-
-      if (!mounted) return;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('पूरा बैकअप Restore करें?'),
-          content: Text(
-            'इस बैकअप में ' + cases.length.toString() + ' केस और ' +
-            attachmentRows.length.toString() + ' अटैचमेंट हैं।\n\n'
-            'Restore करने पर फ़ोन में मौजूद वर्तमान केस, आरोपी, गवाह, सुनवाई इतिहास और अटैचमेंट बदल जाएँगे। '
-            'पहले वर्तमान डेटा का अलग बैकअप बना लें।',
+  Future<void> _fullBackup(bool restore) async {
+    String password = '';
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(restore ? 'एन्क्रिप्टेड बैकअप Restore' : 'एन्क्रिप्टेड पूर्ण बैकअप'),
+        content: TextField(
+          obscureText: true,
+          onChanged: (value) => password = value,
+          decoration: const InputDecoration(
+            labelText: 'पासवर्ड (कम से कम 12 अक्षर)',
+            helperText: 'Restore के लिए वही पासवर्ड डालें जो बैकअप बनाते समय रखा था।',
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.red),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Restore करें'),
-            ),
-          ],
         ),
-      );
-      if (!mounted || confirmed != true) return;
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('जारी रखें')),
+        ],
+      ),
+    );
+    if (!mounted || accepted != true) return;
+    if (password.length < 12) {
+      _snack('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
+      return;
+    }
 
-      final appDir = await getApplicationDocumentsDirectory();
-      final attachmentDir = Directory(p.join(appDir.path, 'attachments'));
-      await attachmentDir.create(recursive: true);
-      final restoredPaths = <String, String>{};
-      for (var i = 0; i < attachmentRows.length; i++) {
-        final row = attachmentRows[i];
-        final archivePath = (row['file_path'] ?? '').toString();
-        final extension = p.extension((row['file_name'] ?? '').toString())
-            .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
-        final destination = File(p.join(
-          attachmentDir.path,
-          'restore_' + DateTime.now().microsecondsSinceEpoch.toString() + '_' + i.toString() + extension,
-        ));
-        await destination.writeAsBytes(entries[archivePath]!, flush: true);
-        copiedFiles.add(destination.path);
-        restoredPaths[archivePath] = destination.path;
+    setState(() => _busy = true);
+    try {
+      if (restore) {
+        final picked = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['pairvi'],
+        );
+        if (!mounted || picked == null || picked.files.isEmpty ||
+            picked.files.single.path == null) {\n          return;\n        }
+        await FullBackup.restore(File(picked.files.single.path!), password);
+        widget.onDataChanged();
+        _snack('एन्क्रिप्टेड बैकअप Restore हो गया।');
+      } else {
+        final file = await FullBackup.export(password);
+        if (!mounted) return;
+        await Share.shareXFiles(
+          [XFile(file.path)],
+          subject: 'कोर्ट पैरवी रजिस्टर – एन्क्रिप्टेड पूर्ण बैकअप',
+          text: 'इस बैकअप में केस, आरोपी, गवाह, सुनवाई इतिहास और अटैचमेंट पासवर्ड से सुरक्षित हैं। पासवर्ड अलग सुरक्षित रखें।',
+        );
       }
-
-      final oldPaths = await DatabaseHelper.instance.getAllAttachmentPaths();
-      await DatabaseHelper.instance.restoreBackupTables(data, restoredPaths);
-      for (final oldPath in oldPaths) {
-        if (oldPath.isEmpty || copiedFiles.contains(oldPath)) continue;
-        try {
-          final oldFile = File(oldPath);
-          if (await oldFile.exists()) await oldFile.delete();
-        } catch (_) {
-          // The database has been restored; stale-file cleanup is best effort.
-        }
-      }
-      copiedFiles.clear();
-      widget.onDataChanged();
-      _snack('पूरा बैकअप Restore हो गया: ' + cases.length.toString() +
-          ' केस और ' + attachmentRows.length.toString() + ' अटैचमेंट।');
-    } catch (e) {
-      for (final path in copiedFiles) {
-        try {
-          final file = File(path);
-          if (await file.exists()) await file.delete();
-        } catch (_) {}
-      }
-      _snack('Restore नहीं हुआ; मौजूदा रिकॉर्ड सुरक्षित रखे गए। कारण: ' + e.toString());
+    } catch (_) {
+      _snack('बैकअप / Restore असफल: पासवर्ड, फ़ाइल और रजिस्टर की स्थिति जाँचें।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -441,22 +277,22 @@ class _BackupScreenState extends State<BackupScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('पूरा बैकअप / Restore (ZIP)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const Text('पासवर्ड-सुरक्षित पूर्ण बैकअप', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 5),
                 const Text(
-                  'इसमें केस, आरोपी, गवाह, सुनवाई इतिहास और सभी फोटो/PDF शामिल हैं। Restore से पहले ZIP की जाँच और आपकी पुष्टि ली जाएगी। Restore वर्तमान डेटा को बदलता है।',
+                  'इसमें केस, आरोपी, गवाह, सुनवाई इतिहास और सभी फोटो/PDF AES-256-GCM से एन्क्रिप्ट होते हैं। Restore केवल खाली रजिस्टर में होगा; मौजूदा रिकॉर्ड नहीं मिटेंगे। पासवर्ड भूलने पर बैकअप नहीं खुलेगा।',
                   style: TextStyle(fontSize: 12),
                 ),
                 const SizedBox(height: 8),
                 FilledButton.icon(
-                  onPressed: _busy ? null : _exportFullBackup,
+                  onPressed: _busy ? null : () => _fullBackup(false),
                   icon: const Icon(Icons.backup),
-                  label: const Text('पूरा ZIP बैकअप बनाएँ व शेयर करें'),
+                  label: const Text('एन्क्रिप्टेड बैकअप बनाएँ व शेयर करें'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : _restoreFullBackup,
+                  onPressed: _busy ? null : () => _fullBackup(true),
                   icon: const Icon(Icons.restore),
-                  label: const Text('ZIP बैकअप Restore करें'),
+                  label: const Text('एन्क्रिप्टेड बैकअप Restore करें'),
                 ),
               ],
             ),
