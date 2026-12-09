@@ -168,13 +168,25 @@ class PortableBackupService {
         '.staging_$backupId.pairvi',
       ));
       final output = stagedContainer.openWrite();
-      output.add(_magic);
-      final lengthBytes = ByteData(4)..setUint32(0, headerBytes.length, Endian.big);
-      output.add(lengthBytes.buffer.asUint8List());
-      output.add(headerBytes);
-      await output.addStream(ciphertextFile.openRead());
-      await output.flush();
-      await output.close();
+      var outputClosed = false;
+      try {
+        output.add(_magic);
+        final lengthBytes = ByteData(4)..setUint32(0, headerBytes.length, Endian.big);
+        output.add(lengthBytes.buffer.asUint8List());
+        output.add(headerBytes);
+        await output.addStream(ciphertextFile.openRead());
+        await output.flush();
+        await output.close();
+        outputClosed = true;
+      } finally {
+        if (!outputClosed) {
+          try {
+            await output.close();
+          } catch (_) {
+            // Preserve the original stream/write failure.
+          }
+        }
+      }
 
       // Verify the exact bytes that will be retained/shared before rotating
       // any older verified backups.
@@ -392,9 +404,10 @@ class PortableBackupService {
       }
 
       final raf = await importCopy.open(mode: FileMode.read);
+      final sink = ciphertextFile.openWrite();
+      var sinkClosed = false;
       try {
         await raf.setPosition(headerInfo.payloadOffset);
-        final sink = ciphertextFile.openWrite();
         while (true) {
           final chunk = await raf.read(64 * 1024);
           if (chunk.isEmpty) break;
@@ -402,7 +415,15 @@ class PortableBackupService {
         }
         await sink.flush();
         await sink.close();
+        sinkClosed = true;
       } finally {
+        if (!sinkClosed) {
+          try {
+            await sink.close();
+          } catch (_) {
+            // Preserve the original stream/read failure.
+          }
+        }
         await raf.close();
       }
       if (await ciphertextFile.length() == 0) {
