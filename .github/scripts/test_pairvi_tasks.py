@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate the D04 task schema, priority order, backup wiring and reminder IDs."""
 from pathlib import Path
+import re
 import sqlite3
 
 root = Path(__file__).resolve().parents[2]
@@ -18,8 +19,9 @@ if "ScheduledNotificationReceiver" not in workflow_source:
 if "ScheduledNotificationBootReceiver" not in workflow_source:
     raise SystemExit("ScheduledNotificationBootReceiver missing from generated manifest setup")
 
-if "static const int _dbVersion = 8;" not in database_source:
-    raise SystemExit("D04 schema version 8 migration is missing")
+version_match = re.search(r"static const int _dbVersion = (\d+);", database_source)
+if version_match is None or int(version_match.group(1)) < 8:
+    raise SystemExit("D04 task schema is not included in a database version 8+ migration")
 if "await _createPairviTasksTable(db);" not in database_source:
     raise SystemExit("Task table is not wired into create/upgrade migrations")
 

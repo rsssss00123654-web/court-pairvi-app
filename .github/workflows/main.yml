@@ -292,6 +292,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_case_timeline_audit.py
 
+      - name: Test case priority and pending age
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_case_priority_age.py
+
       - name: Test dashboard SQL date boundaries
         shell: bash
         run: |

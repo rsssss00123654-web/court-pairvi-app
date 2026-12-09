@@ -42,7 +42,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 8;
+  static const int _dbVersion = 9;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
@@ -288,6 +288,9 @@ class DatabaseHelper {
         summon_status TEXT DEFAULT 'Not Issued',
         custody_status TEXT DEFAULT 'ज़मानत पर',
         disposal_status TEXT DEFAULT 'लंबित',
+        priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high', 'normal', 'low')),
+        priority_reason TEXT DEFAULT '',
+        pending_since_date TEXT DEFAULT '',
         disposal_note TEXT DEFAULT '',
         chargesheet_date TEXT DEFAULT '',
         cognizance_date TEXT DEFAULT '',
@@ -481,6 +484,9 @@ class DatabaseHelper {
       'summon_status': "TEXT DEFAULT 'Not Issued'",
       'custody_status': "TEXT DEFAULT 'ज़मानत पर'",
       'disposal_status': "TEXT DEFAULT 'लंबित'",
+      'priority': "TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high', 'normal', 'low'))",
+      'priority_reason': "TEXT DEFAULT ''",
+      'pending_since_date': "TEXT DEFAULT ''",
       'disposal_note': "TEXT DEFAULT ''",
       'chargesheet_date': "TEXT DEFAULT ''",
       'cognizance_date': "TEXT DEFAULT ''",
