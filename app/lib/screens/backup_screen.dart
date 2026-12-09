@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 import '../utils/full_backup.dart';
 import '../models/case_model.dart';
+import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
 import '../utils/pdf_report_helper.dart';
@@ -49,6 +50,29 @@ class _BackupScreenState extends State<BackupScreen> {
     }
   }
 
+
+  Future<List<PairviTask>> _getPendingReminderTasksForRestore() async {
+    const pageSize = 500;
+    final eligibleTasks = <PairviTask>[];
+    var offset = 0;
+
+    // Keep reading pages until every restored task has been considered.
+    while (true) {
+      final page = await DatabaseHelper.instance.getPairviTasks(
+        limit: pageSize,
+        offset: offset,
+      );
+      eligibleTasks.addAll(
+        page.where(
+          (task) =>
+              task.id != null && !task.isDone && task.reminderAtUtc != null,
+        ),
+      );
+      if (page.length < pageSize) break;
+      offset += page.length;
+    }
+    return eligibleTasks;
+  }
 
   Future<void> _fullBackup(bool restore) async {
     String password = '';
@@ -88,8 +112,37 @@ class _BackupScreenState extends State<BackupScreen> {
           return;
         }
         await FullBackup.restore(File(picked.files.single.path!), password);
+        if (!mounted) return;
         widget.onDataChanged();
-        _snack('एन्क्रिप्टेड बैकअप Restore हो गया।');
+
+        final reminderTasks = await _getPendingReminderTasksForRestore();
+        var remindersReady = true;
+        if (reminderTasks.isNotEmpty) {
+          final notificationsAllowed =
+              await NotificationHelper.requestNotificationPermission();
+          if (notificationsAllowed) {
+            for (final task in reminderTasks) {
+              try {
+                final scheduled = await NotificationHelper.scheduleTaskReminder(
+                  taskId: task.id!,
+                  taskTitle: task.title,
+                  reminderAtUtc: DateTime.parse(task.reminderAtUtc!),
+                );
+                if (!scheduled) remindersReady = false;
+              } catch (_) {
+                remindersReady = false;
+              }
+            }
+          } else {
+            remindersReady = false;
+          }
+        }
+
+        _snack(!remindersReady
+            ? 'बैकअप Restore हो गया। कुछ कार्य रिमाइंडर फिर से सेट नहीं हो सके; Notification अनुमति और समय जाँचें।'
+            : reminderTasks.isEmpty
+                ? 'एन्क्रिप्टेड बैकअप Restore हो गया। कोई लंबित कार्य रिमाइंडर नहीं था।'
+                : 'एन्क्रिप्टेड बैकअप Restore हो गया और कार्य रिमाइंडर फिर से सेट हो गए।');
       } else {
         final file = await FullBackup.export(password);
         if (!mounted) return;

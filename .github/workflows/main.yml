@@ -83,15 +83,11 @@ jobs:
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           test -f "$MANIFEST"
-          if ! grep -Fq 'android.permission.POST_NOTIFICATIONS' "$MANIFEST"; then
-            sed -i '/<application/i\    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>' "$MANIFEST"
-          fi
-          grep -Fq 'android.permission.POST_NOTIFICATIONS' "$MANIFEST"
-
-          if ! grep -Fq 'android.permission.USE_BIOMETRIC' "$MANIFEST"; then
-            sed -i '/<application/i\\    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>' "$MANIFEST"
-          fi
-          grep -Fq 'android.permission.USE_BIOMETRIC' "$MANIFEST"
+          python3 ../.github/scripts/configure_android_manifest.py "$MANIFEST"
+          grep -Fq 'android:value="2"' "$MANIFEST"
+          grep -Fq 'android.permission.RECEIVE_BOOT_COMPLETED' "$MANIFEST"
+          grep -Fq 'ScheduledNotificationReceiver' "$MANIFEST"
+          grep -Fq 'ScheduledNotificationBootReceiver' "$MANIFEST"
 
           # local_auth requires FragmentActivity and an AppCompat launch theme.
           ACTIVITY_FILE="$(find android/app/src/main/kotlin -type f -name 'MainActivity.kt' -print -quit)"
@@ -273,11 +269,23 @@ jobs:
           test -s android/app/upload-keystore.jks
           test -s android/key.properties
 
+      - name: Test generated Android manifest configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_android_manifest.py
+
       - name: Test dashboard SQL date boundaries
         shell: bash
         run: |
           set -euo pipefail
           python3 .github/scripts/test_dashboard_query.py
+
+      - name: Test dashboard task schema, ordering and reminders
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_pairvi_tasks.py
 
       - name: Analyze, test and build APK
         shell: bash

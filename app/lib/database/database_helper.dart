@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
 import '../utils/attachment_storage.dart';
@@ -41,13 +42,14 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 7;
+  static const int _dbVersion = 8;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
   static const String tableAccused = 'accused';
   static const String tableAttachments = 'case_attachments';
   static const String tableAttachmentFileJournal = 'attachment_file_journal';
+  static const String tablePairviTasks = 'pairvi_tasks';
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -320,6 +322,7 @@ class DatabaseHelper {
       )
     ''');
     await _createAttachmentFileJournal(db);
+    await _createPairviTasksTable(db);
     await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
@@ -419,11 +422,32 @@ class DatabaseHelper {
     ''');
   }
 
+  Future<void> _createPairviTasksTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tablePairviTasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        priority TEXT NOT NULL DEFAULT 'normal'
+          CHECK(priority IN ('high', 'normal', 'low')),
+        due_date TEXT NOT NULL,
+        is_done INTEGER NOT NULL DEFAULT 0 CHECK(is_done IN (0, 1)),
+        reminder_at_utc TEXT,
+        created_at_utc TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_pairvi_tasks_status_due '
+      'ON $tablePairviTasks(is_done, due_date)',
+    );
+  }
+
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     // SQLite runs onUpgrade in a transaction. Do not swallow migration errors:
     // a failed migration must abort so the database version is not advanced.
     await _createMissingRelatedTables(db);
     await _createAuditTable(db);
+    await _createPairviTasksTable(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -748,12 +772,14 @@ class DatabaseHelper {
       final witnesses = await txn.query(tableWitnesses, orderBy: 'id ASC');
       final history = await txn.query(tableHistory, orderBy: 'id ASC');
       final attachments = await txn.query(tableAttachments, orderBy: 'id ASC');
+      final pairviTasks = await txn.query(tablePairviTasks, orderBy: 'id ASC');
       return {
         'cases': cases,
         'accused': accused,
         'witnesses': witnesses,
         'hearing_history': history,
         'attachments': attachments,
+        'pairvi_tasks': pairviTasks,
         AuditTrailService.tableName: await txn.query(
           AuditTrailService.tableName,
           orderBy: 'id ASC',
@@ -790,8 +816,12 @@ class DatabaseHelper {
     final witnesses = rows('witnesses');
     final history = rows('hearing_history');
     final attachments = rows('attachments');
+    final pairviTasks = data['pairvi_tasks'] == null
+        ? <Map<String, Object?>>[]
+        : rows('pairvi_tasks');
 
     await db.transaction((txn) async {
+      await txn.delete(tablePairviTasks);
       await txn.delete(tableAttachments);
       await txn.delete(tableHistory);
       await txn.delete(tableWitnesses);
@@ -808,6 +838,7 @@ class DatabaseHelper {
       await insertRows(tableAccused, accused);
       await insertRows(tableWitnesses, witnesses);
       await insertRows(tableHistory, history);
+      await insertRows(tablePairviTasks, pairviTasks);
 
       for (final row in attachments) {
         final archivePath = (row['file_path'] ?? '').toString();
@@ -1058,6 +1089,167 @@ class DatabaseHelper {
       orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
     );
     return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<int> addPairviTask({
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    return db.transaction((txn) async {
+      final id = await txn.insert(tablePairviTasks, {
+        'title': cleanTitle,
+        'priority': priority,
+        'due_date': dueDate,
+        'is_done': 0,
+        'reminder_at_utc': reminderAtUtc,
+        'created_at_utc': now,
+        'updated_at_utc': now,
+      });
+      await AuditTrailService.append(
+        txn,
+        eventType: 'task.created',
+        entityType: 'task',
+        entityId: '$id',
+        details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+      );
+      return id;
+    });
+  }
+
+  Future<int> updatePairviTask({
+    required int id,
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (id <= 0 || cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य विवरण अमान्य है।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'title': cleanTitle,
+          'priority': priority,
+          'due_date': dueDate,
+          'reminder_at_utc': reminderAtUtc,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.updated',
+          entityType: 'task',
+          entityId: '$id',
+          details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> setPairviTaskDone(int id, bool isDone) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'is_done': isDone ? 1 : 0,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: isDone ? 'task.completed' : 'task.reopened',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deletePairviTask(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final deleted = await txn.delete(
+        tablePairviTasks,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (deleted > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.deleted',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<PairviTask>> getPairviTasks({
+    int limit = 40,
+    int offset = 0,
+  }) async {
+    final db = await database;
+    final safeLimit = limit.clamp(1, 500).toInt();
+    final safeOffset = offset < 0 ? 0 : offset;
+    final rows = await db.query(
+      tablePairviTasks,
+      orderBy: "is_done ASC, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, due_date ASC, id DESC",
+      limit: safeLimit,
+      offset: safeOffset,
+    );
+    return rows.map(PairviTask.fromMap).toList();
+  }
+
+  bool _isValidYmd(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
+    final parsed = DateTime.tryParse(value);
+    return parsed != null && AppConstants.toYmd(parsed) == value;
   }
 
   Future<DashboardSummary> getDashboardSummary() async {
