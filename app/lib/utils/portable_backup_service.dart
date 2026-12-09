@@ -78,8 +78,12 @@ class PortableBackupService {
     final directory = await _backupDirectory();
     final files = <File>[];
     await for (final entity in directory.list(followLinks: false)) {
-      if (entity is File && entity.path.toLowerCase().endsWith('.pairvi')) {
-        files.add(entity);
+      if (entity is File) {
+        final name = p.basename(entity.path);
+        if (name.startsWith('court-pairvi-') &&
+            name.toLowerCase().endsWith('.pairvi')) {
+          files.add(entity);
+        }
       }
     }
     files.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
@@ -281,6 +285,19 @@ class PortableBackupService {
       // Only remove temporary files owned by this service; never touch retained
       // *.pairvi backups, arbitrary user files, or vault content.
       if (!(name.startsWith('export_') || name.startsWith('import_'))) {
+        continue;
+      }
+      final modified = await entity.lastModified();
+      if (now.difference(modified) >= olderThan) {
+        await _deleteQuietly(entity);
+      }
+    }
+
+    final backupDirectory = await _backupDirectory();
+    await for (final entity in backupDirectory.list(followLinks: false)) {
+      if (entity is! File ||
+          !p.basename(entity.path).startsWith('.staging_') ||
+          !entity.path.toLowerCase().endsWith('.pairvi')) {
         continue;
       }
       final modified = await entity.lastModified();
