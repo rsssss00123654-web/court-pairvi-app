@@ -468,7 +468,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('तैयारी का कार्य हटाएँ?'),
-        content: Text('"\${item.title}" सूची से हट जाएगा।'),
+        content: Text('"${item.title}" सूची से हट जाएगा।'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('हटाएँ')),
