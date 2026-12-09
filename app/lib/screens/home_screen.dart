@@ -650,7 +650,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'hearing' => Icons.gavel_outlined,
         'witness' => Icons.people_outline,
         'document' => Icons.description_outlined,
-        'task' => Icons.task_alt_outlined,
+        'task' => Icons.check_circle_outline,
         'backup' => Icons.backup_outlined,
         'settings' => Icons.settings_outlined,
         _ => Icons.history,
