@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
 
-import '../database/database_helper.dart';
 import '../services/audit_trail_service.dart';
 
 /// Metadata returned after a portable backup has been authenticated and its
