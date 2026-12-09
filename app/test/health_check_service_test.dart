@@ -33,7 +33,7 @@ void main() {
       final results = await service(integrity: const ['malformed record']).runChecks(now: checkedAt);
       expect(results.first.status, HealthCheckStatus.problem);
       expect(results.first.detail, isNot(contains('malformed record')));
-      expect(results.first.action, contains('backup'));
+      expect(results.first.action, contains('बैकअप'));
     });
 
     test('reports orphan relation and missing vault files as problems', () async {

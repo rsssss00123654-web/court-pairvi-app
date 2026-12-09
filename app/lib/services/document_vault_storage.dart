@@ -355,15 +355,28 @@ class DocumentVaultStorage {
     }
   }
 
-  /// Returns false for missing, malformed, or out-of-vault paths without
-  /// exposing the path to callers or diagnostics.
+  /// Authenticates the complete encrypted stream using Tink before reporting
+  /// an attachment healthy. The temporary plaintext preview is always removed.
+  /// Paths and crypto errors are intentionally not returned to callers.
   Future<bool> isAvailableVaultFile(String vaultPath) async {
     if (vaultPath.isEmpty) return false;
+    VaultPreviewFile? preview;
     try {
-      await _requireVaultFile(vaultPath);
-      return true;
-    } on FileSystemException {
+      preview = await decryptToTemporaryFile(
+        vaultPath: vaultPath,
+        originalFileName: 'health-check.bin',
+      );
+      return await preview.file.exists();
+    } catch (_) {
       return false;
+    } finally {
+      if (preview != null) {
+        try {
+          await preview.dispose();
+        } catch (_) {
+          // A later cache cleanup may retry; never expose a private path here.
+        }
+      }
     }
   }
 

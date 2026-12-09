@@ -188,6 +188,47 @@ void main() {
       expect(await preview.file.exists(), isFalse);
     });
 
+    test('health availability authenticates ciphertext and removes the decrypted preview', () async {
+      final source = File('${sourceDirectory.path}/auth-check.pdf');
+      await source.writeAsBytes([9, 8, 7, 6]);
+      final stored = await vault.encryptFile(source.path);
+
+      expect(await vault.isAvailableVaultFile(stored.filePath), isTrue);
+      final previewDirectory = Directory(
+        '${temporary.path}/court_pairvi_vault_previews',
+      );
+      expect(await previewDirectory.exists(), isTrue);
+      expect(
+        await previewDirectory
+            .list()
+            .where((entity) => entity is File)
+            .toList(),
+        isEmpty,
+      );
+
+      // The fake authenticated bridge rejects this corrupted ciphertext. This
+      // mirrors Tink's authenticated stream failure for truncated/tampered data.
+      await File(stored.filePath).writeAsBytes([0x00, 1, 2, 3], flush: true);
+      expect(await vault.isAvailableVaultFile(stored.filePath), isFalse);
+      expect(
+        await previewDirectory
+            .list()
+            .where((entity) => entity is File)
+            .toList(),
+        isEmpty,
+      );
+    });
+
+    test('health availability rejects missing and out-of-vault files', () async {
+      expect(
+        await vault.isAvailableVaultFile('${root.path}/v_${'a' * 32}.cpv'),
+        isFalse,
+      );
+      final outside = File('${sourceDirectory.path}/outside.cpv');
+      await outside.writeAsBytes([0xC7, 1, 2]);
+      expect(await vault.isAvailableVaultFile(outside.path), isFalse);
+    });
+
     test('encryptBytes removes temporary plaintext after committing ciphertext', () async {
       final stored = await vault.encryptBytes([8, 7, 6, 5], fileExtension: '.pdf');
       expect(await File(stored.filePath).exists(), isTrue);
