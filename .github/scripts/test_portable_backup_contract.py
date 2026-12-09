@@ -25,7 +25,7 @@ checks = {
     "empty attachment bytes rejected during restore": "if (content.isEmpty)" in full_backup,
     "manifest rejects empty or malformed attachments": "attachmentRows" in manifest and "attachmentBytes.isEmpty" in manifest and "base64Decode(attachment['content'] as String)" in manifest,
     "export ciphertext sink closes after I/O failure": "var outputClosed = false" in portable and "if (!outputClosed)" in portable,
-    "import ciphertext sink closes after I/O failure": "var sinkClosed = false" in portable and "if (!sinkClosed)" in portable,
+    "import ciphertext sink closes after I/O failure": "var sinkClosed = false" in portable and "if (sink != null && !sinkClosed)" in portable,
     "streaming SHA-256": "newHashSink()" in full_backup and "newHashSink()" in manifest,
     "Tink streaming backup bridge": "encryptFile" in crypto and "decryptFile" in crypto,
     "passphrase key wrapping": "Pbkdf2(" in portable and "AesGcm.with256bits()" in portable,
