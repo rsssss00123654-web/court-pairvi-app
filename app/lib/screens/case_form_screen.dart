@@ -707,6 +707,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         }
         if (newPath != oldPath) await oldFile.rename(newPath);
       }
+      final vaultId = attachment['vaultId'];
+      if (attachment['storageKind'] == 'vault') {
+        if (vaultId == null || vaultId.isEmpty) {
+          throw StateError('अटैचमेंट का recovery journal नहीं मिला।');
+        }
+        await DatabaseHelper.instance.renameStagedVaultAttachment(vaultId, newName);
+      }
       if (!mounted) return;
       setState(() {
         attachment['name'] = newName;

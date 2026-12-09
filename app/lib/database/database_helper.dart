@@ -1491,6 +1491,39 @@ class DatabaseHelper {
     );
   }
 
+  Future<void> renameStagedVaultAttachment(
+    String vaultId,
+    String fileName,
+  ) async {
+    if (!_isValidVaultId(vaultId)) {
+      throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
+    }
+    final cleanName = fileName.trim();
+    if (cleanName.isEmpty || cleanName.length > 255 ||
+        cleanName.contains('/') || cleanName.contains(r'\')) {
+      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      final changed = await txn.update(
+        tableAttachmentWriteJournal,
+        {'file_name': cleanName},
+        where: 'vault_id = ? AND status = ?',
+        whereArgs: [vaultId, 'ready'],
+      );
+      if (changed != 1) {
+        throw StateError('अटैचमेंट rename journal अपडेट नहीं हुआ।');
+      }
+      await AuditTrailService.append(
+        txn,
+        eventType: 'attachment.staged_renamed',
+        entityType: 'attachment',
+        entityId: vaultId,
+        details: const {'source': 'user_action'},
+      );
+    });
+  }
+
   Future<void> discardPendingVaultAttachment(String vaultId) async {
     if (!_isValidVaultId(vaultId)) {
       throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
