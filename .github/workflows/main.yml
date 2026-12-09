@@ -316,6 +316,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_case_duplicate_detection.py
 
+      - name: Test related case safeguards
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_case_related_cases.py
+
       - name: Test case draft lifecycle
         shell: bash
         run: |

@@ -39,6 +39,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   List<WitnessItem> _witnesses = [];
   List<AttachmentItem> _attachments = [];
   List<CaseChecklistItem> _checklistItems = [];
+  List<CaseModel> _relatedCases = [];
   bool _checklistUnavailable = false;
   bool _loading = true;
 
@@ -76,6 +77,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       db.getHearingHistory(id),
       db.getWitnesses(id),
       db.getAttachments(id),
+      db.getRelatedCases(id),
     ]);
     List<CaseAuditTimelineItem> auditEvents = [];
     var auditUnavailable = false;
@@ -97,6 +99,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       _history = res[0] as List<HearingHistoryItem>;
       _witnesses = res[1] as List<WitnessItem>;
       _attachments = res[2] as List<AttachmentItem>;
+      _relatedCases = res[3] as List<CaseModel>;
       _checklistItems = checklistItems;
       _checklistUnavailable = checklistUnavailable;
       _caseAuditEvents = auditEvents;
@@ -532,13 +535,14 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: Text(widget.caseItem.parties),
           backgroundColor: AppConstants.primaryColor,
           foregroundColor: Colors.white,
           bottom: const TabBar(
+            isScrollable: true,
             labelColor: Colors.white,
             unselectedLabelColor: Colors.white70,
             tabs: [
@@ -546,6 +550,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
               Tab(text: 'तैयारी'),
               Tab(text: 'गवाह / समन'),
               Tab(text: 'अटैचमेंट'),
+              Tab(text: 'संबंधित मुकदमे'),
             ],
           ),
         ),
@@ -557,6 +562,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   _buildChecklistTab(),
                   _buildWitnessTab(),
                   _buildAttachmentsTab(),
+                  _buildRelatedCasesTab(),
                 ],
               ),
       ),
@@ -740,6 +746,229 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       }
     }
   }
+
+
+  Future<void> _addRelatedCase() async {
+    final caseId = widget.caseItem.id;
+    if (caseId == null || _isReadOnly) return;
+    try {
+      final existingIds = _relatedCases.map((item) => item.id).whereType<int>().toSet();
+      final candidates = (await DatabaseHelper.instance.getAllCases())
+          .where((item) => item.id != caseId && !existingIds.contains(item.id))
+          .toList(growable: false);
+      if (!mounted) return;
+      if (candidates.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('लिंक करने के लिए कोई अन्य सक्रिय मुकदमा उपलब्ध नहीं है।')),
+        );
+        return;
+      }
+      final searchController = TextEditingController();
+      final selected = await showDialog<CaseModel>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            final query = searchController.text.trim().toLowerCase();
+            final filtered = candidates.where((item) {
+              final searchable = [
+                item.parties, item.mukadmaNo, item.crimeNo, item.cnrNo,
+                item.thana, item.courtName, item.year.toString(),
+              ].join(' ').toLowerCase();
+              return query.isEmpty || searchable.contains(query);
+            }).toList(growable: false);
+            return AlertDialog(
+              title: const Text('संबंधित मुकदमा चुनें'),
+              content: SizedBox(
+                width: 520,
+                height: 440,
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: searchController,
+                      onChanged: (_) => setDialogState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'मुकदमा / FIR / CNR / पक्षकार खोजें',
+                        prefixIcon: Icon(Icons.search),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(child: Text('कोई मिलान नहीं मिला।'))
+                          : ListView.builder(
+                              itemCount: filtered.length,
+                              itemBuilder: (context, index) {
+                                final item = filtered[index];
+                                return ListTile(
+                                  leading: const Icon(Icons.folder_shared_outlined),
+                                  title: Text(
+                                    item.parties.isEmpty ? 'मुकदमा ${item.mukadmaNo}' : item.parties,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    'मुकदमा: ${item.mukadmaNo} | FIR: ${item.crimeNo} | वर्ष: ${item.year}\nन्यायालय: ${item.courtName}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  onTap: () => Navigator.pop(dialogContext, item),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('रद्द करें'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      searchController.dispose();
+      if (selected == null || !mounted) return;
+      await DatabaseHelper.instance.linkRelatedCases(caseId, selected.id!);
+      widget.onUpdated();
+      await _loadAll();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('संबंधित मुकदमा लिंक नहीं हुआ: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _removeRelatedCase(CaseModel related) async {
+    final caseId = widget.caseItem.id;
+    final relatedId = related.id;
+    if (caseId == null || relatedId == null || _isReadOnly) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('संबंधित मुकदमा हटाएँ?'),
+        content: Text(
+          'क्या "${related.parties.isEmpty ? related.mukadmaNo : related.parties}" का लिंक हटाना है? दोनों मुकदमों के मूल रिकॉर्ड सुरक्षित रहेंगे।',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('लिंक हटाएँ'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await DatabaseHelper.instance.unlinkRelatedCases(caseId, relatedId);
+      widget.onUpdated();
+      await _loadAll();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('संबंधित लिंक नहीं हटाया गया: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openRelatedCase(CaseModel related) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CaseDetailScreen(
+          caseItem: related,
+          onUpdated: () {
+            widget.onUpdated();
+            if (mounted) _loadAll();
+          },
+        ),
+      ),
+    );
+    if (mounted) await _loadAll();
+  }
+
+  Widget _buildRelatedCasesTab() => ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'संबंधित मुकदमे',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      Text('${_relatedCases.length}'),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('यहाँ केवल आपके द्वारा स्पष्ट रूप से जोड़े गए मुकदमे दिखते हैं।'),
+                  if (!_isReadOnly) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: _addRelatedCase,
+                      icon: const Icon(Icons.add_link),
+                      label: const Text('संबंधित मुकदमा जोड़ें'),
+                    ),
+                  ] else
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text('आर्काइव / रीसायकल बिन रिकॉर्ड केवल पढ़ा जा सकता है।'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (_relatedCases.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(14),
+                child: Text('अभी कोई संबंधित मुकदमा लिंक नहीं है।'),
+              ),
+            ),
+          ..._relatedCases.map((related) => Card(
+                child: ListTile(
+                  leading: const Icon(Icons.folder_shared_outlined),
+                  title: Text(
+                    related.parties.isEmpty ? 'मुकदमा ${related.mukadmaNo}' : related.parties,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    'मुकदमा: ${related.mukadmaNo} | FIR: ${related.crimeNo} | वर्ष: ${related.year}\nन्यायालय: ${related.courtName}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  isThreeLine: true,
+                  onTap: () => _openRelatedCase(related),
+                  trailing: _isReadOnly ||
+                          related.archivedAtUtc != null ||
+                          related.deletedAtUtc != null
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.link_off),
+                          tooltip: 'लिंक हटाएँ',
+                          onPressed: () => _removeRelatedCase(related),
+                        ),
+                ),
+              )),
+        ],
+      );
 
   Widget _buildChecklistTab() {
     final total = _checklistItems.length;
