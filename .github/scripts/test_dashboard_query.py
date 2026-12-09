@@ -30,6 +30,9 @@ predicate_end = database_source.find('");', predicate_start)
 if predicate_end < 0:
     raise SystemExit("Overdue register predicate terminator was not found")
 overdue_predicate = database_source[predicate_start:predicate_end]
+active_scope = "final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];"
+if active_scope not in database_source:
+    raise SystemExit("Register queries must exclude archived and recycle-bin cases")
 
 expected_week_branch = (
     "else if (_filter.preset == 'week') { "
@@ -45,11 +48,13 @@ db.execute("""
       id INTEGER PRIMARY KEY,
       disposal_status TEXT,
       next_date TEXT,
-      pairvi_done_date TEXT
+      pairvi_done_date TEXT,
+      archived_at_utc TEXT,
+      deleted_at_utc TEXT
     )
 """)
 db.executemany(
-    "INSERT INTO cases VALUES (?, ?, ?, ?)",
+    "INSERT INTO cases (id, disposal_status, next_date, pairvi_done_date) VALUES (?, ?, ?, ?)",
     [
         (1, "लंबित", "2026-12-09", ""),                 # today
         (2, "लंबित", "2026-12-10", ""),                 # tomorrow
@@ -65,6 +70,8 @@ db.executemany(
         (12, "लंबित", "2026-02-30", ""),                # impossible date
     ],
 )
+db.execute("INSERT INTO cases (id, disposal_status, next_date, pairvi_done_date, archived_at_utc) VALUES (13, 'लंबित', '2026-12-08', '', '2026-12-01T00:00:00Z')")
+db.execute("INSERT INTO cases (id, disposal_status, next_date, pairvi_done_date, deleted_at_utc) VALUES (14, 'लंबित', '2026-12-10', '', '2026-12-09T10:00:00Z')")
 
 today = "2026-12-09"
 week_end = "2026-12-16"
@@ -85,7 +92,7 @@ for key, value in expected.items():
         raise SystemExit(f"{key}: expected {value}, got {actual.get(key)}")
 
 overdue_rows = db.execute(
-    f"SELECT id FROM cases WHERE {overdue_predicate}",
+    f"SELECT id FROM cases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL AND {overdue_predicate}",
     (today,),
 ).fetchall()
 overdue_ids = [row[0] for row in overdue_rows]
@@ -95,7 +102,8 @@ if overdue_ids != [5]:
 # The week preset is tomorrow through day 7 and must match the dashboard KPI.
 week_rows = db.execute(
     """SELECT id FROM cases
-       WHERE date(next_date) = next_date
+       WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
+         AND date(next_date) = next_date
          AND next_date >= ? AND next_date <= ?
          AND disposal_status = 'लंबित'
        ORDER BY next_date ASC, id DESC""",
