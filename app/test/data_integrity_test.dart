@@ -6,7 +6,7 @@ import 'package:court_pairvi_register/screens/register_screen.dart';
 void main() {
   group('Attachment storage metadata', () {
     test('round-trips vault identity without changing display filename', () {
-      final item = AttachmentItem(
+      const item = AttachmentItem(
         caseId: 7,
         fileName: 'court-order.pdf',
         filePath: '/private/vault/v_0123456789abcdef0123456789abcdef.cpv',
