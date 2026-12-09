@@ -22,7 +22,11 @@ def configure_manifest(manifest_path: Path) -> None:
     def ensure_permission(permission: str) -> None:
         if not any(node.get(ANDROID + "name") == permission
                    for node in root.findall("uses-permission")):
-            ET.SubElement(root, "uses-permission", {ANDROID + "name": permission})
+            # Android manifest permissions belong before the application node.
+            root.insert(
+                list(root).index(app),
+                ET.Element("uses-permission", {ANDROID + "name": permission}),
+            )
 
     def ensure_receiver(class_name: str, actions: tuple[str, ...] = ()) -> None:
         matches = [node for node in app.findall("receiver")
