@@ -41,7 +41,10 @@ for destructive in ("txn.delete(tableHistory", "txn.delete(tableWitnesses", "txn
 restore = db_code.split("Future<int> restoreCase(", 1)[1].split("Future<int> purgeCase(", 1)[0]
 assert restore.index("_rejectDuplicate(txn, item)") < restore.index("txn.update(tableCases")
 assert "'deleted_at_utc': null" in restore
-assert "deleted_at_utc IS NULL" in db_code[db_code.index("Future<void> _rejectDuplicate"):db_code.index("Future<int> updateSuchnaTag")]
+duplicate_lookup = db_code.split("Future<List<CaseModel>> _findDuplicateCases(", 1)[1].split(
+    "Future<List<CaseModel>> findDuplicateCases(", 1
+)[0]
+assert "deleted_at_utc IS NULL" in duplicate_lookup
 
 # Permanent purge is recycle-bin-only, audited first, and cascades related records.
 purge = db_code.split("Future<int> purgeCase(", 1)[1].split("Future<void> deleteAllCases(", 1)[0]
