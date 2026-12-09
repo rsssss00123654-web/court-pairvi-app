@@ -122,7 +122,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         _courtName = c.courtName;
       } else {
         _courtName = 'अन्य (मैन्युअल लिखें)';
-        _customCourtCtrl.text = c.courtName == 'अन्य' ? '' : c.courtName;
+        _customCourtCtrl.text = c.courtName;
       }
       _caseStage = AppConstants.stages.contains(c.caseStage) ? c.caseStage : AppConstants.stages.first;
       _fileCategory = AppConstants.fileCategories.contains(c.fileCategory) ? c.fileCategory : 'General';
