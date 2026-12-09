@@ -367,7 +367,11 @@ class PortableBackupService {
       try {
         await raf.setPosition(headerInfo.payloadOffset);
         final sink = ciphertextFile.openWrite();
-        await sink.addStream(raf);
+        while (true) {
+          final chunk = await raf.read(64 * 1024);
+          if (chunk.isEmpty) break;
+          sink.add(chunk);
+        }
         await sink.flush();
         await sink.close();
       } finally {
