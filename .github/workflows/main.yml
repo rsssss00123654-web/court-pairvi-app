@@ -361,8 +361,8 @@ jobs:
           # Audit the effective release manifest after all plugin/library manifests
           # have been merged. Fail closed if a dependency adds an unapproved permission.
           mapfile -t MERGED_MANIFESTS < <(
-            find build/app/intermediates -type f -name AndroidManifest.xml \\
-              | grep -E '/(merged_manifests|merged_manifest|packaged_manifests|packaged_manifest)/release/' \\
+            find build/app/intermediates -type f -name AndroidManifest.xml 
+              | grep -E '/(merged_manifests|merged_manifest|packaged_manifests|packaged_manifest)/release/' 
               | sort
           )
           if [ "${#MERGED_MANIFESTS[@]}" -eq 0 ]; then

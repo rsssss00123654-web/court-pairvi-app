@@ -4,14 +4,14 @@
 
 ## Permission inventory
 
-| Capability | Android access path | Runtime permission requested by this app | Denial/cancellation behavior |
+| Capability | Android access path / declared permission | Runtime permission requested by this app | Denial/cancellation behavior |
 |---|---|---:|---|
 | Camera capture / OCR image | Android image-capture intent through `image_picker` | None declared by the app | Picker returns no file or throws; the form stays open and no attachment is committed. |
 | Photo selection | Android Photo Picker / system content intent | No broad photo/storage permission | Cancelled selection leaves the form unchanged. |
 | PDF / backup / CSV selection | Android system document picker (Storage Access Framework) via `file_picker` | No broad storage permission | Cancelled selection does not import or restore a file. |
 | Notifications | `flutter_local_notifications` | `POST_NOTIFICATIONS` on supported Android versions | Reminder scheduling returns false; the case/task data is already stored and remains available. |
 | Reminder restore after reboot | Local notification boot receiver | `RECEIVE_BOOT_COMPLETED` (non-runtime) | Only automatic reminder delivery is affected. |
-| Device unlock | `local_auth` | `USE_BIOMETRIC` | App remains locked; no record is deleted or replaced. |
+| Device unlock | `local_auth`; manifest declaration `USE_BIOMETRIC` | No separate runtime prompt from the app; the OS controls PIN/biometric authentication | App remains locked; no record is deleted or replaced. |
 
 The generated/effective Android manifest is restricted to the required S06 set plus narrowly reviewed optional camera/vibration/legacy-fingerprint entries. Broad storage, media-library, location, contacts, microphone, phone-state, exact-alarm and Internet permissions are not approved. The CI audit reads the **merged release manifest**, so permissions introduced by plugin manifests are checked too.
 
