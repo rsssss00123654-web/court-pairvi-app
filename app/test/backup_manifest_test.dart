@@ -237,8 +237,12 @@ void main() {
       final stagedBackup = File(p.join(retained.path, '.staging_interrupted.pairvi'));
       final restoreTemp = File(p.join(temporary.path, 'restore_stale.plain'));
       final legacyTemp = File(p.join(temporary.path, 'court-pairvi-stale.pairvi'));
+      final payloadTemp = File(p.join(temporary.path, 'pairvi_payload_stale.json'));
+      final tableTemp = Directory(p.join(temporary.path, 'pairvi_tables_stale'));
       final userFile = File(p.join(temporary.path, 'keep.txt'));
 
+      await tableTemp.create(recursive: true);
+      await File(p.join(tableTemp.path, 'cases.json')).writeAsString('synthetic');
       for (final file in [
         exportTemp,
         importTemp,
@@ -247,6 +251,7 @@ void main() {
         stagedBackup,
         restoreTemp,
         legacyTemp,
+        payloadTemp,
         userFile,
       ]) {
         await file.writeAsString('synthetic');
@@ -264,6 +269,8 @@ void main() {
       expect(await importTemp.exists(), isFalse);
       expect(await restoreTemp.exists(), isFalse);
       expect(await legacyTemp.exists(), isFalse);
+      expect(await payloadTemp.exists(), isFalse);
+      expect(await tableTemp.exists(), isFalse);
       expect(await unrelated.exists(), isTrue);
       expect(await localBackup.exists(), isTrue);
       expect(await stagedBackup.exists(), isFalse);
