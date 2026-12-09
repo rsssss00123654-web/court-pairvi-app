@@ -141,6 +141,8 @@ for required_text in (
     "sourceDraftId: _currentDraftId",
     "_pendingAttachments.isNotEmpty",
     "_recoveringCameraData",
+    "if (_recoveringCameraData)",
+    "_recoveringCameraData ? null : _save",
     "ड्राफ्ट सक्रिय मुकदमा/डैशबोर्ड की गिनती में शामिल नहीं होगा",
 ):
     if required_text not in form:
