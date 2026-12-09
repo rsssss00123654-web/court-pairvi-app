@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression checks for Blueprint V2.4 C02 priority and pending-age behavior."""
 from pathlib import Path
+import re
+import sqlite3
 
 root = Path(__file__).resolve().parents[2]
 database = (root / "app/lib/database/database_helper.dart").read_text(encoding="utf-8")
@@ -47,5 +49,34 @@ if create_start < 0 or upgrade_start < 0:
     raise SystemExit("C02 could not locate the case creation / upgrade blocks")
 if database.find("pending_since_date TEXT DEFAULT ''", create_start, upgrade_start) < 0:
     raise SystemExit("C02 fresh cases table does not include the pending-age date")
+
+# Execute the exact three upgrade definitions on a representative v8 SQLite table.
+upgrade_block = database.split("const caseColumns = <String, String>{", 1)[1].split("};", 1)[0]
+definitions = {}
+for column in ("priority", "priority_reason", "pending_since_date"):
+    match = re.search(r"^\\s*'" + re.escape(column) + r"':\\s*\"([^\"]+)\"", upgrade_block, re.MULTILINE)
+    if match is None:
+        raise SystemExit(f"C02 migration definition for {column} could not be parsed")
+    definitions[column] = match.group(1)
+
+migration_db = sqlite3.connect(":memory:")
+migration_db.execute("CREATE TABLE cases (id INTEGER PRIMARY KEY, mukadma_no TEXT NOT NULL)")
+migration_db.execute("INSERT INTO cases (id, mukadma_no) VALUES (7, '12/2024')")
+for column, definition in definitions.items():
+    migration_db.execute(f"ALTER TABLE cases ADD COLUMN {column} {definition}")
+migrated = migration_db.execute(
+    "SELECT id, mukadma_no, priority, priority_reason, pending_since_date FROM cases WHERE id = 7"
+).fetchone()
+if migrated != (7, "12/2024", "normal", "", ""):
+    raise SystemExit(f"C02 migration changed legacy row data/defaults: {migrated}")
+try:
+    migration_db.execute(
+        "INSERT INTO cases (mukadma_no, priority) VALUES ('13/2024', 'urgent')"
+    )
+except sqlite3.IntegrityError:
+    pass
+else:
+    raise SystemExit("C02 priority CHECK constraint accepted an invalid value")
+migration_db.close()
 
 print("C02 priority and pending-age regression checks passed.")
