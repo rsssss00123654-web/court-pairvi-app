@@ -112,10 +112,14 @@ class DatabaseHelper {
     final caseDetails = '{"case_id":$caseId}';
     return db.query(
       AuditTrailService.tableName,
-      where: "(entity_type = 'case' AND entity_id = ?) "
-          "OR (entity_type IN ('accused_group', 'witness_group') AND entity_id = ?) "
-          "OR details_json = ?",
-      whereArgs: [caseIdText, caseIdText, caseDetails],
+      where: "(entity_type = 'case' AND entity_id = ? "
+          "AND event_type IN ('case.created', 'case.updated', 'case.imported')) "
+          "OR (entity_type = 'accused_group' AND entity_id = ? "
+          "AND event_type = 'accused.replaced') "
+          "OR (entity_type = 'witness_group' AND entity_id = ? "
+          "AND event_type = 'witnesses.replaced') "
+          "OR (details_json = ? AND event_type IN ('witness.created', 'attachment.created'))",
+      whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails],
       orderBy: 'id DESC',
       limit: safeLimit,
     );
