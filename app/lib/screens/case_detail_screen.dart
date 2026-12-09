@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../services/attachment_vault_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
@@ -190,28 +190,22 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       }
       if (!mounted) return;
 
-      final appDir = await getApplicationDocumentsDirectory();
-      if (!mounted) return;
-      final attDir = Directory(p.join(appDir.path, 'attachments'));
-      if (!await attDir.exists()) {
-        await attDir.create(recursive: true);
+      final stored = await AttachmentVaultService.instance.storeFile(srcPath);
+      try {
+        await DatabaseHelper.instance.addAttachment(
+          AttachmentItem(
+            caseId: widget.caseItem.id!,
+            fileName: fileName,
+            filePath: stored.filePath,
+            fileType: type,
+            storageKind: 'vault',
+            vaultId: stored.id,
+          ),
+        );
+      } catch (_) {
+        await AttachmentVaultService.instance.deleteVaultFile(stored.filePath);
+        rethrow;
       }
-
-      final destPath = p.join(
-        attDir.path,
-        '${DateTime.now().microsecondsSinceEpoch}_$fileName',
-      );
-      await File(srcPath).copy(destPath);
-      if (!mounted) return;
-
-      await DatabaseHelper.instance.addAttachment(
-        AttachmentItem(
-          caseId: widget.caseItem.id!,
-          fileName: fileName,
-          filePath: destPath,
-          fileType: type,
-        ),
-      );
 
       if (!mounted) return;
       await _loadAll();
@@ -231,8 +225,19 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
 
   Future<void> _openAttachment(AttachmentItem attachment) async {
     try {
-      if (!await File(attachment.filePath).exists()) throw Exception('यह फ़ाइल फ़ोन में उपलब्ध नहीं है');
-      final result = await OpenFilex.open(attachment.filePath);
+      var openPath = attachment.filePath;
+      if (attachment.storageKind == 'vault') {
+        final preview = await AttachmentVaultService.instance.createPreview(
+          vaultPath: attachment.filePath,
+          originalFileName: attachment.fileName,
+        );
+        // Do not delete immediately: an external viewer can still be reading.
+        // Startup cleanup removes stale previews on the next app launch.
+        openPath = preview.file.path;
+      } else if (!await File(openPath).exists()) {
+        throw Exception('यह फ़ाइल फ़ोन में उपलब्ध नहीं है');
+      }
+      final result = await OpenFilex.open(openPath);
       if (!mounted) return;
       if (result.type != ResultType.done) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('फ़ाइल नहीं खुली: ${result.message}')));
