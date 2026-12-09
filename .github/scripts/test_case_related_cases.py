@@ -118,6 +118,11 @@ assert "_buildRelatedCasesTab()" in detail
 assert "_addRelatedCase()" in detail and "_removeRelatedCase(" in detail
 assert "db.getRelatedCases(id)" in detail
 assert "_isReadOnly" in detail
+assert (
+    "trailing: _isReadOnly ||" in detail
+    and "related.archivedAtUtc != null" in detail
+    and "related.deletedAtUtc != null" in detail
+), "Unlink action must be hidden when the related case is archived or recycled"
 assert "'case_related_cases'," in backup
 assert "table != 'case_related_cases'" in backup
 assert "rowsByTable['case_related_cases']" in backup
