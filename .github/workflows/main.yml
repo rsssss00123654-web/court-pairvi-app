@@ -89,13 +89,6 @@ jobs:
           grep -Fq 'ScheduledNotificationReceiver' "$MANIFEST"
           grep -Fq 'ScheduledNotificationBootReceiver' "$MANIFEST"
 
-      - name: Audit Android permissions and SDK dependencies (S06)
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 .github/scripts/audit_android_permissions.py app/android/app/src/main/AndroidManifest.xml app/pubspec.yaml
-          python3 .github/scripts/test_android_permissions.py
-
           # local_auth requires FragmentActivity and an AppCompat launch theme.
           ACTIVITY_FILE="$(find android/app/src/main/kotlin -type f -name 'MainActivity.kt' -print -quit)"
           test -n "$ACTIVITY_FILE"
@@ -200,6 +193,13 @@ jobs:
           grep -Fq 'isMinifyEnabled = false' "$GRADLE_FILE"
           grep -Fq 'isShrinkResources = false' "$GRADLE_FILE"
           grep -Fq 'signingConfig = signingConfigs.getByName("debug")' "$GRADLE_FILE"
+
+      - name: Audit Android permissions and SDK dependencies (S06)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/audit_android_permissions.py app/android/app/src/main/AndroidManifest.xml app/pubspec.yaml
+          python3 .github/scripts/test_android_permissions.py
 
       # Secrets are injected only into this non-PR step; PR workflows never receive them.
       - name: Prepare Android release signing
