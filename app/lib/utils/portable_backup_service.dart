@@ -60,6 +60,12 @@ class PortableBackupService {
     return directory;
   }
 
+  Future<String?> lastSuccessfulBackupAt() =>
+      SecureSettings.read('backup_last_success_utc');
+
+  Future<String?> lastBackupErrorAt() =>
+      SecureSettings.read('backup_last_error_utc');
+
   Future<int> retentionCount() async {
     final raw = await SecureSettings.read('backup_retention_count');
     final parsed = int.tryParse(raw ?? '');
