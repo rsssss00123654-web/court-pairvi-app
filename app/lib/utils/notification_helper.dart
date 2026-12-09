@@ -71,6 +71,8 @@ class NotificationHelper {
     required DateTime reminderAtUtc,
   }) async {
     final id = _taskNotificationId(taskId);
+    // Remove the previous schedule first, even when permission was revoked.
+    await _plugin.cancel(id);
     if (!await requestNotificationPermission()) return false;
     final scheduled = tz.TZDateTime.from(reminderAtUtc.toUtc(), tz.local);
     if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) {
@@ -87,8 +89,7 @@ class NotificationHelper {
         priority: Priority.high,
       ),
     );
-    // Same ID replaces the previous instance if the user edits the reminder.
-    await _plugin.cancel(id);
+    // Stable ID guarantees this task has at most one scheduled notification.
     await _plugin.zonedSchedule(
       id,
       'कोर्ट पैरवी कार्य रिमाइंडर',
