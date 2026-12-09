@@ -525,11 +525,43 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Future<void> _openWhatsApp(WitnessItem w) async {
     final clean = w.phone.replaceAll(RegExp(r'[^0-9]'), '');
     if (clean.isEmpty) return;
-    final msg = Uri.encodeComponent(
-      'नमस्कार ${w.name} जी, न्यायालय ${widget.caseItem.courtName} में मुकदमा सं. ${widget.caseItem.mukadmaNo} में आपकी गवाही ${AppConstants.formatDisplayDate(widget.caseItem.nextDate)} को नियत है।',
+    final phone = clean.substring(clean.length > 10 ? clean.length - 10 : 0);
+    final message =
+        'नमस्कार ${w.name} जी, न्यायालय ${widget.caseItem.courtName} में मुकदमा सं. ${widget.caseItem.mukadmaNo} में आपकी गवाही ${AppConstants.formatDisplayDate(widget.caseItem.nextDate)} को नियत है।';
+    final uri = Uri.https('wa.me', '/91$phone', {'text': message});
+
+    // This is an external disclosure: show the exact case-related message
+    // before handing the phone number and text to WhatsApp.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('WhatsApp पर संदेश खोलें?'),
+        content: SingleChildScrollView(
+          child: Text(
+            'गवाह का मोबाइल नंबर और नीचे दिया गया संदेश WhatsApp में pre-filled खुलेगा। '
+            'संदेश प्राप्तकर्ता को तभी जाएगा जब आप WhatsApp में स्वयं Send दबाएँ।\\n\\n$message',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('WhatsApp खोलें'),
+          ),
+        ],
+      ),
     );
-    final uri = Uri.parse('https://wa.me/91${clean.substring(clean.length > 10 ? clean.length - 10 : 0)}?text=$msg');
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!mounted || confirmed != true) return;
+
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('WhatsApp नहीं खुल सका।')),
+      );
+    }
   }
 
   @override

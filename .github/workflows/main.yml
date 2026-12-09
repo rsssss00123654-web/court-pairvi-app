@@ -357,6 +357,23 @@ jobs:
           flutter build apk --release
           APK="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK"
+
+          # Audit the effective release manifest after all plugin/library manifests
+          # have been merged. Fail closed if a dependency adds an unapproved permission.
+          mapfile -t MERGED_MANIFESTS < <(
+            find build/app/intermediates -type f -name AndroidManifest.xml \\
+              | grep -E '/(merged_manifests|merged_manifest|packaged_manifests|packaged_manifest)/release/' \\
+              | sort
+          )
+          if [ "${#MERGED_MANIFESTS[@]}" -eq 0 ]; then
+            echo "Could not locate the effective release Android manifest for S06 audit"
+            find build/app/intermediates -type f -name AndroidManifest.xml -print
+            exit 1
+          fi
+          for manifest in "${MERGED_MANIFESTS[@]}"; do
+            python3 ../.github/scripts/test_s06_permissions_audit.py --manifest "$manifest"
+          done
+
           sha256sum "$APK" > "$APK.sha256"
 
       - name: Upload APK

@@ -14,11 +14,28 @@ class NotificationHelper {
     await _plugin.initialize(settings);
   }
 
+  /// Resolves the final OS notification state. An unknown state is denied
+  /// rather than silently claiming that a reminder can be delivered.
+  static bool resolvePermissionStatus({
+    required bool? notificationsEnabled,
+    required bool? permissionRequested,
+  }) {
+    return notificationsEnabled ?? permissionRequested ?? false;
+  }
+
   static Future<bool> requestNotificationPermission() async {
     final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     if (android == null) return true;
-    return await android.requestNotificationsPermission() ??
-        await android.areNotificationsEnabled() ?? true;
+
+    // Do not show a runtime prompt when notifications are already enabled.
+    if (await android.areNotificationsEnabled() == true) return true;
+
+    final requested = await android.requestNotificationsPermission();
+    final enabled = await android.areNotificationsEnabled();
+    return resolvePermissionStatus(
+      notificationsEnabled: enabled,
+      permissionRequested: requested,
+    );
   }
 
   /// सुबह तय समय पर दैनिक पैरवी रिमाइंडर शेड्यूल करता है
