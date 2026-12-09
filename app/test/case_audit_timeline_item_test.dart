@@ -38,6 +38,17 @@ void main() {
       expect(witness.label, isNot(contains('PRIVATE PERSON')));
     });
 
+    test('checklist audit labels never expose task titles or payload details', () {
+      final item = CaseAuditTimelineItem.fromAuditEvent({
+        'id': 16,
+        'event_type': 'case_checklist.item_added',
+        'entity_id': 'private-case-id',
+        'details_json': '{"title":"PRIVATE CHECKLIST TEXT"}',
+      });
+      expect(item.label, 'तैयारी सूची में कार्य जोड़ा गया');
+      expect(item.label, isNot(contains('PRIVATE')));
+    });
+
     test('unknown event types use a generic label', () {
       final item = CaseAuditTimelineItem.fromAuditEvent({
         'id': 15,

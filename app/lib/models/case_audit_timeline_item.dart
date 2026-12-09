@@ -21,6 +21,10 @@ class CaseAuditTimelineItem {
     'witnesses.replaced': 'गवाहों की सूची बदली गई',
     'witness.created': 'गवाह जोड़ा गया',
     'attachment.created': 'दस्तावेज़ संलग्न किया गया',
+    'case_checklist.initialized': 'सुनवाई तैयारी चेकलिस्ट शुरू की गई',
+    'case_checklist.item_added': 'तैयारी सूची में कार्य जोड़ा गया',
+    'case_checklist.item_updated': 'तैयारी सूची की स्थिति बदली गई',
+    'case_checklist.item_deleted': 'तैयारी सूची से कार्य हटाया गया',
   };
 
   factory CaseAuditTimelineItem.fromAuditEvent(

@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../models/case_checklist_item.dart';
 import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
@@ -42,7 +43,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 9;
+  static const int _dbVersion = 10;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
@@ -50,6 +51,7 @@ class DatabaseHelper {
   static const String tableAttachments = 'case_attachments';
   static const String tableAttachmentFileJournal = 'attachment_file_journal';
   static const String tablePairviTasks = 'pairvi_tasks';
+  static const String tableCaseChecklistItems = 'case_checklist_items';
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -113,7 +115,9 @@ class DatabaseHelper {
     return db.query(
       AuditTrailService.tableName,
       where: "(entity_type = 'case' AND entity_id = ? "
-          "AND event_type IN ('case.created', 'case.updated', 'case.imported')) "
+          "AND event_type IN ('case.created', 'case.updated', 'case.imported', "
+          "'case_checklist.initialized', 'case_checklist.item_added', "
+          "'case_checklist.item_updated', 'case_checklist.item_deleted')) "
           "OR (entity_type = 'accused_group' AND entity_id = ? "
           "AND event_type = 'accused.replaced') "
           "OR (entity_type = 'witness_group' AND entity_id = ? "
@@ -352,6 +356,7 @@ class DatabaseHelper {
     ''');
     await _createAttachmentFileJournal(db);
     await _createPairviTasksTable(db);
+    await _createCaseChecklistTable(db);
     await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
@@ -471,12 +476,31 @@ class DatabaseHelper {
     );
   }
 
+  Future<void> _createCaseChecklistTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableCaseChecklistItems (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 120),
+        is_done INTEGER NOT NULL DEFAULT 0 CHECK(is_done IN (0, 1)),
+        sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0),
+        created_at_utc TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_case_checklist_case_order '
+      'ON $tableCaseChecklistItems(case_id, sort_order, id)',
+    );
+  }
+
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     // SQLite runs onUpgrade in a transaction. Do not swallow migration errors:
     // a failed migration must abort so the database version is not advanced.
     await _createMissingRelatedTables(db);
     await _createAuditTable(db);
     await _createPairviTasksTable(db);
+    await _createCaseChecklistTable(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -688,6 +712,70 @@ class DatabaseHelper {
     });
   }
 
+  Future<List<CaseChecklistItem>> getCaseChecklistItems(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'sort_order ASC, id ASC');
+    return rows.map(CaseChecklistItem.fromMap).toList(growable: false);
+  }
+
+  Future<int> addDefaultCaseChecklistItems(int caseId) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final caseRows = await txn.query(tableCases, columns: ['id'], where: 'id = ?', whereArgs: [caseId], limit: 1);
+      if (caseRows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final existing = await txn.query(tableCaseChecklistItems, columns: ['id'], where: 'case_id = ?', whereArgs: [caseId], limit: 1);
+      if (existing.isNotEmpty) return 0;
+      final now = DateTime.now().toUtc().toIso8601String();
+      for (var index = 0; index < CaseChecklistItem.defaultTitles.length; index++) {
+        await txn.insert(tableCaseChecklistItems, {
+          'case_id': caseId, 'title': CaseChecklistItem.defaultTitles[index],
+          'is_done': 0, 'sort_order': index, 'created_at_utc': now, 'updated_at_utc': now,
+        });
+      }
+      await AuditTrailService.append(txn, eventType: 'case_checklist.initialized', entityType: 'case', entityId: '$caseId', details: {'item_count': CaseChecklistItem.defaultTitles.length});
+      return CaseChecklistItem.defaultTitles.length;
+    });
+  }
+
+  Future<int> addCaseChecklistItem(int caseId, String rawTitle) async {
+    final title = rawTitle.trim();
+    if (title.isEmpty || title.length > 120) throw ArgumentError('चेकलिस्ट का कार्य 1 से 120 अक्षरों के बीच होना चाहिए।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final caseRows = await txn.query(tableCases, columns: ['id'], where: 'id = ?', whereArgs: [caseId], limit: 1);
+      if (caseRows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final maxRows = await txn.rawQuery('SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM $tableCaseChecklistItems WHERE case_id = ?', [caseId]);
+      final nextOrder = ((maxRows.first['max_order'] as num?)?.toInt() ?? -1) + 1;
+      final now = DateTime.now().toUtc().toIso8601String();
+      final id = await txn.insert(tableCaseChecklistItems, {'case_id': caseId, 'title': title, 'is_done': 0, 'sort_order': nextOrder, 'created_at_utc': now, 'updated_at_utc': now});
+      await AuditTrailService.append(txn, eventType: 'case_checklist.item_added', entityType: 'case', entityId: '$caseId', details: const {'action': 'item_added'});
+      return id;
+    });
+  }
+
+  Future<int> updateCaseChecklistItemDone(int itemId, bool isDone) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCaseChecklistItems, columns: ['case_id'], where: 'id = ?', whereArgs: [itemId], limit: 1);
+      if (rows.isEmpty) return 0;
+      final caseId = rows.first['case_id'] as int;
+      final changed = await txn.update(tableCaseChecklistItems, {'is_done': isDone ? 1 : 0, 'updated_at_utc': DateTime.now().toUtc().toIso8601String()}, where: 'id = ?', whereArgs: [itemId]);
+      if (changed > 0) await AuditTrailService.append(txn, eventType: 'case_checklist.item_updated', entityType: 'case', entityId: '$caseId', details: const {'action': 'item_completion'});
+      return changed;
+    });
+  }
+
+  Future<int> deleteCaseChecklistItem(int itemId) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCaseChecklistItems, columns: ['case_id'], where: 'id = ?', whereArgs: [itemId], limit: 1);
+      if (rows.isEmpty) return 0;
+      final caseId = rows.first['case_id'] as int;
+      final deleted = await txn.delete(tableCaseChecklistItems, where: 'id = ?', whereArgs: [itemId]);
+      if (deleted > 0) await AuditTrailService.append(txn, eventType: 'case_checklist.item_deleted', entityType: 'case', entityId: '$caseId', details: const {'action': 'item_deleted'});
+      return deleted;
+    });
+  }
   Future<void> _queueAttachmentFileDeletions(
     DatabaseExecutor txn,
     List<Map<String, Object?>> rows,
@@ -757,6 +845,7 @@ class DatabaseHelper {
       );
       await _queueAttachmentFileDeletions(txn, attachments);
       await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
@@ -781,6 +870,7 @@ class DatabaseHelper {
       );
       await _queueAttachmentFileDeletions(txn, attachments);
       await txn.delete(tableHistory);
+      await txn.delete(tableCaseChecklistItems);
       await txn.delete(tableWitnesses);
       await txn.delete(tableAccused);
       await txn.delete(tableAttachments);
@@ -851,9 +941,13 @@ class DatabaseHelper {
     final pairviTasks = data['pairvi_tasks'] == null
         ? <Map<String, Object?>>[]
         : rows('pairvi_tasks');
+    final caseChecklistItems = data['case_checklist_items'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_checklist_items');
 
     await db.transaction((txn) async {
       await txn.delete(tablePairviTasks);
+      await txn.delete(tableCaseChecklistItems);
       await txn.delete(tableAttachments);
       await txn.delete(tableHistory);
       await txn.delete(tableWitnesses);
@@ -871,6 +965,7 @@ class DatabaseHelper {
       await insertRows(tableWitnesses, witnesses);
       await insertRows(tableHistory, history);
       await insertRows(tablePairviTasks, pairviTasks);
+      await insertRows(tableCaseChecklistItems, caseChecklistItems);
 
       for (final row in attachments) {
         final archivePath = (row['file_path'] ?? '').toString();
