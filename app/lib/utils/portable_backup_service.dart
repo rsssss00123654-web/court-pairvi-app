@@ -103,6 +103,9 @@ class PortableBackupService {
       plaintextFile = await FullBackup.exportPayload(
         password,
         backupId: backupId,
+        portableSettings: {
+          'backupRetentionCount': await retentionCount(),
+        },
       );
       final clearLength = await plaintextFile.length();
       if (clearLength == 0 || clearLength > _maxPayloadBytes) {
@@ -277,6 +280,13 @@ class PortableBackupService {
         'data': base64Encode(box.cipherText),
       }), flush: true);
       await FullBackup.restore(legacyRestoreFile, password);
+      final portableSettings = opened.payload['portableSettings'];
+      if (portableSettings is Map) {
+        final retention = portableSettings['backupRetentionCount'];
+        if (retention is int && retention >= 1 && retention <= 10) {
+          await setRetentionCount(retention);
+        }
+      }
     } finally {
       await _deleteQuietly(legacyRestoreFile);
       await _deleteQuietly(opened.plaintextFile);
