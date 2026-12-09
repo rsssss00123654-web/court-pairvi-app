@@ -215,12 +215,17 @@ class DocumentVaultStorage {
     );
   }
 
-  Future<bool> _hasVaultArtifacts() async {
+  Future<bool> _hasCommittedVaultArtifacts() async {
     final root = await _vaultRoot();
     if (!await root.exists()) return false;
     await for (final entity in root.list(followLinks: false)) {
       if (entity is File && entity.path.endsWith(_vaultExtension)) return true;
     }
+    return false;
+  }
+
+  Future<bool> _hasVaultArtifacts() async {
+    if (await _hasCommittedVaultArtifacts()) return true;
     final staging = await _stagingDirectory();
     if (!await staging.exists()) return false;
     await for (final entity in staging.list(followLinks: false)) {
@@ -271,6 +276,13 @@ class DocumentVaultStorage {
       }
       // Preserve encrypted staging files for the database-backed S08 reconciler.
       // A completed authenticated ciphertext may exist here after process death.
+    } else if (await _hasCommittedVaultArtifacts()) {
+      // The write journal may be empty after all attachments were committed.
+      // Never allow the register to open with saved ciphertext but no keyset:
+      // a later attachment preview would otherwise fail after startup.
+      throw StateError(
+        'Document vault keyset is missing; existing encrypted files were preserved.',
+      );
     }
 
     _initialized = true;
