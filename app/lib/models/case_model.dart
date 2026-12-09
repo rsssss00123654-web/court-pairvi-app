@@ -14,6 +14,9 @@ class CaseModel {
   final String summonStatus;
   final String custodyStatus;
   final String disposalStatus;
+  final String priority;
+  final String priorityReason;
+  final String pendingSinceDate; // YYYY-MM-DD; blank means unknown
   final String disposalNote;
   final String chargesheetDate; // आरोप पत्र प्रेषित का दिनांक
   final String cognizanceDate;  // मा0 न्यायालय में संज्ञान लेने का दिनांक
@@ -44,6 +47,9 @@ class CaseModel {
     this.summonStatus = 'Not Issued',
     this.custodyStatus = 'ज़मानत पर',
     this.disposalStatus = 'लंबित',
+    this.priority = 'normal',
+    this.priorityReason = '',
+    this.pendingSinceDate = '',
     this.disposalNote = '',
     this.chargesheetDate = '',
     this.cognizanceDate = '',
@@ -65,6 +71,7 @@ class CaseModel {
     'file_category', 'summon_status', 'custody_status', 'disposal_status', 'disposal_note',
     'chargesheet_date', 'cognizance_date', 'charge_frame_date',
     'chief_exam', 'cross_exam', 're_exam', 'remaining_witnesses', 'next_action', 'cnr_no', 'pairvi_done_date', 'suchna_tag', 'remarks',
+    'priority', 'priority_reason', 'pending_since_date',
   ];
 
   Map<String, dynamic> toMap() => {
@@ -83,6 +90,9 @@ class CaseModel {
         'summon_status': summonStatus,
         'custody_status': custodyStatus,
         'disposal_status': disposalStatus,
+        'priority': priority,
+        'priority_reason': priorityReason,
+        'pending_since_date': pendingSinceDate,
         'disposal_note': disposalNote,
         'chargesheet_date': chargesheetDate,
         'cognizance_date': cognizanceDate,
@@ -114,6 +124,11 @@ class CaseModel {
         summonStatus: (map['summon_status'] ?? 'Not Issued').toString(),
         custodyStatus: (map['custody_status'] ?? 'ज़मानत पर').toString(),
         disposalStatus: (map['disposal_status'] ?? 'लंबित').toString(),
+        priority: const {'high', 'normal', 'low'}.contains((map['priority'] ?? 'normal').toString())
+            ? (map['priority'] ?? 'normal').toString()
+            : 'normal',
+        priorityReason: (map['priority_reason'] ?? '').toString().trim(),
+        pendingSinceDate: (map['pending_since_date'] ?? '').toString(),
         disposalNote: (map['disposal_note'] ?? '').toString(),
         chargesheetDate: (map['chargesheet_date'] ?? '').toString(),
         cognizanceDate: (map['cognizance_date'] ?? '').toString(),
@@ -135,14 +150,15 @@ class CaseModel {
         fileCategory, summonStatus, custodyStatus, disposalStatus, disposalNote,
         chargesheetDate, cognizanceDate, chargeFrameDate,
         chiefExam, crossExam, reExam, remainingWitnesses, nextAction, cnrNo,
-        pairviDoneDate, suchnaTag, remarks,
+        pairviDoneDate, suchnaTag, remarks, priority, priorityReason, pendingSinceDate,
       ];
 
   CaseModel copyWith({
     int? id, String? thana, String? mukadmaNo, String? crimeNo, int? year, String? sections,
     String? parties, String? courtName, String? caseStage, String? nextDate,
     String? prosecutionOfficer, String? fileCategory, String? summonStatus, String? custodyStatus,
-    String? disposalStatus, String? disposalNote, String? chargesheetDate,
+    String? disposalStatus, String? priority, String? priorityReason,
+    String? pendingSinceDate, String? disposalNote, String? chargesheetDate,
     String? cognizanceDate, String? chargeFrameDate, String? chiefExam,
     String? crossExam, String? reExam, String? remainingWitnesses,
     String? nextAction, String? cnrNo, String? pairviDoneDate, String? suchnaTag, String? remarks,
@@ -163,6 +179,9 @@ class CaseModel {
         summonStatus: summonStatus ?? this.summonStatus,
         custodyStatus: custodyStatus ?? this.custodyStatus,
         disposalStatus: disposalStatus ?? this.disposalStatus,
+        priority: priority ?? this.priority,
+        priorityReason: priorityReason ?? this.priorityReason,
+        pendingSinceDate: pendingSinceDate ?? this.pendingSinceDate,
         disposalNote: disposalNote ?? this.disposalNote,
         chargesheetDate: chargesheetDate ?? this.chargesheetDate,
         cognizanceDate: cognizanceDate ?? this.cognizanceDate,
@@ -177,6 +196,116 @@ class CaseModel {
         suchnaTag: suchnaTag ?? this.suchnaTag,
         remarks: remarks ?? this.remarks,
       );
+  static const Map<String, String> priorityLabels = {
+    'high': 'उच्च',
+    'normal': 'सामान्य',
+    'low': 'कम',
+  };
+
+  String get priorityLabel => priorityLabels[priority] ?? 'सामान्य';
+
+  int? pendingAgeDays({DateTime? asOf}) {
+    if (disposalStatus != 'लंबित' ||
+        !RegExp(r'^\d{4}-\d{2}-\d{2} {
+  final int? id;
+  final int caseId;
+  final String hearingDate;
+  final String stage;
+  final String orderNote;
+  final String nextDate;
+  const HearingHistoryItem({this.id, required this.caseId, required this.hearingDate, required this.stage, required this.orderNote, required this.nextDate});
+  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'hearing_date': hearingDate, 'stage': stage, 'order_note': orderNote, 'next_date': nextDate};
+  factory HearingHistoryItem.fromMap(Map<String, dynamic> m) => HearingHistoryItem(id: m['id'] as int?, caseId: m['case_id'] as int, hearingDate: '${m['hearing_date'] ?? ''}', stage: '${m['stage'] ?? ''}', orderNote: '${m['order_note'] ?? ''}', nextDate: '${m['next_date'] ?? ''}');
+}
+
+class AccusedItem {
+  final int? id;
+  final int caseId;
+  final String name;
+  final String custodyStatus;
+  const AccusedItem({this.id, required this.caseId, required this.name, this.custodyStatus = 'ज़मानत पर'});
+  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'custody_status': custodyStatus};
+  factory AccusedItem.fromMap(Map<String, dynamic> m) => AccusedItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', custodyStatus: '${m['custody_status'] ?? 'ज़मानत पर'}');
+}
+
+class WitnessItem {
+  final int? id;
+  final int caseId;
+  final String name;
+  final String role;
+  final String phone;
+  final String summonStatus;
+  final String examStatus;
+  const WitnessItem({this.id, required this.caseId, required this.name, required this.role, this.phone = '', this.summonStatus = 'लंबित', this.examStatus = 'अपरीक्षित'});
+  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'role': role, 'phone': phone, 'summon_status': summonStatus, 'exam_status': examStatus};
+  factory WitnessItem.fromMap(Map<String, dynamic> m) => WitnessItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', role: '${m['role'] ?? ''}', phone: '${m['phone'] ?? ''}', summonStatus: '${m['summon_status'] ?? 'लंबित'}', examStatus: '${m['exam_status'] ?? 'अपरीक्षित'}');
+}
+
+class AttachmentItem {
+  final int? id;
+  final int caseId;
+  final String fileName;
+  final String filePath;
+  final String fileType;
+  final String storageKind;
+  final String? vaultId;
+
+  const AttachmentItem({
+    this.id,
+    required this.caseId,
+    required this.fileName,
+    required this.filePath,
+    required this.fileType,
+    this.storageKind = 'legacy',
+    this.vaultId,
+  });
+
+  Map<String, dynamic> toMap() => {
+        if (id != null) 'id': id,
+        'case_id': caseId,
+        'file_name': fileName,
+        'file_path': filePath,
+        'file_type': fileType,
+        'storage_kind': storageKind,
+        'vault_id': vaultId ?? '',
+      };
+
+  factory AttachmentItem.fromMap(Map<String, dynamic> m) => AttachmentItem(
+        id: m['id'] as int?,
+        caseId: m['case_id'] as int,
+        fileName: '${m['file_name'] ?? ''}',
+        filePath: '${m['file_path'] ?? ''}',
+        fileType: '${m['file_type'] ?? 'image'}',
+        // Rows from pre-v6 databases and portable backups remain legacy.
+        storageKind: '${m['storage_kind'] ?? 'legacy'}',
+        vaultId: (m['vault_id'] as String?)?.isEmpty == true
+            ? null
+            : m['vault_id'] as String?,
+      );
+}
+).hasMatch(pendingSinceDate)) {
+      return null;
+    }
+    final parsed = DateTime.tryParse(pendingSinceDate);
+    if (parsed == null) return null;
+    final canonical = '${parsed.year.toString().padLeft(4, '0')}-'
+        '${parsed.month.toString().padLeft(2, '0')}-'
+        '${parsed.day.toString().padLeft(2, '0')}';
+    if (canonical != pendingSinceDate) return null;
+
+    final start = DateTime(parsed.year, parsed.month, parsed.day);
+    final reference = asOf ?? DateTime.now();
+    final end = DateTime(reference.year, reference.month, reference.day);
+    if (start.isAfter(end)) return null;
+    return end.difference(start).inDays;
+  }
+
+  String pendingAgeLabel({DateTime? asOf}) {
+    if (disposalStatus != 'लंबित') return 'लंबित आयु लागू नहीं';
+    final days = pendingAgeDays(asOf: asOf);
+    return days == null ? 'आधार तारीख़ अज्ञात' : '${days} दिन';
+  }
+
 }
 
 class HearingHistoryItem {
