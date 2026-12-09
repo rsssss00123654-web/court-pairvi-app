@@ -1491,7 +1491,22 @@ class DatabaseHelper {
   }
 
   Future<void> discardPendingVaultAttachment(String vaultId) async {
-    if (!RegExp(r'^[a-f0-9]{32}    final cleanReason = reason.trim();
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(vaultId)) {
+      throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
+    }
+    final db = await database;
+    final changed = await db.update(
+      tableAttachmentWriteJournal,
+      {'status': 'discard_pending'},
+      where: 'vault_id = ?',
+      whereArgs: [vaultId],
+    );
+    if (changed == 0) return;
+    await reconcilePendingAttachmentFileOperations();
+  }
+
+  Future<int> archiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
     if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव करने का कारण लिखें।');
     final db = await database;
     return db.transaction((txn) async {

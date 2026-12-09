@@ -315,7 +315,17 @@ class DocumentVaultStorage {
   }
 
   static void _validateVaultId(String vaultId) {
-    if (!RegExp(r'^[a-f0-9]{32}    final source = File(sourcePath);
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(vaultId)) {
+      throw ArgumentError('Invalid opaque vault identifier.');
+    }
+  }
+
+  /// Encrypt to staging and atomically rename. The source is never modified.
+  /// A caller may provide an ID already persisted in the S08 journal.
+  Future<VaultStoredFile> encryptFile(
+    String sourcePath, {String? vaultId}
+  ) async {
+    final source = File(sourcePath);
     if (!await source.exists()) {
       throw FileSystemException('Selected attachment does not exist.', sourcePath);
     }
