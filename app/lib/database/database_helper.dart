@@ -7,6 +7,7 @@ import '../models/case_model.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
 import '../utils/attachment_storage.dart';
+import '../services/document_vault_storage.dart';
 
 class DashboardSummary {
   final int totalCount;
@@ -35,12 +36,13 @@ class DatabaseHelper {
 
   static Database? _database;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 5;
+  static const int _dbVersion = 6;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
   static const String tableAccused = 'accused';
   static const String tableAttachments = 'case_attachments';
+  static const String tableAttachmentFileJournal = 'attachment_file_journal';
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -265,9 +267,12 @@ class DatabaseHelper {
         case_id INTEGER NOT NULL,
         file_name TEXT NOT NULL,
         file_path TEXT NOT NULL,
-        file_type TEXT DEFAULT 'image'
+        file_type TEXT DEFAULT 'image',
+        storage_kind TEXT NOT NULL DEFAULT 'legacy',
+        vault_id TEXT DEFAULT ''
       )
     ''');
+    await _createAttachmentFileJournal(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
     await db.execute('CREATE INDEX idx_cases_court ON $tableCases(court_name)');
@@ -322,7 +327,21 @@ class DatabaseHelper {
         case_id INTEGER NOT NULL,
         file_name TEXT NOT NULL DEFAULT '',
         file_path TEXT NOT NULL DEFAULT '',
-        file_type TEXT DEFAULT 'image'
+        file_type TEXT DEFAULT 'image',
+        storage_kind TEXT NOT NULL DEFAULT 'legacy',
+        vault_id TEXT DEFAULT ''
+      )
+    ''');
+    await _createAttachmentFileJournal(db);
+  }
+
+  Future<void> _createAttachmentFileJournal(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableAttachmentFileJournal (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_path TEXT NOT NULL,
+        storage_kind TEXT NOT NULL DEFAULT 'legacy',
+        created_at TEXT NOT NULL
       )
     ''');
   }
@@ -364,6 +383,13 @@ class DatabaseHelper {
     await _ensureColumn(
       db, tableAttachments, 'file_type', "TEXT DEFAULT 'image'",
     );
+    await _ensureColumn(
+      db, tableAttachments, 'storage_kind', "TEXT NOT NULL DEFAULT 'legacy'",
+    );
+    await _ensureColumn(
+      db, tableAttachments, 'vault_id', "TEXT DEFAULT ''",
+    );
+    await _createAttachmentFileJournal(db);
     await _ensureColumn(
       db, tableAccused, 'custody_status', "TEXT DEFAULT 'ज़मानत पर'",
     );
@@ -499,45 +525,99 @@ class DatabaseHelper {
     });
   }
 
-  Future<void> _deleteAttachmentFiles(Iterable<String> paths) async {
-    final documents = await getApplicationDocumentsDirectory();
-    for (final path in paths) {
+  Future<void> _queueAttachmentFileDeletions(
+    DatabaseExecutor txn,
+    List<Map<String, Object?>> rows,
+  ) async {
+    for (final row in rows) {
+      final path = (row['file_path'] ?? '').toString();
       if (path.isEmpty) continue;
-      // Database paths are data, not filesystem authority. Only remove a file
-      // whose lexical and resolved locations are inside our private attachments
-      // directory; a corrupt row must never delete an arbitrary device file.
-      await AttachmentStorage.deleteManagedFile(
-        documentsDirectoryPath: documents.path,
-        filePath: path,
-      );
+      await txn.insert(tableAttachmentFileJournal, {
+        'file_path': path,
+        'storage_kind': (row['storage_kind'] ?? 'legacy').toString(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+  }
+
+  /// Retries file cleanup after DB commits. Journal rows survive process death,
+  /// so a failed or interrupted delete never loses the file's cleanup intent.
+  Future<void> processPendingAttachmentFileDeletions() async {
+    final db = await database;
+    final pending = await db.query(
+      tableAttachmentFileJournal,
+      orderBy: 'id ASC',
+    );
+    final documents = await getApplicationDocumentsDirectory();
+    final vault = DocumentVaultStorage();
+
+    for (final operation in pending) {
+      final operationId = operation['id'];
+      final path = (operation['file_path'] ?? '').toString();
+      final kind = (operation['storage_kind'] ?? 'legacy').toString();
+      if (operationId is! int || path.isEmpty) continue;
+
+      try {
+        final file = File(path);
+        if (await file.exists()) {
+          if (kind == 'vault') {
+            await vault.deleteEncryptedFile(path);
+          } else {
+            final removed = await AttachmentStorage.deleteManagedFile(
+              documentsDirectoryPath: documents.path,
+              filePath: path,
+            );
+            // Keep the journal when the legacy path exists but is outside the
+            // guarded private attachments directory.
+            if (!removed && await file.exists()) continue;
+          }
+        }
+        await db.delete(
+          tableAttachmentFileJournal,
+          where: 'id = ?',
+          whereArgs: [operationId],
+        );
+      } catch (_) {
+        // Leave the journal row for an idempotent retry on the next launch.
+      }
     }
   }
 
   Future<int> deleteCase(int id) async {
     final db = await database;
-    final rows = await db.query(tableAttachments, columns: ['file_path'], where: 'case_id = ?', whereArgs: [id]);
     final deleted = await db.transaction((txn) async {
+      final attachments = await txn.query(
+        tableAttachments,
+        columns: ['file_path', 'storage_kind'],
+        where: 'case_id = ?',
+        whereArgs: [id],
+      );
+      await _queueAttachmentFileDeletions(txn, attachments);
       await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
       return txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
     });
-    await _deleteAttachmentFiles(rows.map((r) => (r['file_path'] ?? '').toString()));
+    await processPendingAttachmentFileDeletions();
     return deleted;
   }
 
   Future<void> deleteAllCases() async {
     final db = await database;
-    final rows = await db.query(tableAttachments, columns: ['file_path']);
     await db.transaction((txn) async {
+      final attachments = await txn.query(
+        tableAttachments,
+        columns: ['file_path', 'storage_kind'],
+      );
+      await _queueAttachmentFileDeletions(txn, attachments);
       await txn.delete(tableHistory);
       await txn.delete(tableWitnesses);
       await txn.delete(tableAccused);
       await txn.delete(tableAttachments);
       await txn.delete(tableCases);
     });
-    await _deleteAttachmentFiles(rows.map((r) => (r['file_path'] ?? '').toString()));
+    await processPendingAttachmentFileDeletions();
   }
 
   /// Returns a consistent snapshot of every user-data table for a full backup.
@@ -719,11 +799,19 @@ class DatabaseHelper {
 
   Future<int> deleteAttachment(int id) async {
     final db = await database;
-    final rows = await db.query(tableAttachments, columns: ['file_path'], where: 'id = ?', whereArgs: [id], limit: 1);
-    final deleted = await db.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
-    if (deleted > 0 && rows.isNotEmpty) {
-      await _deleteAttachmentFiles([(rows.first['file_path'] ?? '').toString()]);
-    }
+    final deleted = await db.transaction((txn) async {
+      final rows = await txn.query(
+        tableAttachments,
+        columns: ['file_path', 'storage_kind'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return 0;
+      await _queueAttachmentFileDeletions(txn, rows);
+      return txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+    });
+    await processPendingAttachmentFileDeletions();
     return deleted;
   }
 
