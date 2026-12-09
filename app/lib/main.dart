@@ -17,21 +17,78 @@ import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/notification_helper.dart';
 
+Future<void> _runStartupRecovery() async {
+  await AttachmentVaultService.instance.initialize();
+  await DatabaseHelper.instance.reconcilePendingAttachmentFileOperations();
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await NotificationHelper.init();
-
-  // Recover pending attachment deletions durably recorded before a prior
-  // process exit. Vault initialization is best-effort here: a damaged/missing
-  // keyset must keep the app fail-closed for vault operations, not rotate keys.
   try {
-    await AttachmentVaultService.instance.initialize();
-  } catch (_) {}
+    await _runStartupRecovery();
+  } catch (_) {
+    runApp(const StartupRecoveryBlockedApp());
+    return;
+  }
   try {
-    await DatabaseHelper.instance.processPendingAttachmentFileDeletions();
-  } catch (_) {}
-
+    await NotificationHelper.init();
+  } catch (_) {
+    // Notifications are optional; database/vault recovery is not.
+  }
   runApp(const CourtPairviApp());
+}
+
+class StartupRecoveryBlockedApp extends StatefulWidget {
+  const StartupRecoveryBlockedApp({super.key});
+
+  @override
+  State<StartupRecoveryBlockedApp> createState() => _StartupRecoveryBlockedAppState();
+}
+
+class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
+  bool _retrying = false;
+
+  Future<void> _retry() async {
+    if (_retrying) return;
+    setState(() => _retrying = true);
+    try {
+      await _runStartupRecovery();
+      runApp(const CourtPairviApp());
+    } catch (_) {
+      if (mounted) setState(() => _retrying = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.lock_outline, size: 48),
+              const SizedBox(height: 16),
+              const Text(
+                'रजिस्टर की recovery पूरी नहीं हो सकी। आपका encrypted डेटा सुरक्षित रखा गया है। सुरक्षा के लिए ऐप ने रजिस्टर खोलना रोक दिया है।',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _retrying ? null : _retry,
+                icon: _retrying
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.refresh),
+                label: const Text('Recovery फिर चलाएँ'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class CourtPairviApp extends StatefulWidget {
