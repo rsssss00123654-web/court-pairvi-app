@@ -16,7 +16,7 @@ The write journal is schema version 14. Its table and index are created by both 
 
 ## Restart reconciliation
 
-On startup, vault initialization preserves encrypted staging artifacts. Once SQLite is open, the reconciler processes journal rows in creation order:
+On startup, vault initialization removes stale plaintext preview files first, then validates the keyset while preserving encrypted staging artifacts. Once SQLite is open, the reconciler processes journal rows in creation order:
 
 - pending with a staged ciphertext: atomically promote, authenticate, then finish the attachment metadata transaction when its case ID is known.
 - pending with only a final ciphertext: authenticate it and complete the same operation.
@@ -25,6 +25,7 @@ On startup, vault initialization preserves encrypted staging artifacts. Once SQL
 - ready with no case assignment: preserve it as an unassigned, recoverable attachment. The case form asks the owner before attaching it to the currently open case.
 - If a recorded target case has since been archived, recycled or purged, preserve the verified file as unassigned and require the owner to choose a destination; recovery does not reopen or recreate that case.
 - discard_pending: remove only the two exact app-private paths derived from the opaque ID, then consume the journal.
+- Renaming a staged attachment updates its durable journal before the form UI changes, so mutable display names cannot make Save fail.
 
 Duplicate rows, unknown status, mismatched metadata, invalid opaque IDs, unsafe paths, missing key material, or failed Tink authentication stop startup recovery. No ciphertext is overwritten, no corrupted file is silently deleted, and no plaintext/legacy fallback is attempted. The app displays a recovery-blocked screen with a retry action instead of opening the register.
 

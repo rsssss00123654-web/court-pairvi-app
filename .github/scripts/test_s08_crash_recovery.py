@@ -36,6 +36,7 @@ for source, label in ((form, "case form"), (detail, "case detail")):
 assert "caseId: widget.existingCase?.id" not in form, "form draft attachments must stay unassigned until Save"
 assert "renameStagedVaultAttachment(vaultId, newName)" in form, "staged rename must update its durable journal"
 assert "stageVaultBytes(" in backup and "commitStagedAttachmentJournal(" in backup
+assert "final pendingWrites = await txn.query(" in backup, "backup must recheck pending writes inside its snapshot transaction"
 
 assert "reconcilePendingAttachmentFileOperations()" in main
 assert "StartupRecoveryBlockedApp" in main
