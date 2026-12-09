@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
@@ -5,6 +6,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
 import '../models/case_checklist_item.dart';
+import '../models/case_draft.dart';
 import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
@@ -43,7 +45,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 10;
+  static const int _dbVersion = 11;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
@@ -52,6 +54,7 @@ class DatabaseHelper {
   static const String tableAttachmentFileJournal = 'attachment_file_journal';
   static const String tablePairviTasks = 'pairvi_tasks';
   static const String tableCaseChecklistItems = 'case_checklist_items';
+  static const String tableCaseDrafts = 'case_drafts';
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -357,6 +360,7 @@ class DatabaseHelper {
     await _createAttachmentFileJournal(db);
     await _createPairviTasksTable(db);
     await _createCaseChecklistTable(db);
+    await _createCaseDraftsTable(db);
     await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
@@ -494,6 +498,21 @@ class DatabaseHelper {
     );
   }
 
+  Future<void> _createCaseDraftsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableCaseDrafts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 120),
+        payload_json TEXT NOT NULL CHECK(length(payload_json) BETWEEN 2 AND 131072),
+        created_at_utc TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_case_drafts_updated '
+      'ON $tableCaseDrafts(updated_at_utc DESC, id DESC)',
+    );
+  }
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     // SQLite runs onUpgrade in a transaction. Do not swallow migration errors:
     // a failed migration must abort so the database version is not advanced.
@@ -501,6 +520,7 @@ class DatabaseHelper {
     await _createAuditTable(db);
     await _createPairviTasksTable(db);
     await _createCaseChecklistTable(db);
+    await _createCaseDraftsTable(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -666,9 +686,21 @@ class DatabaseHelper {
     required List<AccusedItem> accused,
     required List<WitnessItem> witnesses,
     required List<AttachmentItem> attachments,
+    int? sourceDraftId,
   }) async {
     final db = await database;
     return db.transaction((txn) async {
+      if (sourceDraftId != null) {
+        final draft = await txn.query(
+          tableCaseDrafts,
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [sourceDraftId],
+          limit: 1,
+        );
+        if (draft.isEmpty) throw StateError('ड्राफ्ट अब उपलब्ध नहीं है; केस सुरक्षित नहीं हुआ।');
+        if (item.id != null) throw StateError('ड्राफ्ट को केवल नए मुकदमे में बदला जा सकता है।');
+      }
       await _rejectDuplicate(txn, item);
       final values = item.toMap()..remove('id');
       late final int caseId;
@@ -696,6 +728,16 @@ class DatabaseHelper {
         values['case_id'] = caseId;
         await txn.insert(tableAttachments, values);
       }
+      if (sourceDraftId != null) {
+        await txn.delete(tableCaseDrafts, where: 'id = ?', whereArgs: [sourceDraftId]);
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case_draft.activated',
+          entityType: 'case_draft',
+          entityId: '$sourceDraftId',
+          details: {'case_id': caseId},
+        );
+      }
       await AuditTrailService.append(
         txn,
         eventType: item.id == null ? 'case.created' : 'case.updated',
@@ -712,6 +754,89 @@ class DatabaseHelper {
     });
   }
 
+  Future<int> saveCaseDraft({
+    int? id,
+    required String title,
+    required Map<String, dynamic> payload,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('ड्राफ्ट का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    if (payload['version'] != 1 || payload['fields'] is! Map) {
+      throw ArgumentError('ड्राफ्ट का प्रारूप अमान्य है।');
+    }
+    final encoded = jsonEncode(payload);
+    if (encoded.length > 131072) {
+      throw ArgumentError('ड्राफ्ट बहुत बड़ा है। कुछ लंबे विवरण कम करके फिर सुरक्षित करें।');
+    }
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    return db.transaction((txn) async {
+      late final int draftId;
+      late final String eventType;
+      if (id == null) {
+        draftId = await txn.insert(tableCaseDrafts, {
+          'title': cleanTitle,
+          'payload_json': encoded,
+          'created_at_utc': now,
+          'updated_at_utc': now,
+        }, conflictAlgorithm: ConflictAlgorithm.abort);
+        eventType = 'case_draft.created';
+      } else {
+        final changed = await txn.update(
+          tableCaseDrafts,
+          {'title': cleanTitle, 'payload_json': encoded, 'updated_at_utc': now},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (changed != 1) throw StateError('ड्राफ्ट रिकॉर्ड नहीं मिला।');
+        draftId = id;
+        eventType = 'case_draft.updated';
+      }
+      await AuditTrailService.append(
+        txn,
+        eventType: eventType,
+        entityType: 'case_draft',
+        entityId: '$draftId',
+      );
+      return draftId;
+    });
+  }
+
+  Future<List<CaseDraft>> getCaseDrafts({String? query, int limit = 200}) async {
+    final db = await database;
+    final cleanQuery = query?.trim() ?? '';
+    final rows = await db.query(
+      tableCaseDrafts,
+      where: cleanQuery.isEmpty ? null : '(title LIKE ? OR payload_json LIKE ?)',
+      whereArgs: cleanQuery.isEmpty ? null : ['%$cleanQuery%', '%$cleanQuery%'],
+      orderBy: 'updated_at_utc DESC, id DESC',
+      limit: limit.clamp(1, 500).toInt(),
+    );
+    return rows.map(CaseDraft.fromMap).toList(growable: false);
+  }
+
+  Future<int> deleteCaseDraft(int id) async {
+    if (id <= 0) return 0;
+    final db = await database;
+    return db.transaction((txn) async {
+      final deleted = await txn.delete(
+        tableCaseDrafts,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (deleted > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case_draft.deleted',
+          entityType: 'case_draft',
+          entityId: '$id',
+        );
+      }
+      return deleted;
+    });
+  }
   Future<List<CaseChecklistItem>> getCaseChecklistItems(int caseId) async {
     final db = await database;
     final rows = await db.query(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'sort_order ASC, id ASC');
