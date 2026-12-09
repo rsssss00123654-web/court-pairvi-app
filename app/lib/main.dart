@@ -341,27 +341,73 @@ class _CaseQuickActionPickerDialog extends StatefulWidget {
 class _CaseQuickActionPickerDialogState
     extends State<_CaseQuickActionPickerDialog> {
   final TextEditingController _searchController = TextEditingController();
+  late List<CaseModel> _filteredCases;
+  int _searchGeneration = 0;
+  bool _isSearching = false;
+  String? _searchError;
+
+  @override
+  void initState() {
+    super.initState();
+    _filteredCases = widget.cases;
+  }
 
   @override
   void dispose() {
+    _searchGeneration++;
     _searchController.dispose();
     super.dispose();
   }
 
-  List<CaseModel> get _filteredCases {
-    final query = _searchController.text.trim().toLowerCase();
-    if (query.isEmpty) return widget.cases;
-    return widget.cases.where((item) {
-      final searchable = [
-        item.parties,
-        item.mukadmaNo,
-        item.crimeNo,
-        item.year.toString(),
-        item.courtName,
-        item.sections,
-      ].join(' ').toLowerCase();
-      return searchable.contains(query);
-    }).toList();
+  void _onSearchChanged(String value) {
+    final query = value.trim();
+    final request = ++_searchGeneration;
+    if (query.isEmpty) {
+      setState(() {
+        _filteredCases = widget.cases;
+        _isSearching = false;
+        _searchError = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _isSearching = true;
+      _searchError = null;
+    });
+    _searchCases(query, request);
+  }
+
+  Future<void> _searchCases(String query, int request) async {
+    try {
+      // Reuse the register's database search so existing witness and accused
+      // names are included without loading sensitive person data into the UI.
+      final databaseMatches =
+          await DatabaseHelper.instance.getFilteredCases(query: query);
+      if (!mounted || request != _searchGeneration) return;
+
+      final matchedCaseIds = databaseMatches.map((item) => item.id).toSet();
+      final normalizedQuery = query.toLowerCase();
+      final matches = widget.cases.where((item) {
+        // Keep the picker-specific year and court-name search as well.
+        final localFields =
+            [item.year.toString(), item.courtName].join(' ').toLowerCase();
+        return matchedCaseIds.contains(item.id) ||
+            localFields.contains(normalizedQuery);
+      }).toList();
+
+      setState(() {
+        _filteredCases = matches;
+        _isSearching = false;
+      });
+    } catch (_) {
+      if (!mounted || request != _searchGeneration) return;
+      setState(() {
+        _filteredCases = [];
+        _isSearching = false;
+        _searchError = 'खोज नहीं हो सकी। कृपया पुनः प्रयास करें।';
+      });
+    }
   }
 
   @override
@@ -378,38 +424,48 @@ class _CaseQuickActionPickerDialogState
               controller: _searchController,
               autofocus: true,
               decoration: const InputDecoration(
-                hintText: 'नाम, मुकदमा या अपराध संख्या खोजें',
+                hintText: 'मुकदमा, गवाह, अभियुक्त, संख्या या धारा खोजें',
                 prefixIcon: Icon(Icons.search),
                 border: OutlineInputBorder(),
                 isDense: true,
               ),
-              onChanged: (_) => setState(() {}),
+              onChanged: _onSearchChanged,
             ),
+            if (_isSearching) const LinearProgressIndicator(),
             const SizedBox(height: 10),
             Expanded(
-              child: cases.isEmpty
-                  ? const Center(child: Text('इस खोज से कोई मुकदमा नहीं मिला।'))
-                  : ListView.separated(
-                      itemCount: cases.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
-                      itemBuilder: (context, index) {
-                        final item = cases[index];
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                          title: Text(
-                            item.parties.isEmpty
-                                ? 'मुकदमा ${item.mukadmaNo}'
-                                : item.parties,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            'मु.अ.सं. ${item.crimeNo}/${item.year} • ${item.courtName} • ${AppConstants.formatDisplayDate(item.nextDate)}',
-                          ),
-                          onTap: () => Navigator.pop(context, item),
-                        );
-                      },
-                    ),
+              child: _isSearching && cases.isEmpty
+                  ? const Center(child: CircularProgressIndicator())
+                  : _searchError != null
+                      ? Center(child: Text(_searchError!))
+                      : cases.isEmpty
+                          ? const Center(
+                              child: Text('इस खोज से कोई मुकदमा नहीं मिला।'),
+                            )
+                          : ListView.separated(
+                              itemCount: cases.length,
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (context, index) {
+                                final item = cases[index];
+                                return ListTile(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  title: Text(
+                                    item.parties.isEmpty
+                                        ? 'मुकदमा \${item.mukadmaNo}'
+                                        : item.parties,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    'मु.अ.सं. \${item.crimeNo}/\${item.year} • \${item.courtName} • \${AppConstants.formatDisplayDate(item.nextDate)}',
+                                  ),
+                                  onTap: () => Navigator.pop(context, item),
+                                );
+                              },
+                            ),
             ),
           ],
         ),
