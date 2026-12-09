@@ -50,6 +50,29 @@ void main() {
       );
     });
 
+    test('same normalized CNR is decisive even if other fields differ', () {
+      expect(
+        CaseIdentity.matches(existing, {
+          ...existing,
+          'cnr_no': ' upab123456789012 ',
+          'mukadma_no': '99/2030',
+          'year': 2030,
+        }),
+        isTrue,
+      );
+    });
+
+    test('composite matching requires every identity field', () {
+      final withoutCnr = {...existing, 'cnr_no': ''};
+      expect(
+        CaseIdentity.matches(withoutCnr, {
+          ...withoutCnr,
+          'court_name': '',
+        }),
+        isFalse,
+      );
+    });
+
     test('incomplete identities are not duplicates', () {
       expect(CaseIdentity.matches({}, {}), isFalse);
     });

@@ -780,6 +780,66 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
+  Future<void> _showDuplicateCasesDialog(
+    List<CaseModel> duplicates,
+  ) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('डुप्लीकेट मुकदमा रोक दिया गया'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 360),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'इस CNR या पूरी मुकदमा-पहचान से मेल खाने वाला रिकॉर्ड पहले से मौजूद है। '
+                    'सुरक्षा के लिए सेव रोक दिया गया है। रिकॉर्ड अपने-आप merge नहीं होंगे।',
+                  ),
+                  const SizedBox(height: 8),
+                  ...duplicates.map((duplicate) {
+                    final thana = duplicate.thana.isEmpty
+                        ? 'उपलब्ध नहीं'
+                        : duplicate.thana;
+                    final cnr = duplicate.cnrNo.isEmpty
+                        ? 'उपलब्ध नहीं'
+                        : duplicate.cnrNo;
+                    return Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.warning_amber_rounded),
+                        title: Text(
+                          'मुकदमा ${duplicate.mukadmaNo}/${duplicate.year}',
+                        ),
+                        subtitle: Text(
+                          'अपराध संख्या: ${duplicate.crimeNo}\n'
+                          'थाना: $thana\n'
+                          'न्यायालय: ${duplicate.courtName}\n'
+                          'CNR: $cnr\n'
+                          'रिकॉर्ड ID: ${duplicate.id ?? '—'}',
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('समझ गया'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _save() async {
     if (_recoveringCameraData) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -841,6 +901,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       vaultId: att['vaultId'],
     )).toList();
     try {
+      final duplicates =
+          await DatabaseHelper.instance.findDuplicateCases(model);
+      if (duplicates.isNotEmpty) {
+        await _showDuplicateCasesDialog(duplicates);
+        return;
+      }
       await DatabaseHelper.instance.saveCaseWithRelatedData(
         item: model,
         sourceDraftId: _currentDraftId,

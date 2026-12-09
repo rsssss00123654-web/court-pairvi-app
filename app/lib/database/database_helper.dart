@@ -587,9 +587,15 @@ class DatabaseHelper {
     );
   }
 
-  /// Rejects a case whose stable identity already exists. A shared FIR alone
-  /// is not sufficient when two court cases have different CNRs.
-  Future<void> _rejectDuplicate(DatabaseExecutor db, CaseModel item) async {
+  /// Returns all existing records that share this case's stable identity.
+  ///
+  /// A matching CNR is decisive. When CNR is unavailable on either record,
+  /// the complete composite identity is required; a shared FIR alone is
+  /// never sufficient.
+  Future<List<CaseModel>> _findDuplicateCases(
+    DatabaseExecutor db,
+    CaseModel item,
+  ) async {
     final candidate = item.toMap();
     final cnr = CaseIdentity.normalize(candidate['cnr_no']);
     final thana = CaseIdentity.normalize(candidate['thana']);
@@ -609,7 +615,7 @@ class DatabaseHelper {
       );
       args.addAll([candidate['year'], thana, crimeNo]);
     }
-    if (predicates.isEmpty) return;
+    if (predicates.isEmpty) return const <CaseModel>[];
 
     final rows = await db.query(
       tableCases,
@@ -617,12 +623,26 @@ class DatabaseHelper {
       where: "id != ? AND deleted_at_utc IS NULL AND (${predicates.join(' OR ')})",
       whereArgs: args,
     );
-    if (rows.any((row) => CaseIdentity.matches(candidate, row))) {
+    return rows
+        .where((row) => CaseIdentity.matches(candidate, row))
+        .map((row) => CaseModel.fromMap(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
+  }
+
+  /// Preflight lookup used by the case form to explain why a save is blocked.
+  Future<List<CaseModel>> findDuplicateCases(CaseModel item) async {
+    final db = await database;
+    return _findDuplicateCases(db, item);
+  }
+
+  /// Enforces duplicate identity inside the same transaction as every write.
+  Future<void> _rejectDuplicate(DatabaseExecutor db, CaseModel item) async {
+    if ((await _findDuplicateCases(db, item)).isNotEmpty) {
       throw StateError('समान CNR / मुकदमा पहचान वाला रिकॉर्ड पहले से मौजूद है।');
     }
   }
 
-    Future<void> _ensureCaseActive(DatabaseExecutor txn, int caseId) async {
+  Future<void> _ensureCaseActive(DatabaseExecutor txn, int caseId) async {
     final rows = await txn.query(tableCases, columns: ['archived_at_utc', 'deleted_at_utc'],
       where: 'id = ?', whereArgs: [caseId], limit: 1);
     if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
