@@ -18,8 +18,8 @@ if "ScheduledNotificationReceiver" not in workflow_source:
 if "ScheduledNotificationBootReceiver" not in workflow_source:
     raise SystemExit("ScheduledNotificationBootReceiver missing from generated manifest setup")
 
-if "static const int _dbVersion = 8;" not in database_source:
-    raise SystemExit("D04 schema version 8 migration is missing")
+if "static const int _dbVersion = 9;" not in database_source:
+    raise SystemExit("D04 task schema is not included in the current database version 9 migration")
 if "await _createPairviTasksTable(db);" not in database_source:
     raise SystemExit("Task table is not wired into create/upgrade migrations")
 
