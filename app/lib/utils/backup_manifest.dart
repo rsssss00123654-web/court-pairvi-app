@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'dart:convert';
-
 import 'package:cryptography/cryptography.dart';
 
 import '../services/audit_trail_service.dart';
