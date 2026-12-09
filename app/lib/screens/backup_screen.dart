@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 import '../utils/full_backup.dart';
+import '../utils/portable_backup_service.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
 import '../models/pairvi_task.dart';
@@ -32,6 +33,23 @@ class _BackupScreenState extends State<BackupScreen> {
   bool _healthCheckRunning = false;
   List<HealthCheckItem>? _healthCheckResults;
   DateTime? _healthCheckedAt;
+  int _backupRetentionCount = 3;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBackupPreferences();
+  }
+
+  Future<void> _loadBackupPreferences() async {
+    try {
+      await PortableBackupService.instance.cleanupTemporaryFiles();
+      final count = await PortableBackupService.instance.retentionCount();
+      if (mounted) setState(() => _backupRetentionCount = count);
+    } catch (_) {
+      // Backup screen remains usable with the default retention count.
+    }
+  }
 
   Future<void> _exportCsv() async {
     setState(() => _busy = true);
@@ -115,7 +133,40 @@ class _BackupScreenState extends State<BackupScreen> {
             picked.files.single.path == null) {
           return;
         }
-        await FullBackup.restore(File(picked.files.single.path!), password);
+        final selectedFile = File(picked.files.single.path!);
+        final inspection = await PortableBackupService.instance.inspect(
+          selectedFile,
+          password,
+        );
+        if (!mounted) return;
+        final confirmRestore = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('बैकअप सत्यापित हो गया'),
+            content: Text(
+              'केस: ${inspection.caseCount}\\n'
+              'सुनवाई: ${inspection.hearingCount}\\n'
+              'गवाह: ${inspection.witnessCount}\\n'
+              'अभियुक्त: ${inspection.accusedCount}\\n'
+              'अटैचमेंट: ${inspection.attachmentCount}\\n'
+              'कार्य: ${inspection.taskCount}\\n'
+              'Audit events: ${inspection.auditEventCount}\\n\\n'
+              'यह Restore केवल खाली रजिस्टर में होगा। आगे बढ़ने पर डेटा इस डिवाइस में जोड़ा जाएगा।',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('रद्द करें'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Restore की पुष्टि करें'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmRestore != true) return;
+        await PortableBackupService.instance.restore(selectedFile, password);
         if (!mounted) return;
         widget.onDataChanged();
 
@@ -148,7 +199,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 ? 'एन्क्रिप्टेड बैकअप Restore हो गया। कोई लंबित कार्य रिमाइंडर नहीं था।'
                 : 'एन्क्रिप्टेड बैकअप Restore हो गया और कार्य रिमाइंडर फिर से सेट हो गए।');
       } else {
-        final file = await FullBackup.export(password);
+        final file = await PortableBackupService.instance.export(password);
         if (!mounted) return;
         await Share.shareXFiles(
           [XFile(file.path)],
@@ -466,8 +517,38 @@ class _BackupScreenState extends State<BackupScreen> {
                 const Text('पासवर्ड-सुरक्षित पूर्ण बैकअप', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 5),
                 const Text(
-                  'इसमें सक्रिय, आर्काइव और रीसायकल बिन के केस, अधूरे ड्राफ्ट, आरोपी, गवाह, सुनवाई इतिहास, तैयारी चेकलिस्ट और सभी फोटो/PDF AES-256-GCM से एन्क्रिप्ट होते हैं। Restore केवल खाली रजिस्टर में होगा; मौजूदा रिकॉर्ड नहीं मिटेंगे। पासवर्ड भूलने पर बैकअप नहीं खुलेगा।',
+                  'इसमें केस, सुनवाई, गवाह, आरोपी, कार्य, audit history और attachments शामिल हैं। नया बैकअप Tink Streaming AEAD से एन्क्रिप्ट होता है और उसकी key आपके पासवर्ड से सुरक्षित रहती है। पुराने encrypted backup भी Restore किए जा सकते हैं। Restore से पहले integrity जाँच और डेटा preview दिखेगा; Restore केवल खाली रजिस्टर में होगा।',
                   style: TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Expanded(child: Text('स्थानीय verified backup copies')),
+                    DropdownButton<int>(
+                      value: _backupRetentionCount,
+                      items: const [1, 2, 3, 5, 10]
+                          .map((count) => DropdownMenuItem<int>(
+                                value: count,
+                                child: Text('$count'),
+                              ))
+                          .toList(),
+                      onChanged: _busy
+                          ? null
+                          : (value) async {
+                              if (value == null) return;
+                              try {
+                                await PortableBackupService.instance
+                                    .setRetentionCount(value);
+                                if (mounted) {
+                                  setState(() => _backupRetentionCount = value);
+                                  _snack('अब $value verified backup copies रखी जाएँगी।');
+                                }
+                              } catch (_) {
+                                _snack('Backup retention setting बदली नहीं जा सकी।');
+                              }
+                            },
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 FilledButton.icon(
