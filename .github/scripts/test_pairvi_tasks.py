@@ -76,6 +76,8 @@ if schedule_position < 0 or permission_position > schedule_position:
     raise SystemExit("Task reminder should schedule only after permission is granted")
 if "await NotificationHelper.cancelTaskReminder(task.id!);" not in home_source:
     raise SystemExit("Completing/deleting a task does not cancel its reminder")
+if "task?.isDone == true || draft.reminderAtUtc == null" not in home_source:
+    raise SystemExit("Editing a completed task must not re-create its reminder")
 if "await NotificationHelper.scheduleTaskReminder(" not in backup_screen_source:
     raise SystemExit("Restored task reminders are not re-scheduled")
 if "if (task.id == null || task.isDone || task.reminderAtUtc == null) continue;" not in backup_screen_source:
