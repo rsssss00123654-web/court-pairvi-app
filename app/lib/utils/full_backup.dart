@@ -150,10 +150,9 @@ class FullBackup {
       throw const FormatException('बैकअप फ़ाइल का आकार अमान्य है।');
     }
     final envelope = jsonDecode(await file.readAsString());
-    final backupVersion = envelope is Map ? envelope['version'] : null;
     if (envelope is! Map ||
         envelope['format'] != 'court-pairvi-encrypted-backup' ||
-        (backupVersion != 1 && backupVersion != 2) ||
+        envelope['version'] != 1 ||
         envelope['kdf'] != 'PBKDF2-HMAC-SHA256' ||
         envelope['iterations'] != _iterations ||
         envelope['cipher'] != 'AES-256-GCM') {
@@ -178,14 +177,15 @@ class FullBackup {
       throw const FormatException('बैकअप का खुला हुआ आकार सीमा से अधिक है।');
     }
     final decoded = jsonDecode(utf8.decode(clearText));
+    final payloadVersion = decoded is Map ? decoded['version'] : null;
     if (decoded is! Map ||
         decoded['format'] != 'court-pairvi-encrypted-backup' ||
-        decoded['version'] != backupVersion ||
+        (payloadVersion != 1 && payloadVersion != 2) ||
         decoded['tables'] is! Map) {
       throw const FormatException('बैकअप डेटा अमान्य है।');
     }
     final rawTables = decoded['tables'] as Map;
-    final requiredTables = backupVersion == 1
+    final requiredTables = payloadVersion == 1
         ? _tables.where((table) => table != AuditTrailService.tableName)
         : _tables;
     for (final table in requiredTables) {
@@ -196,7 +196,7 @@ class FullBackup {
 
     final rowsByTable = <String, List<Map<String, dynamic>>>{};
     for (final table in _tables) {
-      final rawRows = backupVersion == 1 && table == AuditTrailService.tableName
+      final rawRows = payloadVersion == 1 && table == AuditTrailService.tableName
           ? const <dynamic>[]
           : rawTables[table] as List;
       rowsByTable[table] = rawRows.map((raw) {
@@ -205,8 +205,8 @@ class FullBackup {
       }).toList();
     }
 
-    final backupAuditKey = backupVersion == 2 ? decoded['auditKey'] : null;
-    if (backupVersion == 2) {
+    final backupAuditKey = payloadVersion == 2 ? decoded['auditKey'] : null;
+    if (payloadVersion == 2) {
       if (backupAuditKey is! String ||
           !await AuditTrailService.verifyRows(
             rowsByTable[AuditTrailService.tableName]!,
@@ -222,7 +222,10 @@ class FullBackup {
         throw const FormatException('बैकअप में केस ID अमान्य या दोहराई गई है।');
       }
     }
-    for (final table in _tables.skip(1)) {
+    const relatedTables = [
+      'hearing_history', 'witnesses', 'accused', 'case_attachments',
+    ];
+    for (final table in relatedTables) {
       for (final row in rowsByTable[table]!) {
         if (row['case_id'] is! int || !caseIds.contains(row['case_id'])) {
           throw FormatException('बैकअप में $table का केस लिंक अमान्य है।');
