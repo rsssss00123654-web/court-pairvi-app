@@ -220,7 +220,39 @@ class AttachmentItem {
   final String fileName;
   final String filePath;
   final String fileType;
-  const AttachmentItem({this.id, required this.caseId, required this.fileName, required this.filePath, required this.fileType});
-  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'file_name': fileName, 'file_path': filePath, 'file_type': fileType};
-  factory AttachmentItem.fromMap(Map<String, dynamic> m) => AttachmentItem(id: m['id'] as int?, caseId: m['case_id'] as int, fileName: '${m['file_name'] ?? ''}', filePath: '${m['file_path'] ?? ''}', fileType: '${m['file_type'] ?? 'image'}');
+  final String storageKind;
+  final String? vaultId;
+
+  const AttachmentItem({
+    this.id,
+    required this.caseId,
+    required this.fileName,
+    required this.filePath,
+    required this.fileType,
+    this.storageKind = 'legacy',
+    this.vaultId,
+  });
+
+  Map<String, dynamic> toMap() => {
+        if (id != null) 'id': id,
+        'case_id': caseId,
+        'file_name': fileName,
+        'file_path': filePath,
+        'file_type': fileType,
+        'storage_kind': storageKind,
+        'vault_id': vaultId ?? '',
+      };
+
+  factory AttachmentItem.fromMap(Map<String, dynamic> m) => AttachmentItem(
+        id: m['id'] as int?,
+        caseId: m['case_id'] as int,
+        fileName: '${m['file_name'] ?? ''}',
+        filePath: '${m['file_path'] ?? ''}',
+        fileType: '${m['file_type'] ?? 'image'}',
+        // Rows from pre-v6 databases and portable backups remain legacy.
+        storageKind: '${m['storage_kind'] ?? 'legacy'}',
+        vaultId: (m['vault_id'] as String?)?.isEmpty == true
+            ? null
+            : m['vault_id'] as String?,
+      );
 }
