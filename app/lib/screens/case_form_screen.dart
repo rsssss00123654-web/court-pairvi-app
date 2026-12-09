@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+import '../services/attachment_vault_service.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../utils/constants.dart';
@@ -131,17 +131,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   /// is open. Recover the returned image on form restoration instead of silently
   /// losing the user's attachment.
   Future<void> _recoverLostCameraData() async {
-    final recoveredFiles = <File>[];
+    final recovered = <Map<String, String>>[];
     try {
       final response = await ImagePicker().retrieveLostData();
       if (response.isEmpty) return;
       if (response.exception != null) throw response.exception!;
       final images = response.files;
       if (images == null || images.isEmpty) return;
-
-      final appDir = await getApplicationDocumentsDirectory();
-      final attachmentDir = Directory(p.join(appDir.path, 'attachments'));
-      await attachmentDir.create(recursive: true);
 
       for (final image in images) {
         final source = File(image.path);
@@ -150,37 +146,34 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           RegExp(r'[^A-Za-z0-9._-]'),
           '_',
         );
-        final destination = File(p.join(
-          attachmentDir.path,
-          'recovered_${DateTime.now().microsecondsSinceEpoch}_$safeName',
-        ));
-        await source.copy(destination.path);
-        recoveredFiles.add(destination);
+        final stored = await AttachmentVaultService.instance.storeFile(source.path);
+        recovered.add({
+          'name': safeName,
+          'path': stored.filePath,
+          'type': 'image',
+          'storageKind': 'vault',
+          'vaultId': stored.id,
+        });
       }
 
       if (!mounted) {
-        for (final file in recoveredFiles) {
-          if (await file.exists()) await file.delete();
+        for (final attachment in recovered) {
+          final path = attachment['path'];
+          if (path != null) {
+            await AttachmentVaultService.instance.deleteVaultFile(path);
+          }
         }
         return;
       }
-      if (recoveredFiles.isEmpty) return;
+      if (recovered.isEmpty) return;
 
-      setState(() {
-        for (final file in recoveredFiles) {
-          _pendingAttachments.add({
-            'name': p.basename(file.path).replaceFirst(RegExp(r'^recovered_\d+_'), ''),
-            'path': file.path,
-            'type': 'image',
-          });
-        }
-      });
+      setState(() => _pendingAttachments.addAll(recovered));
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            recoveredFiles.length == 1
-                ? 'कैमरे से वापस मिली फ़ोटो अटैचमेंट में जोड़ दी गई है।'
-                : '${recoveredFiles.length} वापस मिली फ़ोटो अटैचमेंट में जोड़ दी गई हैं।',
+            recovered.length == 1
+                ? 'कैमरे से वापस मिली फ़ोटो सुरक्षित अटैचमेंट में जोड़ दी गई है।'
+                : '${recovered.length} वापस मिली फ़ोटो सुरक्षित अटैचमेंट में जोड़ दी गई हैं।',
           ),
         ),
       );
@@ -247,14 +240,22 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   }
 
 
-  Future<void> _deletePendingAttachmentFiles() async {
-    for (final attachment in _pendingAttachments) {
-      final path = attachment['path'];
-      if (path == null || path.isEmpty) continue;
-      try {
+  Future<void> _deletePendingAttachment(Map<String, String> attachment) async {
+    final path = attachment['path'];
+    if (path == null || path.isEmpty) return;
+    try {
+      if (attachment['storageKind'] == 'vault') {
+        await AttachmentVaultService.instance.deleteVaultFile(path);
+      } else {
         final file = File(path);
         if (await file.exists()) await file.delete();
-      } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _deletePendingAttachmentFiles() async {
+    for (final attachment in _pendingAttachments) {
+      await _deletePendingAttachment(attachment);
     }
   }
 
@@ -325,22 +326,20 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       if (!mounted) return;
 
-      final appDir = await getApplicationDocumentsDirectory();
-      if (!mounted) return;
-      final attDir = Directory(p.join(appDir.path, 'attachments'));
-      if (!await attDir.exists()) {
-        await attDir.create(recursive: true);
+      final stored = await AttachmentVaultService.instance.storeFile(srcPath);
+      if (!mounted) {
+        await AttachmentVaultService.instance.deleteVaultFile(stored.filePath);
+        return;
       }
 
-      final dest = p.join(
-        attDir.path,
-        '${DateTime.now().microsecondsSinceEpoch}_$name',
-      );
-      await File(srcPath).copy(dest);
-      if (!mounted) return;
-
       setState(() {
-        _pendingAttachments.add({'name': name, 'path': dest, 'type': type});
+        _pendingAttachments.add({
+          'name': name,
+          'path': stored.filePath,
+          'type': type,
+          'storageKind': 'vault',
+          'vaultId': stored.id,
+        });
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('फ़ाइल सफलतापूर्वक जोड़ी गई')),
@@ -408,15 +407,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final oldPath = attachment['path'];
     if (oldPath == null || oldPath.isEmpty) return;
     try {
-      final oldFile = File(oldPath);
-      if (!await oldFile.exists()) {
-        throw Exception('फ़ाइल फ़ोन में उपलब्ध नहीं है');
+      var newPath = oldPath;
+      if (attachment['storageKind'] != 'vault') {
+        final oldFile = File(oldPath);
+        if (!await oldFile.exists()) {
+          throw Exception('फ़ाइल फ़ोन में उपलब्ध नहीं है');
+        }
+        newPath = p.join(p.dirname(oldPath), newName);
+        if (newPath != oldPath && await File(newPath).exists()) {
+          throw Exception('इस नाम की फ़ाइल पहले से मौजूद है');
+        }
+        if (newPath != oldPath) await oldFile.rename(newPath);
       }
-      final newPath = p.join(p.dirname(oldPath), newName);
-      if (newPath != oldPath && await File(newPath).exists()) {
-        throw Exception('इस नाम की फ़ाइल पहले से मौजूद है');
-      }
-      if (newPath != oldPath) await oldFile.rename(newPath);
       if (!mounted) return;
       setState(() {
         attachment['name'] = newName;
@@ -443,7 +445,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     var newPath = oldPath;
     var moved = false;
     try {
-      if (await oldFile.exists()) {
+      if (attachment.storageKind != 'vault' && await oldFile.exists()) {
         newPath = p.join(p.dirname(oldPath), newName);
         if (newPath != oldPath && await File(newPath).exists()) {
           throw Exception('इस नाम की फ़ाइल पहले से मौजूद है');
@@ -471,6 +473,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             fileName: newName,
             filePath: newPath,
             fileType: item.fileType,
+            storageKind: item.storageKind,
+            vaultId: item.vaultId,
           );
         }).toList();
       });
@@ -523,11 +527,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   Future<void> _openSavedAttachment(AttachmentItem attachment) async {
     try {
-      final file = File(attachment.filePath);
-      if (!await file.exists()) {
+      var openPath = attachment.filePath;
+      if (attachment.storageKind == 'vault') {
+        final preview = await AttachmentVaultService.instance.createPreview(
+          vaultPath: attachment.filePath,
+          originalFileName: attachment.fileName,
+        );
+        // External viewers may continue reading after OpenFilex returns. Keep
+        // the private preview until the next startup cleanup instead.
+        openPath = preview.file.path;
+      } else if (!await File(openPath).exists()) {
         throw Exception('यह फ़ाइल फ़ोन में उपलब्ध नहीं है');
       }
-      final result = await OpenFilex.open(attachment.filePath);
+      final result = await OpenFilex.open(openPath);
       if (!mounted) return;
       if (result.type != ResultType.done) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -587,7 +599,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
     final validWitnesses = _witnessDrafts.where((w) => w.nameCtrl.text.trim().isNotEmpty).toList();
     final pendingAttachments = _pendingAttachments.map((att) => AttachmentItem(
-      caseId: model.id ?? 0, fileName: att['name']!, filePath: att['path']!, fileType: att['type']!,
+      caseId: model.id ?? 0,
+      fileName: att['name']!,
+      filePath: att['path']!,
+      fileType: att['type']!,
+      storageKind: att['storageKind'] ?? 'legacy',
+      vaultId: att['vaultId'],
     )).toList();
     try {
       await DatabaseHelper.instance.saveCaseWithRelatedData(
@@ -906,15 +923,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                     onPressed: () => _renamePendingAttachment(a),
                                     onDeleted: () {
                                       setState(() => _pendingAttachments.remove(a));
-                                      final path = a['path'];
-                                      if (path != null) {
-                                        unawaited(() async {
-                                          try {
-                                            final file = File(path);
-                                            if (await file.exists()) await file.delete();
-                                          } catch (_) {}
-                                        }());
-                                      }
+                                      unawaited(_deletePendingAttachment(a));
                                     },
                                   ))
                               .toList(),
