@@ -27,14 +27,17 @@ checks = {
     "authenticated preflight before local publish": "await inspect(stagedContainer, password)" in portable and "await stagedContainer.rename(finalFile.path)" in portable,
     "default three local copies": "parsed ?? 3" in portable,
     "configurable retention": "setRetentionCount" in portable and "_rotateBackups()" in portable,
+    "temporary plaintext cleanup": "pairvi_payload_" in portable and "pairvi_tables_" in portable and "restore_" in portable,
     "old v1 backup restore compatibility": "FullBackup.restore(file, password)" in portable,
     "streamed restore uses shared validator": "FullBackup.restorePayload(payload)" in portable,
     "manifest counts and hashes": "record_count" in manifest and "sha256" in manifest and "schemaVersion" in manifest,
     "restore transaction row count verification": "Restore के बाद $table रिकॉर्ड संख्या सत्यापित नहीं हुई।" in full_backup,
     "restore relationship verification": "PRAGMA foreign_key_check" in full_backup and "related_case_id" in full_backup,
     "restore audit verification": "AuditTrailService.verifyRows" in full_backup,
+    "read-only empty-register restore preflight": "FullBackup.isRegisterEmpty()" in screen and "static Future<bool> isRegisterEmpty()" in full_backup,
     "restore preview before explicit confirmation": "PortableBackupService.instance.inspect" in screen and "Restore की पुष्टि करें" in screen,
     "backup screen uses portable v2 service": "PortableBackupService.instance.export(password)" in screen,
+    "retained verified backups can be shared off-device": "_shareExistingBackup" in screen and "PortableBackupService.instance.localBackups()" in screen,
     "CI runs flutter tests and release build": "flutter test" in workflow and "flutter build apk --release" in workflow,
 }
 
