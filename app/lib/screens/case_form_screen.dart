@@ -178,6 +178,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         ),
       );
     } catch (e) {
+      // If recovery failed part-way through, discard only the vault files
+      // created by this attempt; never delete the camera source or legacy data.
+      for (final attachment in recovered) {
+        final path = attachment['path'];
+        if (path != null) {
+          await AttachmentVaultService.instance.deleteVaultFile(path);
+        }
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('कैमरे की अधूरी फ़ोटो वापस नहीं मिल सकी: $e')),
