@@ -1,7 +1,34 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:court_pairvi_register/services/audit_trail_service.dart';
 import 'package:court_pairvi_register/utils/backup_manifest.dart';
+
+
+
+class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
+  @override
+  Future<String> createKeyset() async => 'synthetic-test-keyset';
+
+  @override
+  Future<void> encryptFile({
+    required String sourcePath,
+    required String destinationPath,
+    required String keyset,
+    required String associatedData,
+  }) async {
+    await File(sourcePath).copy(destinationPath);
+  }
+
+  @override
+  Future<void> decryptFile({
+    required String sourcePath,
+    required String destinationPath,
+    required String keyset,
+    required String associatedData,
+  }) async {
+    await File(sourcePath).copy(destinationPath);
+  }
+}
+
 
 void main() {
   const backupId = '0123456789abcdef0123456789abcdef';
@@ -109,5 +136,74 @@ void main() {
       ),
       throwsA(isA<FormatException>()),
     );
+
+  test('streamed container inspection authenticates the wrapped keyset and manifest', () async {
+    const password = 'synthetic-backup-password-123';
+    final support = await Directory.systemTemp.createTemp('pairvi-support-test-');
+    final temporary = await Directory.systemTemp.createTemp('pairvi-cache-test-');
+    final outside = await Directory.systemTemp.createTemp('pairvi-import-test-');
+    try {
+      final payload = await fixture();
+      final backupId = payload['backupId'] as String;
+      final plain = File('\${support.path}/payload.json');
+      await plain.writeAsString(jsonEncode(payload));
+      const magic = [0x43, 0x50, 0x41, 0x49, 0x52, 0x56, 0x32, 0x0a];
+      final salt = List<int>.filled(16, 9);
+      final nonce = List<int>.filled(12, 7);
+      final wrappingKey = await Pbkdf2(
+        macAlgorithm: Hmac.sha256(),
+        iterations: 600000,
+        bits: 256,
+      ).deriveKey(secretKey: SecretKey(utf8.encode(password)), nonce: salt);
+      const aadPrefix = 'court-pairvi:portable-backup:v2:keyset:';
+      final wrapped = await AesGcm.with256bits().encrypt(
+        utf8.encode('synthetic-test-keyset'),
+        secretKey: wrappingKey,
+        nonce: nonce,
+        aad: utf8.encode('$aadPrefix$backupId'),
+      );
+      final header = utf8.encode(jsonEncode({
+        'format': 'court-pairvi-encrypted-backup',
+        'version': 2,
+        'kdf': 'PBKDF2-HMAC-SHA256',
+        'iterations': 600000,
+        'cipher': 'TINK-AES128-GCM-HKDF-1MB',
+        'backupId': backupId,
+        'salt': base64Encode(salt),
+        'wrapNonce': base64Encode(wrapped.nonce),
+        'wrapMac': base64Encode(wrapped.mac.bytes),
+        'wrappedKeyset': base64Encode(wrapped.cipherText),
+      }));
+      final container = File('\${outside.path}/valid.pairvi');
+      final sink = container.openWrite();
+      sink.add(magic);
+      final headerLength = ByteData(4)..setUint32(0, header.length, Endian.big);
+      sink.add(headerLength.buffer.asUint8List());
+      sink.add(header);
+      await sink.addStream(plain.openRead());
+      await sink.flush();
+      await sink.close();
+
+      final service = PortableBackupService(
+        crypto: _CopyOnlyStreamingCrypto(),
+        supportDirectory: support,
+        temporaryDirectory: temporary,
+      );
+      final inspection = await service.inspect(container, password);
+      expect(inspection.caseCount, 1);
+      expect(inspection.backupId, backupId);
+
+      await expectLater(
+        service.inspect(container, 'incorrect-password-000'),
+        throwsA(isA<SecretBoxAuthenticationError>()),
+      );
+    } finally {
+      await support.delete(recursive: true);
+      await temporary.delete(recursive: true);
+      await outside.delete(recursive: true);
+    }
+  });
+
+
   });
 }
