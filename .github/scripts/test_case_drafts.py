@@ -136,7 +136,7 @@ for required_text in (
     "_restoreDraft(widget.initialDraft!)",
     "Map<String, dynamic> _buildDraftPayload()",
     "Future<void> _saveDraft()",
-    "Navigator.pop(context, 'draft_saved')",
+    "Navigator.pop(context, _currentDraftId == null ? true : 'draft_saved')",
     "Navigator.pop(context, _currentDraftId == null ? true : 'activated')",
     "sourceDraftId: _currentDraftId",
     "_pendingAttachments.isNotEmpty",
