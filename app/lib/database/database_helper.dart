@@ -36,6 +36,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._privateConstructor();
 
   static Database? _database;
+  static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
   static const int _dbVersion = 7;
   static const String tableCases = 'cases';
@@ -47,15 +48,26 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
+    final opening = _databaseOpening ??= _openAndInitialize();
+    try {
+      final opened = await opening;
+      _database = opened;
+      return opened;
+    } catch (_) {
+      if (identical(_databaseOpening, opening)) _databaseOpening = null;
+      rethrow;
+    }
+  }
+
+  Future<Database> _openAndInitialize() async {
     final opened = await _initDatabase();
     try {
       await AuditTrailService.initialize(opened);
+      return opened;
     } catch (_) {
       await opened.close();
       rethrow;
     }
-    _database = opened;
-    return opened;
   }
 
   Future<void> recordAuditEvent({
