@@ -8,7 +8,6 @@ import 'package:path_provider/path_provider.dart';
 import '../database/database_helper.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/audit_trail_service.dart';
-import 'secure_settings.dart';
 
 /// Password-protected, authenticated backup. Restore is intentionally limited
 /// to an empty register so an accidental import cannot overwrite live records.
