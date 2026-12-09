@@ -1,4 +1,4 @@
-`# V2.3 S05 - Audit trail
+# V2.3 S05 - Audit trail
 
 ## Scope
 - Adds an append-only `audit_events` table with a monotonically increasing sequence.
