@@ -31,6 +31,8 @@ for event_type in (
     "case.created", "case.updated", "case.imported",
     "accused.replaced", "witnesses.replaced",
     "witness.created", "attachment.created",
+    "case_checklist.initialized", "case_checklist.item_added",
+    "case_checklist.item_updated", "case_checklist.item_deleted",
 ):
     if event_type not in model:
         raise SystemExit(f"C01 safe event label missing: {event_type}")
