@@ -180,7 +180,7 @@ void main() {
 
     test('startup cleanup removes interrupted staging but keeps vault files', () async {
       final opaque = 'a' * 32;
-      final committed = File('${root.path}/v_${opaque}.cpv');
+      final committed = File('${root.path}/v_$opaque.cpv');
       await committed.writeAsBytes([1]);
       final staging = Directory('${root.path}/.staging');
       await staging.create();
