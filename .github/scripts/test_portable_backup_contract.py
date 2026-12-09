@@ -15,6 +15,7 @@ portable = read("app/lib/utils/portable_backup_service.dart")
 manifest = read("app/lib/utils/backup_manifest.dart")
 crypto = read("app/lib/utils/backup_stream_crypto.dart")
 screen = read("app/lib/screens/backup_screen.dart")
+main = read("app/lib/main.dart")
 workflow = read(".github/workflows/main.yml")
 
 checks = {
@@ -28,6 +29,7 @@ checks = {
     "default three local copies": "parsed ?? 3" in portable,
     "configurable retention": "setRetentionCount" in portable and "_rotateBackups()" in portable,
     "temporary plaintext cleanup": "pairvi_payload_" in portable and "pairvi_tables_" in portable and "restore_" in portable,
+    "startup stale-backup cleanup": "PortableBackupService.instance.cleanupTemporaryFiles()" in main,
     "old v1 backup restore compatibility": "FullBackup.restore(file, password)" in portable,
     "streamed restore uses shared validator": "FullBackup.restorePayload(payload)" in portable,
     "manifest counts and hashes": "record_count" in manifest and "sha256" in manifest and "schemaVersion" in manifest,
