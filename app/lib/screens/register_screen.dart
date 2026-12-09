@@ -65,6 +65,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _searchCtrl = TextEditingController();
   List<CaseModel> _cases = [];
   List<CaseDraft> _drafts = [];
+  int _draftCount = 0;
   bool _draftsMode = false;
   bool _draftLoadError = false;
   bool _loading = true;
@@ -77,6 +78,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _filter = widget.initialFilter;
     _searchCtrl.text = _filter.search;
     _loadData();
+    _loadDraftCount();
   }
 
   @override
@@ -86,6 +88,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _filter = widget.initialFilter;
       _searchCtrl.text = _filter.search;
       _loadData();
+      _loadDraftCount();
     }
   }
 
@@ -128,6 +131,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
 
+  Future<void> _loadDraftCount() async {
+    try {
+      final count = await DatabaseHelper.instance.getCaseDraftCount();
+      if (!mounted) return;
+      setState(() => _draftCount = count);
+    } catch (_) {
+      // The dedicated Drafts view exposes a retry state if its table is unavailable.
+    }
+  }
+
   Future<void> _loadDrafts() async {
     if (!mounted) return;
     final request = ++_loadRequest;
@@ -139,9 +152,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
       final drafts = await DatabaseHelper.instance.getCaseDrafts(
         query: _filter.search,
       );
+      final draftCount = await DatabaseHelper.instance.getCaseDraftCount();
       if (!mounted || request != _loadRequest) return;
       setState(() {
         _drafts = drafts;
+        _draftCount = draftCount;
         _loading = false;
         _draftLoadError = false;
       });
@@ -431,7 +446,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       onSelected: (_) => _showCases(),
                     ),
                     ChoiceChip(
-                      label: Text('ड्राफ्ट (${_drafts.length})'),
+                      label: Text('ड्राफ्ट ($_draftCount)'),
                       selected: _draftsMode,
                       onSelected: (_) => _showDrafts(),
                     ),
