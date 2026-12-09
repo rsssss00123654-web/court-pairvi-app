@@ -1047,8 +1047,7 @@ class DatabaseHelper {
   Future<int> addDefaultCaseChecklistItems(int caseId) async {
     final db = await database;
     return db.transaction((txn) async {
-      final caseRows = await txn.query(tableCases, columns: ['id'], where: 'id = ?', whereArgs: [caseId], limit: 1);
-      if (caseRows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      await _ensureCaseActive(txn, caseId);
       final existing = await txn.query(tableCaseChecklistItems, columns: ['id'], where: 'case_id = ?', whereArgs: [caseId], limit: 1);
       if (existing.isNotEmpty) return 0;
       final now = DateTime.now().toUtc().toIso8601String();
@@ -1068,8 +1067,7 @@ class DatabaseHelper {
     if (title.isEmpty || title.length > 120) throw ArgumentError('चेकलिस्ट का कार्य 1 से 120 अक्षरों के बीच होना चाहिए।');
     final db = await database;
     return db.transaction((txn) async {
-      final caseRows = await txn.query(tableCases, columns: ['id'], where: 'id = ?', whereArgs: [caseId], limit: 1);
-      if (caseRows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      await _ensureCaseActive(txn, caseId);
       final maxRows = await txn.rawQuery('SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM $tableCaseChecklistItems WHERE case_id = ?', [caseId]);
       final nextOrder = ((maxRows.first['max_order'] as num?)?.toInt() ?? -1) + 1;
       final now = DateTime.now().toUtc().toIso8601String();
@@ -1085,6 +1083,7 @@ class DatabaseHelper {
       final rows = await txn.query(tableCaseChecklistItems, columns: ['case_id'], where: 'id = ?', whereArgs: [itemId], limit: 1);
       if (rows.isEmpty) return 0;
       final caseId = rows.first['case_id'] as int;
+      await _ensureCaseActive(txn, caseId);
       final changed = await txn.update(tableCaseChecklistItems, {'is_done': isDone ? 1 : 0, 'updated_at_utc': DateTime.now().toUtc().toIso8601String()}, where: 'id = ?', whereArgs: [itemId]);
       if (changed > 0) await AuditTrailService.append(txn, eventType: 'case_checklist.item_updated', entityType: 'case', entityId: '$caseId', details: const {'action': 'item_completion'});
       return changed;
@@ -1097,6 +1096,7 @@ class DatabaseHelper {
       final rows = await txn.query(tableCaseChecklistItems, columns: ['case_id'], where: 'id = ?', whereArgs: [itemId], limit: 1);
       if (rows.isEmpty) return 0;
       final caseId = rows.first['case_id'] as int;
+      await _ensureCaseActive(txn, caseId);
       final deleted = await txn.delete(tableCaseChecklistItems, where: 'id = ?', whereArgs: [itemId]);
       if (deleted > 0) await AuditTrailService.append(txn, eventType: 'case_checklist.item_deleted', entityType: 'case', entityId: '$caseId', details: const {'action': 'item_deleted'});
       return deleted;
@@ -1456,6 +1456,9 @@ class DatabaseHelper {
   Future<int> updateWitnessExamStatus(int id, String examStatus) async {
     final db = await database;
     return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
       final changed = await txn.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
       if (changed > 0) {
         await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
@@ -1468,6 +1471,7 @@ class DatabaseHelper {
   Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
     final db = await database;
     await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
       for (final w in list) {
         await txn.insert(tableWitnesses, w.toMap()..remove('id'));
@@ -1480,6 +1484,7 @@ class DatabaseHelper {
   Future<int> addWitness(WitnessItem item) async {
     final db = await database;
     return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
       final id = await txn.insert(tableWitnesses, item.toMap()..remove('id'));
       await AuditTrailService.append(txn, eventType: 'witness.created', entityType: 'witness',
         entityId: '$id', details: {'case_id': item.caseId});
@@ -1490,6 +1495,9 @@ class DatabaseHelper {
   Future<int> updateWitnessStatus(int id, String status) async {
     final db = await database;
     return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
       final changed = await txn.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
       if (changed > 0) {
         await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
@@ -1502,6 +1510,9 @@ class DatabaseHelper {
   Future<int> deleteWitness(int id) async {
     final db = await database;
     return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
       final deleted = await txn.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
       if (deleted > 0) {
         await AuditTrailService.append(txn, eventType: 'witness.deleted', entityType: 'witness', entityId: '$id');
@@ -1520,6 +1531,7 @@ class DatabaseHelper {
   Future<int> addAttachment(AttachmentItem item) async {
     final db = await database;
     return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
       final id = await txn.insert(tableAttachments, item.toMap()..remove('id'));
       await AuditTrailService.append(txn, eventType: 'attachment.created', entityType: 'attachment',
         entityId: '$id', details: {'case_id': item.caseId});
@@ -1532,12 +1544,13 @@ class DatabaseHelper {
     final deleted = await db.transaction((txn) async {
       final rows = await txn.query(
         tableAttachments,
-        columns: ['file_path', 'storage_kind'],
+        columns: ['case_id', 'file_path', 'storage_kind'],
         where: 'id = ?',
         whereArgs: [id],
         limit: 1,
       );
       if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
       await _queueAttachmentFileDeletions(txn, rows);
       final deleted = await txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
       if (deleted > 0) {
@@ -1552,6 +1565,9 @@ class DatabaseHelper {
   Future<int> renameAttachment(int id, String fileName, String filePath) async {
     final db = await database;
     return db.transaction((txn) async {
+      final rows = await txn.query(tableAttachments, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
       final changed = await txn.update(
         tableAttachments, {'file_name': fileName, 'file_path': filePath},
         where: 'id = ?', whereArgs: [id],
