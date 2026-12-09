@@ -346,7 +346,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     await _recoverLostCameraData();
     if (!mounted) return;
     try {
-      final pending = await DatabaseHelper.instance.getUnassignedVaultAttachments();
+      final recoveredIds = _pendingAttachments
+          .map((attachment) => attachment['vaultId'])
+          .whereType<String>()
+          .toSet();
+      final pending = (await DatabaseHelper.instance.getUnassignedVaultAttachments())
+          .where((row) => !recoveredIds.contains(row['vault_id']))
+          .toList(growable: false);
       if (!mounted || pending.isEmpty) return;
       final attach = await showDialog<bool>(
         context: context,
@@ -501,7 +507,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   @override
   void dispose() {
-    unawaited(_deletePendingAttachmentFiles());
+    // Do not purge staged journaled files merely because the form was closed.
+    // They remain encrypted and can be explicitly attached or discarded later.
     for (final c in [
       _thanaCtrl, _customCourtCtrl, _cnrCtrl, _mukadmaCtrl, _crimeCtrl, _yearCtrl, _sectionsCtrl, _partiesCtrl,
       _officerCtrl, _disposalNoteCtrl, _remarksCtrl, _csDateCtrl, _cogDateCtrl,
