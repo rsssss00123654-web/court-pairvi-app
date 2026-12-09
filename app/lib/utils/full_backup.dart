@@ -18,6 +18,7 @@ class FullBackup {
     'witnesses',
     'accused',
     'case_attachments',
+    'pairvi_tasks',
     AuditTrailService.tableName,
   ];
   static const _maxPayloadBytes = 64 * 1024 * 1024;
@@ -188,9 +189,10 @@ class FullBackup {
       throw const FormatException('बैकअप डेटा अमान्य है।');
     }
     final rawTables = decoded['tables'] as Map;
-    final requiredTables = payloadVersion == 1
-        ? _tables.where((table) => table != AuditTrailService.tableName)
-        : _tables;
+    // Older v1/v2 payloads predate the task table. Keep them restorable.
+    final requiredTables = _tables.where((table) =>
+        table != 'pairvi_tasks' &&
+        (payloadVersion == 2 || table != AuditTrailService.tableName));
     for (final table in requiredTables) {
       if (rawTables[table] is! List) {
         throw FormatException('बैकअप में $table डेटा उपलब्ध नहीं है।');
@@ -199,7 +201,8 @@ class FullBackup {
 
     final rowsByTable = <String, List<Map<String, dynamic>>>{};
     for (final table in _tables) {
-      final rawRows = payloadVersion == 1 && table == AuditTrailService.tableName
+      final rawRows = (payloadVersion == 1 && table == AuditTrailService.tableName) ||
+              (table == 'pairvi_tasks' && rawTables[table] == null)
           ? const <dynamic>[]
           : rawTables[table] as List;
       rowsByTable[table] = rawRows.map((raw) {
