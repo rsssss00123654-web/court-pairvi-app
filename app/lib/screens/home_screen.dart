@@ -259,25 +259,41 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _toggleTask(PairviTask task, bool isDone) async {
-    if (task.id == null) return;
+    final taskId = task.id;
+    if (taskId == null) return;
+
     try {
-      await DatabaseHelper.instance.setPairviTaskDone(task.id!, isDone);
-      if (isDone) {
-        await NotificationHelper.cancelTaskReminder(task.id!);
-      } else if (task.reminderAtUtc != null) {
-        await NotificationHelper.scheduleTaskReminder(
-          taskId: task.id!,
-          taskTitle: task.title,
-          reminderAtUtc: DateTime.parse(task.reminderAtUtc!),
-        );
-      }
-      await _load();
+      final changed = await DatabaseHelper.instance.setPairviTaskDone(taskId, isDone);
+      if (changed != 1) throw StateError('कार्य रिकॉर्ड नहीं मिला।');
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('कार्य की स्थिति अपडेट नहीं हुई: $error')),
         );
       }
+      return;
+    }
+
+    var reminderReady = true;
+    try {
+      if (isDone || task.reminderAtUtc == null) {
+        await NotificationHelper.cancelTaskReminder(taskId);
+      } else {
+        reminderReady = await NotificationHelper.scheduleTaskReminder(
+          taskId: taskId,
+          taskTitle: task.title,
+          reminderAtUtc: DateTime.parse(task.reminderAtUtc!),
+        );
+      }
+    } catch (_) {
+      reminderReady = false;
+    }
+
+    await _load();
+    if (mounted && !reminderReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('कार्य की स्थिति बदल गई, लेकिन रिमाइंडर अपडेट नहीं हो सका।')),
+      );
     }
   }
 
@@ -296,15 +312,28 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await DatabaseHelper.instance.deletePairviTask(task.id!);
-      await NotificationHelper.cancelTaskReminder(task.id!);
-      await _load();
+      final deleted = await DatabaseHelper.instance.deletePairviTask(task.id!);
+      if (deleted != 1) throw StateError('कार्य रिकॉर्ड नहीं मिला।');
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('कार्य हटाया नहीं जा सका: $error')),
         );
       }
+      return;
+    }
+
+    var reminderCancelled = true;
+    try {
+      await NotificationHelper.cancelTaskReminder(task.id!);
+    } catch (_) {
+      reminderCancelled = false;
+    }
+    await _load();
+    if (mounted && !reminderCancelled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('कार्य हट गया, लेकिन रिमाइंडर रद्द होने की पुष्टि नहीं हो सकी।')),
+      );
     }
   }
 
