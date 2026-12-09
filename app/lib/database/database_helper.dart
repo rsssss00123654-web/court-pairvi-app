@@ -15,12 +15,15 @@ class DashboardSummary {
   final int todayCount;
   final int next7DaysCount;
   final int overdueCount;
+  final int unknownStatusCount;
+  final int unknownDateCount;
   final List<CaseModel> todayCases;
   final List<CaseModel> upcomingCases;
 
   const DashboardSummary({
     required this.totalCount, required this.todayCount,
     required this.next7DaysCount, required this.overdueCount,
+    required this.unknownStatusCount, required this.unknownDateCount,
     required this.todayCases, required this.upcomingCases,
   });
 }
@@ -1021,9 +1024,14 @@ class DatabaseHelper {
     final args = <Object?>[];
 
     if (overdueOnly) {
-      where.add("next_date < ? AND disposal_status = 'लंबित'");
+      where.add("date(next_date) = next_date AND next_date < ? AND disposal_status = 'लंबित' AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
       args.add(AppConstants.todayYmd());
     } else {
+      // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
+      if ((dateFrom != null && dateFrom.isNotEmpty) ||
+          (dateTo != null && dateTo.isNotEmpty)) {
+        where.add('date(next_date) = next_date');
+      }
       if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
       if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
     }
@@ -1057,18 +1065,56 @@ class DatabaseHelper {
     final today = AppConstants.todayYmd();
     final weekEnd = AppConstants.addDaysYmd(7);
 
-    final totalRes = await db.rawQuery('SELECT COUNT(*) AS cnt FROM $tableCases');
-    final overdueRes = await db.rawQuery("SELECT COUNT(*) AS cnt FROM $tableCases WHERE next_date < ? AND disposal_status = 'लंबित'", [today]);
-    final weekRes = await db.rawQuery("SELECT COUNT(*) AS cnt FROM $tableCases WHERE next_date >= ? AND next_date <= ? AND disposal_status = 'लंबित'", [today, weekEnd]);
+    // Keep all dashboard headline counts in one aggregate query so the
+    // displayed totals use the same database snapshot and predicates.
+    final aggregate = await db.rawQuery('''
+      SELECT
+        COUNT(*) AS total_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित'
+            AND date(next_date) = next_date
+            AND next_date < ?
+            AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
+          THEN 1 ELSE 0 END) AS overdue_count,
+        SUM(CASE
+          WHEN disposal_status NOT IN ('लंबित', 'सज़ा (Conviction)', 'दोषमुक्ति (Acquittal)', 'अन्य निस्तारण')
+            OR disposal_status IS NULL OR TRIM(disposal_status) = ''
+          THEN 1 ELSE 0 END) AS unknown_status_count,
+        SUM(CASE
+          WHEN next_date IS NULL OR TRIM(next_date) = ''
+            OR date(next_date) IS NULL OR date(next_date) != next_date
+          THEN 1 ELSE 0 END) AS unknown_date_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date = ?
+          THEN 1 ELSE 0 END) AS today_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
+          THEN 1 ELSE 0 END) AS next7_count
+      FROM $tableCases
+    ''', [today, today, today, weekEnd]);
+    final counts = aggregate.single;
 
-    final todayRows = await db.query(tableCases, where: "next_date = ? AND disposal_status = 'लंबित'", whereArgs: [today], orderBy: 'court_name ASC');
-    final upcomingRows = await db.query(tableCases, where: "next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'", whereArgs: [today, weekEnd], orderBy: 'next_date ASC');
+    final todayRows = await db.query(
+      tableCases,
+      where: "date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
+      whereArgs: [today],
+      orderBy: 'court_name ASC, id DESC',
+    );
+    final upcomingRows = await db.query(
+      tableCases,
+      where: "date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      whereArgs: [today, weekEnd],
+      orderBy: 'next_date ASC, court_name ASC, id DESC',
+    );
 
+    int count(String key) => (counts[key] as num?)?.toInt() ?? 0;
     return DashboardSummary(
-      totalCount: Sqflite.firstIntValue(totalRes) ?? 0,
-      todayCount: todayRows.length,
-      next7DaysCount: Sqflite.firstIntValue(weekRes) ?? 0,
-      overdueCount: Sqflite.firstIntValue(overdueRes) ?? 0,
+      totalCount: count('total_count'),
+      todayCount: count('today_count'),
+      next7DaysCount: count('next7_count'),
+      overdueCount: count('overdue_count'),
+      unknownStatusCount: count('unknown_status_count'),
+      unknownDateCount: count('unknown_date_count'),
       todayCases: todayRows.map(CaseModel.fromMap).toList(),
       upcomingCases: upcomingRows.map(CaseModel.fromMap).toList(),
     );

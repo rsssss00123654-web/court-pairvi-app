@@ -104,7 +104,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     String? from = _filter.dateFrom, to = _filter.dateTo;
     bool overdueOnly = false;
     if (_filter.preset == 'today') { from = AppConstants.todayYmd(); to = from; }
-    else if (_filter.preset == 'week') { from = AppConstants.todayYmd(); to = AppConstants.addDaysYmd(7); }
+    else if (_filter.preset == 'week') { from = AppConstants.addDaysYmd(1); to = AppConstants.addDaysYmd(7); }
     else if (_filter.preset == 'days15') { from = AppConstants.todayYmd(); to = AppConstants.addDaysYmd(15); }
     else if (_filter.preset == 'overdue') { overdueOnly = true; }
 
