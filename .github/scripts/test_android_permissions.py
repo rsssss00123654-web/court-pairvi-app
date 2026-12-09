@@ -10,10 +10,10 @@ from audit_android_permissions import audit
 
 ANDROID = "http://schemas.android.com/apk/res/android"
 
-def write_manifest(path: Path, permissions: list[str]) -> None:
+def write_manifest(path: Path, permissions: list[str], permission_tag: str = "uses-permission") -> None:
     root = ET.Element("manifest")
     for permission in permissions:
-        ET.SubElement(root, "uses-permission", {f"{{{ANDROID}}}name": permission})
+        ET.SubElement(root, permission_tag, {f"{{{ANDROID}}}name": permission})
     ET.SubElement(root, "application")
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
 
@@ -42,16 +42,32 @@ with tempfile.TemporaryDirectory() as temp:
     except ValueError as error:
         assert "Unexpected Android permissions" in str(error)
 
-    # Telemetry SDKs are not part of the approved offline app dependency set.
+    # SDK-qualified declarations are also permission requests and must be audited.
+    write_manifest(
+        manifest,
+        ["android.permission.READ_CONTACTS"],
+        permission_tag="uses-permission-sdk-23",
+    )
+    try:
+        audit(manifest, pubspec)
+        raise AssertionError("SDK-qualified permission was accepted")
+    except ValueError as error:
+        assert "Unexpected Android permissions" in str(error)
+        assert "READ_CONTACTS" in str(error)
+
+    # Comments inside dependencies must not hide later telemetry SDK entries.
     write_manifest(manifest, ["android.permission.POST_NOTIFICATIONS"])
     pubspec.write_text(
-        "dependencies:\n  flutter:\n    sdk: flutter\n  firebase_analytics: ^1.0.0\n",
+        "dependencies:\n  flutter:\n    sdk: flutter\n"
+        "# A column-zero YAML comment must not terminate this section.\n"
+        "  firebase_analytics: ^1.0.0\n",
         encoding="utf-8",
     )
     try:
         audit(manifest, pubspec)
-        raise AssertionError("analytics SDK was accepted")
+        raise AssertionError("analytics SDK after top-level comment was accepted")
     except ValueError as error:
         assert "telemetry/analytics SDK" in str(error)
+        assert "firebase_analytics" in str(error)
 
 print("S06 permission and SDK audit regression tests passed.")

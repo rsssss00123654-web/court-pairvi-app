@@ -19,22 +19,39 @@ FORBIDDEN_SDK_PATTERNS = (
 )
 
 def direct_dependencies(pubspec: str) -> list[str]:
-    match = re.search(r"(?ms)^dependencies:\s*\n(.*?)(?=^\S|\Z)", pubspec)
-    if not match:
+    """Read direct dependency keys without letting YAML comments end the section."""
+    lines = pubspec.splitlines()
+    section_start = None
+    for index, line in enumerate(lines):
+        if re.match(r"^dependencies:\s*(?:#.*)?$", line):
+            section_start = index + 1
+            break
+    if section_start is None:
         raise ValueError("pubspec.yaml dependencies section is missing")
+
     names = []
-    for line in match.group(1).splitlines():
-        item = re.match(r"^  ([A-Za-z0-9_]+):", line)
-        if item and item.group(1) != "flutter":
+    for line in lines[section_start:]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        # A non-comment, column-zero key begins the next top-level YAML section.
+        if not line[0].isspace():
+            break
+        item = re.match(r"^  ([A-Za-z0-9_-]+):(?:\s|$)", line)
+        if item:
             names.append(item.group(1))
     return names
 
 def audit(manifest_path: Path, pubspec_path: Path) -> list[str]:
     root = ET.parse(manifest_path).getroot()
-    declared = sorted({
-        item.get(ANDROID + "name", "")
-        for item in root.findall("uses-permission")
-    })
+    declared_permissions = set()
+    # Both elements request permissions; SDK-qualified declarations must not
+    # bypass the same allowlist as ordinary uses-permission entries.
+    for tag in ("uses-permission", "uses-permission-sdk-23"):
+        declared_permissions.update(
+            item.get(ANDROID + "name", "") for item in root.findall(tag)
+        )
+    declared = sorted(declared_permissions)
     unexpected = sorted(set(declared) - ALLOWED_PERMISSIONS)
     if unexpected:
         raise ValueError("Unexpected Android permissions: " + ", ".join(unexpected))
