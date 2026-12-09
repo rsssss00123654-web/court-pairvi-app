@@ -213,6 +213,16 @@ class FullBackup {
       throw const FormatException('बैकअप का खुला हुआ आकार सीमा से अधिक है।');
     }
     final decoded = jsonDecode(utf8.decode(clearText));
+    if (decoded is! Map) {
+      throw const FormatException('बैकअप डेटा अमान्य है।');
+    }
+    await restorePayload(Map<String, dynamic>.from(decoded));
+  }
+
+  /// Restores an already-authenticated JSON payload after validation. This
+  /// avoids re-encrypting/re-deriving a throwaway password envelope when a
+  /// streamed portable backup has already passed its manifest authentication.
+  static Future<void> restorePayload(Map<String, dynamic> decoded) async {
     final payloadVersion = decoded is Map ? decoded['version'] : null;
     if (decoded is! Map ||
         decoded['format'] != 'court-pairvi-encrypted-backup' ||
