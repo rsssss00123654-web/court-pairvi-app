@@ -372,6 +372,7 @@ class _CaseQuickActionPickerDialogState
     }
 
     setState(() {
+      _filteredCases = [];
       _isSearching = true;
       _searchError = null;
     });
