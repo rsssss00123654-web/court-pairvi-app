@@ -1662,12 +1662,45 @@ class DatabaseHelper {
 
       final caseId = operation['case_id'] as int?;
       if (caseId == null) {
-        await db.update(
-          tableAttachmentWriteJournal,
-          {'status': 'ready'},
-          where: 'vault_id = ?',
-          whereArgs: [vaultId],
-        );
+        if (status == 'pending') {
+          final changed = await db.update(
+            tableAttachmentWriteJournal,
+            {'status': 'ready'},
+            where: 'vault_id = ? AND status = ?',
+            whereArgs: [vaultId, 'pending'],
+          );
+          if (changed != 1) throw StateError('Unassigned attachment journal update failed.');
+        }
+        continue;
+      }
+
+      final ownerCaseRows = await db.query(
+        tableCases,
+        columns: ['archived_at_utc', 'deleted_at_utc'],
+        where: 'id = ?',
+        whereArgs: [caseId],
+        limit: 1,
+      );
+      final caseUnavailable = ownerCaseRows.isEmpty ||
+          ownerCaseRows.single['archived_at_utc'] != null ||
+          ownerCaseRows.single['deleted_at_utc'] != null;
+      if (caseUnavailable) {
+        await db.transaction((txn) async {
+          final changed = await txn.update(
+            tableAttachmentWriteJournal,
+            {'case_id': null, 'status': 'ready'},
+            where: 'vault_id = ? AND case_id = ?',
+            whereArgs: [vaultId, caseId],
+          );
+          if (changed != 1) throw StateError('Orphan attachment journal update failed.');
+          await AuditTrailService.append(
+            txn,
+            eventType: 'attachment.recovery_unassigned',
+            entityType: 'attachment',
+            entityId: vaultId,
+            details: const {'reason': 'target_case_unavailable'},
+          );
+        });
         continue;
       }
 
