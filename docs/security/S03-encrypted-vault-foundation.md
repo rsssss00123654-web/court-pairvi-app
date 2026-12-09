@@ -7,6 +7,7 @@
 - Uses an opaque random 128-bit file ID and authenticates the vault version and file ID as associated data.
 - Stores the Tink keyset using the existing Android-protected SecureValueStore; the keyset is not written to an ordinary file or logged.
 - A missing keyset with an existing encrypted file or interrupted staging artifact fails closed and never generates a replacement key.
+- Stores the vault under Android app-private filesDir (via getApplicationSupportDirectory), matching the native bridge path allow-list.
 - Writes encrypted output to .staging, then renames it into the private vault directory.
 - Decryption is restricted to vault files and writes to an app-cache preview that the caller must explicitly dispose.
 - Startup cleanup removes incomplete staging files and old preview files, but never removes completed vault files.
