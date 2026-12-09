@@ -49,6 +49,7 @@ class FullBackup {
   static Future<File> exportPayload(
     String password, {
     required String backupId,
+    Map<String, dynamic> portableSettings = const {},
   }) async {
     if (password.length < 12) {
       throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
@@ -570,6 +571,7 @@ class FullBackup {
         'backupId': backupId,
         'schemaVersion': DatabaseHelper.schemaVersion,
         'auditKey': auditKey,
+        'portableSettings': Map<String, dynamic>.from(portableSettings),
         'manifest': {
           'format': 'court-pairvi-entry-manifest',
           'version': 1,
