@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
+import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import 'case_detail_screen.dart';
 import 'case_form_screen.dart';
@@ -63,6 +64,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   late RegisterFilter _filter;
   final _searchCtrl = TextEditingController();
   List<CaseModel> _cases = [];
+  List<CaseDraft> _drafts = [];
+  bool _draftsMode = false;
+  bool _draftLoadError = false;
   bool _loading = true;
   Timer? _searchDebounce;
   int _loadRequest = 0;
@@ -98,6 +102,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _loadData() async {
+    if (_draftsMode) {
+      await _loadDrafts();
+      return;
+    }
     if (!mounted) return;
     final request = ++_loadRequest;
     setState(() => _loading = true);
@@ -118,6 +126,157 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted || request != _loadRequest) return;
     setState(() { _cases = results; _loading = false; });
   }
+
+
+  Future<void> _loadDrafts() async {
+    if (!mounted) return;
+    final request = ++_loadRequest;
+    setState(() {
+      _loading = true;
+      _draftLoadError = false;
+    });
+    try {
+      final drafts = await DatabaseHelper.instance.getCaseDrafts(
+        query: _filter.search,
+      );
+      if (!mounted || request != _loadRequest) return;
+      setState(() {
+        _drafts = drafts;
+        _loading = false;
+        _draftLoadError = false;
+      });
+    } catch (_) {
+      if (!mounted || request != _loadRequest) return;
+      setState(() {
+        _loading = false;
+        _draftLoadError = true;
+      });
+    }
+  }
+
+  void _showDrafts() {
+    if (_draftsMode) return;
+    setState(() {
+      _draftsMode = true;
+      _filter = _filter.copyWith(preset: 'all', clearDates: true);
+    });
+    _loadData();
+  }
+
+  void _showCases() {
+    if (!_draftsMode) return;
+    setState(() {
+      _draftsMode = false;
+      _filter = _filter.copyWith(preset: 'all', clearDates: true);
+    });
+    _loadData();
+  }
+
+  Future<void> _resumeDraft(CaseDraft draft) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => CaseFormScreen(initialDraft: draft)),
+    );
+    if (saved == true) {
+      widget.onDataChanged();
+      await _loadData();
+    }
+  }
+
+  Future<void> _deleteDraft(CaseDraft draft) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ड्राफ्ट हटाएँ?'),
+        content: Text('"${draft.title}" ड्राफ्ट स्थायी रूप से हट जाएगा। कोई सक्रिय मुकदमा नहीं हटेगा।'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ड्राफ्ट हटाएँ'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final deleted = await DatabaseHelper.instance.deleteCaseDraft(draft.id);
+      if (!mounted) return;
+      if (deleted != 1) throw StateError('ड्राफ्ट रिकॉर्ड नहीं मिला।');
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ड्राफ्ट हटा दिया गया।')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ड्राफ्ट नहीं हटाया जा सका: $e')),
+        );
+      }
+    }
+  }
+
+  String _formatDraftDate(String value) {
+    final parsed = DateTime.tryParse(value);
+    if (parsed == null) return 'समय उपलब्ध नहीं';
+    final local = parsed.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final year = local.year.toString().padLeft(4, '0');
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$day-$month-$year • $hour:$minute';
+  }
+
+  Widget _draftCard(CaseDraft draft) => Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.edit_note, color: AppConstants.primaryColor),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      draft.title,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const Chip(
+                    label: Text('ड्राफ्ट'),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'अंतिम सुरक्षित: ${_formatDraftDate(draft.updatedAtUtc)}',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => _resumeDraft(draft),
+                    icon: const Icon(Icons.play_arrow, size: 18),
+                    label: const Text('जारी रखें'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _deleteDraft(draft),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: const Text('हटाएँ'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
 
   Future<void> _openSuchnaPicker(CaseModel c) async {
     if (c.id == null) return;
@@ -246,7 +405,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     child: TextField(
                       controller: _searchCtrl,
                       decoration: const InputDecoration(
-                        hintText: 'क्राइम नं., धारा, अभियुक्त या साक्षी खोजें...',
+                        hintText: _draftsMode ? 'ड्राफ्ट का नाम, मुकदमा संख्या या पक्षकार खोजें...' : 'क्राइम नं., धारा, अभियुक्त या साक्षी खोजें...',
                         prefixIcon: Icon(Icons.search),
                         isDense: true,
                         border: OutlineInputBorder(),
@@ -265,9 +424,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
+                    ChoiceChip(
+                      label: const Text('मुकदमे'),
+                      selected: !_draftsMode,
+                      onSelected: (_) => _showCases(),
+                    ),
+                    ChoiceChip(
+                      label: Text('ड्राफ्ट (${_drafts.length})'),
+                      selected: _draftsMode,
+                      onSelected: (_) => _showDrafts(),
+                    ),
+                    if (!_draftsMode) ...[
                     _chip('सभी', 'all'), _chip('आज', 'today'), _chip('7 दिन', 'week'),
                     _chip('15 दिन', 'days15'), _chip('पिछली तारीख़', 'overdue'),
                     ActionChip(label: const Text('रीसेट'), onPressed: () { _searchCtrl.clear(); setState(() => _filter = const RegisterFilter()); _loadData(); }),
+                    ],
                   ],
                 ),
               ),
@@ -277,13 +448,31 @@ class _RegisterScreenState extends State<RegisterScreen> {
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
-              : _cases.isEmpty
-                  ? const Center(child: Text('कोई मुकदमा नहीं मिला।'))
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(12),
-                      itemCount: _cases.length,
-                      itemBuilder: (_, i) => _card(_cases[i]),
-                    ),
+              : _draftsMode
+                  ? _draftLoadError
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('ड्राफ्ट लोड नहीं हो सके।'),
+                              TextButton(onPressed: _loadData, child: const Text('दोबारा प्रयास करें')),
+                            ],
+                          ),
+                        )
+                      : _drafts.isEmpty
+                          ? const Center(child: Text('अभी कोई ड्राफ्ट सुरक्षित नहीं है।'))
+                          : ListView.builder(
+                              padding: const EdgeInsets.all(12),
+                              itemCount: _drafts.length,
+                              itemBuilder: (_, i) => _draftCard(_drafts[i]),
+                            )
+                  : _cases.isEmpty
+                      ? const Center(child: Text('कोई मुकदमा नहीं मिला।'))
+                      : ListView.builder(
+                          padding: const EdgeInsets.all(12),
+                          itemCount: _cases.length,
+                          itemBuilder: (_, i) => _card(_cases[i]),
+                        ),
         ),
       ],
     );
