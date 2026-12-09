@@ -30,6 +30,8 @@ class CaseModel {
   final String pairviDoneDate;
   final String suchnaTag;
   final String remarks;
+  final String? archivedAtUtc;
+  final String? deletedAtUtc;
 
   const CaseModel({
     this.id,
@@ -63,6 +65,8 @@ class CaseModel {
     this.pairviDoneDate = '',
     this.suchnaTag = '',
     this.remarks = '',
+    this.archivedAtUtc,
+    this.deletedAtUtc,
   });
 
   static const List<String> csvHeaders = [
@@ -106,6 +110,8 @@ class CaseModel {
         'pairvi_done_date': pairviDoneDate,
         'suchna_tag': suchnaTag,
         'remarks': remarks,
+        'archived_at_utc': archivedAtUtc,
+        'deleted_at_utc': deletedAtUtc,
       };
 
   factory CaseModel.fromMap(Map<String, dynamic> map) => CaseModel(
@@ -142,6 +148,8 @@ class CaseModel {
         pairviDoneDate: (map['pairvi_done_date'] ?? '').toString(),
         suchnaTag: (map['suchna_tag'] ?? '').toString(),
         remarks: (map['remarks'] ?? '').toString(),
+        archivedAtUtc: map['archived_at_utc']?.toString(),
+        deletedAtUtc: map['deleted_at_utc']?.toString(),
       );
 
   List<dynamic> toCsvRow() => [
@@ -162,6 +170,7 @@ class CaseModel {
     String? cognizanceDate, String? chargeFrameDate, String? chiefExam,
     String? crossExam, String? reExam, String? remainingWitnesses,
     String? nextAction, String? cnrNo, String? pairviDoneDate, String? suchnaTag, String? remarks,
+    String? archivedAtUtc, String? deletedAtUtc,
   }) =>
       CaseModel(
         id: id ?? this.id,
@@ -195,6 +204,8 @@ class CaseModel {
         pairviDoneDate: pairviDoneDate ?? this.pairviDoneDate,
         suchnaTag: suchnaTag ?? this.suchnaTag,
         remarks: remarks ?? this.remarks,
+        archivedAtUtc: archivedAtUtc ?? this.archivedAtUtc,
+        deletedAtUtc: deletedAtUtc ?? this.deletedAtUtc,
       );
   static const Map<String, String> priorityLabels = {
     'high': 'उच्च',
