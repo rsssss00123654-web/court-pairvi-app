@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 import '../utils/portable_backup_service.dart';
+import '../utils/full_backup.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
 import '../models/pairvi_task.dart';
@@ -133,6 +134,11 @@ class _BackupScreenState extends State<BackupScreen> {
           return;
         }
         final selectedFile = File(picked.files.single.path!);
+        final destinationEmpty = await FullBackup.isRegisterEmpty();
+        if (!destinationEmpty) {
+          _snack('इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।');
+          return;
+        }
         final inspection = await PortableBackupService.instance.inspect(
           selectedFile,
           password,
