@@ -120,7 +120,7 @@ class DatabaseHelper {
       where: "(entity_type = 'case' AND entity_id = ? "
           "AND event_type IN ('case.created', 'case.updated', 'case.imported', "
           "'case_checklist.initialized', 'case_checklist.item_added', "
-          "'case_checklist.item_updated', 'case_checklist.item_deleted')) "
+          "'case_checklist.item_updated', 'case_checklist.item_deleted', 'case.transferred', 'case.reopened')) "
           "OR (entity_type = 'accused_group' AND entity_id = ? "
           "AND event_type = 'accused.replaced') "
           "OR (entity_type = 'witness_group' AND entity_id = ? "
@@ -668,14 +668,147 @@ class DatabaseHelper {
   }
 
   Future<int> updateCase(CaseModel item) async {
+    final caseId = item.id;
+    if (caseId == null) throw ArgumentError('मुकदमा ID आवश्यक है।');
     final db = await database;
     return db.transaction((txn) async {
+      final currentRows = await txn.query(
+        tableCases,
+        columns: ['court_name', 'disposal_status'],
+        where: 'id = ?',
+        whereArgs: [caseId],
+        limit: 1,
+      );
+      if (currentRows.isEmpty) return 0;
+      final current = currentRows.first;
+      final currentCourt = (current['court_name'] ?? '').toString();
+      final currentDisposal = (current['disposal_status'] ?? '').toString();
+      if (currentCourt.trim() != item.courtName.trim()) {
+        throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
+      }
+      if (AppConstants.disposalOptions.contains(currentDisposal) &&
+          currentDisposal != 'लंबित' &&
+          item.disposalStatus == 'लंबित') {
+        throw StateError('निस्तारित मुकदमे को फिर खोलने के लिए कारण दर्ज करें।');
+      }
       await _rejectDuplicate(txn, item);
-      final changed = await txn.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [item.id]);
+      final changed = await txn.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [caseId]);
       if (changed > 0) {
         await AuditTrailService.append(txn, eventType: 'case.updated', entityType: 'case',
-          entityId: item.id.toString(), details: const {'source': 'form'});
+          entityId: caseId.toString(), details: const {'source': 'form'});
       }
+      return changed;
+    });
+  }
+
+  /// Transfers a case without changing its hearing date, stage or disposition.
+  /// The previous court and outcome are retained in the authenticated audit event.
+  Future<int> transferCase({
+    required int caseId,
+    required String newCourt,
+    required String transferDate,
+    required String reason,
+  }) async {
+    final cleanCourt = newCourt.trim();
+    final cleanReason = reason.trim();
+    final parsedDate = DateTime.tryParse(transferDate);
+    if (caseId <= 0) throw ArgumentError('मुकदमा ID अमान्य है।');
+    if (cleanCourt.isEmpty || cleanCourt.length > 120) {
+      throw ArgumentError('नए न्यायालय का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    if (cleanReason.isEmpty || cleanReason.length > 1000) {
+      throw ArgumentError('स्थानांतरण का कारण लिखें (अधिकतम 1000 अक्षर)।');
+    }
+    if (parsedDate == null || AppConstants.toYmd(parsedDate) != transferDate) {
+      throw ArgumentError('स्थानांतरण की वैध तारीख़ चुनें।');
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        tableCases,
+        columns: ['court_name', 'disposal_status', 'disposal_note'],
+        where: 'id = ?',
+        whereArgs: [caseId],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final previousCourt = (rows.first['court_name'] ?? '').toString();
+      final previousDisposal = (rows.first['disposal_status'] ?? '').toString();
+      final previousOutcomeNote = (rows.first['disposal_note'] ?? '').toString();
+      if (previousCourt.trim() == cleanCourt) {
+        throw ArgumentError('नया न्यायालय वर्तमान न्यायालय से अलग होना चाहिए।');
+      }
+      final changed = await txn.update(
+        tableCases,
+        {'court_name': cleanCourt},
+        where: 'id = ?',
+        whereArgs: [caseId],
+      );
+      if (changed != 1) throw StateError('स्थानांतरण सुरक्षित नहीं हुआ।');
+      await AuditTrailService.append(
+        txn,
+        eventType: 'case.transferred',
+        entityType: 'case',
+        entityId: '$caseId',
+        details: {
+          'from_court': previousCourt,
+          'to_court': cleanCourt,
+          'transfer_date': transferDate,
+          'reason': cleanReason,
+          'previous_disposal_status': previousDisposal,
+          'previous_disposal_note': previousOutcomeNote,
+        },
+      );
+      return changed;
+    });
+  }
+
+  /// Reopens only a disposed case and preserves its former outcome in audit history.
+  Future<int> reopenCase({
+    required int caseId,
+    required String reason,
+  }) async {
+    final cleanReason = reason.trim();
+    if (caseId <= 0) throw ArgumentError('मुकदमा ID अमान्य है।');
+    if (cleanReason.isEmpty || cleanReason.length > 1000) {
+      throw ArgumentError('मुकदमा फिर खोलने का कारण लिखें (अधिकतम 1000 अक्षर)।');
+    }
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        tableCases,
+        columns: ['disposal_status', 'disposal_note'],
+        where: 'id = ?',
+        whereArgs: [caseId],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final previousDisposal = (rows.first['disposal_status'] ?? '').toString();
+      final previousOutcomeNote = (rows.first['disposal_note'] ?? '').toString();
+      if (!AppConstants.disposalOptions.contains(previousDisposal) ||
+          previousDisposal == 'लंबित') {
+        throw StateError('केवल निस्तारित मुकदमा ही फिर खोला जा सकता है।');
+      }
+      final changed = await txn.update(
+        tableCases,
+        {'disposal_status': 'लंबित', 'disposal_note': ''},
+        where: 'id = ?',
+        whereArgs: [caseId],
+      );
+      if (changed != 1) throw StateError('मुकदमा फिर से खोलना सुरक्षित नहीं हुआ।');
+      await AuditTrailService.append(
+        txn,
+        eventType: 'case.reopened',
+        entityType: 'case',
+        entityId: '$caseId',
+        details: {
+          'previous_disposal_status': previousDisposal,
+          'previous_disposal_note': previousOutcomeNote,
+          'reopened_date': AppConstants.todayYmd(),
+          'reason': cleanReason,
+        },
+      );
       return changed;
     });
   }
@@ -700,6 +833,27 @@ class DatabaseHelper {
         );
         if (draft.isEmpty) throw StateError('ड्राफ्ट अब उपलब्ध नहीं है; केस सुरक्षित नहीं हुआ।');
         if (item.id != null) throw StateError('ड्राफ्ट को केवल नए मुकदमे में बदला जा सकता है।');
+      }
+      if (item.id != null) {
+        final currentRows = await txn.query(
+          tableCases,
+          columns: ['court_name', 'disposal_status'],
+          where: 'id = ?',
+          whereArgs: [item.id],
+          limit: 1,
+        );
+        if (currentRows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; बदलाव सुरक्षित नहीं हुए।');
+        final current = currentRows.first;
+        final currentCourt = (current['court_name'] ?? '').toString();
+        final currentDisposal = (current['disposal_status'] ?? '').toString();
+        if (currentCourt.trim() != item.courtName.trim()) {
+          throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
+        }
+        if (AppConstants.disposalOptions.contains(currentDisposal) &&
+            currentDisposal != 'लंबित' &&
+            item.disposalStatus == 'लंबित') {
+          throw StateError('निस्तारित मुकदमे को फिर खोलने के लिए कारण दर्ज करें।');
+        }
       }
       await _rejectDuplicate(txn, item);
       final values = item.toMap()..remove('id');
