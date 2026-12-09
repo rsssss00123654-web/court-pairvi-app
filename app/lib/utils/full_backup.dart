@@ -438,6 +438,20 @@ class FullBackup {
     await restorePayload(Map<String, dynamic>.from(decoded));
   }
 
+  /// Read-only restore preflight. Never clears or overwrites existing rows.
+  static Future<bool> isRegisterEmpty() async {
+    final db = await DatabaseHelper.instance.database;
+    final unresolvedWrites = await db.query(
+      DatabaseHelper.tableAttachmentWriteJournal,
+      columns: ['vault_id', 'status'],
+    );
+    if (unresolvedWrites.isNotEmpty) return false;
+    for (final table in _tables) {
+      if ((await db.query(table, limit: 1)).isNotEmpty) return false;
+    }
+    return true;
+  }
+
   /// Restores an already-authenticated payload after validating every record
   /// and relation. The final SQL transaction performs post-insert checks before
   /// commit so any mismatch rolls the entire restore back.
