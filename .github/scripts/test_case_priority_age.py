@@ -54,7 +54,7 @@ if database.find("pending_since_date TEXT DEFAULT ''", create_start, upgrade_sta
 upgrade_block = database.split("const caseColumns = <String, String>{", 1)[1].split("};", 1)[0]
 definitions = {}
 for column in ("priority", "priority_reason", "pending_since_date"):
-    match = re.search(r"^\\s*'" + re.escape(column) + r"':\\s*\"([^\"]+)\"", upgrade_block, re.MULTILINE)
+    match = re.search(r"^\s*'" + re.escape(column) + r"':\s*\"([^\"]+)\"", upgrade_block, re.MULTILINE)
     if match is None:
         raise SystemExit(f"C02 migration definition for {column} could not be parsed")
     definitions[column] = match.group(1)
