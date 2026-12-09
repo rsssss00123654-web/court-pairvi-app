@@ -2311,6 +2311,37 @@ class DatabaseHelper {
     await reconcilePendingAttachmentFileOperations();
   }
 
+  Future<void> commitStagedAttachmentJournal(
+    DatabaseExecutor txn, {
+    required String vaultId,
+    required String filePath,
+    required String fileName,
+    required String fileType,
+    required int caseId,
+  }) async {
+    final rows = await txn.query(
+      tableAttachmentWriteJournal,
+      where: 'vault_id = ?',
+      whereArgs: [vaultId],
+      limit: 1,
+    );
+    if (rows.length != 1) {
+      throw StateError('अटैचमेंट का recovery journal नहीं मिला।');
+    }
+    final row = rows.first;
+    if (row['status'] != 'ready' || row['file_path'] != filePath ||
+        row['file_name'] != fileName || row['file_type'] != fileType ||
+        row['case_id'] != null && row['case_id'] != caseId) {
+      throw StateError('अटैचमेंट metadata और recovery journal मेल नहीं खाते।');
+    }
+    final removed = await txn.delete(
+      tableAttachmentWriteJournal,
+      where: 'vault_id = ? AND status = ?',
+      whereArgs: [vaultId, 'ready'],
+    );
+    if (removed != 1) throw StateError('अटैचमेंट journal commit नहीं हुआ।');
+  }
+
   Future<void> _consumePendingVaultAttachment(
     DatabaseExecutor txn,
     AttachmentItem item,
