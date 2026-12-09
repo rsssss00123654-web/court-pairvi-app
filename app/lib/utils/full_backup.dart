@@ -553,12 +553,16 @@ class FullBackup {
             await sink.close();
           }
 
-          final bytes = await tableFile.readAsBytes();
-          final digest = await Sha256().hash(bytes);
+          final hashSink = Sha256().newHashSink();
+          await for (final chunk in tableFile.openRead()) {
+            hashSink.add(chunk);
+          }
+          hashSink.close();
+          final digest = await hashSink.hash();
           tableFiles[table] = tableFile;
           tableManifest[table] = {
             'record_count': rowCount,
-            'byte_length': bytes.length,
+            'byte_length': await tableFile.length(),
             'sha256': base64Encode(digest.bytes),
           };
         }
