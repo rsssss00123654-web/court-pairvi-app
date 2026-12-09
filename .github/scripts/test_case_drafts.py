@@ -115,6 +115,7 @@ for invalid in (
 
 for required_text in (
     "Future<int> saveCaseDraft(",
+    "Future<int> getCaseDraftCount()",
     "Future<List<CaseDraft>> getCaseDrafts(",
     "Future<int> deleteCaseDraft(int id)",
     "payload['version'] != 1",
@@ -135,6 +136,8 @@ for required_text in (
     "_restoreDraft(widget.initialDraft!)",
     "Map<String, dynamic> _buildDraftPayload()",
     "Future<void> _saveDraft()",
+    "Navigator.pop(context, 'draft_saved')",
+    "Navigator.pop(context, _currentDraftId == null ? true : 'activated')",
     "sourceDraftId: _currentDraftId",
     "_pendingAttachments.isNotEmpty",
     "ड्राफ्ट सक्रिय मुकदमा/डैशबोर्ड की गिनती में शामिल नहीं होगा",
@@ -152,6 +155,8 @@ for required_text in (
     "getCaseDrafts(",
     "CaseFormScreen(initialDraft: draft)",
     "deleteCaseDraft(draft.id)",
+    "getCaseDraftCount()",
+    "result == 'activated'",
     "ड्राफ्ट (",
 ):
     if required_text not in register:
@@ -179,6 +184,14 @@ for event_type in (
         raise SystemExit(f"Privacy-safe recent activity label missing: {event_type}")
 if "event['details_json']" in activity or "event['entity_id']" in activity:
     raise SystemExit("Draft activity model must not expose raw audit payload or entity IDs")
+
+filtered_start = database.find("Future<List<CaseModel>> getFilteredCases(")
+filtered_end = database.find("Future<int> addPairviTask(", filtered_start)
+if filtered_start < 0 or filtered_end < 0:
+    raise SystemExit("Active register query boundaries are missing")
+active_register_query = database[filtered_start:filtered_end]
+if "FROM $tableCases" not in active_register_query or "FROM $tableCaseDrafts" in active_register_query:
+    raise SystemExit("Incomplete drafts must not leak into the active register query")
 
 dashboard_sql = database[database.find("Future<DashboardSummary> getDashboardSummary"):]
 if "FROM $tableCases" not in dashboard_sql or "FROM $tableCaseDrafts" in dashboard_sql:
