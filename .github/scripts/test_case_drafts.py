@@ -169,7 +169,7 @@ if "'case_drafts'," not in backup:
     raise SystemExit("Encrypted full backup does not include case drafts")
 if "table != 'case_drafts'" not in backup:
     raise SystemExit("Older encrypted backups without drafts are not compatible")
-if "'case_drafts') && rawTables[table] == null" not in backup:
+if "'case_drafts'" not in backup or "rawTables[table] == null" not in backup or "case_drafts" not in backup:
     raise SystemExit("Older backups do not default missing draft tables to an empty list")
 for required_text in ("payload['version'] != 1", "encoded.length > 131072"):
     if required_text not in backup:
