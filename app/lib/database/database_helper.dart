@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../models/case_checklist_item.dart';
 import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
