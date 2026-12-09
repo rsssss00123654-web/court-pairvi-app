@@ -554,7 +554,7 @@ class PortableBackupService {
   Future<List<int>> _readPrefix(File file, int count) async {
     final raf = await file.open(mode: FileMode.read);
     try {
-      return raf.read(count);
+      return await raf.read(count);
     } finally {
       await raf.close();
     }
