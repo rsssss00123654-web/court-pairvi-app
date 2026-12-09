@@ -206,7 +206,7 @@ class CaseModel {
 
   int? pendingAgeDays({DateTime? asOf}) {
     if (disposalStatus != 'लंबित' ||
-        !RegExp(r'^\d{4}-\d{2}-\d{2} {
+        !RegExp(r'^\\d{4}-\\d{2}-\\d{2} {
   final int? id;
   final int caseId;
   final String hearingDate;
@@ -288,9 +288,9 @@ class AttachmentItem {
     }
     final parsed = DateTime.tryParse(pendingSinceDate);
     if (parsed == null) return null;
-    final canonical = '${parsed.year.toString().padLeft(4, '0')}-'
-        '${parsed.month.toString().padLeft(2, '0')}-'
-        '${parsed.day.toString().padLeft(2, '0')}';
+    final canonical = '\${parsed.year.toString().padLeft(4, '0')}-'
+        '\${parsed.month.toString().padLeft(2, '0')}-'
+        '\${parsed.day.toString().padLeft(2, '0')}';
     if (canonical != pendingSinceDate) return null;
 
     final start = DateTime(parsed.year, parsed.month, parsed.day);
@@ -303,9 +303,8 @@ class AttachmentItem {
   String pendingAgeLabel({DateTime? asOf}) {
     if (disposalStatus != 'लंबित') return 'लंबित आयु लागू नहीं';
     final days = pendingAgeDays(asOf: asOf);
-    return days == null ? 'आधार तारीख़ अज्ञात' : '${days} दिन';
+    return days == null ? 'आधार तारीख़ अज्ञात' : '\${days} दिन';
   }
-
 }
 
 class HearingHistoryItem {
