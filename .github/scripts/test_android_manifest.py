@@ -41,6 +41,8 @@ with tempfile.TemporaryDirectory() as temp:
           "Flutter v2 embedding marker was not set exactly once")
 
     permissions = [item.get(ANDROID + "name") for item in root.findall("uses-permission")]
+    child_tags = [child.tag for child in list(root)]
+    application_index = child_tags.index("application")
     for permission in (
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECEIVE_BOOT_COMPLETED",
@@ -48,6 +50,13 @@ with tempfile.TemporaryDirectory() as temp:
     ):
         check(permissions.count(permission) == 1,
               f"permission must exist exactly once: {permission}")
+        permission_indices = [
+            index for index, child in enumerate(list(root))
+            if child.tag == "uses-permission"
+            and child.get(ANDROID + "name") == permission
+        ]
+        check(permission_indices[0] < application_index,
+              f"permission must precede application: {permission}")
 
     receivers = {
         item.get(ANDROID + "name"): item for item in app.findall("receiver")
