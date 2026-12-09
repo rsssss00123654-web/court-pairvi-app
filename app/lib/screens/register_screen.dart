@@ -342,7 +342,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         labelText: 'या नई सूचना श्रेणी लिखें',
                         hintText: 'जैसे: हाईकोर्ट संदर्भ / विशेष अभियान',
                         isDense: true,
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
                       ),
                     ),
                   ),
@@ -430,7 +430,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       controller: _searchCtrl,
                       decoration: InputDecoration(
                         hintText: _draftsMode ? 'ड्राफ्ट का नाम, मुकदमा संख्या या पक्षकार खोजें...' : 'क्राइम नं., धारा, अभियुक्त या साक्षी खोजें...',
-                        prefixIcon: Icon(Icons.search),
+                        prefixIcon: const Icon(Icons.search),
                         isDense: true,
                         border: OutlineInputBorder(),
                       ),
