@@ -7,10 +7,11 @@
 - Uses an opaque random 128-bit file ID and authenticates the vault version and file ID as associated data.
 - Stores the Tink keyset using the existing Android-protected SecureValueStore; the keyset is not written to an ordinary file or logged.
 - A missing keyset with an existing encrypted file or interrupted staging artifact fails closed and never generates a replacement key.
+- Startup validates that a stored keyset can actually provide Tink's StreamingAead primitive before deleting staging files; malformed or incompatible keysets preserve pending ciphertext and fail closed.
 - Stores the vault under Android app-private filesDir (via getApplicationSupportDirectory), matching the native bridge path allow-list.
 - Writes encrypted output to .staging, then renames it into the private vault directory.
 - Decryption is restricted to vault files and writes to an app-cache preview that the caller must explicitly dispose.
-- Startup cleanup removes incomplete staging files and old preview files, but never removes completed vault files.
+- Startup cleanup removes incomplete staging files only after a stored keyset passes native Tink primitive validation; old preview files are cleaned separately, and completed vault files are never removed.
 
 ## Deliberately not migrated in this foundation PR
 
