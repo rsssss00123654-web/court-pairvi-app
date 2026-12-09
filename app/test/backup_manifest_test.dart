@@ -10,7 +10,6 @@ import 'package:court_pairvi_register/utils/backup_stream_crypto.dart';
 import 'package:court_pairvi_register/utils/portable_backup_service.dart';
 
 
-
 class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
   @override
   Future<String> createKeyset() async => 'synthetic-test-keyset';
@@ -143,6 +142,7 @@ void main() {
       ),
       throwsA(isA<FormatException>()),
     );
+  });
 
   test('streamed container inspection authenticates the wrapped keyset and manifest', () async {
     const password = 'synthetic-backup-password-123';
@@ -152,7 +152,7 @@ void main() {
     try {
       final payload = await fixture();
       final backupId = payload['backupId'] as String;
-      final plain = File('\${support.path}/payload.json');
+      final plain = File('${support.path}/payload.json');
       await plain.writeAsString(jsonEncode(payload));
       const magic = [0x43, 0x50, 0x41, 0x49, 0x52, 0x56, 0x32, 0x0a];
       final salt = List<int>.filled(16, 9);
@@ -181,7 +181,7 @@ void main() {
         'wrapMac': base64Encode(wrapped.mac.bytes),
         'wrappedKeyset': base64Encode(wrapped.cipherText),
       }));
-      final container = File('\${outside.path}/valid.pairvi');
+      final container = File('${outside.path}/valid.pairvi');
       final sink = container.openWrite();
       sink.add(magic);
       final headerLength = ByteData(4)..setUint32(0, header.length, Endian.big);
@@ -209,8 +209,5 @@ void main() {
       await temporary.delete(recursive: true);
       await outside.delete(recursive: true);
     }
-  });
-
-
   });
 }
