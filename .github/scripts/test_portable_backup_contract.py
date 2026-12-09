@@ -21,6 +21,11 @@ workflow = read(".github/workflows/main.yml")
 checks = {
     "paged DB snapshot": "limit: 200" in full_backup and "offset: offset" in full_backup,
     "attachment base64 streaming": "_writeBase64ToJson" in full_backup and "file.openRead()" in full_backup,
+    "empty attachments rejected during export": "fileLength == 0" in full_backup and "previewLength == 0" in full_backup,
+    "empty attachment bytes rejected during restore": "if (content.isEmpty)" in full_backup,
+    "manifest rejects empty or malformed attachments": "attachmentRows" in manifest and "attachmentBytes.isEmpty" in manifest and "base64Decode(attachment['content'] as String)" in manifest,
+    "export ciphertext sink closes after I/O failure": "var outputClosed = false" in portable and "if (!outputClosed)" in portable,
+    "import ciphertext sink closes after I/O failure": "var sinkClosed = false" in portable and "if (!sinkClosed)" in portable,
     "streaming SHA-256": "newHashSink()" in full_backup and "newHashSink()" in manifest,
     "Tink streaming backup bridge": "encryptFile" in crypto and "decryptFile" in crypto,
     "passphrase key wrapping": "Pbkdf2(" in portable and "AesGcm.with256bits()" in portable,
