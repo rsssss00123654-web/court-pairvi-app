@@ -37,6 +37,28 @@ void main() {
       expect(item.label, isNot(contains('unknown.private.event')));
     });
 
+    test('maps draft lifecycle events without exposing draft contents', () {
+      final created = RecentActivityItem.fromAuditEvent({
+        'event_type': 'case_draft.created',
+        'entity_type': 'case_draft',
+        'entity_id': 'draft-private-id',
+        'details_json': '{"parties":"PRIVATE PERSON","title":"SECRET"}',
+      });
+      final activated = RecentActivityItem.fromAuditEvent({
+        'event_type': 'case_draft.activated',
+        'entity_type': 'case_draft',
+        'entity_id': 'draft-private-id',
+        'details_json': '{"case_id":42}',
+      });
+
+      expect(created.label, 'मुकदमे का ड्राफ्ट बनाया गया');
+      expect(created.category, 'case');
+      expect(created.label, isNot(contains('PRIVATE')));
+      expect(created.label, isNot(contains('SECRET')));
+      expect(activated.label, 'ड्राफ्ट से सक्रिय मुकदमा बनाया गया');
+      expect(activated.category, 'case');
+    });
+
     test('handles missing or malformed timestamps without throwing', () {
       final missing = RecentActivityItem.fromAuditEvent({
         'event_type': 'case.created',
