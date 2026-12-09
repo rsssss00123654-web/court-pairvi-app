@@ -19,6 +19,7 @@ class FullBackup {
     'accused',
     'case_attachments',
     'pairvi_tasks',
+    'case_checklist_items',
     AuditTrailService.tableName,
   ];
   static const _maxPayloadBytes = 64 * 1024 * 1024;
@@ -189,9 +190,11 @@ class FullBackup {
       throw const FormatException('बैकअप डेटा अमान्य है।');
     }
     final rawTables = decoded['tables'] as Map;
-    // Older v1/v2 payloads predate the task table. Keep them restorable.
+    // Older v1/v2 payloads predate the task and case-checklist tables.
+    // Missing optional tables are restored as empty collections.
     final requiredTables = _tables.where((table) =>
         table != 'pairvi_tasks' &&
+        table != 'case_checklist_items' &&
         (payloadVersion == 2 || table != AuditTrailService.tableName));
     for (final table in requiredTables) {
       if (rawTables[table] is! List) {
@@ -202,7 +205,7 @@ class FullBackup {
     final rowsByTable = <String, List<Map<String, dynamic>>>{};
     for (final table in _tables) {
       final rawRows = (payloadVersion == 1 && table == AuditTrailService.tableName) ||
-              (table == 'pairvi_tasks' && rawTables[table] == null)
+              ((table == 'pairvi_tasks' || table == 'case_checklist_items') && rawTables[table] == null)
           ? const <dynamic>[]
           : rawTables[table] as List;
       rowsByTable[table] = rawRows.map((raw) {
@@ -230,6 +233,7 @@ class FullBackup {
     }
     const relatedTables = [
       'hearing_history', 'witnesses', 'accused', 'case_attachments',
+      'case_checklist_items',
     ];
     for (final table in relatedTables) {
       for (final row in rowsByTable[table]!) {
