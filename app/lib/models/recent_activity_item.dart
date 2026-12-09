@@ -23,6 +23,10 @@ class RecentActivityItem {
     'case.deleted': 'मुकदमा हटाया गया',
     'case.deleted_all': 'रजिस्टर के मुकदमे हटाए गए',
     'case.imported': 'मुकदमा आयात किया गया',
+    'case_draft.created': 'मुकदमे का ड्राफ्ट बनाया गया',
+    'case_draft.updated': 'मुकदमे का ड्राफ्ट अपडेट किया गया',
+    'case_draft.deleted': 'मुकदमे का ड्राफ्ट हटाया गया',
+    'case_draft.activated': 'ड्राफ्ट से सक्रिय मुकदमा बनाया गया',
     'hearing.created': 'सुनवाई दर्ज की गई',
     'witness.created': 'गवाह जोड़ा गया',
     'witness.updated': 'गवाह की जानकारी बदली गई',
@@ -46,6 +50,7 @@ class RecentActivityItem {
 
   static const Map<String, String> _categories = {
     'case': 'case',
+    'case_draft': 'case',
     'hearing': 'hearing',
     'witness': 'witness',
     'witnesses': 'witness',

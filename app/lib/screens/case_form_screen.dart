@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../services/attachment_vault_service.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
+import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
 
@@ -37,7 +38,8 @@ class _WitnessDraft {
 
 class CaseFormScreen extends StatefulWidget {
   final CaseModel? existingCase;
-  const CaseFormScreen({super.key, this.existingCase});
+  final CaseDraft? initialDraft;
+  const CaseFormScreen({super.key, this.existingCase, this.initialDraft});
 
   @override
   State<CaseFormScreen> createState() => _CaseFormScreenState();
@@ -85,6 +87,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   bool _saving = false;
   bool _scanning = false;
+  bool _draftRestoreError = false;
+  bool _recoveringCameraData = true;
+  int? _currentDraftId;
 
   @override
   void initState() {
@@ -126,10 +131,214 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _disposalStatus = AppConstants.disposalOptions.contains(c.disposalStatus) ? c.disposalStatus : AppConstants.disposalOptions.first;
       _nextDate = DateTime.tryParse(c.nextDate) ?? DateTime.now();
       _loadRelated(c.id!);
+    } else if (widget.initialDraft != null) {
+      _currentDraftId = widget.initialDraft!.id;
+      _restoreDraft(widget.initialDraft!);
     } else {
       _yearCtrl.text = '${DateTime.now().year}';
       _accusedDrafts.add(_AccusedDraft());
       _witnessDrafts.add(_WitnessDraft(role: 'PW-1 (वादी)'));
+    }
+  }
+
+
+  void _restoreDraft(CaseDraft draft) {
+    final payload = draft.payload;
+    if (payload == null) {
+      _draftRestoreError = true;
+      return;
+    }
+    final rawFields = payload['fields'];
+    if (rawFields is! Map) {
+      _draftRestoreError = true;
+      return;
+    }
+    final fields = Map<String, dynamic>.from(rawFields);
+    String value(String key, [String fallback = '']) =>
+        (fields[key] ?? fallback).toString();
+    void setText(TextEditingController controller, String key) {
+      controller.text = value(key);
+    }
+
+    setText(_thanaCtrl, 'thana');
+    setText(_customCourtCtrl, 'customCourt');
+    setText(_cnrCtrl, 'cnrNo');
+    setText(_mukadmaCtrl, 'mukadmaNo');
+    setText(_crimeCtrl, 'crimeNo');
+    setText(_yearCtrl, 'year',);
+    setText(_sectionsCtrl, 'sections');
+    setText(_partiesCtrl, 'parties');
+    setText(_officerCtrl, 'officer');
+    setText(_disposalNoteCtrl, 'disposalNote');
+    setText(_remarksCtrl, 'remarks');
+    setText(_csDateCtrl, 'chargesheetDate');
+    setText(_cogDateCtrl, 'cognizanceDate');
+    setText(_chargeDateCtrl, 'chargeFrameDate');
+    setText(_chiefExamCtrl, 'chiefExam');
+    setText(_crossExamCtrl, 'crossExam');
+    setText(_reExamCtrl, 'reExam');
+    setText(_remWitCtrl, 'remainingWitnesses');
+    setText(_nextActionCtrl, 'nextAction');
+
+    final court = value('courtName', AppConstants.courts.first);
+    if (AppConstants.courts.contains(court) &&
+        court != 'अन्य (मैन्युअल लिखें)') {
+      _courtName = court;
+    } else {
+      _courtName = 'अन्य (मैन्युअल लिखें)';
+      if (_customCourtCtrl.text.trim().isEmpty && court != 'अन्य') {
+        _customCourtCtrl.text = court;
+      }
+    }
+    final stage = value('caseStage', AppConstants.stages.first);
+    _caseStage = AppConstants.stages.contains(stage) ? stage : AppConstants.stages.first;
+    final category = value('fileCategory', AppConstants.fileCategories.first);
+    _fileCategory = AppConstants.fileCategories.contains(category) ? category : AppConstants.fileCategories.first;
+    final summon = value('summonStatus', AppConstants.caseSummonStatuses.first);
+    _summonStatus = AppConstants.caseSummonStatuses.contains(summon) ? summon : AppConstants.caseSummonStatuses.first;
+    final custody = value('custodyStatus', AppConstants.custodyOptions.first);
+    _custodyStatus = AppConstants.custodyOptions.contains(custody) ? custody : AppConstants.custodyOptions.first;
+    final disposal = value('disposalStatus', AppConstants.disposalOptions.first);
+    _disposalStatus = AppConstants.disposalOptions.contains(disposal) ? disposal : AppConstants.disposalOptions.first;
+    final priority = value('priority', 'normal');
+    _priority = CaseModel.priorityLabels.containsKey(priority) ? priority : 'normal';
+    _priorityReason = value('priorityReason');
+    _pendingSinceDate = _parsePendingSinceDate(value('pendingSinceDate'));
+    _nextDate = DateTime.tryParse(value('nextDate')) ?? DateTime.now();
+
+    _accusedDrafts.clear();
+    final rawAccused = payload['accused'];
+    if (rawAccused is List) {
+      for (final raw in rawAccused) {
+        if (raw is! Map) continue;
+        final row = Map<String, dynamic>.from(raw);
+        final rawCustody = (row['custody'] ?? AppConstants.custodyOptions.first).toString();
+        _accusedDrafts.add(_AccusedDraft(
+          name: (row['name'] ?? '').toString(),
+          custody: AppConstants.custodyOptions.contains(rawCustody)
+              ? rawCustody
+              : AppConstants.custodyOptions.first,
+        ));
+      }
+    }
+    if (_accusedDrafts.isEmpty) _accusedDrafts.add(_AccusedDraft());
+
+    _witnessDrafts.clear();
+    final rawWitnesses = payload['witnesses'];
+    if (rawWitnesses is List) {
+      for (final raw in rawWitnesses) {
+        if (raw is! Map) continue;
+        final row = Map<String, dynamic>.from(raw);
+        final exam = (row['examStatus'] ?? 'अपरीक्षित').toString();
+        final summonValue = (row['summonStatus'] ?? 'लंबित').toString();
+        _witnessDrafts.add(_WitnessDraft(
+          name: (row['name'] ?? '').toString(),
+          role: (row['role'] ?? 'PW').toString(),
+          phone: (row['phone'] ?? '').toString(),
+          examStatus: AppConstants.examStatuses.contains(exam) ? exam : 'अपरीक्षित',
+          summonStatus: AppConstants.summonStatuses.contains(summonValue)
+              ? summonValue
+              : AppConstants.summonStatuses.first,
+        ));
+      }
+    }
+    if (_witnessDrafts.isEmpty) {
+      _witnessDrafts.add(_WitnessDraft(role: 'PW-1 (वादी)'));
+    }
+  }
+
+  Map<String, dynamic> _buildDraftPayload() => {
+        'version': 1,
+        'fields': {
+          'thana': _thanaCtrl.text,
+          'customCourt': _customCourtCtrl.text,
+          'cnrNo': _cnrCtrl.text,
+          'mukadmaNo': _mukadmaCtrl.text,
+          'crimeNo': _crimeCtrl.text,
+          'year': _yearCtrl.text,
+          'sections': _sectionsCtrl.text,
+          'parties': _partiesCtrl.text,
+          'officer': _officerCtrl.text,
+          'disposalNote': _disposalNoteCtrl.text,
+          'remarks': _remarksCtrl.text,
+          'chargesheetDate': _csDateCtrl.text,
+          'cognizanceDate': _cogDateCtrl.text,
+          'chargeFrameDate': _chargeDateCtrl.text,
+          'chiefExam': _chiefExamCtrl.text,
+          'crossExam': _crossExamCtrl.text,
+          'reExam': _reExamCtrl.text,
+          'remainingWitnesses': _remWitCtrl.text,
+          'nextAction': _nextActionCtrl.text,
+          'courtName': _courtName,
+          'caseStage': _caseStage,
+          'fileCategory': _fileCategory,
+          'summonStatus': _summonStatus,
+          'custodyStatus': _custodyStatus,
+          'disposalStatus': _disposalStatus,
+          'priority': _priority,
+          'priorityReason': _priorityReason,
+          'pendingSinceDate': _pendingSinceDate == null
+              ? ''
+              : AppConstants.toYmd(_pendingSinceDate!),
+          'nextDate': AppConstants.toYmd(_nextDate),
+        },
+        'accused': _accusedDrafts
+            .map((a) => {'name': a.nameCtrl.text, 'custody': a.custody})
+            .toList(),
+        'witnesses': _witnessDrafts
+            .map((w) => {
+                  'name': w.nameCtrl.text,
+                  'role': w.roleCtrl.text,
+                  'phone': w.phoneCtrl.text,
+                  'examStatus': w.examStatus,
+                  'summonStatus': w.summonStatus,
+                })
+            .toList(),
+      };
+
+  String _draftTitle() {
+    final party = _partiesCtrl.text.trim();
+    if (party.isNotEmpty) return party.length > 120 ? party.substring(0, 120) : party;
+    final caseNo = _mukadmaCtrl.text.trim();
+    if (caseNo.isNotEmpty) return 'मुकदमा सं. $caseNo';
+    final crimeNo = _crimeCtrl.text.trim();
+    if (crimeNo.isNotEmpty) return 'अपराध सं. $crimeNo';
+    return 'अपूर्ण मुकदमा ड्राफ्ट';
+  }
+
+  Future<void> _saveDraft() async {
+    if (_saving || widget.existingCase != null || _draftRestoreError) return;
+    if (_recoveringCameraData) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('कैमरे से वापस आ रही फ़ोटो की जाँच पूरी होने दें।')),
+      );
+      return;
+    }
+    if (_pendingAttachments.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('ड्राफ्ट में नई फ़ोटो/PDF शामिल नहीं होतीं। पहले इन्हें हटाएँ; केस सक्रिय करने के बाद दोबारा जोड़ें।'),
+        ),
+      );
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await DatabaseHelper.instance.saveCaseDraft(
+        id: _currentDraftId,
+        title: _draftTitle(),
+        payload: _buildDraftPayload(),
+      );
+      if (!mounted) return;
+      Navigator.pop(context, _currentDraftId == null ? true : 'draft_saved');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ड्राफ्ट सुरक्षित नहीं हुआ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -197,6 +406,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           SnackBar(content: Text('कैमरे की अधूरी फ़ोटो वापस नहीं मिल सकी: $e')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _recoveringCameraData = false);
     }
   }
 
@@ -570,6 +781,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_recoveringCameraData) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('कैमरे से वापस आ रही फ़ोटो की जाँच पूरी होने दें।')),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
 
@@ -626,6 +843,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     try {
       await DatabaseHelper.instance.saveCaseWithRelatedData(
         item: model,
+        sourceDraftId: _currentDraftId,
         accused: validAccused.map((a) => AccusedItem(
           caseId: model.id ?? 0, name: a.nameCtrl.text.trim(), custodyStatus: a.custody,
         )).toList(),
@@ -640,7 +858,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       );
       _pendingAttachments.clear();
       if (!mounted) return;
-      Navigator.pop(context, true);
+      Navigator.pop(context, _currentDraftId == null ? true : 'activated');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1034,8 +1252,46 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               ),
             ),
 
-            const SizedBox(height: 12),
-            SizedBox(height: 48, child: FilledButton(onPressed: _saving ? null : _save, child: Text(isEdit ? 'बदलाव सुरक्षित करें' : 'केस सुरक्षित करें'))),
+            if (_draftRestoreError)
+              const Card(
+                color: Color(0xFFFFEBEE),
+                child: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('इस ड्राफ्ट का डेटा पढ़ा नहीं जा सका। इसे सुरक्षित रखने के लिए अभी overwrite या activate नहीं किया जा सकता।'),
+                ),
+              ),
+            if (!isEdit && !_draftRestoreError) ...[
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Text(
+                    'अधूरी जानकारी को ड्राफ्ट में सुरक्षित किया जा सकता है। ड्राफ्ट सक्रिय मुकदमा/डैशबोर्ड की गिनती में शामिल नहीं होगा। नई फ़ोटो/PDF ड्राफ्ट में शामिल नहीं होतीं; केस सक्रिय करने के बाद जोड़ें।',
+                    style: TextStyle(fontSize: 12, color: Colors.black87),
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 46,
+                child: OutlinedButton.icon(
+                  onPressed: _saving || _recoveringCameraData || _pendingAttachments.isNotEmpty ? null : _saveDraft,
+                  icon: const Icon(Icons.save_as_outlined),
+                  label: Text(widget.initialDraft == null ? 'ड्राफ्ट सुरक्षित करें' : 'ड्राफ्ट अपडेट करें'),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 48,
+              child: FilledButton(
+                onPressed: _saving || _draftRestoreError || _recoveringCameraData ? null : _save,
+                child: Text(isEdit
+                    ? 'बदलाव सुरक्षित करें'
+                    : widget.initialDraft == null
+                        ? 'केस सुरक्षित करें'
+                        : 'ड्राफ्ट को सक्रिय मुकदमा बनाएं'),
+              ),
+            ),
           ],
         ),
       ),

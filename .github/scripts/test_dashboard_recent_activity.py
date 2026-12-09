@@ -29,6 +29,10 @@ for sensitive_field in ("event['entity_id']", "event['details_json']"):
 for event_type in (
     "case.created",
     "case.updated",
+    "case_draft.created",
+    "case_draft.updated",
+    "case_draft.deleted",
+    "case_draft.activated",
     "hearing.created",
     "witness.created",
     "attachment.created",
