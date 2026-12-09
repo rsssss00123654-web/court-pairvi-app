@@ -163,7 +163,7 @@ void main() {
       expect(await source.exists(), isTrue);
       expect(
         bridge.lastAssociatedData,
-        'court-pairvi:document-vault:v1:${stored.id},
+        'court-pairvi:document-vault:v1:${stored.id}',
       );
 
       final preview = await vault.decryptToTemporaryFile(
