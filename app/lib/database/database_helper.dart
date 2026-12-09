@@ -1230,13 +1230,18 @@ class DatabaseHelper {
     });
   }
 
-  Future<List<PairviTask>> getPairviTasks({int limit = 100}) async {
+  Future<List<PairviTask>> getPairviTasks({
+    int limit = 40,
+    int offset = 0,
+  }) async {
     final db = await database;
     final safeLimit = limit.clamp(1, 500).toInt();
+    final safeOffset = offset < 0 ? 0 : offset;
     final rows = await db.query(
       tablePairviTasks,
       orderBy: "is_done ASC, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, due_date ASC, id DESC",
       limit: safeLimit,
+      offset: safeOffset,
     );
     return rows.map(PairviTask.fromMap).toList();
   }
