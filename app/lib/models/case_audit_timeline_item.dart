@@ -40,13 +40,16 @@ class CaseAuditTimelineItem {
     final safeEventType = eventType is String ? eventType : '';
     final timestamp = event['occurred_at_utc'];
     Map<String, dynamic> details = const {};
-    final encodedDetails = event['details_json'];
-    if (encodedDetails is String) {
-      try {
-        final decoded = jsonDecode(encodedDetails);
-        if (decoded is Map) details = Map<String, dynamic>.from(decoded);
-      } catch (_) {
-        details = const {};
+    if (safeEventType == 'case.transferred' ||
+        safeEventType == 'case.reopened') {
+      final encodedDetails = event['details_json'];
+      if (encodedDetails is String) {
+        try {
+          final decoded = jsonDecode(encodedDetails);
+          if (decoded is Map) details = Map<String, dynamic>.from(decoded);
+        } catch (_) {
+          details = const {};
+        }
       }
     }
 
