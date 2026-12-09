@@ -85,7 +85,6 @@ class RecentActivityItem {
     if (timestamp == null) return 'समय उपलब्ध नहीं';
 
     final local = timestamp.toLocal();
-    return DateFormat('dd-MM-yyyy').format(local) + ' • ' +
-        DateFormat('HH:mm').format(local);
+    return '${DateFormat('dd-MM-yyyy').format(local)} • ${DateFormat('HH:mm').format(local)}';
   }
 }
