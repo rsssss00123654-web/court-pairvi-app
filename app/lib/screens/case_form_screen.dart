@@ -235,7 +235,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           role: (row['role'] ?? 'PW').toString(),
           phone: (row['phone'] ?? '').toString(),
           examStatus: AppConstants.examStatuses.contains(exam) ? exam : 'अपरीक्षित',
-          summonStatus: summonValue,
+          summonStatus: AppConstants.summonStatuses.contains(summonValue)
+              ? summonValue
+              : AppConstants.summonStatuses.first,
         ));
       }
     }
