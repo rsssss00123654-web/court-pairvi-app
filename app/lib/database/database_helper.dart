@@ -45,7 +45,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 12;
+  static const int _dbVersion = 13;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
@@ -55,6 +55,7 @@ class DatabaseHelper {
   static const String tablePairviTasks = 'pairvi_tasks';
   static const String tableCaseChecklistItems = 'case_checklist_items';
   static const String tableCaseDrafts = 'case_drafts';
+  static const String tableRelatedCases = 'case_related_cases';
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -120,7 +121,7 @@ class DatabaseHelper {
       where: "(entity_type = 'case' AND entity_id = ? "
           "AND event_type IN ('case.created', 'case.updated', 'case.imported', "
           "'case_checklist.initialized', 'case_checklist.item_added', "
-          "'case_checklist.item_updated', 'case_checklist.item_deleted', 'case.transferred', 'case.reopened', 'case.archived', 'case.unarchived', 'case.deleted', 'case.restored', 'case.purged')) "
+          "'case_checklist.item_updated', 'case_checklist.item_deleted', 'case.transferred', 'case.reopened', 'case.archived', 'case.unarchived', 'case.deleted', 'case.restored', 'case.purged', 'case.related_linked', 'case.related_unlinked')) "
           "OR (entity_type = 'accused_group' AND entity_id = ? "
           "AND event_type = 'accused.replaced') "
           "OR (entity_type = 'witness_group' AND entity_id = ? "
@@ -363,6 +364,7 @@ class DatabaseHelper {
     await _createPairviTasksTable(db);
     await _createCaseChecklistTable(db);
     await _createCaseDraftsTable(db);
+    await _createRelatedCasesTable(db);
     await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
@@ -516,6 +518,24 @@ class DatabaseHelper {
       'ON $tableCaseDrafts(updated_at_utc DESC, id DESC)',
     );
   }
+
+  Future<void> _createRelatedCasesTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableRelatedCases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        related_case_id INTEGER NOT NULL,
+        created_at_utc TEXT NOT NULL,
+        CHECK(case_id > 0 AND related_case_id > 0 AND case_id < related_case_id),
+        UNIQUE(case_id, related_case_id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_case_related_cases_right '
+      'ON $tableRelatedCases(related_case_id, case_id)',
+    );
+  }
+
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     // SQLite runs onUpgrade in a transaction. Do not swallow migration errors:
     // a failed migration must abort so the database version is not advanced.
@@ -524,6 +544,7 @@ class DatabaseHelper {
     await _createPairviTasksTable(db);
     await _createCaseChecklistTable(db);
     await _createCaseDraftsTable(db);
+    await _createRelatedCasesTable(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -708,6 +729,117 @@ class DatabaseHelper {
       orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
     );
     return rows.map(CaseModel.fromMap).toList();
+  }
+
+
+  /// Returns explicitly linked cases from either side of the canonical pair.
+  /// Recycle-bin cases are hidden; links survive reversible soft-delete/restore.
+  Future<List<CaseModel>> getRelatedCases(int caseId) async {
+    if (caseId <= 0) return const <CaseModel>[];
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT c.*
+      FROM $tableCases AS c
+      WHERE c.id IN (
+        SELECT related_case_id FROM $tableRelatedCases WHERE case_id = ?
+        UNION
+        SELECT case_id FROM $tableRelatedCases WHERE related_case_id = ?
+      )
+      AND c.deleted_at_utc IS NULL
+      AND EXISTS (
+        SELECT 1 FROM $tableCases AS owner
+        WHERE owner.id = ? AND owner.deleted_at_utc IS NULL
+      )
+      ORDER BY c.next_date ASC, c.id DESC
+      ''',
+      [caseId, caseId, caseId],
+    );
+    return rows
+        .map((row) => CaseModel.fromMap(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
+  }
+
+  /// Creates one undirected relationship. The lower case ID is always stored
+  /// first, making reverse-order duplicates impossible.
+  Future<int> linkRelatedCases(int caseId, int relatedCaseId) async {
+    if (caseId <= 0 || relatedCaseId <= 0) {
+      throw ArgumentError('दोनों मुकदमों की वैध ID आवश्यक है।');
+    }
+    if (caseId == relatedCaseId) {
+      throw ArgumentError('किसी मुकदमे को स्वयं से संबंधित नहीं किया जा सकता।');
+    }
+    final firstId = caseId < relatedCaseId ? caseId : relatedCaseId;
+    final secondId = caseId < relatedCaseId ? relatedCaseId : caseId;
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await _ensureCaseActive(txn, relatedCaseId);
+      final existing = await txn.query(
+        tableRelatedCases,
+        columns: ['id'],
+        where: 'case_id = ? AND related_case_id = ?',
+        whereArgs: [firstId, secondId],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) return 0;
+      final createdAt = DateTime.now().toUtc().toIso8601String();
+      await txn.insert(tableRelatedCases, {
+        'case_id': firstId,
+        'related_case_id': secondId,
+        'created_at_utc': createdAt,
+      });
+      await AuditTrailService.append(
+        txn,
+        eventType: 'case.related_linked',
+        entityType: 'case',
+        entityId: '$caseId',
+        details: {'related_case_id': relatedCaseId},
+      );
+      await AuditTrailService.append(
+        txn,
+        eventType: 'case.related_linked',
+        entityType: 'case',
+        entityId: '$relatedCaseId',
+        details: {'related_case_id': caseId},
+      );
+      return 1;
+    });
+  }
+
+  /// Removes an undirected relationship from either direction.
+  Future<int> unlinkRelatedCases(int caseId, int relatedCaseId) async {
+    if (caseId <= 0 || relatedCaseId <= 0 || caseId == relatedCaseId) {
+      throw ArgumentError('संबंधित मुकदमों की ID अमान्य है।');
+    }
+    final firstId = caseId < relatedCaseId ? caseId : relatedCaseId;
+    final secondId = caseId < relatedCaseId ? relatedCaseId : caseId;
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      final deleted = await txn.delete(
+        tableRelatedCases,
+        where: 'case_id = ? AND related_case_id = ?',
+        whereArgs: [firstId, secondId],
+      );
+      if (deleted > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.related_unlinked',
+          entityType: 'case',
+          entityId: '$caseId',
+          details: {'related_case_id': relatedCaseId},
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.related_unlinked',
+          entityType: 'case',
+          entityId: '$relatedCaseId',
+          details: {'related_case_id': caseId},
+        );
+      }
+      return deleted;
+    });
   }
 
   Future<int> updateCase(CaseModel item) async {
@@ -1270,10 +1402,13 @@ class DatabaseHelper {
         'witness_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableWitnesses WHERE case_id = ?', [id])) ?? 0,
         'accused_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableAccused WHERE case_id = ?', [id])) ?? 0,
         'checklist_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCaseChecklistItems WHERE case_id = ?', [id])) ?? 0,
+        'related_case_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableRelatedCases WHERE case_id = ? OR related_case_id = ?', [id, id])) ?? 0,
       };
       await AuditTrailService.append(txn, eventType: 'case.purged', entityType: 'case', entityId: '$id',
         details: {'reason': cleanReason, 'attachment_count': attachments.length, ...counts});
       await _queueAttachmentFileDeletions(txn, attachments);
+      // Remove both incoming and outgoing links before physically deleting the case.
+      await txn.delete(tableRelatedCases, where: 'case_id = ? OR related_case_id = ?', whereArgs: [id, id]);
       await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
@@ -1313,8 +1448,10 @@ class DatabaseHelper {
       final history = await txn.query(tableHistory, orderBy: 'id ASC');
       final attachments = await txn.query(tableAttachments, orderBy: 'id ASC');
       final pairviTasks = await txn.query(tablePairviTasks, orderBy: 'id ASC');
+      final relatedCases = await txn.query(tableRelatedCases, orderBy: 'case_id ASC, related_case_id ASC');
       return {
         'cases': cases,
+        'case_related_cases': relatedCases,
         'accused': accused,
         'witnesses': witnesses,
         'hearing_history': history,
@@ -1362,9 +1499,13 @@ class DatabaseHelper {
     final caseChecklistItems = data['case_checklist_items'] == null
         ? <Map<String, Object?>>[]
         : rows('case_checklist_items');
+    final relatedCases = data['case_related_cases'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_related_cases');
 
     await db.transaction((txn) async {
       await txn.delete(tablePairviTasks);
+      await txn.delete(tableRelatedCases);
       await txn.delete(tableCaseChecklistItems);
       await txn.delete(tableAttachments);
       await txn.delete(tableHistory);
@@ -1379,6 +1520,7 @@ class DatabaseHelper {
       }
 
       await insertRows(tableCases, cases);
+      await insertRows(tableRelatedCases, relatedCases);
       await insertRows(tableAccused, accused);
       await insertRows(tableWitnesses, witnesses);
       await insertRows(tableHistory, history);

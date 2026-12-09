@@ -14,6 +14,7 @@ import '../services/audit_trail_service.dart';
 class FullBackup {
   static const _tables = [
     'cases',
+    'case_related_cases',
     'hearing_history',
     'witnesses',
     'accused',
@@ -197,6 +198,7 @@ class FullBackup {
         table != 'pairvi_tasks' &&
         table != 'case_checklist_items' &&
         table != 'case_drafts' &&
+        table != 'case_related_cases' &&
         (payloadVersion == 2 || table != AuditTrailService.tableName));
     for (final table in requiredTables) {
       if (rawTables[table] is! List) {
@@ -207,7 +209,7 @@ class FullBackup {
     final rowsByTable = <String, List<Map<String, dynamic>>>{};
     for (final table in _tables) {
       final rawRows = (payloadVersion == 1 && table == AuditTrailService.tableName) ||
-              ((table == 'pairvi_tasks' || table == 'case_checklist_items' || table == 'case_drafts') && rawTables[table] == null)
+              ((table == 'pairvi_tasks' || table == 'case_checklist_items' || table == 'case_drafts' || table == 'case_related_cases') && rawTables[table] == null)
           ? const <dynamic>[]
           : rawTables[table] as List;
       rowsByTable[table] = rawRows.map((raw) {
@@ -242,6 +244,14 @@ class FullBackup {
         if (row['case_id'] is! int || !caseIds.contains(row['case_id'])) {
           throw FormatException('बैकअप में $table का केस लिंक अमान्य है।');
         }
+      }
+    }
+    for (final row in rowsByTable['case_related_cases']!) {
+      final firstId = row['case_id'];
+      final secondId = row['related_case_id'];
+      if (firstId is! int || secondId is! int || firstId >= secondId ||
+          !caseIds.contains(firstId) || !caseIds.contains(secondId)) {
+        throw const FormatException('बैकअप में संबंधित मुकदमे का लिंक अमान्य है।');
       }
     }
 

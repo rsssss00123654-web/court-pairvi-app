@@ -28,6 +28,8 @@ class CaseAuditTimelineItem {
     'case.deleted': 'मुकदमा रीसायकल बिन में भेजा गया',
     'case.restored': 'मुकदमा रीसायकल बिन से Restore किया गया',
     'case.purged': 'मुकदमा स्थायी रूप से हटाया गया',
+    'case.related_linked': 'संबंधित मुकदमे लिंक किए गए',
+    'case.related_unlinked': 'संबंधित मुकदमों का लिंक हटाया गया',
     'accused.replaced': 'अभियुक्तों की सूची बदली गई',
     'witnesses.replaced': 'गवाहों की सूची बदली गई',
     'witness.created': 'गवाह जोड़ा गया',
