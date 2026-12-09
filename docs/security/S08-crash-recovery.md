@@ -23,6 +23,7 @@ On startup, vault initialization preserves encrypted staging artifacts. Once SQL
 - pending with no ciphertext and no metadata row: remove only the empty write intent; no file was committed.
 - ready with an already-linked metadata row: verify the exact metadata/file match, then consume the duplicate journal row.
 - ready with no case assignment: preserve it as an unassigned, recoverable attachment. The case form asks the owner before attaching it to the currently open case.
+- If a recorded target case has since been archived, recycled or purged, preserve the verified file as unassigned and require the owner to choose a destination; recovery does not reopen or recreate that case.
 - discard_pending: remove only the two exact app-private paths derived from the opaque ID, then consume the journal.
 
 Duplicate rows, unknown status, mismatched metadata, invalid opaque IDs, unsafe paths, missing key material, or failed Tink authentication stop startup recovery. No ciphertext is overwritten, no corrupted file is silently deleted, and no plaintext/legacy fallback is attempted. The app displays a recovery-blocked screen with a retry action instead of opening the register.

@@ -24,7 +24,7 @@ assert stage.index("txn.insert(tableAttachmentWriteJournal") < stage.index("vaul
 assert "status': 'pending'" in stage and "'ready'" in stage
 
 reconcile = db[db.index("Future<void> reconcilePendingAttachmentFileOperations"):db.index("Future<int> archiveCase")]
-for required in ("promoteStagedFile", "isAvailableVaultFile", "tableAttachmentWriteJournal", "discard_pending", "tableAttachments"):
+for required in ("promoteStagedFile", "isAvailableVaultFile", "tableAttachmentWriteJournal", "discard_pending", "tableAttachments", "caseUnavailable"):
     assert required in reconcile, f"missing reconciliation step: {required}"
 
 assert "_consumePendingVaultAttachment(txn, item, item.caseId)" in db
