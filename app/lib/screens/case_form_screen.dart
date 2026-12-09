@@ -423,7 +423,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           sourcePath: source.path,
           fileName: safeName,
           fileType: 'image',
-          caseId: widget.existingCase?.id,
         );
         recovered.add({
           'name': stored.fileName,
@@ -615,7 +614,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         sourcePath: srcPath,
         fileName: name,
         fileType: type,
-        caseId: widget.existingCase?.id,
       );
       if (!mounted) {
         await DatabaseHelper.instance.discardPendingVaultAttachment(stored.vaultId!);
