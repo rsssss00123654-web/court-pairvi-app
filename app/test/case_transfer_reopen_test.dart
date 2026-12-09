@@ -68,7 +68,7 @@ void main() {
     });
 
     test('bounds very long transfer reasons before display', () {
-      final longReason = 'कारण' * 600;
+      final longReason = List<String>.filled(600, 'कारण').join();
       final item = CaseAuditTimelineItem.fromAuditEvent({
         'id': 15,
         'event_type': 'case.transferred',
