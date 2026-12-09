@@ -674,7 +674,7 @@ class DatabaseHelper {
     return db.transaction((txn) async {
       final currentRows = await txn.query(
         tableCases,
-        columns: ['court_name', 'disposal_status'],
+        columns: ['court_name', 'disposal_status', 'disposal_note'],
         where: 'id = ?',
         whereArgs: [caseId],
         limit: 1,
@@ -683,13 +683,15 @@ class DatabaseHelper {
       final current = currentRows.first;
       final currentCourt = (current['court_name'] ?? '').toString();
       final currentDisposal = (current['disposal_status'] ?? '').toString();
+      final currentDisposalNote = (current['disposal_note'] ?? '').toString();
       if (currentCourt.trim() != item.courtName.trim()) {
         throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
       }
       if (AppConstants.disposalOptions.contains(currentDisposal) &&
           currentDisposal != 'लंबित' &&
-          item.disposalStatus == 'लंबित') {
-        throw StateError('निस्तारित मुकदमे को फिर खोलने के लिए कारण दर्ज करें।');
+          (item.disposalStatus != currentDisposal ||
+              item.disposalNote.trim() != currentDisposalNote.trim())) {
+        throw StateError('पूर्व निस्तारण बदलने के लिए पहले कारण सहित मुकदमा फिर खोलें।');
       }
       await _rejectDuplicate(txn, item);
       final changed = await txn.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [caseId]);
@@ -837,7 +839,7 @@ class DatabaseHelper {
       if (item.id != null) {
         final currentRows = await txn.query(
           tableCases,
-          columns: ['court_name', 'disposal_status'],
+          columns: ['court_name', 'disposal_status', 'disposal_note'],
           where: 'id = ?',
           whereArgs: [item.id],
           limit: 1,
@@ -846,13 +848,15 @@ class DatabaseHelper {
         final current = currentRows.first;
         final currentCourt = (current['court_name'] ?? '').toString();
         final currentDisposal = (current['disposal_status'] ?? '').toString();
+        final currentDisposalNote = (current['disposal_note'] ?? '').toString();
         if (currentCourt.trim() != item.courtName.trim()) {
           throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
         }
         if (AppConstants.disposalOptions.contains(currentDisposal) &&
             currentDisposal != 'लंबित' &&
-            item.disposalStatus == 'लंबित') {
-          throw StateError('निस्तारित मुकदमे को फिर खोलने के लिए कारण दर्ज करें।');
+            (item.disposalStatus != currentDisposal ||
+                item.disposalNote.trim() != currentDisposalNote.trim())) {
+          throw StateError('पूर्व निस्तारण बदलने के लिए पहले कारण सहित मुकदमा फिर खोलें।');
         }
       }
       await _rejectDuplicate(txn, item);
