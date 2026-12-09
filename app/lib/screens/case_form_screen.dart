@@ -88,6 +88,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   bool _saving = false;
   bool _scanning = false;
   bool _draftRestoreError = false;
+  bool _recoveringCameraData = true;
   int? _currentDraftId;
 
   @override
@@ -307,6 +308,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   Future<void> _saveDraft() async {
     if (_saving || widget.existingCase != null || _draftRestoreError) return;
+    if (_recoveringCameraData) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('कैमरे से वापस आ रही फ़ोटो की जाँच पूरी होने दें।')),
+      );
+      return;
+    }
     if (_pendingAttachments.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -399,6 +406,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           SnackBar(content: Text('कैमरे की अधूरी फ़ोटो वापस नहीं मिल सकी: $e')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _recoveringCameraData = false);
     }
   }
 
@@ -1258,7 +1267,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               SizedBox(
                 height: 46,
                 child: OutlinedButton.icon(
-                  onPressed: _saving || _pendingAttachments.isNotEmpty ? null : _saveDraft,
+                  onPressed: _saving || _recoveringCameraData || _pendingAttachments.isNotEmpty ? null : _saveDraft,
                   icon: const Icon(Icons.save_as_outlined),
                   label: Text(widget.initialDraft == null ? 'ड्राफ्ट सुरक्षित करें' : 'ड्राफ्ट अपडेट करें'),
                 ),
