@@ -1491,7 +1491,815 @@ class DatabaseHelper {
   }
 
   Future<void> discardPendingVaultAttachment(String vaultId) async {
-    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(vaultId)) {
+    if (!RegExp(r'^[a-f0-9]{32}
+  Future<int> archiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['disposal_status', 'archived_at_utc', 'deleted_at_utc'],
+        where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final row = rows.first;
+      final status = (row['disposal_status'] ?? '').toString();
+      if (row['deleted_at_utc'] != null || row['archived_at_utc'] != null) throw StateError('मुकदमा पहले से आर्काइव या रीसायकल बिन में है।');
+      if (!AppConstants.disposalOptions.contains(status) || status == 'लंबित') throw StateError('केवल निस्तारित मुकदमा आर्काइव किया जा सकता है।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('आर्काइव स्थिति सुरक्षित नहीं हुई।');
+      await AuditTrailService.append(txn, eventType: 'case.archived', entityType: 'case',
+        entityId: '$id', details: {'reason': cleanReason, 'disposal_status': status});
+      return changed;
+    });
+  }
+
+  Future<int> unarchiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव से वापस लाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['archived_at_utc', 'deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['archived_at_utc'] == null) throw StateError('आर्काइव मुकदमा नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('रीसायकल बिन के मुकदमे को पहले Restore करें।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': null},
+        where: 'id = ? AND archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed == 1) {
+        await AuditTrailService.append(txn, eventType: 'case.unarchived', entityType: 'case',
+          entityId: '$id', details: {'reason': cleanReason});
+      }
+      return changed;
+    });
+  }
+
+  /// Reversible delete: preserve the case ID and every related record/file.
+  Future<int> deleteCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('हटाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('मुकदमा पहले से रीसायकल बिन में है।');
+      final changed = await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा रीसायकल बिन में नहीं भेजा जा सका।');
+      await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  Future<int> restoreCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('Restore करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['deleted_at_utc'] == null) throw StateError('रीसायकल बिन का मुकदमा नहीं मिला।');
+      final item = CaseModel.fromMap(Map<String, dynamic>.from(rows.first));
+      await _rejectDuplicate(txn, item);
+      final changed = await txn.update(tableCases, {'deleted_at_utc': null},
+        where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा Restore नहीं हो सका।');
+      await AuditTrailService.append(txn, eventType: 'case.restored', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  /// Permanent purge is recycle-bin-only and needs typed confirmation plus reason.
+  Future<int> purgeCase(int id, {required String confirmationPhrase, required String reason}) async {
+    final cleanReason = reason.trim();
+    if (confirmationPhrase != 'PERMANENTLY DELETE') throw ArgumentError('स्थायी हटाने की पुष्टि सही नहीं है।');
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('स्थायी हटाने का कारण लिखें।');
+    final db = await database;
+    final purged = await db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('स्थायी रूप से हटाने के लिए रिकॉर्ड रीसायकल बिन में होना चाहिए।');
+      final attachments = await txn.query(tableAttachments, columns: ['file_path', 'storage_kind'], where: 'case_id = ?', whereArgs: [id]);
+      final counts = <String, int>{
+        'hearing_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableHistory WHERE case_id = ?', [id])) ?? 0,
+        'witness_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableWitnesses WHERE case_id = ?', [id])) ?? 0,
+        'accused_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableAccused WHERE case_id = ?', [id])) ?? 0,
+        'checklist_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCaseChecklistItems WHERE case_id = ?', [id])) ?? 0,
+        'related_case_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableRelatedCases WHERE case_id = ? OR related_case_id = ?', [id, id])) ?? 0,
+      };
+      await AuditTrailService.append(txn, eventType: 'case.purged', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason, 'attachment_count': attachments.length, ...counts});
+      await _queueAttachmentFileDeletions(txn, attachments);
+      // Remove both incoming and outgoing links before physically deleting the case.
+      await txn.delete(tableRelatedCases, where: 'case_id = ? OR related_case_id = ?', whereArgs: [id, id]);
+      await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
+      final deleted = await txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
+      if (deleted != 1) throw StateError('रिकॉर्ड स्थायी रूप से हटाया नहीं जा सका।');
+      return deleted;
+    });
+    await processPendingAttachmentFileDeletions();
+    return purged;
+  }
+
+  /// Legacy bulk delete now moves every record to the reversible recycle bin.
+  Future<void> deleteAllCases({String reason = 'Bulk register delete'}) async {
+    final cleanReason = reason.trim();
+    if (cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('सभी मुकदमों को हटाने का कारण लिखें।');
+    final db = await database;
+    await db.transaction((txn) async {
+      final count = Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NULL')) ?? 0;
+      if (count == 0) return;
+      await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()}, where: 'deleted_at_utc IS NULL');
+      await AuditTrailService.append(txn, eventType: 'case.deleted_all', entityType: 'register',
+        details: {'case_count': count, 'reason': cleanReason});
+    });
+  }
+
+  /// Returns a consistent snapshot of every user-data table for a full backup.
+  Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
+        details: const {'format': 'database_snapshot'});
+      final cases = await txn.query(tableCases, orderBy: 'id ASC');
+      final accused = await txn.query(tableAccused, orderBy: 'id ASC');
+      final witnesses = await txn.query(tableWitnesses, orderBy: 'id ASC');
+      final history = await txn.query(tableHistory, orderBy: 'id ASC');
+      final attachments = await txn.query(tableAttachments, orderBy: 'id ASC');
+      final pairviTasks = await txn.query(tablePairviTasks, orderBy: 'id ASC');
+      final relatedCases = await txn.query(tableRelatedCases, orderBy: 'case_id ASC, related_case_id ASC');
+      return {
+        'cases': cases,
+        'case_related_cases': relatedCases,
+        'accused': accused,
+        'witnesses': witnesses,
+        'hearing_history': history,
+        'attachments': attachments,
+        'pairvi_tasks': pairviTasks,
+        AuditTrailService.tableName: await txn.query(
+          AuditTrailService.tableName,
+          orderBy: 'id ASC',
+        ),
+      };
+    });
+  }
+
+  Future<List<String>> getAllAttachmentPaths() async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, columns: ['file_path']);
+    return rows.map((row) => (row['file_path'] ?? '').toString())
+        .where((path) => path.isNotEmpty).toList();
+  }
+
+  /// Replaces all user data atomically. Attachment paths are mapped to files
+  /// already copied and verified in the app's private documents directory.
+  Future<void> restoreBackupTables(
+    Map<String, dynamic> data,
+    Map<String, String> restoredAttachmentPaths,
+  ) async {
+    final db = await database;
+    List<Map<String, Object?>> rows(String key) {
+      final value = data[key];
+      if (value is! List) throw FormatException('बैकअप में $key सूची उपलब्ध नहीं है');
+      return value.map((row) {
+        if (row is! Map) throw FormatException('बैकअप में $key का रिकॉर्ड अमान्य है');
+        return Map<String, Object?>.from(row);
+      }).toList();
+    }
+
+    final cases = rows('cases');
+    final accused = rows('accused');
+    final witnesses = rows('witnesses');
+    final history = rows('hearing_history');
+    final attachments = rows('attachments');
+    final pairviTasks = data['pairvi_tasks'] == null
+        ? <Map<String, Object?>>[]
+        : rows('pairvi_tasks');
+    final caseChecklistItems = data['case_checklist_items'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_checklist_items');
+    final relatedCases = data['case_related_cases'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_related_cases');
+
+    await db.transaction((txn) async {
+      await txn.delete(tablePairviTasks);
+      await txn.delete(tableRelatedCases);
+      await txn.delete(tableCaseChecklistItems);
+      await txn.delete(tableAttachments);
+      await txn.delete(tableHistory);
+      await txn.delete(tableWitnesses);
+      await txn.delete(tableAccused);
+      await txn.delete(tableCases);
+
+      Future<void> insertRows(String table, List<Map<String, Object?>> values) async {
+        for (final row in values) {
+          await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.abort);
+        }
+      }
+
+      await insertRows(tableCases, cases);
+      await insertRows(tableRelatedCases, relatedCases);
+      await insertRows(tableAccused, accused);
+      await insertRows(tableWitnesses, witnesses);
+      await insertRows(tableHistory, history);
+      await insertRows(tablePairviTasks, pairviTasks);
+      await insertRows(tableCaseChecklistItems, caseChecklistItems);
+
+      for (final row in attachments) {
+        final archivePath = (row['file_path'] ?? '').toString();
+        final localPath = restoredAttachmentPaths[archivePath];
+        if (localPath == null) {
+          throw const FormatException('बैकअप की अटैचमेंट फ़ाइल उपलब्ध नहीं है');
+        }
+        row['file_path'] = localPath;
+        await txn.insert(tableAttachments, row, conflictAlgorithm: ConflictAlgorithm.abort);
+      }
+      await AuditTrailService.append(txn, eventType: 'backup.restored', entityType: 'backup',
+        details: {'case_count': cases.length});
+    });
+  }
+
+  // CSV contains case rows only. Never delete related records during CSV import.
+  Future<int> importCases(List<CaseModel> items) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      int count = 0;
+      for (final item in items) {
+        await _rejectDuplicate(txn, item);
+        final map = item.toMap()..remove('id');
+        final caseId = await txn.insert(
+          tableCases,
+          map,
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.imported',
+          entityType: 'case',
+          entityId: '$caseId',
+          details: const {'source': 'csv'},
+        );
+        count++;
+      }
+      return count;
+    });
+  }
+
+  // Hearing History CRUD
+  Future<int> addHearingHistory(HearingHistoryItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableHistory, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<void> addHearingEntryAndUpdateCase(HearingHistoryItem item, {required String nextDate, required String caseStage}) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      await txn.insert(tableHistory, item.toMap()..remove('id'));
+      final updated = await txn.update(tableCases, {'next_date': nextDate, 'case_stage': caseStage}, where: 'id = ?', whereArgs: [item.caseId]);
+      if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; कार्यवाही सुरक्षित नहीं हुई');
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        details: {'case_id': item.caseId});
+    });
+  }
+
+  Future<List<HearingHistoryItem>> getHearingHistory(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableHistory, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'hearing_date DESC, id DESC');
+    return rows.map(HearingHistoryItem.fromMap).toList();
+  }
+
+  // Witness CRUD
+  Future<void> replaceAccusedForCase(int caseId, List<AccusedItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final a in list) {
+        await txn.insert(tableAccused, a.toMap()..remove('id'));
+      }
+      await AuditTrailService.append(txn, eventType: 'accused.replaced', entityType: 'accused_group',
+        entityId: '$caseId', details: {'count': list.length});
+    });
+  }
+
+  Future<List<AccusedItem>> getAccused(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAccused, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(AccusedItem.fromMap).toList();
+  }
+
+  Future<int> updateWitnessExamStatus(int id, String examStatus) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'exam_status'});
+      }
+      return changed;
+    });
+  }
+
+  Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final w in list) {
+        await txn.insert(tableWitnesses, w.toMap()..remove('id'));
+      }
+      await AuditTrailService.append(txn, eventType: 'witnesses.replaced', entityType: 'witness_group',
+        entityId: '$caseId', details: {'count': list.length});
+    });
+  }
+
+  Future<int> addWitness(WitnessItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableWitnesses, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'witness.created', entityType: 'witness',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<int> updateWitnessStatus(int id, String status) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'summon_status'});
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deleteWitness(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final deleted = await txn.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.deleted', entityType: 'witness', entityId: '$id');
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<WitnessItem>> getWitnesses(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(WitnessItem.fromMap).toList();
+  }
+
+  // Attachment CRUD
+  Future<int> addAttachment(AttachmentItem item) async {
+    final db = await database;
+    if (item.storageKind == 'vault' &&
+        !await AttachmentVaultService.instance.isAvailableVaultFile(item.filePath)) {
+      throw StateError('Encrypted attachment सत्यापित नहीं हुआ; रिकॉर्ड नहीं जोड़ा गया।');
+    }
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableAttachments, item.toMap()..remove('id'));
+      await _consumePendingVaultAttachment(txn, item, item.caseId);
+      await AuditTrailService.append(txn, eventType: 'attachment.created', entityType: 'attachment',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<int> deleteAttachment(int id) async {
+    final db = await database;
+    final deleted = await db.transaction((txn) async {
+      final rows = await txn.query(
+        tableAttachments,
+        columns: ['case_id', 'file_path', 'storage_kind'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      await _queueAttachmentFileDeletions(txn, rows);
+      final deleted = await txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.deleted', entityType: 'attachment', entityId: '$id');
+      }
+      return deleted;
+    });
+    await processPendingAttachmentFileDeletions();
+    return deleted;
+  }
+
+  Future<int> renameAttachment(int id, String fileName, String filePath) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableAttachments, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(
+        tableAttachments, {'file_name': fileName, 'file_path': filePath},
+        where: 'id = ?', whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.renamed',
+          entityType: 'attachment', entityId: '$id');
+      }
+      return changed;
+    });
+  }
+
+  Future<List<AttachmentItem>> getAttachments(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id DESC');
+    return rows.map(AttachmentItem.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> _getLifecycleCases({required String where, String? query, bool ascending = true}) async {
+    final db = await database;
+    final clauses = <String>[where];
+    final args = <Object?>[];
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+    final rows = await db.query(tableCases, where: clauses.join(' AND '),
+      whereArgs: args.isEmpty ? null : args, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC');
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> getArchivedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL',
+        query: query, ascending: ascending);
+
+  Future<List<CaseModel>> getDeletedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'deleted_at_utc IS NOT NULL', query: query, ascending: ascending);
+
+  Future<int> getArchivedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL')) ?? 0;
+  }
+
+  Future<int> getDeletedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NOT NULL')) ?? 0;
+  }
+
+  Future<List<CaseModel>> getFilteredCases({
+    String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
+    String? courtName, String? caseStage, String? fileCategory,
+    String? custodyStatus, String? disposalStatus, String? summonStatus,
+    int? year, bool ascending = true,
+  }) async {
+    final db = await database;
+    final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];
+    final args = <Object?>[];
+
+    if (overdueOnly) {
+      where.add("date(next_date) = next_date AND next_date < ? AND disposal_status = 'लंबित' AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
+      args.add(AppConstants.todayYmd());
+    } else {
+      // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
+      if ((dateFrom != null && dateFrom.isNotEmpty) ||
+          (dateTo != null && dateTo.isNotEmpty)) {
+        where.add('date(next_date) = next_date');
+      }
+      if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
+      if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
+    }
+    if (courtName != null && courtName.isNotEmpty) { where.add('court_name = ?'); args.add(courtName); }
+    if (caseStage != null && caseStage.isNotEmpty) { where.add('case_stage = ?'); args.add(caseStage); }
+    if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
+    if (custodyStatus != null && custodyStatus.isNotEmpty) { where.add('custody_status = ?'); args.add(custodyStatus); }
+    if (disposalStatus != null && disposalStatus.isNotEmpty) { where.add('disposal_status = ?'); args.add(disposalStatus); }
+    if (summonStatus != null && summonStatus.isNotEmpty) {
+      where.add("COALESCE(NULLIF(TRIM(summon_status), ''), 'अनिर्दिष्ट') = ?");
+      args.add(summonStatus);
+    }
+    if (year != null) { where.add('year = ?'); args.add(year); }
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+
+    final rows = await db.query(
+      tableCases,
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+    );
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<int> addPairviTask({
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    return db.transaction((txn) async {
+      final id = await txn.insert(tablePairviTasks, {
+        'title': cleanTitle,
+        'priority': priority,
+        'due_date': dueDate,
+        'is_done': 0,
+        'reminder_at_utc': reminderAtUtc,
+        'created_at_utc': now,
+        'updated_at_utc': now,
+      });
+      await AuditTrailService.append(
+        txn,
+        eventType: 'task.created',
+        entityType: 'task',
+        entityId: '$id',
+        details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+      );
+      return id;
+    });
+  }
+
+  Future<int> updatePairviTask({
+    required int id,
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (id <= 0 || cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य विवरण अमान्य है।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'title': cleanTitle,
+          'priority': priority,
+          'due_date': dueDate,
+          'reminder_at_utc': reminderAtUtc,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.updated',
+          entityType: 'task',
+          entityId: '$id',
+          details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> setPairviTaskDone(int id, bool isDone) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'is_done': isDone ? 1 : 0,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: isDone ? 'task.completed' : 'task.reopened',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deletePairviTask(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final deleted = await txn.delete(
+        tablePairviTasks,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (deleted > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.deleted',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<PairviTask>> getPairviTasks({
+    int limit = 40,
+    int offset = 0,
+  }) async {
+    final db = await database;
+    final safeLimit = limit.clamp(1, 500).toInt();
+    final safeOffset = offset < 0 ? 0 : offset;
+    final rows = await db.query(
+      tablePairviTasks,
+      orderBy: "is_done ASC, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, due_date ASC, id DESC",
+      limit: safeLimit,
+      offset: safeOffset,
+    );
+    return rows.map(PairviTask.fromMap).toList();
+  }
+
+  bool _isValidYmd(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
+    final parsed = DateTime.tryParse(value);
+    return parsed != null && AppConstants.toYmd(parsed) == value;
+  }
+
+  Future<DashboardSummary> getDashboardSummary() async {
+    final db = await database;
+    final today = AppConstants.todayYmd();
+    final weekEnd = AppConstants.addDaysYmd(7);
+
+    // Keep all dashboard headline counts in one aggregate query so the
+    // displayed totals use the same database snapshot and predicates.
+    final aggregate = await db.rawQuery('''
+      SELECT
+        COUNT(*) AS total_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित'
+            AND date(next_date) = next_date
+            AND next_date < ?
+            AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
+          THEN 1 ELSE 0 END) AS overdue_count,
+        SUM(CASE
+          WHEN disposal_status NOT IN ('लंबित', 'सज़ा (Conviction)', 'दोषमुक्ति (Acquittal)', 'अन्य निस्तारण')
+            OR disposal_status IS NULL OR TRIM(disposal_status) = ''
+          THEN 1 ELSE 0 END) AS unknown_status_count,
+        SUM(CASE
+          WHEN next_date IS NULL OR TRIM(next_date) = ''
+            OR date(next_date) IS NULL OR date(next_date) != next_date
+          THEN 1 ELSE 0 END) AS unknown_date_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date = ?
+          THEN 1 ELSE 0 END) AS today_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
+          THEN 1 ELSE 0 END) AS next7_count
+      FROM $tableCases
+      WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
+    ''', [today, today, today, weekEnd]);
+    final counts = aggregate.single;
+
+    final todayRows = await db.query(
+      tableCases,
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
+      whereArgs: [today],
+      orderBy: 'court_name ASC, id DESC',
+    );
+    final upcomingRows = await db.query(
+      tableCases,
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      whereArgs: [today, weekEnd],
+      orderBy: 'next_date ASC, court_name ASC, id DESC',
+    );
+
+    int count(String key) => (counts[key] as num?)?.toInt() ?? 0;
+    return DashboardSummary(
+      totalCount: count('total_count'),
+      todayCount: count('today_count'),
+      next7DaysCount: count('next7_count'),
+      overdueCount: count('overdue_count'),
+      unknownStatusCount: count('unknown_status_count'),
+      unknownDateCount: count('unknown_date_count'),
+      todayCases: todayRows.map(CaseModel.fromMap).toList(),
+      upcomingCases: upcomingRows.map(CaseModel.fromMap).toList(),
+    );
+  }
+
+  Future<List<StatItem>> getGroupedCounts(String column) async {
+    const allowed = {
+      'court_name', 'year', 'case_stage', 'file_category',
+      'disposal_status', 'custody_status', 'summon_status',
+      'prosecution_officer', 'suchna_tag',
+    };
+    if (!allowed.contains(column)) return [];
+    try {
+      final db = await database;
+      final labelExpr = column == 'year'
+          ? 'CAST(year AS TEXT)'
+          : "COALESCE(NULLIF(TRIM($column), ''), 'अनिर्दिष्ट')";
+      final orderBy = column == 'year' ? 'year DESC' : 'total DESC';
+      final rows = await db.rawQuery(
+        'SELECT $labelExpr AS label, COUNT(*) AS total FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL GROUP BY $labelExpr ORDER BY $orderBy',
+      );
+      return rows
+          .map((r) => StatItem(label: '${r['label'] ?? 'अनिर्दिष्ट'}', count: (r['total'] as int?) ?? 0))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<int>> getDistinctYears() async {
+    final db = await database;
+    final rows = await db.rawQuery('SELECT DISTINCT year FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL ORDER BY year DESC');
+    return rows.map((r) => (r['year'] as int?) ?? 0).where((y) => y > 0).toList();
+  }
+
+  Future<void> insertSampleCases() async {
+    final today = AppConstants.todayYmd();
+    final samples = [
+      CaseModel(
+        mukadmaNo: '142/2025', crimeNo: '218/2024', year: 2024,
+        sections: '103(1), 3(5) BNS', parties: 'राज्य बनाम राजेश कुमार आदि',
+        courtName: 'ASJ', caseStage: 'साक्ष्य', nextDate: today,
+        prosecutionOfficer: 'श्री अनिल मिश्रा (DGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'गवाह PW-2 को समन तामील कराया गया।',
+      ),
+      CaseModel(
+        mukadmaNo: '89/2025', crimeNo: '104/2025', year: 2025,
+        sections: '65(1) BNS व 5/6 POCSO Act', parties: 'राज्य बनाम सोनू उर्फ़ दीपक',
+        courtName: 'POCSO', caseStage: 'बहस', nextDate: today,
+        prosecutionOfficer: 'श्रीमती कविता शर्मा (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'अंतिम बहस हेतु नियत।',
+      ),
+      CaseModel(
+        mukadmaNo: '225/2024', crimeNo: '176/2024', year: 2024,
+        sections: '376, 506 IPC', parties: 'राज्य बनाम अजय पाल',
+        courtName: 'FTC', caseStage: 'निर्णय', nextDate: AppConstants.addDaysYmd(5),
+        prosecutionOfficer: 'श्री प्रदीप दुबे (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', disposalStatus: 'सज़ा (Conviction)',
+        disposalNote: '10 वर्ष कठोर कारावास व ₹50,000 अर्थदंड',
+        remarks: 'दोषसिद्ध।',
+      ),
+    ];
+    for (final s in samples) {
+      await insertCase(s);
+    }
+  }
+}
+).hasMatch(vaultId)) {
       throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
     }
     final db = await database;
@@ -1503,6 +2311,2650 @@ class DatabaseHelper {
     );
     if (changed == 0) return;
     await reconcilePendingAttachmentFileOperations();
+  }
+
+  Future<void> commitStagedAttachmentJournal(
+    DatabaseExecutor txn, {
+    required String vaultId,
+    required String filePath,
+    required String fileName,
+    required String fileType,
+    required int caseId,
+  }) async {
+    final rows = await txn.query(
+      tableAttachmentWriteJournal,
+      where: 'vault_id = ?',
+      whereArgs: [vaultId],
+      limit: 1,
+    );
+    if (rows.length != 1) {
+      throw StateError('अटैचमेंट का recovery journal नहीं मिला।');
+    }
+    final row = rows.first;
+    if (row['status'] != 'ready' || row['file_path'] != filePath ||
+        row['file_name'] != fileName || row['file_type'] != fileType ||
+        row['case_id'] != null && row['case_id'] != caseId) {
+      throw StateError('अटैचमेंट metadata और recovery journal मेल नहीं खाते।');
+    }
+    final removed = await txn.delete(
+      tableAttachmentWriteJournal,
+      where: 'vault_id = ? AND status = ?',
+      whereArgs: [vaultId, 'ready'],
+    );
+    if (removed != 1) throw StateError('अटैचमेंट journal commit नहीं हुआ।');
+  }
+
+  Future<void> _consumePendingVaultAttachment(
+    DatabaseExecutor txn,
+    AttachmentItem item,
+    int caseId,
+  ) async {
+    if (item.storageKind != 'vault') return;
+    final vaultId = item.vaultId;
+    if (vaultId == null || !RegExp(r'^[a-f0-9]{32}    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['disposal_status', 'archived_at_utc', 'deleted_at_utc'],
+        where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final row = rows.first;
+      final status = (row['disposal_status'] ?? '').toString();
+      if (row['deleted_at_utc'] != null || row['archived_at_utc'] != null) throw StateError('मुकदमा पहले से आर्काइव या रीसायकल बिन में है।');
+      if (!AppConstants.disposalOptions.contains(status) || status == 'लंबित') throw StateError('केवल निस्तारित मुकदमा आर्काइव किया जा सकता है।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('आर्काइव स्थिति सुरक्षित नहीं हुई।');
+      await AuditTrailService.append(txn, eventType: 'case.archived', entityType: 'case',
+        entityId: '$id', details: {'reason': cleanReason, 'disposal_status': status});
+      return changed;
+    });
+  }
+
+  Future<int> unarchiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव से वापस लाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['archived_at_utc', 'deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['archived_at_utc'] == null) throw StateError('आर्काइव मुकदमा नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('रीसायकल बिन के मुकदमे को पहले Restore करें।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': null},
+        where: 'id = ? AND archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed == 1) {
+        await AuditTrailService.append(txn, eventType: 'case.unarchived', entityType: 'case',
+          entityId: '$id', details: {'reason': cleanReason});
+      }
+      return changed;
+    });
+  }
+
+  /// Reversible delete: preserve the case ID and every related record/file.
+  Future<int> deleteCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('हटाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('मुकदमा पहले से रीसायकल बिन में है।');
+      final changed = await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा रीसायकल बिन में नहीं भेजा जा सका।');
+      await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  Future<int> restoreCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('Restore करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['deleted_at_utc'] == null) throw StateError('रीसायकल बिन का मुकदमा नहीं मिला।');
+      final item = CaseModel.fromMap(Map<String, dynamic>.from(rows.first));
+      await _rejectDuplicate(txn, item);
+      final changed = await txn.update(tableCases, {'deleted_at_utc': null},
+        where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा Restore नहीं हो सका।');
+      await AuditTrailService.append(txn, eventType: 'case.restored', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  /// Permanent purge is recycle-bin-only and needs typed confirmation plus reason.
+  Future<int> purgeCase(int id, {required String confirmationPhrase, required String reason}) async {
+    final cleanReason = reason.trim();
+    if (confirmationPhrase != 'PERMANENTLY DELETE') throw ArgumentError('स्थायी हटाने की पुष्टि सही नहीं है।');
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('स्थायी हटाने का कारण लिखें।');
+    final db = await database;
+    final purged = await db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('स्थायी रूप से हटाने के लिए रिकॉर्ड रीसायकल बिन में होना चाहिए।');
+      final attachments = await txn.query(tableAttachments, columns: ['file_path', 'storage_kind'], where: 'case_id = ?', whereArgs: [id]);
+      final counts = <String, int>{
+        'hearing_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableHistory WHERE case_id = ?', [id])) ?? 0,
+        'witness_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableWitnesses WHERE case_id = ?', [id])) ?? 0,
+        'accused_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableAccused WHERE case_id = ?', [id])) ?? 0,
+        'checklist_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCaseChecklistItems WHERE case_id = ?', [id])) ?? 0,
+        'related_case_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableRelatedCases WHERE case_id = ? OR related_case_id = ?', [id, id])) ?? 0,
+      };
+      await AuditTrailService.append(txn, eventType: 'case.purged', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason, 'attachment_count': attachments.length, ...counts});
+      await _queueAttachmentFileDeletions(txn, attachments);
+      // Remove both incoming and outgoing links before physically deleting the case.
+      await txn.delete(tableRelatedCases, where: 'case_id = ? OR related_case_id = ?', whereArgs: [id, id]);
+      await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
+      final deleted = await txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
+      if (deleted != 1) throw StateError('रिकॉर्ड स्थायी रूप से हटाया नहीं जा सका।');
+      return deleted;
+    });
+    await processPendingAttachmentFileDeletions();
+    return purged;
+  }
+
+  /// Legacy bulk delete now moves every record to the reversible recycle bin.
+  Future<void> deleteAllCases({String reason = 'Bulk register delete'}) async {
+    final cleanReason = reason.trim();
+    if (cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('सभी मुकदमों को हटाने का कारण लिखें।');
+    final db = await database;
+    await db.transaction((txn) async {
+      final count = Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NULL')) ?? 0;
+      if (count == 0) return;
+      await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()}, where: 'deleted_at_utc IS NULL');
+      await AuditTrailService.append(txn, eventType: 'case.deleted_all', entityType: 'register',
+        details: {'case_count': count, 'reason': cleanReason});
+    });
+  }
+
+  /// Returns a consistent snapshot of every user-data table for a full backup.
+  Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
+        details: const {'format': 'database_snapshot'});
+      final cases = await txn.query(tableCases, orderBy: 'id ASC');
+      final accused = await txn.query(tableAccused, orderBy: 'id ASC');
+      final witnesses = await txn.query(tableWitnesses, orderBy: 'id ASC');
+      final history = await txn.query(tableHistory, orderBy: 'id ASC');
+      final attachments = await txn.query(tableAttachments, orderBy: 'id ASC');
+      final pairviTasks = await txn.query(tablePairviTasks, orderBy: 'id ASC');
+      final relatedCases = await txn.query(tableRelatedCases, orderBy: 'case_id ASC, related_case_id ASC');
+      return {
+        'cases': cases,
+        'case_related_cases': relatedCases,
+        'accused': accused,
+        'witnesses': witnesses,
+        'hearing_history': history,
+        'attachments': attachments,
+        'pairvi_tasks': pairviTasks,
+        AuditTrailService.tableName: await txn.query(
+          AuditTrailService.tableName,
+          orderBy: 'id ASC',
+        ),
+      };
+    });
+  }
+
+  Future<List<String>> getAllAttachmentPaths() async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, columns: ['file_path']);
+    return rows.map((row) => (row['file_path'] ?? '').toString())
+        .where((path) => path.isNotEmpty).toList();
+  }
+
+  /// Replaces all user data atomically. Attachment paths are mapped to files
+  /// already copied and verified in the app's private documents directory.
+  Future<void> restoreBackupTables(
+    Map<String, dynamic> data,
+    Map<String, String> restoredAttachmentPaths,
+  ) async {
+    final db = await database;
+    List<Map<String, Object?>> rows(String key) {
+      final value = data[key];
+      if (value is! List) throw FormatException('बैकअप में $key सूची उपलब्ध नहीं है');
+      return value.map((row) {
+        if (row is! Map) throw FormatException('बैकअप में $key का रिकॉर्ड अमान्य है');
+        return Map<String, Object?>.from(row);
+      }).toList();
+    }
+
+    final cases = rows('cases');
+    final accused = rows('accused');
+    final witnesses = rows('witnesses');
+    final history = rows('hearing_history');
+    final attachments = rows('attachments');
+    final pairviTasks = data['pairvi_tasks'] == null
+        ? <Map<String, Object?>>[]
+        : rows('pairvi_tasks');
+    final caseChecklistItems = data['case_checklist_items'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_checklist_items');
+    final relatedCases = data['case_related_cases'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_related_cases');
+
+    await db.transaction((txn) async {
+      await txn.delete(tablePairviTasks);
+      await txn.delete(tableRelatedCases);
+      await txn.delete(tableCaseChecklistItems);
+      await txn.delete(tableAttachments);
+      await txn.delete(tableHistory);
+      await txn.delete(tableWitnesses);
+      await txn.delete(tableAccused);
+      await txn.delete(tableCases);
+
+      Future<void> insertRows(String table, List<Map<String, Object?>> values) async {
+        for (final row in values) {
+          await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.abort);
+        }
+      }
+
+      await insertRows(tableCases, cases);
+      await insertRows(tableRelatedCases, relatedCases);
+      await insertRows(tableAccused, accused);
+      await insertRows(tableWitnesses, witnesses);
+      await insertRows(tableHistory, history);
+      await insertRows(tablePairviTasks, pairviTasks);
+      await insertRows(tableCaseChecklistItems, caseChecklistItems);
+
+      for (final row in attachments) {
+        final archivePath = (row['file_path'] ?? '').toString();
+        final localPath = restoredAttachmentPaths[archivePath];
+        if (localPath == null) {
+          throw const FormatException('बैकअप की अटैचमेंट फ़ाइल उपलब्ध नहीं है');
+        }
+        row['file_path'] = localPath;
+        await txn.insert(tableAttachments, row, conflictAlgorithm: ConflictAlgorithm.abort);
+      }
+      await AuditTrailService.append(txn, eventType: 'backup.restored', entityType: 'backup',
+        details: {'case_count': cases.length});
+    });
+  }
+
+  // CSV contains case rows only. Never delete related records during CSV import.
+  Future<int> importCases(List<CaseModel> items) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      int count = 0;
+      for (final item in items) {
+        await _rejectDuplicate(txn, item);
+        final map = item.toMap()..remove('id');
+        final caseId = await txn.insert(
+          tableCases,
+          map,
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.imported',
+          entityType: 'case',
+          entityId: '$caseId',
+          details: const {'source': 'csv'},
+        );
+        count++;
+      }
+      return count;
+    });
+  }
+
+  // Hearing History CRUD
+  Future<int> addHearingHistory(HearingHistoryItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableHistory, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<void> addHearingEntryAndUpdateCase(HearingHistoryItem item, {required String nextDate, required String caseStage}) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      await txn.insert(tableHistory, item.toMap()..remove('id'));
+      final updated = await txn.update(tableCases, {'next_date': nextDate, 'case_stage': caseStage}, where: 'id = ?', whereArgs: [item.caseId]);
+      if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; कार्यवाही सुरक्षित नहीं हुई');
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        details: {'case_id': item.caseId});
+    });
+  }
+
+  Future<List<HearingHistoryItem>> getHearingHistory(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableHistory, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'hearing_date DESC, id DESC');
+    return rows.map(HearingHistoryItem.fromMap).toList();
+  }
+
+  // Witness CRUD
+  Future<void> replaceAccusedForCase(int caseId, List<AccusedItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final a in list) {
+        await txn.insert(tableAccused, a.toMap()..remove('id'));
+      }
+      await AuditTrailService.append(txn, eventType: 'accused.replaced', entityType: 'accused_group',
+        entityId: '$caseId', details: {'count': list.length});
+    });
+  }
+
+  Future<List<AccusedItem>> getAccused(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAccused, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(AccusedItem.fromMap).toList();
+  }
+
+  Future<int> updateWitnessExamStatus(int id, String examStatus) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'exam_status'});
+      }
+      return changed;
+    });
+  }
+
+  Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final w in list) {
+        await txn.insert(tableWitnesses, w.toMap()..remove('id'));
+      }
+      await AuditTrailService.append(txn, eventType: 'witnesses.replaced', entityType: 'witness_group',
+        entityId: '$caseId', details: {'count': list.length});
+    });
+  }
+
+  Future<int> addWitness(WitnessItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableWitnesses, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'witness.created', entityType: 'witness',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<int> updateWitnessStatus(int id, String status) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'summon_status'});
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deleteWitness(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final deleted = await txn.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.deleted', entityType: 'witness', entityId: '$id');
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<WitnessItem>> getWitnesses(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(WitnessItem.fromMap).toList();
+  }
+
+  // Attachment CRUD
+  Future<int> addAttachment(AttachmentItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableAttachments, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'attachment.created', entityType: 'attachment',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<int> deleteAttachment(int id) async {
+    final db = await database;
+    final deleted = await db.transaction((txn) async {
+      final rows = await txn.query(
+        tableAttachments,
+        columns: ['case_id', 'file_path', 'storage_kind'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      await _queueAttachmentFileDeletions(txn, rows);
+      final deleted = await txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.deleted', entityType: 'attachment', entityId: '$id');
+      }
+      return deleted;
+    });
+    await processPendingAttachmentFileDeletions();
+    return deleted;
+  }
+
+  Future<int> renameAttachment(int id, String fileName, String filePath) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableAttachments, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(
+        tableAttachments, {'file_name': fileName, 'file_path': filePath},
+        where: 'id = ?', whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.renamed',
+          entityType: 'attachment', entityId: '$id');
+      }
+      return changed;
+    });
+  }
+
+  Future<List<AttachmentItem>> getAttachments(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id DESC');
+    return rows.map(AttachmentItem.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> _getLifecycleCases({required String where, String? query, bool ascending = true}) async {
+    final db = await database;
+    final clauses = <String>[where];
+    final args = <Object?>[];
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+    final rows = await db.query(tableCases, where: clauses.join(' AND '),
+      whereArgs: args.isEmpty ? null : args, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC');
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> getArchivedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL',
+        query: query, ascending: ascending);
+
+  Future<List<CaseModel>> getDeletedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'deleted_at_utc IS NOT NULL', query: query, ascending: ascending);
+
+  Future<int> getArchivedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL')) ?? 0;
+  }
+
+  Future<int> getDeletedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NOT NULL')) ?? 0;
+  }
+
+  Future<List<CaseModel>> getFilteredCases({
+    String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
+    String? courtName, String? caseStage, String? fileCategory,
+    String? custodyStatus, String? disposalStatus, String? summonStatus,
+    int? year, bool ascending = true,
+  }) async {
+    final db = await database;
+    final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];
+    final args = <Object?>[];
+
+    if (overdueOnly) {
+      where.add("date(next_date) = next_date AND next_date < ? AND disposal_status = 'लंबित' AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
+      args.add(AppConstants.todayYmd());
+    } else {
+      // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
+      if ((dateFrom != null && dateFrom.isNotEmpty) ||
+          (dateTo != null && dateTo.isNotEmpty)) {
+        where.add('date(next_date) = next_date');
+      }
+      if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
+      if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
+    }
+    if (courtName != null && courtName.isNotEmpty) { where.add('court_name = ?'); args.add(courtName); }
+    if (caseStage != null && caseStage.isNotEmpty) { where.add('case_stage = ?'); args.add(caseStage); }
+    if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
+    if (custodyStatus != null && custodyStatus.isNotEmpty) { where.add('custody_status = ?'); args.add(custodyStatus); }
+    if (disposalStatus != null && disposalStatus.isNotEmpty) { where.add('disposal_status = ?'); args.add(disposalStatus); }
+    if (summonStatus != null && summonStatus.isNotEmpty) {
+      where.add("COALESCE(NULLIF(TRIM(summon_status), ''), 'अनिर्दिष्ट') = ?");
+      args.add(summonStatus);
+    }
+    if (year != null) { where.add('year = ?'); args.add(year); }
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+
+    final rows = await db.query(
+      tableCases,
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+    );
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<int> addPairviTask({
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    return db.transaction((txn) async {
+      final id = await txn.insert(tablePairviTasks, {
+        'title': cleanTitle,
+        'priority': priority,
+        'due_date': dueDate,
+        'is_done': 0,
+        'reminder_at_utc': reminderAtUtc,
+        'created_at_utc': now,
+        'updated_at_utc': now,
+      });
+      await AuditTrailService.append(
+        txn,
+        eventType: 'task.created',
+        entityType: 'task',
+        entityId: '$id',
+        details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+      );
+      return id;
+    });
+  }
+
+  Future<int> updatePairviTask({
+    required int id,
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (id <= 0 || cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य विवरण अमान्य है।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'title': cleanTitle,
+          'priority': priority,
+          'due_date': dueDate,
+          'reminder_at_utc': reminderAtUtc,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.updated',
+          entityType: 'task',
+          entityId: '$id',
+          details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> setPairviTaskDone(int id, bool isDone) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'is_done': isDone ? 1 : 0,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: isDone ? 'task.completed' : 'task.reopened',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deletePairviTask(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final deleted = await txn.delete(
+        tablePairviTasks,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (deleted > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.deleted',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<PairviTask>> getPairviTasks({
+    int limit = 40,
+    int offset = 0,
+  }) async {
+    final db = await database;
+    final safeLimit = limit.clamp(1, 500).toInt();
+    final safeOffset = offset < 0 ? 0 : offset;
+    final rows = await db.query(
+      tablePairviTasks,
+      orderBy: "is_done ASC, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, due_date ASC, id DESC",
+      limit: safeLimit,
+      offset: safeOffset,
+    );
+    return rows.map(PairviTask.fromMap).toList();
+  }
+
+  bool _isValidYmd(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
+    final parsed = DateTime.tryParse(value);
+    return parsed != null && AppConstants.toYmd(parsed) == value;
+  }
+
+  Future<DashboardSummary> getDashboardSummary() async {
+    final db = await database;
+    final today = AppConstants.todayYmd();
+    final weekEnd = AppConstants.addDaysYmd(7);
+
+    // Keep all dashboard headline counts in one aggregate query so the
+    // displayed totals use the same database snapshot and predicates.
+    final aggregate = await db.rawQuery('''
+      SELECT
+        COUNT(*) AS total_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित'
+            AND date(next_date) = next_date
+            AND next_date < ?
+            AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
+          THEN 1 ELSE 0 END) AS overdue_count,
+        SUM(CASE
+          WHEN disposal_status NOT IN ('लंबित', 'सज़ा (Conviction)', 'दोषमुक्ति (Acquittal)', 'अन्य निस्तारण')
+            OR disposal_status IS NULL OR TRIM(disposal_status) = ''
+          THEN 1 ELSE 0 END) AS unknown_status_count,
+        SUM(CASE
+          WHEN next_date IS NULL OR TRIM(next_date) = ''
+            OR date(next_date) IS NULL OR date(next_date) != next_date
+          THEN 1 ELSE 0 END) AS unknown_date_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date = ?
+          THEN 1 ELSE 0 END) AS today_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
+          THEN 1 ELSE 0 END) AS next7_count
+      FROM $tableCases
+      WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
+    ''', [today, today, today, weekEnd]);
+    final counts = aggregate.single;
+
+    final todayRows = await db.query(
+      tableCases,
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
+      whereArgs: [today],
+      orderBy: 'court_name ASC, id DESC',
+    );
+    final upcomingRows = await db.query(
+      tableCases,
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      whereArgs: [today, weekEnd],
+      orderBy: 'next_date ASC, court_name ASC, id DESC',
+    );
+
+    int count(String key) => (counts[key] as num?)?.toInt() ?? 0;
+    return DashboardSummary(
+      totalCount: count('total_count'),
+      todayCount: count('today_count'),
+      next7DaysCount: count('next7_count'),
+      overdueCount: count('overdue_count'),
+      unknownStatusCount: count('unknown_status_count'),
+      unknownDateCount: count('unknown_date_count'),
+      todayCases: todayRows.map(CaseModel.fromMap).toList(),
+      upcomingCases: upcomingRows.map(CaseModel.fromMap).toList(),
+    );
+  }
+
+  Future<List<StatItem>> getGroupedCounts(String column) async {
+    const allowed = {
+      'court_name', 'year', 'case_stage', 'file_category',
+      'disposal_status', 'custody_status', 'summon_status',
+      'prosecution_officer', 'suchna_tag',
+    };
+    if (!allowed.contains(column)) return [];
+    try {
+      final db = await database;
+      final labelExpr = column == 'year'
+          ? 'CAST(year AS TEXT)'
+          : "COALESCE(NULLIF(TRIM($column), ''), 'अनिर्दिष्ट')";
+      final orderBy = column == 'year' ? 'year DESC' : 'total DESC';
+      final rows = await db.rawQuery(
+        'SELECT $labelExpr AS label, COUNT(*) AS total FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL GROUP BY $labelExpr ORDER BY $orderBy',
+      );
+      return rows
+          .map((r) => StatItem(label: '${r['label'] ?? 'अनिर्दिष्ट'}', count: (r['total'] as int?) ?? 0))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<int>> getDistinctYears() async {
+    final db = await database;
+    final rows = await db.rawQuery('SELECT DISTINCT year FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL ORDER BY year DESC');
+    return rows.map((r) => (r['year'] as int?) ?? 0).where((y) => y > 0).toList();
+  }
+
+  Future<void> insertSampleCases() async {
+    final today = AppConstants.todayYmd();
+    final samples = [
+      CaseModel(
+        mukadmaNo: '142/2025', crimeNo: '218/2024', year: 2024,
+        sections: '103(1), 3(5) BNS', parties: 'राज्य बनाम राजेश कुमार आदि',
+        courtName: 'ASJ', caseStage: 'साक्ष्य', nextDate: today,
+        prosecutionOfficer: 'श्री अनिल मिश्रा (DGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'गवाह PW-2 को समन तामील कराया गया।',
+      ),
+      CaseModel(
+        mukadmaNo: '89/2025', crimeNo: '104/2025', year: 2025,
+        sections: '65(1) BNS व 5/6 POCSO Act', parties: 'राज्य बनाम सोनू उर्फ़ दीपक',
+        courtName: 'POCSO', caseStage: 'बहस', nextDate: today,
+        prosecutionOfficer: 'श्रीमती कविता शर्मा (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'अंतिम बहस हेतु नियत।',
+      ),
+      CaseModel(
+        mukadmaNo: '225/2024', crimeNo: '176/2024', year: 2024,
+        sections: '376, 506 IPC', parties: 'राज्य बनाम अजय पाल',
+        courtName: 'FTC', caseStage: 'निर्णय', nextDate: AppConstants.addDaysYmd(5),
+        prosecutionOfficer: 'श्री प्रदीप दुबे (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', disposalStatus: 'सज़ा (Conviction)',
+        disposalNote: '10 वर्ष कठोर कारावास व ₹50,000 अर्थदंड',
+        remarks: 'दोषसिद्ध।',
+      ),
+    ];
+    for (final s in samples) {
+      await insertCase(s);
+    }
+  }
+}
+).hasMatch(vaultId)) {
+      throw StateError('अटैचमेंट का सुरक्षित journal नहीं मिला; रिकॉर्ड नहीं जोड़ा गया।');
+    }
+    final rows = await txn.query(
+      tableAttachmentWriteJournal,
+      where: 'vault_id = ?',
+      whereArgs: [vaultId],
+      limit: 1,
+    );
+    if (rows.length != 1) {
+      throw StateError('अटैचमेंट का pending journal नहीं मिला; रिकॉर्ड नहीं जोड़ा गया।');
+    }
+    final row = rows.first;
+    if (row['status'] != 'ready' ||
+        row['file_path'] != item.filePath ||
+        row['file_name'] != item.fileName ||
+        row['file_type'] != item.fileType ||
+        (row['case_id'] != null && row['case_id'] != caseId)) {
+      throw StateError('अटैचमेंट journal और चुनी गई फ़ाइल मेल नहीं खाते।');
+    }
+    final removed = await txn.delete(
+      tableAttachmentWriteJournal,
+      where: 'vault_id = ? AND status = ?',
+      whereArgs: [vaultId, 'ready'],
+    );
+    if (removed != 1) {
+      throw StateError('अटैचमेंट journal commit नहीं हुआ।');
+    }
+  }
+
+  /// Reconcile both sides of the file/SQLite boundary. Every step is safe to
+  /// retry: ciphertext promotion is atomic, metadata insert checks vault ID,
+  /// and the DB journal is removed in the same transaction as its row.
+  Future<void> reconcilePendingAttachmentFileOperations() async {
+    final db = await database;
+    final vault = AttachmentVaultService.instance;
+    final pending = await db.query(
+      tableAttachmentWriteJournal,
+      orderBy: 'created_at_utc ASC, vault_id ASC',
+    );
+
+    for (final operation in pending) {
+      final vaultId = (operation['vault_id'] ?? '').toString();
+      if (!RegExp(r'^[a-f0-9]{32}    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['disposal_status', 'archived_at_utc', 'deleted_at_utc'],
+        where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final row = rows.first;
+      final status = (row['disposal_status'] ?? '').toString();
+      if (row['deleted_at_utc'] != null || row['archived_at_utc'] != null) throw StateError('मुकदमा पहले से आर्काइव या रीसायकल बिन में है।');
+      if (!AppConstants.disposalOptions.contains(status) || status == 'लंबित') throw StateError('केवल निस्तारित मुकदमा आर्काइव किया जा सकता है।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('आर्काइव स्थिति सुरक्षित नहीं हुई।');
+      await AuditTrailService.append(txn, eventType: 'case.archived', entityType: 'case',
+        entityId: '$id', details: {'reason': cleanReason, 'disposal_status': status});
+      return changed;
+    });
+  }
+
+  Future<int> unarchiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव से वापस लाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['archived_at_utc', 'deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['archived_at_utc'] == null) throw StateError('आर्काइव मुकदमा नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('रीसायकल बिन के मुकदमे को पहले Restore करें।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': null},
+        where: 'id = ? AND archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed == 1) {
+        await AuditTrailService.append(txn, eventType: 'case.unarchived', entityType: 'case',
+          entityId: '$id', details: {'reason': cleanReason});
+      }
+      return changed;
+    });
+  }
+
+  /// Reversible delete: preserve the case ID and every related record/file.
+  Future<int> deleteCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('हटाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('मुकदमा पहले से रीसायकल बिन में है।');
+      final changed = await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा रीसायकल बिन में नहीं भेजा जा सका।');
+      await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  Future<int> restoreCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('Restore करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['deleted_at_utc'] == null) throw StateError('रीसायकल बिन का मुकदमा नहीं मिला।');
+      final item = CaseModel.fromMap(Map<String, dynamic>.from(rows.first));
+      await _rejectDuplicate(txn, item);
+      final changed = await txn.update(tableCases, {'deleted_at_utc': null},
+        where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा Restore नहीं हो सका।');
+      await AuditTrailService.append(txn, eventType: 'case.restored', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  /// Permanent purge is recycle-bin-only and needs typed confirmation plus reason.
+  Future<int> purgeCase(int id, {required String confirmationPhrase, required String reason}) async {
+    final cleanReason = reason.trim();
+    if (confirmationPhrase != 'PERMANENTLY DELETE') throw ArgumentError('स्थायी हटाने की पुष्टि सही नहीं है।');
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('स्थायी हटाने का कारण लिखें।');
+    final db = await database;
+    final purged = await db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('स्थायी रूप से हटाने के लिए रिकॉर्ड रीसायकल बिन में होना चाहिए।');
+      final attachments = await txn.query(tableAttachments, columns: ['file_path', 'storage_kind'], where: 'case_id = ?', whereArgs: [id]);
+      final counts = <String, int>{
+        'hearing_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableHistory WHERE case_id = ?', [id])) ?? 0,
+        'witness_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableWitnesses WHERE case_id = ?', [id])) ?? 0,
+        'accused_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableAccused WHERE case_id = ?', [id])) ?? 0,
+        'checklist_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCaseChecklistItems WHERE case_id = ?', [id])) ?? 0,
+        'related_case_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableRelatedCases WHERE case_id = ? OR related_case_id = ?', [id, id])) ?? 0,
+      };
+      await AuditTrailService.append(txn, eventType: 'case.purged', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason, 'attachment_count': attachments.length, ...counts});
+      await _queueAttachmentFileDeletions(txn, attachments);
+      // Remove both incoming and outgoing links before physically deleting the case.
+      await txn.delete(tableRelatedCases, where: 'case_id = ? OR related_case_id = ?', whereArgs: [id, id]);
+      await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
+      final deleted = await txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
+      if (deleted != 1) throw StateError('रिकॉर्ड स्थायी रूप से हटाया नहीं जा सका।');
+      return deleted;
+    });
+    await processPendingAttachmentFileDeletions();
+    return purged;
+  }
+
+  /// Legacy bulk delete now moves every record to the reversible recycle bin.
+  Future<void> deleteAllCases({String reason = 'Bulk register delete'}) async {
+    final cleanReason = reason.trim();
+    if (cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('सभी मुकदमों को हटाने का कारण लिखें।');
+    final db = await database;
+    await db.transaction((txn) async {
+      final count = Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NULL')) ?? 0;
+      if (count == 0) return;
+      await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()}, where: 'deleted_at_utc IS NULL');
+      await AuditTrailService.append(txn, eventType: 'case.deleted_all', entityType: 'register',
+        details: {'case_count': count, 'reason': cleanReason});
+    });
+  }
+
+  /// Returns a consistent snapshot of every user-data table for a full backup.
+  Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
+        details: const {'format': 'database_snapshot'});
+      final cases = await txn.query(tableCases, orderBy: 'id ASC');
+      final accused = await txn.query(tableAccused, orderBy: 'id ASC');
+      final witnesses = await txn.query(tableWitnesses, orderBy: 'id ASC');
+      final history = await txn.query(tableHistory, orderBy: 'id ASC');
+      final attachments = await txn.query(tableAttachments, orderBy: 'id ASC');
+      final pairviTasks = await txn.query(tablePairviTasks, orderBy: 'id ASC');
+      final relatedCases = await txn.query(tableRelatedCases, orderBy: 'case_id ASC, related_case_id ASC');
+      return {
+        'cases': cases,
+        'case_related_cases': relatedCases,
+        'accused': accused,
+        'witnesses': witnesses,
+        'hearing_history': history,
+        'attachments': attachments,
+        'pairvi_tasks': pairviTasks,
+        AuditTrailService.tableName: await txn.query(
+          AuditTrailService.tableName,
+          orderBy: 'id ASC',
+        ),
+      };
+    });
+  }
+
+  Future<List<String>> getAllAttachmentPaths() async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, columns: ['file_path']);
+    return rows.map((row) => (row['file_path'] ?? '').toString())
+        .where((path) => path.isNotEmpty).toList();
+  }
+
+  /// Replaces all user data atomically. Attachment paths are mapped to files
+  /// already copied and verified in the app's private documents directory.
+  Future<void> restoreBackupTables(
+    Map<String, dynamic> data,
+    Map<String, String> restoredAttachmentPaths,
+  ) async {
+    final db = await database;
+    List<Map<String, Object?>> rows(String key) {
+      final value = data[key];
+      if (value is! List) throw FormatException('बैकअप में $key सूची उपलब्ध नहीं है');
+      return value.map((row) {
+        if (row is! Map) throw FormatException('बैकअप में $key का रिकॉर्ड अमान्य है');
+        return Map<String, Object?>.from(row);
+      }).toList();
+    }
+
+    final cases = rows('cases');
+    final accused = rows('accused');
+    final witnesses = rows('witnesses');
+    final history = rows('hearing_history');
+    final attachments = rows('attachments');
+    final pairviTasks = data['pairvi_tasks'] == null
+        ? <Map<String, Object?>>[]
+        : rows('pairvi_tasks');
+    final caseChecklistItems = data['case_checklist_items'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_checklist_items');
+    final relatedCases = data['case_related_cases'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_related_cases');
+
+    await db.transaction((txn) async {
+      await txn.delete(tablePairviTasks);
+      await txn.delete(tableRelatedCases);
+      await txn.delete(tableCaseChecklistItems);
+      await txn.delete(tableAttachments);
+      await txn.delete(tableHistory);
+      await txn.delete(tableWitnesses);
+      await txn.delete(tableAccused);
+      await txn.delete(tableCases);
+
+      Future<void> insertRows(String table, List<Map<String, Object?>> values) async {
+        for (final row in values) {
+          await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.abort);
+        }
+      }
+
+      await insertRows(tableCases, cases);
+      await insertRows(tableRelatedCases, relatedCases);
+      await insertRows(tableAccused, accused);
+      await insertRows(tableWitnesses, witnesses);
+      await insertRows(tableHistory, history);
+      await insertRows(tablePairviTasks, pairviTasks);
+      await insertRows(tableCaseChecklistItems, caseChecklistItems);
+
+      for (final row in attachments) {
+        final archivePath = (row['file_path'] ?? '').toString();
+        final localPath = restoredAttachmentPaths[archivePath];
+        if (localPath == null) {
+          throw const FormatException('बैकअप की अटैचमेंट फ़ाइल उपलब्ध नहीं है');
+        }
+        row['file_path'] = localPath;
+        await txn.insert(tableAttachments, row, conflictAlgorithm: ConflictAlgorithm.abort);
+      }
+      await AuditTrailService.append(txn, eventType: 'backup.restored', entityType: 'backup',
+        details: {'case_count': cases.length});
+    });
+  }
+
+  // CSV contains case rows only. Never delete related records during CSV import.
+  Future<int> importCases(List<CaseModel> items) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      int count = 0;
+      for (final item in items) {
+        await _rejectDuplicate(txn, item);
+        final map = item.toMap()..remove('id');
+        final caseId = await txn.insert(
+          tableCases,
+          map,
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.imported',
+          entityType: 'case',
+          entityId: '$caseId',
+          details: const {'source': 'csv'},
+        );
+        count++;
+      }
+      return count;
+    });
+  }
+
+  // Hearing History CRUD
+  Future<int> addHearingHistory(HearingHistoryItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableHistory, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<void> addHearingEntryAndUpdateCase(HearingHistoryItem item, {required String nextDate, required String caseStage}) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      await txn.insert(tableHistory, item.toMap()..remove('id'));
+      final updated = await txn.update(tableCases, {'next_date': nextDate, 'case_stage': caseStage}, where: 'id = ?', whereArgs: [item.caseId]);
+      if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; कार्यवाही सुरक्षित नहीं हुई');
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        details: {'case_id': item.caseId});
+    });
+  }
+
+  Future<List<HearingHistoryItem>> getHearingHistory(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableHistory, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'hearing_date DESC, id DESC');
+    return rows.map(HearingHistoryItem.fromMap).toList();
+  }
+
+  // Witness CRUD
+  Future<void> replaceAccusedForCase(int caseId, List<AccusedItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final a in list) {
+        await txn.insert(tableAccused, a.toMap()..remove('id'));
+      }
+      await AuditTrailService.append(txn, eventType: 'accused.replaced', entityType: 'accused_group',
+        entityId: '$caseId', details: {'count': list.length});
+    });
+  }
+
+  Future<List<AccusedItem>> getAccused(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAccused, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(AccusedItem.fromMap).toList();
+  }
+
+  Future<int> updateWitnessExamStatus(int id, String examStatus) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'exam_status'});
+      }
+      return changed;
+    });
+  }
+
+  Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final w in list) {
+        await txn.insert(tableWitnesses, w.toMap()..remove('id'));
+      }
+      await AuditTrailService.append(txn, eventType: 'witnesses.replaced', entityType: 'witness_group',
+        entityId: '$caseId', details: {'count': list.length});
+    });
+  }
+
+  Future<int> addWitness(WitnessItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableWitnesses, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'witness.created', entityType: 'witness',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<int> updateWitnessStatus(int id, String status) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'summon_status'});
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deleteWitness(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final deleted = await txn.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.deleted', entityType: 'witness', entityId: '$id');
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<WitnessItem>> getWitnesses(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(WitnessItem.fromMap).toList();
+  }
+
+  // Attachment CRUD
+  Future<int> addAttachment(AttachmentItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableAttachments, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'attachment.created', entityType: 'attachment',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<int> deleteAttachment(int id) async {
+    final db = await database;
+    final deleted = await db.transaction((txn) async {
+      final rows = await txn.query(
+        tableAttachments,
+        columns: ['case_id', 'file_path', 'storage_kind'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      await _queueAttachmentFileDeletions(txn, rows);
+      final deleted = await txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.deleted', entityType: 'attachment', entityId: '$id');
+      }
+      return deleted;
+    });
+    await processPendingAttachmentFileDeletions();
+    return deleted;
+  }
+
+  Future<int> renameAttachment(int id, String fileName, String filePath) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableAttachments, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(
+        tableAttachments, {'file_name': fileName, 'file_path': filePath},
+        where: 'id = ?', whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.renamed',
+          entityType: 'attachment', entityId: '$id');
+      }
+      return changed;
+    });
+  }
+
+  Future<List<AttachmentItem>> getAttachments(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id DESC');
+    return rows.map(AttachmentItem.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> _getLifecycleCases({required String where, String? query, bool ascending = true}) async {
+    final db = await database;
+    final clauses = <String>[where];
+    final args = <Object?>[];
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+    final rows = await db.query(tableCases, where: clauses.join(' AND '),
+      whereArgs: args.isEmpty ? null : args, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC');
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> getArchivedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL',
+        query: query, ascending: ascending);
+
+  Future<List<CaseModel>> getDeletedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'deleted_at_utc IS NOT NULL', query: query, ascending: ascending);
+
+  Future<int> getArchivedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL')) ?? 0;
+  }
+
+  Future<int> getDeletedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NOT NULL')) ?? 0;
+  }
+
+  Future<List<CaseModel>> getFilteredCases({
+    String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
+    String? courtName, String? caseStage, String? fileCategory,
+    String? custodyStatus, String? disposalStatus, String? summonStatus,
+    int? year, bool ascending = true,
+  }) async {
+    final db = await database;
+    final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];
+    final args = <Object?>[];
+
+    if (overdueOnly) {
+      where.add("date(next_date) = next_date AND next_date < ? AND disposal_status = 'लंबित' AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
+      args.add(AppConstants.todayYmd());
+    } else {
+      // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
+      if ((dateFrom != null && dateFrom.isNotEmpty) ||
+          (dateTo != null && dateTo.isNotEmpty)) {
+        where.add('date(next_date) = next_date');
+      }
+      if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
+      if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
+    }
+    if (courtName != null && courtName.isNotEmpty) { where.add('court_name = ?'); args.add(courtName); }
+    if (caseStage != null && caseStage.isNotEmpty) { where.add('case_stage = ?'); args.add(caseStage); }
+    if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
+    if (custodyStatus != null && custodyStatus.isNotEmpty) { where.add('custody_status = ?'); args.add(custodyStatus); }
+    if (disposalStatus != null && disposalStatus.isNotEmpty) { where.add('disposal_status = ?'); args.add(disposalStatus); }
+    if (summonStatus != null && summonStatus.isNotEmpty) {
+      where.add("COALESCE(NULLIF(TRIM(summon_status), ''), 'अनिर्दिष्ट') = ?");
+      args.add(summonStatus);
+    }
+    if (year != null) { where.add('year = ?'); args.add(year); }
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+
+    final rows = await db.query(
+      tableCases,
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+    );
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<int> addPairviTask({
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    return db.transaction((txn) async {
+      final id = await txn.insert(tablePairviTasks, {
+        'title': cleanTitle,
+        'priority': priority,
+        'due_date': dueDate,
+        'is_done': 0,
+        'reminder_at_utc': reminderAtUtc,
+        'created_at_utc': now,
+        'updated_at_utc': now,
+      });
+      await AuditTrailService.append(
+        txn,
+        eventType: 'task.created',
+        entityType: 'task',
+        entityId: '$id',
+        details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+      );
+      return id;
+    });
+  }
+
+  Future<int> updatePairviTask({
+    required int id,
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (id <= 0 || cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य विवरण अमान्य है।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'title': cleanTitle,
+          'priority': priority,
+          'due_date': dueDate,
+          'reminder_at_utc': reminderAtUtc,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.updated',
+          entityType: 'task',
+          entityId: '$id',
+          details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> setPairviTaskDone(int id, bool isDone) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'is_done': isDone ? 1 : 0,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: isDone ? 'task.completed' : 'task.reopened',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deletePairviTask(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final deleted = await txn.delete(
+        tablePairviTasks,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (deleted > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.deleted',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<PairviTask>> getPairviTasks({
+    int limit = 40,
+    int offset = 0,
+  }) async {
+    final db = await database;
+    final safeLimit = limit.clamp(1, 500).toInt();
+    final safeOffset = offset < 0 ? 0 : offset;
+    final rows = await db.query(
+      tablePairviTasks,
+      orderBy: "is_done ASC, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, due_date ASC, id DESC",
+      limit: safeLimit,
+      offset: safeOffset,
+    );
+    return rows.map(PairviTask.fromMap).toList();
+  }
+
+  bool _isValidYmd(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
+    final parsed = DateTime.tryParse(value);
+    return parsed != null && AppConstants.toYmd(parsed) == value;
+  }
+
+  Future<DashboardSummary> getDashboardSummary() async {
+    final db = await database;
+    final today = AppConstants.todayYmd();
+    final weekEnd = AppConstants.addDaysYmd(7);
+
+    // Keep all dashboard headline counts in one aggregate query so the
+    // displayed totals use the same database snapshot and predicates.
+    final aggregate = await db.rawQuery('''
+      SELECT
+        COUNT(*) AS total_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित'
+            AND date(next_date) = next_date
+            AND next_date < ?
+            AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
+          THEN 1 ELSE 0 END) AS overdue_count,
+        SUM(CASE
+          WHEN disposal_status NOT IN ('लंबित', 'सज़ा (Conviction)', 'दोषमुक्ति (Acquittal)', 'अन्य निस्तारण')
+            OR disposal_status IS NULL OR TRIM(disposal_status) = ''
+          THEN 1 ELSE 0 END) AS unknown_status_count,
+        SUM(CASE
+          WHEN next_date IS NULL OR TRIM(next_date) = ''
+            OR date(next_date) IS NULL OR date(next_date) != next_date
+          THEN 1 ELSE 0 END) AS unknown_date_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date = ?
+          THEN 1 ELSE 0 END) AS today_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
+          THEN 1 ELSE 0 END) AS next7_count
+      FROM $tableCases
+      WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
+    ''', [today, today, today, weekEnd]);
+    final counts = aggregate.single;
+
+    final todayRows = await db.query(
+      tableCases,
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
+      whereArgs: [today],
+      orderBy: 'court_name ASC, id DESC',
+    );
+    final upcomingRows = await db.query(
+      tableCases,
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      whereArgs: [today, weekEnd],
+      orderBy: 'next_date ASC, court_name ASC, id DESC',
+    );
+
+    int count(String key) => (counts[key] as num?)?.toInt() ?? 0;
+    return DashboardSummary(
+      totalCount: count('total_count'),
+      todayCount: count('today_count'),
+      next7DaysCount: count('next7_count'),
+      overdueCount: count('overdue_count'),
+      unknownStatusCount: count('unknown_status_count'),
+      unknownDateCount: count('unknown_date_count'),
+      todayCases: todayRows.map(CaseModel.fromMap).toList(),
+      upcomingCases: upcomingRows.map(CaseModel.fromMap).toList(),
+    );
+  }
+
+  Future<List<StatItem>> getGroupedCounts(String column) async {
+    const allowed = {
+      'court_name', 'year', 'case_stage', 'file_category',
+      'disposal_status', 'custody_status', 'summon_status',
+      'prosecution_officer', 'suchna_tag',
+    };
+    if (!allowed.contains(column)) return [];
+    try {
+      final db = await database;
+      final labelExpr = column == 'year'
+          ? 'CAST(year AS TEXT)'
+          : "COALESCE(NULLIF(TRIM($column), ''), 'अनिर्दिष्ट')";
+      final orderBy = column == 'year' ? 'year DESC' : 'total DESC';
+      final rows = await db.rawQuery(
+        'SELECT $labelExpr AS label, COUNT(*) AS total FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL GROUP BY $labelExpr ORDER BY $orderBy',
+      );
+      return rows
+          .map((r) => StatItem(label: '${r['label'] ?? 'अनिर्दिष्ट'}', count: (r['total'] as int?) ?? 0))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<int>> getDistinctYears() async {
+    final db = await database;
+    final rows = await db.rawQuery('SELECT DISTINCT year FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL ORDER BY year DESC');
+    return rows.map((r) => (r['year'] as int?) ?? 0).where((y) => y > 0).toList();
+  }
+
+  Future<void> insertSampleCases() async {
+    final today = AppConstants.todayYmd();
+    final samples = [
+      CaseModel(
+        mukadmaNo: '142/2025', crimeNo: '218/2024', year: 2024,
+        sections: '103(1), 3(5) BNS', parties: 'राज्य बनाम राजेश कुमार आदि',
+        courtName: 'ASJ', caseStage: 'साक्ष्य', nextDate: today,
+        prosecutionOfficer: 'श्री अनिल मिश्रा (DGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'गवाह PW-2 को समन तामील कराया गया।',
+      ),
+      CaseModel(
+        mukadmaNo: '89/2025', crimeNo: '104/2025', year: 2025,
+        sections: '65(1) BNS व 5/6 POCSO Act', parties: 'राज्य बनाम सोनू उर्फ़ दीपक',
+        courtName: 'POCSO', caseStage: 'बहस', nextDate: today,
+        prosecutionOfficer: 'श्रीमती कविता शर्मा (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'अंतिम बहस हेतु नियत।',
+      ),
+      CaseModel(
+        mukadmaNo: '225/2024', crimeNo: '176/2024', year: 2024,
+        sections: '376, 506 IPC', parties: 'राज्य बनाम अजय पाल',
+        courtName: 'FTC', caseStage: 'निर्णय', nextDate: AppConstants.addDaysYmd(5),
+        prosecutionOfficer: 'श्री प्रदीप दुबे (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', disposalStatus: 'सज़ा (Conviction)',
+        disposalNote: '10 वर्ष कठोर कारावास व ₹50,000 अर्थदंड',
+        remarks: 'दोषसिद्ध।',
+      ),
+    ];
+    for (final s in samples) {
+      await insertCase(s);
+    }
+  }
+}
+).hasMatch(vaultId)) {
+        throw StateError('एक attachment recovery record अमान्य है; रजिस्टर सुरक्षित रूप से लॉक रखा गया।');
+      }
+      final expectedStage = await vault.stagingPathFor(vaultId);
+      final expectedFile = await vault.finalPathFor(vaultId);
+      if (operation['staging_path'] != expectedStage ||
+          operation['file_path'] != expectedFile) {
+        throw StateError('एक attachment recovery path सत्यापित नहीं हुआ; कोई फ़ाइल नहीं हटाई गई।');
+      }
+
+      final status = (operation['status'] ?? '').toString();
+      if (status == 'discard_pending') {
+        await vault.deleteVaultArtifacts(vaultId);
+        final removed = await db.delete(
+          tableAttachmentWriteJournal,
+          where: 'vault_id = ? AND status = ?',
+          whereArgs: [vaultId, 'discard_pending'],
+        );
+        if (removed != 1) {
+          throw StateError('लंबित अटैचमेंट हटाने का journal पूरा नहीं हुआ।');
+        }
+        continue;
+      }
+      if (status != 'pending' && status != 'ready') {
+        throw StateError('एक attachment recovery स्थिति अमान्य है; कोई फ़ाइल नहीं बदली गई।');
+      }
+
+      final existingRows = await db.query(
+        tableAttachments,
+        where: 'vault_id = ? AND storage_kind = ?',
+        whereArgs: [vaultId, 'vault'],
+      );
+      if (existingRows.length > 1) {
+        throw StateError('एक vault attachment के duplicate records मिले; recovery रोक दी गई।');
+      }
+      if (existingRows.isNotEmpty) {
+        final existing = existingRows.first;
+        if (existing['file_path'] != expectedFile ||
+            existing['file_name'] != operation['file_name'] ||
+            existing['file_type'] != operation['file_type'] ||
+            existing['case_id'] != operation['case_id']) {
+          throw StateError('Attachment metadata journal से मेल नहीं खाता; recovery रोक दी गई।');
+        }
+        if (!await vault.isAvailableVaultFile(expectedFile)) {
+          throw StateError('एक saved encrypted attachment सत्यापित नहीं हुआ; कोई fallback नहीं किया गया।');
+        }
+        final removed = await db.delete(
+          tableAttachmentWriteJournal, where: 'vault_id = ?', whereArgs: [vaultId],
+        );
+        if (removed != 1) throw StateError('Attachment journal पूरा नहीं हुआ।');
+        continue;
+      }
+
+      if (status == 'pending') {
+        final promoted = await vault.promoteStagedFile(vaultId);
+        if (!promoted) {
+          // Encryption did not leave a filesystem artifact. No attachment row
+          // was committed, so this write intent is safe to abandon.
+          final removed = await db.delete(
+            tableAttachmentWriteJournal,
+            where: 'vault_id = ? AND status = ?',
+            whereArgs: [vaultId, 'pending'],
+          );
+          if (removed != 1) throw StateError('खाली pending journal साफ़ नहीं हुआ।');
+          continue;
+        }
+      }
+
+      if (!await vault.isAvailableVaultFile(expectedFile)) {
+        throw StateError('एक pending encrypted attachment सत्यापित नहीं हुआ; ciphertext सुरक्षित रखा गया।');
+      }
+
+      final caseId = operation['case_id'] as int?;
+      if (caseId == null) {
+        await db.update(
+          tableAttachmentWriteJournal,
+          {'status': 'ready'},
+          where: 'vault_id = ?',
+          whereArgs: [vaultId],
+        );
+        continue;
+      }
+
+      await db.transaction((txn) async {
+        await _ensureCaseActive(txn, caseId);
+        final linked = await txn.query(
+          tableAttachments,
+          where: 'vault_id = ? AND storage_kind = ?',
+          whereArgs: [vaultId, 'vault'],
+          limit: 1,
+        );
+        if (linked.isEmpty) {
+          final id = await txn.insert(tableAttachments, {
+            'case_id': caseId,
+            'file_name': operation['file_name'],
+            'file_path': expectedFile,
+            'file_type': operation['file_type'],
+            'storage_kind': 'vault',
+            'vault_id': vaultId,
+          }, conflictAlgorithm: ConflictAlgorithm.abort);
+          await AuditTrailService.append(
+            txn,
+            eventType: 'attachment.created',
+            entityType: 'attachment',
+            entityId: '$id',
+            details: {'case_id': caseId, 'recovered': true},
+          );
+        } else {
+          final linkedRow = linked.first;
+          if (linkedRow['case_id'] != caseId ||
+              linkedRow['file_path'] != expectedFile) {
+            throw StateError('Recovered attachment किसी दूसरे record से जुड़ा है।');
+          }
+        }
+        final removed = await txn.delete(
+          tableAttachmentWriteJournal,
+          where: 'vault_id = ?',
+          whereArgs: [vaultId],
+        );
+        if (removed != 1) throw StateError('Recovered attachment journal commit नहीं हुआ।');
+      });
+    }
+
+    await processPendingAttachmentFileDeletions();
+  }
+
+  Future<int> archiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['disposal_status', 'archived_at_utc', 'deleted_at_utc'],
+        where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final row = rows.first;
+      final status = (row['disposal_status'] ?? '').toString();
+      if (row['deleted_at_utc'] != null || row['archived_at_utc'] != null) throw StateError('मुकदमा पहले से आर्काइव या रीसायकल बिन में है।');
+      if (!AppConstants.disposalOptions.contains(status) || status == 'लंबित') throw StateError('केवल निस्तारित मुकदमा आर्काइव किया जा सकता है।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('आर्काइव स्थिति सुरक्षित नहीं हुई।');
+      await AuditTrailService.append(txn, eventType: 'case.archived', entityType: 'case',
+        entityId: '$id', details: {'reason': cleanReason, 'disposal_status': status});
+      return changed;
+    });
+  }
+
+  Future<int> unarchiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव से वापस लाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['archived_at_utc', 'deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['archived_at_utc'] == null) throw StateError('आर्काइव मुकदमा नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('रीसायकल बिन के मुकदमे को पहले Restore करें।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': null},
+        where: 'id = ? AND archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed == 1) {
+        await AuditTrailService.append(txn, eventType: 'case.unarchived', entityType: 'case',
+          entityId: '$id', details: {'reason': cleanReason});
+      }
+      return changed;
+    });
+  }
+
+  /// Reversible delete: preserve the case ID and every related record/file.
+  Future<int> deleteCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('हटाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('मुकदमा पहले से रीसायकल बिन में है।');
+      final changed = await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा रीसायकल बिन में नहीं भेजा जा सका।');
+      await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  Future<int> restoreCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('Restore करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['deleted_at_utc'] == null) throw StateError('रीसायकल बिन का मुकदमा नहीं मिला।');
+      final item = CaseModel.fromMap(Map<String, dynamic>.from(rows.first));
+      await _rejectDuplicate(txn, item);
+      final changed = await txn.update(tableCases, {'deleted_at_utc': null},
+        where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा Restore नहीं हो सका।');
+      await AuditTrailService.append(txn, eventType: 'case.restored', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  /// Permanent purge is recycle-bin-only and needs typed confirmation plus reason.
+  Future<int> purgeCase(int id, {required String confirmationPhrase, required String reason}) async {
+    final cleanReason = reason.trim();
+    if (confirmationPhrase != 'PERMANENTLY DELETE') throw ArgumentError('स्थायी हटाने की पुष्टि सही नहीं है।');
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('स्थायी हटाने का कारण लिखें।');
+    final db = await database;
+    final purged = await db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('स्थायी रूप से हटाने के लिए रिकॉर्ड रीसायकल बिन में होना चाहिए।');
+      final attachments = await txn.query(tableAttachments, columns: ['file_path', 'storage_kind'], where: 'case_id = ?', whereArgs: [id]);
+      final counts = <String, int>{
+        'hearing_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableHistory WHERE case_id = ?', [id])) ?? 0,
+        'witness_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableWitnesses WHERE case_id = ?', [id])) ?? 0,
+        'accused_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableAccused WHERE case_id = ?', [id])) ?? 0,
+        'checklist_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCaseChecklistItems WHERE case_id = ?', [id])) ?? 0,
+        'related_case_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableRelatedCases WHERE case_id = ? OR related_case_id = ?', [id, id])) ?? 0,
+      };
+      await AuditTrailService.append(txn, eventType: 'case.purged', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason, 'attachment_count': attachments.length, ...counts});
+      await _queueAttachmentFileDeletions(txn, attachments);
+      // Remove both incoming and outgoing links before physically deleting the case.
+      await txn.delete(tableRelatedCases, where: 'case_id = ? OR related_case_id = ?', whereArgs: [id, id]);
+      await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
+      await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
+      final deleted = await txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
+      if (deleted != 1) throw StateError('रिकॉर्ड स्थायी रूप से हटाया नहीं जा सका।');
+      return deleted;
+    });
+    await processPendingAttachmentFileDeletions();
+    return purged;
+  }
+
+  /// Legacy bulk delete now moves every record to the reversible recycle bin.
+  Future<void> deleteAllCases({String reason = 'Bulk register delete'}) async {
+    final cleanReason = reason.trim();
+    if (cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('सभी मुकदमों को हटाने का कारण लिखें।');
+    final db = await database;
+    await db.transaction((txn) async {
+      final count = Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NULL')) ?? 0;
+      if (count == 0) return;
+      await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()}, where: 'deleted_at_utc IS NULL');
+      await AuditTrailService.append(txn, eventType: 'case.deleted_all', entityType: 'register',
+        details: {'case_count': count, 'reason': cleanReason});
+    });
+  }
+
+  /// Returns a consistent snapshot of every user-data table for a full backup.
+  Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
+        details: const {'format': 'database_snapshot'});
+      final cases = await txn.query(tableCases, orderBy: 'id ASC');
+      final accused = await txn.query(tableAccused, orderBy: 'id ASC');
+      final witnesses = await txn.query(tableWitnesses, orderBy: 'id ASC');
+      final history = await txn.query(tableHistory, orderBy: 'id ASC');
+      final attachments = await txn.query(tableAttachments, orderBy: 'id ASC');
+      final pairviTasks = await txn.query(tablePairviTasks, orderBy: 'id ASC');
+      final relatedCases = await txn.query(tableRelatedCases, orderBy: 'case_id ASC, related_case_id ASC');
+      return {
+        'cases': cases,
+        'case_related_cases': relatedCases,
+        'accused': accused,
+        'witnesses': witnesses,
+        'hearing_history': history,
+        'attachments': attachments,
+        'pairvi_tasks': pairviTasks,
+        AuditTrailService.tableName: await txn.query(
+          AuditTrailService.tableName,
+          orderBy: 'id ASC',
+        ),
+      };
+    });
+  }
+
+  Future<List<String>> getAllAttachmentPaths() async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, columns: ['file_path']);
+    return rows.map((row) => (row['file_path'] ?? '').toString())
+        .where((path) => path.isNotEmpty).toList();
+  }
+
+  /// Replaces all user data atomically. Attachment paths are mapped to files
+  /// already copied and verified in the app's private documents directory.
+  Future<void> restoreBackupTables(
+    Map<String, dynamic> data,
+    Map<String, String> restoredAttachmentPaths,
+  ) async {
+    final db = await database;
+    List<Map<String, Object?>> rows(String key) {
+      final value = data[key];
+      if (value is! List) throw FormatException('बैकअप में $key सूची उपलब्ध नहीं है');
+      return value.map((row) {
+        if (row is! Map) throw FormatException('बैकअप में $key का रिकॉर्ड अमान्य है');
+        return Map<String, Object?>.from(row);
+      }).toList();
+    }
+
+    final cases = rows('cases');
+    final accused = rows('accused');
+    final witnesses = rows('witnesses');
+    final history = rows('hearing_history');
+    final attachments = rows('attachments');
+    final pairviTasks = data['pairvi_tasks'] == null
+        ? <Map<String, Object?>>[]
+        : rows('pairvi_tasks');
+    final caseChecklistItems = data['case_checklist_items'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_checklist_items');
+    final relatedCases = data['case_related_cases'] == null
+        ? <Map<String, Object?>>[]
+        : rows('case_related_cases');
+
+    await db.transaction((txn) async {
+      await txn.delete(tablePairviTasks);
+      await txn.delete(tableRelatedCases);
+      await txn.delete(tableCaseChecklistItems);
+      await txn.delete(tableAttachments);
+      await txn.delete(tableHistory);
+      await txn.delete(tableWitnesses);
+      await txn.delete(tableAccused);
+      await txn.delete(tableCases);
+
+      Future<void> insertRows(String table, List<Map<String, Object?>> values) async {
+        for (final row in values) {
+          await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.abort);
+        }
+      }
+
+      await insertRows(tableCases, cases);
+      await insertRows(tableRelatedCases, relatedCases);
+      await insertRows(tableAccused, accused);
+      await insertRows(tableWitnesses, witnesses);
+      await insertRows(tableHistory, history);
+      await insertRows(tablePairviTasks, pairviTasks);
+      await insertRows(tableCaseChecklistItems, caseChecklistItems);
+
+      for (final row in attachments) {
+        final archivePath = (row['file_path'] ?? '').toString();
+        final localPath = restoredAttachmentPaths[archivePath];
+        if (localPath == null) {
+          throw const FormatException('बैकअप की अटैचमेंट फ़ाइल उपलब्ध नहीं है');
+        }
+        row['file_path'] = localPath;
+        await txn.insert(tableAttachments, row, conflictAlgorithm: ConflictAlgorithm.abort);
+      }
+      await AuditTrailService.append(txn, eventType: 'backup.restored', entityType: 'backup',
+        details: {'case_count': cases.length});
+    });
+  }
+
+  // CSV contains case rows only. Never delete related records during CSV import.
+  Future<int> importCases(List<CaseModel> items) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      int count = 0;
+      for (final item in items) {
+        await _rejectDuplicate(txn, item);
+        final map = item.toMap()..remove('id');
+        final caseId = await txn.insert(
+          tableCases,
+          map,
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.imported',
+          entityType: 'case',
+          entityId: '$caseId',
+          details: const {'source': 'csv'},
+        );
+        count++;
+      }
+      return count;
+    });
+  }
+
+  // Hearing History CRUD
+  Future<int> addHearingHistory(HearingHistoryItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableHistory, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<void> addHearingEntryAndUpdateCase(HearingHistoryItem item, {required String nextDate, required String caseStage}) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      await txn.insert(tableHistory, item.toMap()..remove('id'));
+      final updated = await txn.update(tableCases, {'next_date': nextDate, 'case_stage': caseStage}, where: 'id = ?', whereArgs: [item.caseId]);
+      if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; कार्यवाही सुरक्षित नहीं हुई');
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        details: {'case_id': item.caseId});
+    });
+  }
+
+  Future<List<HearingHistoryItem>> getHearingHistory(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableHistory, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'hearing_date DESC, id DESC');
+    return rows.map(HearingHistoryItem.fromMap).toList();
+  }
+
+  // Witness CRUD
+  Future<void> replaceAccusedForCase(int caseId, List<AccusedItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final a in list) {
+        await txn.insert(tableAccused, a.toMap()..remove('id'));
+      }
+      await AuditTrailService.append(txn, eventType: 'accused.replaced', entityType: 'accused_group',
+        entityId: '$caseId', details: {'count': list.length});
+    });
+  }
+
+  Future<List<AccusedItem>> getAccused(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAccused, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(AccusedItem.fromMap).toList();
+  }
+
+  Future<int> updateWitnessExamStatus(int id, String examStatus) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'exam_status'});
+      }
+      return changed;
+    });
+  }
+
+  Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
+      for (final w in list) {
+        await txn.insert(tableWitnesses, w.toMap()..remove('id'));
+      }
+      await AuditTrailService.append(txn, eventType: 'witnesses.replaced', entityType: 'witness_group',
+        entityId: '$caseId', details: {'count': list.length});
+    });
+  }
+
+  Future<int> addWitness(WitnessItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableWitnesses, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'witness.created', entityType: 'witness',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<int> updateWitnessStatus(int id, String status) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'summon_status'});
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deleteWitness(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final deleted = await txn.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.deleted', entityType: 'witness', entityId: '$id');
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<WitnessItem>> getWitnesses(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return rows.map(WitnessItem.fromMap).toList();
+  }
+
+  // Attachment CRUD
+  Future<int> addAttachment(AttachmentItem item) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
+      final id = await txn.insert(tableAttachments, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'attachment.created', entityType: 'attachment',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
+  }
+
+  Future<int> deleteAttachment(int id) async {
+    final db = await database;
+    final deleted = await db.transaction((txn) async {
+      final rows = await txn.query(
+        tableAttachments,
+        columns: ['case_id', 'file_path', 'storage_kind'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      await _queueAttachmentFileDeletions(txn, rows);
+      final deleted = await txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.deleted', entityType: 'attachment', entityId: '$id');
+      }
+      return deleted;
+    });
+    await processPendingAttachmentFileDeletions();
+    return deleted;
+  }
+
+  Future<int> renameAttachment(int id, String fileName, String filePath) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableAttachments, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return 0;
+      await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final changed = await txn.update(
+        tableAttachments, {'file_name': fileName, 'file_path': filePath},
+        where: 'id = ?', whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.renamed',
+          entityType: 'attachment', entityId: '$id');
+      }
+      return changed;
+    });
+  }
+
+  Future<List<AttachmentItem>> getAttachments(int caseId) async {
+    final db = await database;
+    final rows = await db.query(tableAttachments, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id DESC');
+    return rows.map(AttachmentItem.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> _getLifecycleCases({required String where, String? query, bool ascending = true}) async {
+    final db = await database;
+    final clauses = <String>[where];
+    final args = <Object?>[];
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+    final rows = await db.query(tableCases, where: clauses.join(' AND '),
+      whereArgs: args.isEmpty ? null : args, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC');
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> getArchivedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL',
+        query: query, ascending: ascending);
+
+  Future<List<CaseModel>> getDeletedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'deleted_at_utc IS NOT NULL', query: query, ascending: ascending);
+
+  Future<int> getArchivedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL')) ?? 0;
+  }
+
+  Future<int> getDeletedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NOT NULL')) ?? 0;
+  }
+
+  Future<List<CaseModel>> getFilteredCases({
+    String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
+    String? courtName, String? caseStage, String? fileCategory,
+    String? custodyStatus, String? disposalStatus, String? summonStatus,
+    int? year, bool ascending = true,
+  }) async {
+    final db = await database;
+    final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];
+    final args = <Object?>[];
+
+    if (overdueOnly) {
+      where.add("date(next_date) = next_date AND next_date < ? AND disposal_status = 'लंबित' AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
+      args.add(AppConstants.todayYmd());
+    } else {
+      // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
+      if ((dateFrom != null && dateFrom.isNotEmpty) ||
+          (dateTo != null && dateTo.isNotEmpty)) {
+        where.add('date(next_date) = next_date');
+      }
+      if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
+      if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
+    }
+    if (courtName != null && courtName.isNotEmpty) { where.add('court_name = ?'); args.add(courtName); }
+    if (caseStage != null && caseStage.isNotEmpty) { where.add('case_stage = ?'); args.add(caseStage); }
+    if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
+    if (custodyStatus != null && custodyStatus.isNotEmpty) { where.add('custody_status = ?'); args.add(custodyStatus); }
+    if (disposalStatus != null && disposalStatus.isNotEmpty) { where.add('disposal_status = ?'); args.add(disposalStatus); }
+    if (summonStatus != null && summonStatus.isNotEmpty) {
+      where.add("COALESCE(NULLIF(TRIM(summon_status), ''), 'अनिर्दिष्ट') = ?");
+      args.add(summonStatus);
+    }
+    if (year != null) { where.add('year = ?'); args.add(year); }
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+
+    final rows = await db.query(
+      tableCases,
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+    );
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<int> addPairviTask({
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    return db.transaction((txn) async {
+      final id = await txn.insert(tablePairviTasks, {
+        'title': cleanTitle,
+        'priority': priority,
+        'due_date': dueDate,
+        'is_done': 0,
+        'reminder_at_utc': reminderAtUtc,
+        'created_at_utc': now,
+        'updated_at_utc': now,
+      });
+      await AuditTrailService.append(
+        txn,
+        eventType: 'task.created',
+        entityType: 'task',
+        entityId: '$id',
+        details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+      );
+      return id;
+    });
+  }
+
+  Future<int> updatePairviTask({
+    required int id,
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (id <= 0 || cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य विवरण अमान्य है।');
+    }
+    if (!const {'high', 'normal', 'low'}.contains(priority)) {
+      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
+    }
+    if (!_isValidYmd(dueDate)) {
+      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
+    }
+    if (reminderAtUtc != null &&
+        (DateTime.tryParse(reminderAtUtc) == null ||
+            !DateTime.parse(reminderAtUtc).isUtc)) {
+      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'title': cleanTitle,
+          'priority': priority,
+          'due_date': dueDate,
+          'reminder_at_utc': reminderAtUtc,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.updated',
+          entityType: 'task',
+          entityId: '$id',
+          details: {'priority': priority, 'reminder_enabled': reminderAtUtc != null},
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> setPairviTaskDone(int id, bool isDone) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tablePairviTasks,
+        {
+          'is_done': isDone ? 1 : 0,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: isDone ? 'task.completed' : 'task.reopened',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return changed;
+    });
+  }
+
+  Future<int> deletePairviTask(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final deleted = await txn.delete(
+        tablePairviTasks,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (deleted > 0) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'task.deleted',
+          entityType: 'task',
+          entityId: '$id',
+        );
+      }
+      return deleted;
+    });
+  }
+
+  Future<List<PairviTask>> getPairviTasks({
+    int limit = 40,
+    int offset = 0,
+  }) async {
+    final db = await database;
+    final safeLimit = limit.clamp(1, 500).toInt();
+    final safeOffset = offset < 0 ? 0 : offset;
+    final rows = await db.query(
+      tablePairviTasks,
+      orderBy: "is_done ASC, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, due_date ASC, id DESC",
+      limit: safeLimit,
+      offset: safeOffset,
+    );
+    return rows.map(PairviTask.fromMap).toList();
+  }
+
+  bool _isValidYmd(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
+    final parsed = DateTime.tryParse(value);
+    return parsed != null && AppConstants.toYmd(parsed) == value;
+  }
+
+  Future<DashboardSummary> getDashboardSummary() async {
+    final db = await database;
+    final today = AppConstants.todayYmd();
+    final weekEnd = AppConstants.addDaysYmd(7);
+
+    // Keep all dashboard headline counts in one aggregate query so the
+    // displayed totals use the same database snapshot and predicates.
+    final aggregate = await db.rawQuery('''
+      SELECT
+        COUNT(*) AS total_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित'
+            AND date(next_date) = next_date
+            AND next_date < ?
+            AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
+          THEN 1 ELSE 0 END) AS overdue_count,
+        SUM(CASE
+          WHEN disposal_status NOT IN ('लंबित', 'सज़ा (Conviction)', 'दोषमुक्ति (Acquittal)', 'अन्य निस्तारण')
+            OR disposal_status IS NULL OR TRIM(disposal_status) = ''
+          THEN 1 ELSE 0 END) AS unknown_status_count,
+        SUM(CASE
+          WHEN next_date IS NULL OR TRIM(next_date) = ''
+            OR date(next_date) IS NULL OR date(next_date) != next_date
+          THEN 1 ELSE 0 END) AS unknown_date_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date = ?
+          THEN 1 ELSE 0 END) AS today_count,
+        SUM(CASE
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
+          THEN 1 ELSE 0 END) AS next7_count
+      FROM $tableCases
+      WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
+    ''', [today, today, today, weekEnd]);
+    final counts = aggregate.single;
+
+    final todayRows = await db.query(
+      tableCases,
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
+      whereArgs: [today],
+      orderBy: 'court_name ASC, id DESC',
+    );
+    final upcomingRows = await db.query(
+      tableCases,
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      whereArgs: [today, weekEnd],
+      orderBy: 'next_date ASC, court_name ASC, id DESC',
+    );
+
+    int count(String key) => (counts[key] as num?)?.toInt() ?? 0;
+    return DashboardSummary(
+      totalCount: count('total_count'),
+      todayCount: count('today_count'),
+      next7DaysCount: count('next7_count'),
+      overdueCount: count('overdue_count'),
+      unknownStatusCount: count('unknown_status_count'),
+      unknownDateCount: count('unknown_date_count'),
+      todayCases: todayRows.map(CaseModel.fromMap).toList(),
+      upcomingCases: upcomingRows.map(CaseModel.fromMap).toList(),
+    );
+  }
+
+  Future<List<StatItem>> getGroupedCounts(String column) async {
+    const allowed = {
+      'court_name', 'year', 'case_stage', 'file_category',
+      'disposal_status', 'custody_status', 'summon_status',
+      'prosecution_officer', 'suchna_tag',
+    };
+    if (!allowed.contains(column)) return [];
+    try {
+      final db = await database;
+      final labelExpr = column == 'year'
+          ? 'CAST(year AS TEXT)'
+          : "COALESCE(NULLIF(TRIM($column), ''), 'अनिर्दिष्ट')";
+      final orderBy = column == 'year' ? 'year DESC' : 'total DESC';
+      final rows = await db.rawQuery(
+        'SELECT $labelExpr AS label, COUNT(*) AS total FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL GROUP BY $labelExpr ORDER BY $orderBy',
+      );
+      return rows
+          .map((r) => StatItem(label: '${r['label'] ?? 'अनिर्दिष्ट'}', count: (r['total'] as int?) ?? 0))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<int>> getDistinctYears() async {
+    final db = await database;
+    final rows = await db.rawQuery('SELECT DISTINCT year FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL ORDER BY year DESC');
+    return rows.map((r) => (r['year'] as int?) ?? 0).where((y) => y > 0).toList();
+  }
+
+  Future<void> insertSampleCases() async {
+    final today = AppConstants.todayYmd();
+    final samples = [
+      CaseModel(
+        mukadmaNo: '142/2025', crimeNo: '218/2024', year: 2024,
+        sections: '103(1), 3(5) BNS', parties: 'राज्य बनाम राजेश कुमार आदि',
+        courtName: 'ASJ', caseStage: 'साक्ष्य', nextDate: today,
+        prosecutionOfficer: 'श्री अनिल मिश्रा (DGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'गवाह PW-2 को समन तामील कराया गया।',
+      ),
+      CaseModel(
+        mukadmaNo: '89/2025', crimeNo: '104/2025', year: 2025,
+        sections: '65(1) BNS व 5/6 POCSO Act', parties: 'राज्य बनाम सोनू उर्फ़ दीपक',
+        courtName: 'POCSO', caseStage: 'बहस', nextDate: today,
+        prosecutionOfficer: 'श्रीमती कविता शर्मा (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', remarks: 'अंतिम बहस हेतु नियत।',
+      ),
+      CaseModel(
+        mukadmaNo: '225/2024', crimeNo: '176/2024', year: 2024,
+        sections: '376, 506 IPC', parties: 'राज्य बनाम अजय पाल',
+        courtName: 'FTC', caseStage: 'निर्णय', nextDate: AppConstants.addDaysYmd(5),
+        prosecutionOfficer: 'श्री प्रदीप दुबे (ADGC)', fileCategory: 'Operation Conviction',
+        custodyStatus: 'जेल में', disposalStatus: 'सज़ा (Conviction)',
+        disposalNote: '10 वर्ष कठोर कारावास व ₹50,000 अर्थदंड',
+        remarks: 'दोषसिद्ध।',
+      ),
+    ];
+    for (final s in samples) {
+      await insertCase(s);
+    }
+  }
+}
+).hasMatch(vaultId)) {
+      throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
+    }
+    final db = await database;
+    final shouldReconcile = await db.transaction((txn) async {
+      final rows = await txn.query(
+        tableAttachmentWriteJournal,
+        columns: ['status'],
+        where: 'vault_id = ?',
+        whereArgs: [vaultId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return false;
+      if (rows.first['status'] != 'discard_pending') {
+        await txn.update(
+          tableAttachmentWriteJournal,
+          {'status': 'discard_pending'},
+          where: 'vault_id = ?',
+          whereArgs: [vaultId],
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'attachment.staged_discarded',
+          entityType: 'attachment',
+          entityId: vaultId,
+          details: const {'source': 'user_action'},
+        );
+      }
+      return true;
+    });
+    if (shouldReconcile) await reconcilePendingAttachmentFileOperations();
   }
 
   Future<int> archiveCase(int id, {required String reason}) async {

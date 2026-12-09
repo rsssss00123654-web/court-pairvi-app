@@ -543,12 +543,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     if (await file.exists()) await file.delete();
   }
 
-  Future<void> _deletePendingAttachmentFiles() async {
-    for (final attachment in _pendingAttachments) {
-      await _deletePendingAttachment(attachment);
-    }
-  }
-
   Future<void> _runOcr(ImageSource source) async {
     if (!mounted || _scanning) return;
     setState(() => _scanning = true);
