@@ -1388,7 +1388,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           maxLines: maxLines,
           enabled: enabled,
           decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-          validator: required ? (v) => (v == null || v.trim().isEmpty) ? 'अनिवार्य फ़ील्ड' : null,
+          validator: required ? (v) => (v == null || v.trim().isEmpty) ? 'अनिवार्य फ़ील्ड' : null : null,
         ),
       );
 }
