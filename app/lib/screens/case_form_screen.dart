@@ -73,6 +73,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   String _summonStatus = AppConstants.caseSummonStatuses.first;
   String _custodyStatus = AppConstants.custodyOptions.first;
   String _disposalStatus = AppConstants.disposalOptions.first;
+  String _priority = 'normal';
+  String _priorityReason = '';
+  DateTime? _pendingSinceDate;
   DateTime _nextDate = DateTime.now();
 
   final List<_AccusedDraft> _accusedDrafts = [];
@@ -98,6 +101,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _partiesCtrl.text = c.parties;
       _officerCtrl.text = c.prosecutionOfficer;
       _disposalNoteCtrl.text = c.disposalNote;
+      _priority = CaseModel.priorityLabels.containsKey(c.priority) ? c.priority : 'normal';
+      _priorityReason = c.priorityReason;
+      _pendingSinceDate = _parsePendingSinceDate(c.pendingSinceDate);
       _remarksCtrl.text = c.remarks;
       _csDateCtrl.text = c.chargesheetDate;
       _cogDateCtrl.text = c.cognizanceDate;
@@ -590,6 +596,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       summonStatus: _summonStatus,
       custodyStatus: _custodyStatus,
       disposalStatus: _disposalStatus,
+      priority: _priority,
+      priorityReason: _priorityReason.trim(),
+      pendingSinceDate: _pendingSinceDate == null ? '' : AppConstants.toYmd(_pendingSinceDate!),
       disposalNote: _disposalNoteCtrl.text.trim(),
       chargesheetDate: _csDateCtrl.text.trim(),
       cognizanceDate: _cogDateCtrl.text.trim(),
@@ -640,6 +649,369 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+
+  DateTime? _parsePendingSinceDate(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}
+    final isEdit = widget.existingCase != null;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isEdit ? 'केस संपादित करें' : 'नया केस जोड़ें'),
+        backgroundColor: AppConstants.primaryColor,
+        foregroundColor: Colors.white,
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(14),
+          children: [
+            Card(
+              color: Colors.blue.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  children: [
+                    ElevatedButton.icon(onPressed: _scanning ? null : () => _runOcr(ImageSource.camera), icon: const Icon(Icons.camera_alt, size: 18), label: const Text('OCR स्कैन')),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(onPressed: _scanning ? null : () => _runOcr(ImageSource.gallery), icon: const Icon(Icons.photo_library, size: 18), label: const Text('गैलरी')),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _field(_thanaCtrl, 'थाना (जैसे: कल्याणपुर / कोतवाली)'),
+            _field(_cnrCtrl, 'eCourts CNR नंबर (16 अंक — वैकल्पिक)'),
+            _field(_mukadmaCtrl, 'मुकदमा संख्या *', required: true),
+            _field(_crimeCtrl, 'अपराध संख्या (मु0अ0सं0) *', required: true),
+            _field(_yearCtrl, 'वर्ष *', required: true, keyboard: TextInputType.number),
+            _field(_sectionsCtrl, 'धाराएँ (IPC / BNS) *', required: true),
+            _field(_partiesCtrl, 'पक्षकार (राज्य बनाम अभियुक्त)'),
+
+            // अभियुक्त 1, 2, 3...
+            Card(
+              color: Colors.orange.shade50,
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('अभियुक्तगण (1, 2, 3...)', style: TextStyle(fontWeight: FontWeight.bold)),
+                        TextButton.icon(
+                          onPressed: () => setState(() => _accusedDrafts.add(_AccusedDraft())),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('अभियुक्त जोड़ें'),
+                        ),
+                      ],
+                    ),
+                    ...List.generate(_accusedDrafts.length, (i) {
+                      final a = _accusedDrafts[i];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: TextField(
+                                controller: a.nameCtrl,
+                                decoration: InputDecoration(labelText: 'अभियुक्त ${i + 1} नाम', isDense: true, border: const OutlineInputBorder()),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              flex: 2,
+                              child: DropdownButtonFormField<String>(
+                                value: AppConstants.custodyOptions.contains(a.custody) ? a.custody : AppConstants.custodyOptions.first,
+                                isDense: true,
+                                decoration: const InputDecoration(border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)),
+                                items: AppConstants.custodyOptions.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontSize: 12)))).toList(),
+                                onChanged: (v) => setState(() => a.custody = v ?? a.custody),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close, color: Colors.red, size: 18),
+                              onPressed: () => setState(() { _accusedDrafts.removeAt(i).nameCtrl.dispose(); }),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+
+            // साक्षी 1, 2, 3... (परीक्षित / अपरीक्षित / जिरह जारी)
+            Card(
+              color: Colors.green.shade50,
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('साक्षीगण (परीक्षित / अपरीक्षित / जिरह जारी)', style: TextStyle(fontWeight: FontWeight.bold)),
+                        TextButton.icon(
+                          onPressed: () => setState(() => _witnessDrafts.add(_WitnessDraft(role: 'PW-${_witnessDrafts.length + 1}'))),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('साक्षी जोड़ें'),
+                        ),
+                      ],
+                    ),
+                    ...List.generate(_witnessDrafts.length, (i) {
+                      final w = _witnessDrafts[i];
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.green.shade200)),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: w.nameCtrl,
+                                    decoration: InputDecoration(labelText: 'साक्षी ${i + 1} का नाम', isDense: true, border: const OutlineInputBorder()),
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.close, color: Colors.red, size: 18),
+                                  onPressed: () => setState(() {
+                                final removed = _witnessDrafts.removeAt(i);
+                                removed.nameCtrl.dispose();
+                                removed.roleCtrl.dispose();
+                                removed.phoneCtrl.dispose();
+                              }),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: DropdownButtonFormField<String>(
+                                    value: w.examStatus,
+                                    isDense: true,
+                                    decoration: const InputDecoration(labelText: 'साक्ष्य स्थिति', border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
+                                    items: AppConstants.examStatuses.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+                                    onChanged: (v) => setState(() => w.examStatus = v ?? w.examStatus),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: TextField(
+                                    controller: w.phoneCtrl,
+                                    keyboardType: TextInputType.phone,
+                                    decoration: const InputDecoration(labelText: 'फ़ोन (वैकल्पिक)', isDense: true, border: OutlineInputBorder()),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+
+            _drop('न्यायालय *', _courtName, AppConstants.courts, (v) => setState(() => _courtName = v)),
+            if (_courtName == 'अन्य (मैन्युअल लिखें)')
+              _field(_customCourtCtrl, 'न्यायालय का नाम मैन्युअल लिखें (जैसे: ACJM-IV / ASJ-VII) *', required: true),
+            _drop('केस स्टेज *', _caseStage, AppConstants.stages, (v) => setState(() => _caseStage = v)),
+            ListTile(
+              shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(6)),
+              title: const Text('अगली नियत तारीख़ (अग्रिम तिथि) *'),
+              subtitle: Text(AppConstants.formatDisplayDate(AppConstants.toYmd(_nextDate))),
+              trailing: const Icon(Icons.calendar_month),
+              onTap: () async {
+                final picked = await showDatePicker(context: context, initialDate: _nextDate, firstDate: DateTime(2000), lastDate: DateTime(2040));
+                if (picked != null) setState(() => _nextDate = picked);
+              },
+            ),
+            const SizedBox(height: 12),
+            _drop('फ़ाइल श्रेणी *', _fileCategory, AppConstants.fileCategories, (v) => setState(() => _fileCategory = v)),
+            _drop('समन स्टेटस', _summonStatus, AppConstants.caseSummonStatuses, (v) => setState(() => _summonStatus = v)),
+            _drop('अभियुक्त स्थिति (Custody)', _custodyStatus, AppConstants.custodyOptions, (v) => setState(() => _custodyStatus = v)),
+            _drop('निस्तारण स्थिति (Disposal)', _disposalStatus, AppConstants.disposalOptions, (v) => setState(() => _disposalStatus = v)),
+            _field(_disposalNoteCtrl, 'सज़ा / निस्तारण विवरण (वैकल्पिक)'),
+            _field(_officerCtrl, 'अभियोजन अधिकारी / पैरोकार'),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                'गवाह उपस्थित, जिरह पूर्ण',
+                'समन तामील',
+                'अभियुक्त अनुपस्थित, NBW',
+                'पीठासीन अधिकारी अवकाश पर',
+                'अंतिम बहस नियत',
+              ].map((txt) => ActionChip(
+                    label: Text(txt, style: const TextStyle(fontSize: 11)),
+                    onPressed: () {
+                      final cur = _remarksCtrl.text.trim();
+                      _remarksCtrl.text = cur.isEmpty ? txt : '$cur; $txt';
+                    },
+                  )).toList(),
+            ),
+            const SizedBox(height: 6),
+            _field(_remarksCtrl, 'कार्यवाही / पैरवी टिप्पणी (कीबोर्ड के माइक से बोलकर भी लिखें)', maxLines: 3),
+
+            // अधिकारी सूचना प्रारूप (13-कॉलम विवरण)
+            ExpansionTile(
+              title: const Text('अधिकारी सूचना प्रारूप विवरण (संज्ञान / आरोप दिनांक)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              childrenPadding: const EdgeInsets.symmetric(vertical: 8),
+              children: [
+                _dateTile('आरोप पत्र प्रेषित दिनांक', _csDateCtrl),
+                _dateTile('मा0 न्यायालय संज्ञान दिनांक', _cogDateCtrl),
+                _dateTile('मा0 न्यायालय आरोप तय दिनांक', _chargeDateCtrl),
+                _field(_chiefExamCtrl, 'मुख्य परीक्षा (संख्या / स्थिति)'),
+                _field(_crossExamCtrl, 'प्रति परीक्षा (संख्या / स्थिति)'),
+                _field(_reExamCtrl, 'पुनः परीक्षा'),
+                _field(_remWitCtrl, 'शेष गवाह'),
+                _field(_nextActionCtrl, 'अग्रिम कार्यवाही'),
+              ],
+            ),
+
+            // सीधा पत्रावली फ़ोटो / PDF अटैचमेंट
+            Card(
+              color: Colors.indigo.shade50,
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('पत्रावली फ़ोटो / PDF अटैचमेंट', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        ElevatedButton.icon(onPressed: () => _pickAttachment(true), icon: const Icon(Icons.camera_alt, size: 16), label: const Text('फ़ोटो खींचें')),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(onPressed: () => _pickAttachment(false), icon: const Icon(Icons.attach_file, size: 16), label: const Text('PDF / फ़ोटो चुनें')),
+                      ],
+                    ),
+                    if (_savedAttachments.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      const Text('पहले से सुरक्षित फ़ोटो / PDF', style: TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      ..._savedAttachments.map((a) => Card(
+                            margin: const EdgeInsets.only(top: 4),
+                            child: ListTile(
+                              dense: true,
+                              leading: Icon(a.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
+                              title: Text(a.fileName),
+                              subtitle: const Text('देखने / खोलने के लिए टैप करें'),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'नाम बदलें',
+                                    icon: const Icon(Icons.edit_outlined),
+                                    onPressed: () => _renameSavedAttachment(a),
+                                  ),
+                                  const Icon(Icons.open_in_new, size: 18),
+                                  IconButton(
+                                    tooltip: 'अटैचमेंट हटाएँ',
+                                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                    onPressed: () => _removeSavedAttachment(a),
+                                  ),
+                                ],
+                              ),
+                              onTap: () => _openSavedAttachment(a),
+                            ),
+                          )),
+                    ],
+                    if (_pendingAttachments.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 6,
+                          children: _pendingAttachments
+                              .map((a) => InputChip(
+                                    label: Text(a['name']!, style: const TextStyle(fontSize: 11)),
+                                    onPressed: () => _renamePendingAttachment(a),
+                                    onDeleted: () {
+                                      setState(() => _pendingAttachments.remove(a));
+                                      unawaited(_deletePendingAttachment(a));
+                                    },
+                                  ))
+                              .toList(),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 12),
+            SizedBox(height: 48, child: FilledButton(onPressed: _saving ? null : _save, child: Text(isEdit ? 'बदलाव सुरक्षित करें' : 'केस सुरक्षित करें'))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dateTile(String label, TextEditingController ctrl) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: ListTile(
+          dense: true,
+          shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(6)),
+          title: Text(label),
+          subtitle: Text(ctrl.text.isEmpty ? 'तारीख़ चुनें' : AppConstants.formatDisplayDate(ctrl.text)),
+          trailing: const Icon(Icons.calendar_today, size: 18),
+          onTap: () => _pickProformaDate(ctrl),
+        ),
+      );
+
+  Widget _drop(String label, String val, List<String> items, ValueChanged<String> onChanged) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: DropdownButtonFormField<String>(
+          value: val,
+          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+          items: items.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+          onChanged: (v) { if (v != null) onChanged(v); },
+        ),
+      );
+
+  Widget _field(TextEditingController ctrl, String label, {bool required = false, TextInputType? keyboard, int maxLines = 1}) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextFormField(
+          controller: ctrl, keyboardType: keyboard, maxLines: maxLines,
+          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+          validator: required ? (v) => (v == null || v.trim().isEmpty) ? 'अनिवार्य फ़ील्ड' : null : null,
+        ),
+      );
+}
+).hasMatch(value)) return null;
+    final parsed = DateTime.tryParse(value);
+    if (parsed == null) return null;
+    final canonical = '${parsed.year.toString().padLeft(4, '0')}-'
+        '${parsed.month.toString().padLeft(2, '0')}-'
+        '${parsed.day.toString().padLeft(2, '0')}';
+    if (canonical != value) return null;
+    return DateTime(parsed.year, parsed.month, parsed.day);
+  }
+
+  Future<void> _pickPendingSinceDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _pendingSinceDate ?? today,
+      firstDate: DateTime(1900),
+      lastDate: today,
+    );
+    if (picked != null && mounted) {
+      setState(() => _pendingSinceDate = DateTime(picked.year, picked.month, picked.day));
     }
   }
 
@@ -833,6 +1205,56 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             _drop('समन स्टेटस', _summonStatus, AppConstants.caseSummonStatuses, (v) => setState(() => _summonStatus = v)),
             _drop('अभियुक्त स्थिति (Custody)', _custodyStatus, AppConstants.custodyOptions, (v) => setState(() => _custodyStatus = v)),
             _drop('निस्तारण स्थिति (Disposal)', _disposalStatus, AppConstants.disposalOptions, (v) => setState(() => _disposalStatus = v)),
+            DropdownButtonFormField<String>(
+              value: _priority,
+              decoration: const InputDecoration(
+                labelText: 'मुकदमे की प्राथमिकता',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'high', child: Text('उच्च')),
+                DropdownMenuItem(value: 'normal', child: Text('सामान्य')),
+                DropdownMenuItem(value: 'low', child: Text('कम')),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _priority = value);
+              },
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              initialValue: _priorityReason,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'प्राथमिकता का कारण (उच्च / कम के लिए अनिवार्य)',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => _priorityReason = value,
+              validator: (value) => _priority != 'normal' &&
+                      (value == null || value.trim().isEmpty)
+                  ? 'उच्च या कम प्राथमिकता का कारण लिखें'
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('लंबित अवधि की आधार तारीख़ (वैकल्पिक)'),
+              subtitle: Text(
+                _pendingSinceDate == null
+                    ? 'अज्ञात — अवधि की गणना नहीं होगी'
+                    : AppConstants.formatDisplayDate(AppConstants.toYmd(_pendingSinceDate!)),
+              ),
+              trailing: const Icon(Icons.calendar_month),
+              onTap: _pickPendingSinceDate,
+            ),
+            if (_pendingSinceDate != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _pendingSinceDate = null),
+                  icon: const Icon(Icons.clear),
+                  label: const Text('आधार तारीख़ अज्ञात रखें'),
+                ),
+              ),
             _field(_disposalNoteCtrl, 'सज़ा / निस्तारण विवरण (वैकल्पिक)'),
             _field(_officerCtrl, 'अभियोजन अधिकारी / पैरोकार'),
             Wrap(
