@@ -27,6 +27,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   DashboardSummary? _summary;
   bool _loading = true;
+  Object? _loadError;
 
   @override
   void initState() {
@@ -35,13 +36,22 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
-    final summary = await DatabaseHelper.instance.getDashboardSummary();
-    if (!mounted) return;
-    setState(() {
-      _summary = summary;
-      _loading = false;
-    });
+    if (mounted) setState(() { _loading = true; _loadError = null; });
+    try {
+      final summary = await DatabaseHelper.instance.getDashboardSummary();
+      if (!mounted) return;
+      setState(() {
+        _summary = summary;
+        _loading = false;
+        _loadError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = error;
+      });
+    }
   }
 
   Future<void> _toggleDone(CaseModel c) async {
@@ -64,9 +74,31 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading || _summary == null) {
+    if (_loading && _summary == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    if (_loadError != null && _summary == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline, size: 36),
+              const SizedBox(height: 8),
+              const Text('डैशबोर्ड डेटा लोड नहीं हो सका।'),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh),
+                label: const Text('दोबारा प्रयास करें'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_summary == null) return const SizedBox.shrink();
     final s = _summary!;
     final today = AppConstants.todayYmd();
     final doneCount = s.todayCases.where((c) => c.pairviDoneDate == today).length;
@@ -113,6 +145,18 @@ class _HomeScreenState extends State<HomeScreen> {
               _kpiCard('पिछली तारीख़ (शेष)', '${s.overdueCount}', Colors.purple.shade700, () => widget.onOpenRegister(const RegisterFilter(preset: 'overdue'))),
             ],
           ),
+          if (s.unknownStatusCount > 0 || s.unknownDateCount > 0)
+            Card(
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  'जाँच आवश्यक — अनिर्दिष्ट निस्तारण स्थिति: ${s.unknownStatusCount} • '
+                  'अनिर्दिष्ट/अमान्य अगली तारीख़: ${s.unknownDateCount}',
+                  style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                ),
+              ),
+            ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: widget.onOpenCalendar,
