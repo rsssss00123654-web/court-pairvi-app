@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Idempotently configure the generated Flutter Android manifest for v2 embedding and reminders."""
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
+ANDROID = "{" + ANDROID_NS + "}"
+
+def configure_manifest(manifest_path: Path) -> None:
+    ET.register_namespace("android", ANDROID_NS)
+    tree = ET.parse(manifest_path)
+    root = tree.getroot()
+    app = root.find("application")
+    if app is None:
+        raise SystemExit("Android manifest has no application element")
+
+    # A stale v1 application class takes precedence over the v2 metadata.
+    if app.get(ANDROID + "name") == "io.flutter.app.FlutterApplication":
+        app.set(ANDROID + "name", "$" + "{applicationName}")
+
+    def ensure_permission(permission: str) -> None:
+        if not any(node.get(ANDROID + "name") == permission
+                   for node in root.findall("uses-permission")):
+            ET.SubElement(root, "uses-permission", {ANDROID + "name": permission})
+
+    def ensure_receiver(class_name: str, actions: tuple[str, ...] = ()) -> None:
+        matches = [node for node in app.findall("receiver")
+                   if node.get(ANDROID + "name") == class_name]
+        receiver = matches[0] if matches else ET.SubElement(
+            app, "receiver", {ANDROID + "name": class_name}
+        )
+        receiver.set(ANDROID + "exported", "false")
+        for duplicate in matches[1:]:
+            app.remove(duplicate)
+        if actions:
+            filters = receiver.findall("intent-filter")
+            intent_filter = filters[0] if filters else ET.SubElement(receiver, "intent-filter")
+            for duplicate_filter in filters[1:]:
+                for action in duplicate_filter.findall("action"):
+                    if action.get(ANDROID + "name") not in {
+                        item.get(ANDROID + "name") for item in intent_filter.findall("action")
+                    }:
+                        intent_filter.append(action)
+                receiver.remove(duplicate_filter)
+            existing = {item.get(ANDROID + "name")
+                        for item in intent_filter.findall("action")}
+            for action in actions:
+                if action not in existing:
+                    ET.SubElement(intent_filter, "action", {ANDROID + "name": action})
+
+    ensure_permission("android.permission.POST_NOTIFICATIONS")
+    ensure_permission("android.permission.RECEIVE_BOOT_COMPLETED")
+    ensure_permission("android.permission.USE_BIOMETRIC")
+
+    # Make the v2 embedding marker explicit instead of depending on whatever
+    # flutter create happened to leave in a pre-existing/partially generated app.
+    embedding_nodes = [
+        node for node in app.findall("meta-data")
+        if node.get(ANDROID + "name") == "flutterEmbedding"
+    ]
+    if not embedding_nodes:
+        embedding = ET.SubElement(app, "meta-data")
+    else:
+        embedding = embedding_nodes[0]
+        for duplicate in embedding_nodes[1:]:
+            app.remove(duplicate)
+    embedding.set(ANDROID + "name", "flutterEmbedding")
+    embedding.set(ANDROID + "value", "2")
+
+    ensure_receiver(
+        "com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+    )
+    ensure_receiver(
+        "com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver",
+        (
+            "android.intent.action.BOOT_COMPLETED",
+            "android.intent.action.MY_PACKAGE_REPLACED",
+        ),
+    )
+
+    tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+
+    # Fail closed if a future edit accidentally stops producing the required
+    # Flutter v2 marker or notification components.
+    verified = ET.parse(manifest_path).getroot()
+    verified_app = verified.find("application")
+    if verified_app is None:
+        raise SystemExit("Configured manifest lost its application element")
+    if verified_app.get(ANDROID + "name") == "io.flutter.app.FlutterApplication":
+        raise SystemExit("Legacy FlutterApplication is not supported")
+    if not any(
+        item.get(ANDROID + "name") == "flutterEmbedding"
+        and item.get(ANDROID + "value") == "2"
+        for item in verified_app.findall("meta-data")
+    ):
+        raise SystemExit("Flutter Android v2 embedding marker is missing")
+    for permission in (
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.USE_BIOMETRIC",
+    ):
+        if not any(item.get(ANDROID + "name") == permission
+                   for item in verified.findall("uses-permission")):
+            raise SystemExit(f"Required Android permission missing: {permission}")
+    expected_receivers = {
+        "com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver",
+        "com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver",
+    }
+    actual_receivers = {
+        item.get(ANDROID + "name"): item
+        for item in verified_app.findall("receiver")
+    }
+    if not expected_receivers.issubset(actual_receivers):
+        raise SystemExit("Scheduled notification receivers are missing")
+    boot_actions = {
+        action.get(ANDROID + "name")
+        for intent_filter in actual_receivers[
+            "com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+        ].findall("intent-filter")
+        for action in intent_filter.findall("action")
+    }
+    if not {
+        "android.intent.action.BOOT_COMPLETED",
+        "android.intent.action.MY_PACKAGE_REPLACED",
+    }.issubset(boot_actions):
+        raise SystemExit("Scheduled reminder boot actions are incomplete")
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: configure_android_manifest.py <AndroidManifest.xml>")
+    configure_manifest(Path(sys.argv[1]))
+    print("Configured Flutter Android v2 embedding and scheduled-notification manifest.")
