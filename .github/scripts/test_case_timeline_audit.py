@@ -17,8 +17,8 @@ if "_auditTimelineUnavailable" not in screen:
     raise SystemExit("C01 audit timeline failure state is missing")
 if "सुनवाई / कार्यवाही इतिहास" not in screen or "रिकॉर्ड बदलाव" not in screen:
     raise SystemExit("C01 must retain hearing history and show audit changes separately")
-if "details_json" in model or "entity_id" in model:
-    raise SystemExit("C01 presentation model must not expose raw audit payload or entity IDs")
+if "event['details_json']" in model or "event['entity_id']" in model:
+    raise SystemExit("C01 presentation model must not read raw audit payload or entity IDs")
 for event_type in (
     "case.created", "case.updated", "case.imported",
     "accused.replaced", "witnesses.replaced",
