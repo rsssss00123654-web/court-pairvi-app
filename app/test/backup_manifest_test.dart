@@ -233,7 +233,8 @@ void main() {
       final exportTemp = File(p.join(work.path, 'export_interrupted.plain'));
       final importTemp = File(p.join(work.path, 'import_interrupted.tink'));
       final unrelated = File(p.join(work.path, 'notes.txt'));
-      final localBackup = File(p.join(retained.path, 'kept.pairvi'));
+      final localBackup = File(p.join(retained.path, 'court-pairvi-kept.pairvi'));
+      final stagedBackup = File(p.join(retained.path, '.staging_interrupted.pairvi'));
       final restoreTemp = File(p.join(temporary.path, 'restore_stale.plain'));
       final legacyTemp = File(p.join(temporary.path, 'court-pairvi-stale.pairvi'));
       final userFile = File(p.join(temporary.path, 'keep.txt'));
@@ -243,6 +244,7 @@ void main() {
         importTemp,
         unrelated,
         localBackup,
+        stagedBackup,
         restoreTemp,
         legacyTemp,
         userFile,
@@ -255,6 +257,7 @@ void main() {
         supportDirectory: support,
         temporaryDirectory: temporary,
       );
+      expect((await service.localBackups()).length, 1);
       await service.cleanupTemporaryFiles(olderThan: Duration.zero);
 
       expect(await exportTemp.exists(), isFalse);
@@ -263,6 +266,7 @@ void main() {
       expect(await legacyTemp.exists(), isFalse);
       expect(await unrelated.exists(), isTrue);
       expect(await localBackup.exists(), isTrue);
+      expect(await stagedBackup.exists(), isFalse);
       expect(await userFile.exists(), isTrue);
     } finally {
       await support.delete(recursive: true);
