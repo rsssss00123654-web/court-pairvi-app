@@ -1065,7 +1065,6 @@ class DatabaseHelper {
     final aggregate = await db.rawQuery('''
       SELECT
         COUNT(*) AS total_count,
-        SUM(CASE WHEN disposal_status = 'लंबित' THEN 1 ELSE 0 END) AS pending_count,
         SUM(CASE
           WHEN disposal_status = 'लंबित'
             AND next_date < ?
