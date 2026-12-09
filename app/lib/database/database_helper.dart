@@ -1067,6 +1067,7 @@ class DatabaseHelper {
         COUNT(*) AS total_count,
         SUM(CASE
           WHEN disposal_status = 'लंबित'
+            AND date(next_date) = next_date
             AND next_date < ?
             AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
           THEN 1 ELSE 0 END) AS overdue_count,
@@ -1079,10 +1080,10 @@ class DatabaseHelper {
             OR date(next_date) IS NULL OR date(next_date) != next_date
           THEN 1 ELSE 0 END) AS unknown_date_count,
         SUM(CASE
-          WHEN disposal_status = 'लंबित' AND next_date = ?
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date = ?
           THEN 1 ELSE 0 END) AS today_count,
         SUM(CASE
-          WHEN disposal_status = 'लंबित' AND next_date > ? AND next_date <= ?
+          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
           THEN 1 ELSE 0 END) AS next7_count
       FROM $tableCases
     ''', [today, today, today, weekEnd]);
@@ -1090,13 +1091,13 @@ class DatabaseHelper {
 
     final todayRows = await db.query(
       tableCases,
-      where: "next_date = ? AND disposal_status = 'लंबित'",
+      where: "date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
       whereArgs: [today],
       orderBy: 'court_name ASC, id DESC',
     );
     final upcomingRows = await db.query(
       tableCases,
-      where: "next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      where: "date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
       whereArgs: [today, weekEnd],
       orderBy: 'next_date ASC, court_name ASC, id DESC',
     );
