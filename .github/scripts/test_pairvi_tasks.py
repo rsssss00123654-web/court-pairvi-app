@@ -10,6 +10,14 @@ notification_source = (root / "app/lib/utils/notification_helper.dart").read_tex
 home_source = (root / "app/lib/screens/home_screen.dart").read_text(encoding="utf-8")
 backup_screen_source = (root / "app/lib/screens/backup_screen.dart").read_text(encoding="utf-8")
 
+workflow_source = (root / ".github/workflows/main.yml").read_text(encoding="utf-8")
+if "android.permission.RECEIVE_BOOT_COMPLETED" not in workflow_source:
+    raise SystemExit("RECEIVE_BOOT_COMPLETED permission missing from generated manifest setup")
+if "ScheduledNotificationReceiver" not in workflow_source:
+    raise SystemExit("ScheduledNotificationReceiver missing from generated manifest setup")
+if "ScheduledNotificationBootReceiver" not in workflow_source:
+    raise SystemExit("ScheduledNotificationBootReceiver missing from generated manifest setup")
+
 if "static const int _dbVersion = 8;" not in database_source:
     raise SystemExit("D04 schema version 8 migration is missing")
 if "await _createPairviTasksTable(db);" not in database_source:
@@ -78,6 +86,12 @@ if "await NotificationHelper.cancelTaskReminder(task.id!);" not in home_source:
     raise SystemExit("Completing/deleting a task does not cancel its reminder")
 if "task?.isDone == true || draft.reminderAtUtc == null" not in home_source:
     raise SystemExit("Editing a completed task must not re-create its reminder")
+if "offset: safeOffset" not in database_source:
+    raise SystemExit("Task query does not support offset pagination")
+if "_loadMoreTasks()" not in home_source or "और कार्य देखें" not in home_source:
+    raise SystemExit("Dashboard does not expose pagination for tasks beyond the first page")
+if "offset: _tasks.length" not in home_source:
+    raise SystemExit("Dashboard task pagination does not use the loaded offset")
 if "await NotificationHelper.scheduleTaskReminder(" not in backup_screen_source:
     raise SystemExit("Restored task reminders are not re-scheduled")
 if "if (task.id == null || task.isDone || task.reminderAtUtc == null) continue;" not in backup_screen_source:
