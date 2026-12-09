@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
+import '../models/pairvi_task.dart';
+import 'pairvi_task_editor_dialog.dart';
+import '../utils/notification_helper.dart';
 import '../utils/constants.dart';
 import 'register_screen.dart';
 
@@ -26,6 +29,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   DashboardSummary? _summary;
+  List<PairviTask> _tasks = [];
   bool _loading = true;
   Object? _loadError;
 
@@ -39,9 +43,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() { _loading = true; _loadError = null; });
     try {
       final summary = await DatabaseHelper.instance.getDashboardSummary();
+      final tasks = await DatabaseHelper.instance.getPairviTasks(limit: 40);
       if (!mounted) return;
       setState(() {
         _summary = summary;
+        _tasks = tasks;
         _loading = false;
         _loadError = null;
       });
@@ -131,6 +137,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+          _tasksSection(),
+          const SizedBox(height: 12),
           GridView.count(
             crossAxisCount: 2,
             shrinkWrap: true,
@@ -183,6 +191,200 @@ class _HomeScreenState extends State<HomeScreen> {
             const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('आने वाले 7 दिनों में कोई अन्य मुकदमा नियत नहीं है।')))
           else
             ...s.upcomingCases.map((c) => _miniCaseTile(c)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _editTask([PairviTask? task]) async {
+    final draft = await showDialog<PairviTaskDraft>(
+      context: context,
+      builder: (_) => PairviTaskEditorDialog(task: task),
+    );
+    if (!mounted || draft == null) return;
+
+    late final int taskId;
+    try {
+      if (task?.id == null) {
+        taskId = await DatabaseHelper.instance.addPairviTask(
+          title: draft.title,
+          priority: draft.priority,
+          dueDate: draft.dueDate,
+          reminderAtUtc: draft.reminderAtUtc,
+        );
+      } else {
+        final changed = await DatabaseHelper.instance.updatePairviTask(
+          id: task!.id!,
+          title: draft.title,
+          priority: draft.priority,
+          dueDate: draft.dueDate,
+          reminderAtUtc: draft.reminderAtUtc,
+        );
+        if (changed != 1) throw StateError('कार्य रिकॉर्ड नहीं मिला।');
+        taskId = task.id!;
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('कार्य सहेजा नहीं जा सका: $error')),
+        );
+      }
+      return;
+    }
+
+    var reminderReady = true;
+    try {
+      if (draft.reminderAtUtc == null) {
+        await NotificationHelper.cancelTaskReminder(taskId);
+      } else {
+        reminderReady = await NotificationHelper.scheduleTaskReminder(
+          taskId: taskId,
+          taskTitle: draft.title,
+          reminderAtUtc: DateTime.parse(draft.reminderAtUtc!),
+        );
+      }
+    } catch (_) {
+      reminderReady = false;
+    }
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(reminderReady
+              ? 'कार्य सहेज दिया गया।'
+              : 'कार्य सहेज दिया गया, लेकिन रिमाइंडर सेट नहीं हुआ। Notification अनुमति और समय जाँचें।'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _toggleTask(PairviTask task, bool isDone) async {
+    if (task.id == null) return;
+    try {
+      await DatabaseHelper.instance.setPairviTaskDone(task.id!, isDone);
+      if (isDone) {
+        await NotificationHelper.cancelTaskReminder(task.id!);
+      } else if (task.reminderAtUtc != null) {
+        await NotificationHelper.scheduleTaskReminder(
+          taskId: task.id!,
+          taskTitle: task.title,
+          reminderAtUtc: DateTime.parse(task.reminderAtUtc!),
+        );
+      }
+      await _load();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('कार्य की स्थिति अपडेट नहीं हुई: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteTask(PairviTask task) async {
+    if (task.id == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('कार्य हटाएँ?'),
+        content: const Text('यह कार्य और इसका रिमाइंडर हट जाएगा।'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('हटाएँ')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await DatabaseHelper.instance.deletePairviTask(task.id!);
+      await NotificationHelper.cancelTaskReminder(task.id!);
+      await _load();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('कार्य हटाया नहीं जा सका: $error')),
+        );
+      }
+    }
+  }
+
+  Widget _tasksSection() {
+    final pending = _tasks.where((task) => !task.isDone).length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'मेरे कार्य ($pending शेष)',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: () => _editTask(),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('कार्य जोड़ें'),
+                ),
+              ],
+            ),
+            if (_tasks.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('अभी कोई कार्य नहीं है। प्राथमिकता और नियत तारीख़ के साथ कार्य जोड़ें।'),
+              )
+            else
+              ..._tasks.map(_taskTile),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _taskTile(PairviTask task) {
+    final priorityLabel = switch (task.priority) {
+      'high' => 'उच्च',
+      'low' => 'सामान्य',
+      _ => 'मध्यम',
+    };
+    final reminder = task.reminderAtUtc == null
+        ? ''
+        : ' • अलर्ट ${TimeOfDay.fromDateTime(DateTime.parse(task.reminderAtUtc!).toLocal()).format(context)}';
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Checkbox(
+        value: task.isDone,
+        onChanged: (value) => _toggleTask(task, value ?? false),
+      ),
+      title: Text(
+        task.title,
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          decoration: task.isDone ? TextDecoration.lineThrough : null,
+          color: task.isDone ? Colors.grey : null,
+        ),
+      ),
+      subtitle: Text(
+        '$priorityLabel प्राथमिकता • नियत: ${AppConstants.formatDisplayDate(task.dueDate)}$reminder',
+      ),
+      trailing: Wrap(
+        spacing: 0,
+        children: [
+          IconButton(
+            tooltip: 'संपादित करें',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _editTask(task),
+            icon: const Icon(Icons.edit_outlined, size: 19),
+          ),
+          IconButton(
+            tooltip: 'हटाएँ',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _deleteTask(task),
+            icon: const Icon(Icons.delete_outline, size: 19),
+          ),
         ],
       ),
     );
