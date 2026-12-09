@@ -286,6 +286,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/test_dashboard_recent_activity.py
+      - name: Test case timeline audit integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_case_timeline_audit.py
 
       - name: Test dashboard SQL date boundaries
         shell: bash

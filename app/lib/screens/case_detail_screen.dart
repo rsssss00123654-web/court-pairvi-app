@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
+import '../models/case_audit_timeline_item.dart';
 import '../services/attachment_vault_service.dart';
 import '../utils/constants.dart';
 
@@ -32,6 +33,8 @@ class CaseDetailScreen extends StatefulWidget {
 
 class _CaseDetailScreenState extends State<CaseDetailScreen> {
   List<HearingHistoryItem> _history = [];
+  List<CaseAuditTimelineItem> _caseAuditEvents = [];
+  bool _auditTimelineUnavailable = false;
   List<WitnessItem> _witnesses = [];
   List<AttachmentItem> _attachments = [];
   bool _loading = true;
@@ -68,11 +71,21 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       db.getWitnesses(id),
       db.getAttachments(id),
     ]);
+    List<CaseAuditTimelineItem> auditEvents = [];
+    var auditUnavailable = false;
+    try {
+      final rows = await db.getCaseAuditEvents(id);
+      auditEvents = rows.map(CaseAuditTimelineItem.fromAuditEvent).toList(growable: false);
+    } catch (_) {
+      auditUnavailable = true;
+    }
     if (!mounted) return;
     setState(() {
       _history = res[0] as List<HearingHistoryItem>;
       _witnesses = res[1] as List<WitnessItem>;
       _attachments = res[2] as List<AttachmentItem>;
+      _caseAuditEvents = auditEvents;
+      _auditTimelineUnavailable = auditUnavailable;
       _loading = false;
     });
   }
@@ -318,9 +331,32 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Widget _buildTimelineTab() => ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          FilledButton.icon(onPressed: _addHearingEntry, icon: const Icon(Icons.add), label: const Text('नई कार्यवाही दर्ज करें')),
-          const SizedBox(height: 10),
-          if (_history.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('कोई कार्यवाही इतिहास दर्ज नहीं है।'))),
+          FilledButton.icon(
+            onPressed: _addHearingEntry,
+            icon: const Icon(Icons.add),
+            label: const Text('नई कार्यवाही दर्ज करें'),
+          ),
+          const SizedBox(height: 12),
+          const Text('रिकॉर्ड बदलाव', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          if (_auditTimelineUnavailable)
+            const Card(child: Padding(padding: EdgeInsets.all(12), child: Text('रिकॉर्ड बदलाव का इतिहास अभी उपलब्ध नहीं है।')))
+          else if (_caseAuditEvents.isEmpty)
+            const Card(child: Padding(padding: EdgeInsets.all(12), child: Text('अभी कोई रिकॉर्ड बदलाव दर्ज नहीं है।')))
+          else
+            ..._caseAuditEvents.map((event) => Card(
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.history),
+                    title: Text(event.label),
+                    subtitle: Text(event.timestampLabel),
+                  ),
+                )),
+          const SizedBox(height: 12),
+          const Text('सुनवाई / कार्यवाही इतिहास', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          if (_history.isEmpty)
+            const Card(child: Padding(padding: EdgeInsets.all(12), child: Text('कोई सुनवाई / कार्यवाही इतिहास दर्ज नहीं है।'))),
           ..._history.map((h) => Card(
                 child: ListTile(
                   title: Text('${AppConstants.formatDisplayDate(h.hearingDate)} • ${h.stage}', style: const TextStyle(fontWeight: FontWeight.bold)),

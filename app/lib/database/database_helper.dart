@@ -99,6 +99,32 @@ class DatabaseHelper {
     return db.query(AuditTrailService.tableName, orderBy: 'id DESC', limit: safeLimit);
   }
 
+  /// Returns only audit entries that can be reliably linked to this case.
+  /// The query deliberately selects no case/witness/document content beyond
+  /// the signed event envelope; the UI maps event types to allow-listed labels.
+  Future<List<Map<String, Object?>>> getCaseAuditEvents(
+    int caseId, {
+    int limit = 100,
+  }) async {
+    final db = await database;
+    final safeLimit = limit.clamp(1, 200).toInt();
+    final caseIdText = caseId.toString();
+    final caseDetails = '{"case_id":$caseId}';
+    return db.query(
+      AuditTrailService.tableName,
+      where: "(entity_type = 'case' AND entity_id = ? "
+          "AND event_type IN ('case.created', 'case.updated', 'case.imported')) "
+          "OR (entity_type = 'accused_group' AND entity_id = ? "
+          "AND event_type = 'accused.replaced') "
+          "OR (entity_type = 'witness_group' AND entity_id = ? "
+          "AND event_type = 'witnesses.replaced') "
+          "OR (details_json = ? AND event_type IN ('witness.created', 'attachment.created'))",
+      whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails],
+      orderBy: 'id DESC',
+      limit: safeLimit,
+    );
+  }
+
   Future<Database> _openEncrypted(String path, String password) => openDatabase(
     path,
     password: password,
