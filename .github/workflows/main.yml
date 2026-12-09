@@ -125,6 +125,7 @@ jobs:
           path.write_text(source)
           PY
           grep -Fq 'FlutterFragmentActivity' "$ACTIVITY_FILE"
+          python3 ../.github/scripts/configure_vault_crypto.py "$ACTIVITY_FILE"
 
           python3 - <<'PY'
           from pathlib import Path
@@ -180,6 +181,7 @@ jobs:
               coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
               implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
               implementation("androidx.appcompat:appcompat:1.7.1")
+              implementation("com.google.crypto.tink:tink-android:1.24.0")
           }
           GRADLE
 
@@ -191,6 +193,7 @@ jobs:
           grep -Fq 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")' "$GRADLE_FILE"
           grep -Fq 'implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")' "$GRADLE_FILE"
           grep -Fq 'implementation("androidx.appcompat:appcompat:1.7.1")' "$GRADLE_FILE"
+          grep -Fq 'implementation("com.google.crypto.tink:tink-android:1.24.0")' "$GRADLE_FILE"
           grep -Fq 'isMinifyEnabled = false' "$GRADLE_FILE"
           grep -Fq 'isShrinkResources = false' "$GRADLE_FILE"
           grep -Fq 'signingConfig = signingConfigs.getByName("debug")' "$GRADLE_FILE"

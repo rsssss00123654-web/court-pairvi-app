@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Inject the reviewed Tink Streaming AEAD bridge into Flutter's generated Android host."""
+
+from pathlib import Path
+import re
+import sys
+
+if len(sys.argv) != 2:
+    raise SystemExit("Usage: configure_vault_crypto.py <MainActivity.kt>")
+
+activity_path = Path(sys.argv[1])
+source = activity_path.read_text(encoding="utf-8")
+package_match = re.search(r"^package\s+([A-Za-z0-9_.]+)", source, re.MULTILINE)
+if package_match is None:
+    raise SystemExit("Could not determine generated Android package name")
+package_name = package_match.group(1)
+
+import_line = "import io.flutter.embedding.engine.FlutterEngine"
+if import_line not in source:
+    source = source.replace(
+        "import io.flutter.embedding.android.FlutterFragmentActivity",
+        "import io.flutter.embedding.android.FlutterFragmentActivity\n" + import_line,
+        1,
+    )
+
+activity_class = re.compile(r"class\s+MainActivity\s*:\s*FlutterFragmentActivity\s*\(\s*\)")
+replacement = """class MainActivity : FlutterFragmentActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        DocumentVaultChannel.register(this, flutterEngine)
+    }
+}"""
+source, count = activity_class.subn(replacement, source, count=1)
+if count != 1:
+    raise SystemExit("Could not attach DocumentVaultChannel to generated MainActivity")
+activity_path.write_text(source, encoding="utf-8")
+
+channel_source = r'''package __PACKAGE__
+
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import com.google.crypto.tink.InsecureSecretKeyAccess
+import com.google.crypto.tink.KeysetHandle
+import com.google.crypto.tink.KeyTemplates
+import com.google.crypto.tink.StreamingAead
+import com.google.crypto.tink.TinkJsonProtoKeysetFormat
+import com.google.crypto.tink.streamingaead.StreamingAeadConfig
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.ReadableByteChannel
+import java.nio.channels.WritableByteChannel
+import java.nio.charset.StandardCharsets.UTF_8
+import java.util.concurrent.Executors
+
+internal object DocumentVaultChannel {
+    private const val CHANNEL = "com.pairvi.register/document_vault"
+    private const val KEY_TEMPLATE = "AES128_GCM_HKDF_1MB"
+    private const val AAD_PREFIX = "court-pairvi:document-vault:v1:"
+    private const val BUFFER_SIZE = 1024 * 1024
+    private val worker = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun register(activity: FlutterFragmentActivity, engine: FlutterEngine) {
+        MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
+            .setMethodCallHandler { call, result ->
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                when (call.method) {
+                    "createKeyset" -> runWorker(result) { createKeyset() }
+                    "validateKeyset" -> runWorker(result) {
+                        validateKeyset(args)
+                        null
+                    }
+                    "encryptFile" -> runWorker(result) {
+                        transform(activity, args, encrypt = true)
+                        null
+                    }
+                    "decryptFile" -> runWorker(result) {
+                        transform(activity, args, encrypt = false)
+                        null
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun runWorker(result: MethodChannel.Result, operation: () -> Any?) {
+        worker.execute {
+            try {
+                val value = operation()
+                mainHandler.post { result.success(value) }
+            } catch (_: Exception) {
+                mainHandler.post {
+                    result.error(
+                        "DOCUMENT_VAULT_FAILURE",
+                        "Encrypted document operation failed.",
+                        null
+                    )
+                }
+            }
+        }
+    }
+
+    private fun createKeyset(): String {
+        requireStreamingAead()
+        val handle = KeysetHandle.generateNew(KeyTemplates.get(KEY_TEMPLATE))
+        return TinkJsonProtoKeysetFormat.serializeKeyset(
+            handle,
+            InsecureSecretKeyAccess.get()
+        )
+    }
+
+    private fun validateKeyset(args: Map<*, *>) {
+        requireStreamingAead()
+        val keyset = args["keyset"] as? String ?: error("Missing keyset")
+        val handle = TinkJsonProtoKeysetFormat.parseKeyset(
+            keyset,
+            InsecureSecretKeyAccess.get()
+        )
+        // Parsing alone is insufficient: disabled/missing key material or an
+        // incompatible key type must fail before startup removes staged data.
+        handle.getPrimitive(StreamingAead::class.java)
+    }
+
+    private fun transform(context: Context, args: Map<*, *>, encrypt: Boolean) {
+        requireStreamingAead()
+        val keyset = args["keyset"] as? String ?: error("Missing keyset")
+        val sourcePath = args["sourcePath"] as? String ?: error("Missing source path")
+        val destinationPath = args["destinationPath"] as? String ?: error("Missing destination path")
+        val associatedData = args["associatedData"] as? String ?: error("Missing associated data")
+        require(associatedData.startsWith(AAD_PREFIX) && associatedData.length <= 128)
+
+        val handle = TinkJsonProtoKeysetFormat.parseKeyset(
+            keyset,
+            InsecureSecretKeyAccess.get()
+        )
+        val streamingAead = handle.getPrimitive(StreamingAead::class.java)
+        val source = File(sourcePath).canonicalFile
+        val destination = File(destinationPath).canonicalFile
+        require(source.isFile)
+        require(destination.parentFile != null)
+
+        if (encrypt) {
+            require(isInside(context.filesDir, destination))
+        } else {
+            require(isInside(context.filesDir, source))
+            require(isInside(context.cacheDir, destination))
+        }
+
+        val parent = destination.parentFile!!
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw IllegalStateException("Could not create private vault directory")
+        }
+        if (destination.exists() && !destination.delete()) {
+            throw IllegalStateException("Could not replace staging output")
+        }
+
+        try {
+            if (encrypt) {
+                FileInputStream(source).channel.use { input ->
+                    FileOutputStream(destination).channel.use { output ->
+                        val encrypted: WritableByteChannel =
+                            streamingAead.newEncryptingChannel(
+                                output,
+                                associatedData.toByteArray(UTF_8)
+                            )
+                        encrypted.use { sink -> copy(input, sink) }
+                    }
+                }
+            } else {
+                FileInputStream(source).channel.use { input ->
+                    FileOutputStream(destination).channel.use { output ->
+                        val decrypted: ReadableByteChannel =
+                            streamingAead.newDecryptingChannel(
+                                input,
+                                associatedData.toByteArray(UTF_8)
+                            )
+                        decrypted.use { clear -> copy(clear, output) }
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            destination.delete()
+            throw failure
+        }
+
+        if (!destination.isFile || destination.length() == 0L) {
+            destination.delete()
+            throw IllegalStateException("Encrypted document output is empty")
+        }
+    }
+
+    private fun copy(input: ReadableByteChannel, output: WritableByteChannel) {
+        val buffer = ByteBuffer.allocateDirect(BUFFER_SIZE)
+        while (true) {
+            buffer.clear()
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            buffer.flip()
+            while (buffer.hasRemaining()) {
+                if (output.write(buffer) == 0) Thread.yield()
+            }
+        }
+    }
+
+    private fun isInside(parent: File, child: File): Boolean =
+        child.canonicalPath.startsWith(parent.canonicalPath + File.separator)
+
+    private fun requireStreamingAead() {
+        if (Build.VERSION.SDK_INT < 23) {
+            throw IllegalStateException("Encrypted document vault requires Android 6.0 or newer")
+        }
+        StreamingAeadConfig.register()
+    }
+}
+'''
+channel_source = channel_source.replace("__PACKAGE__", package_name)
+(activity_path.parent / "DocumentVaultChannel.kt").write_text(channel_source, encoding="utf-8")
+print("Configured Tink Streaming AEAD host bridge.")
