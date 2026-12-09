@@ -234,7 +234,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     var reminderReady = true;
     try {
-      if (draft.reminderAtUtc == null) {
+      if (task?.isDone == true || draft.reminderAtUtc == null) {
         await NotificationHelper.cancelTaskReminder(taskId);
       } else {
         reminderReady = await NotificationHelper.scheduleTaskReminder(
