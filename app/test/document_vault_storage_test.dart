@@ -178,7 +178,8 @@ void main() {
       expect(await preview.file.exists(), isFalse);
     });
 
-    test('startup cleanup removes interrupted staging but keeps vault files', () async {
+    test('startup cleanup removes interrupted staging but keeps vault files when keyset exists', () async {
+      store.values[VaultKeysetManager.storageKey] = 'existing-test-keyset';
       final opaque = 'a' * 32;
       final committed = File('${root.path}/v_$opaque.cpv');
       await committed.writeAsBytes([1]);
@@ -191,6 +192,29 @@ void main() {
 
       expect(await committed.exists(), isTrue);
       expect(await pending.exists(), isFalse);
+    });
+
+    test('startup preserves staging artifacts when protected keyset is missing', () async {
+      final staging = Directory('${root.path}/.staging');
+      await staging.create();
+      final pending = File('${staging.path}/possibly-complete.pending');
+      await pending.writeAsBytes([0xC7, 1, 2, 3]);
+
+      await vault.initialize();
+
+      expect(await pending.exists(), isTrue);
+      final source = File('${sourceDirectory.path}/new.pdf');
+      await source.writeAsBytes([4, 5, 6]);
+      await expectLater(
+        vault.encryptFile(source.path),
+        throwsA(isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('existing encrypted files were preserved'),
+        )),
+      );
+      expect(bridge.createKeysetCount, 0);
+      expect(await pending.exists(), isTrue);
     });
 
     test('rejects arbitrary paths outside the vault', () async {
