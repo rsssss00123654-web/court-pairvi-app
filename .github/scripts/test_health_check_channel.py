@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke-test S07's generated Android storage-capacity channel."""
+"""Smoke-test S07's generated Android health and vault verification channels."""
 
 from pathlib import Path
 import subprocess
@@ -29,4 +29,12 @@ with tempfile.TemporaryDirectory() as directory:
         if required not in channel_source:
             raise SystemExit(f"Missing S07 native storage capability: {required}")
 
-print("S07 generated Android storage channel smoke test passed.")
+    vault_channel = work / "DocumentVaultChannel.kt"
+    vault_source = vault_channel.read_text(encoding="utf-8")
+    for required in ("verifyFile", "newDecryptingChannel", "private fun drain", "allocateDirect"):
+        if required not in vault_source:
+            raise SystemExit(f"Missing no-plaintext vault verification capability: {required}")
+    if "FileOutputStream" in vault_source[vault_source.index("private fun verifyFile"):vault_source.index("private fun transform")]:
+        raise SystemExit("Vault verification must not write decrypted plaintext to disk")
+
+print("S07 generated Android health and no-plaintext vault verification smoke tests passed.")

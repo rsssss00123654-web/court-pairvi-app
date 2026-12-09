@@ -22,6 +22,11 @@ abstract interface class VaultCryptoBridge {
     required String keyset,
     required String associatedData,
   });
+  Future<void> verifyFile({
+    required String sourcePath,
+    required String keyset,
+    required String associatedData,
+  });
 }
 
 class _PlatformVaultCryptoBridge implements VaultCryptoBridge {
@@ -67,6 +72,19 @@ class _PlatformVaultCryptoBridge implements VaultCryptoBridge {
     await _channel.invokeMethod<void>('decryptFile', {
       'sourcePath': sourcePath,
       'destinationPath': destinationPath,
+      'keyset': keyset,
+      'associatedData': associatedData,
+    });
+  }
+
+  @override
+  Future<void> verifyFile({
+    required String sourcePath,
+    required String keyset,
+    required String associatedData,
+  }) async {
+    await _channel.invokeMethod<void>('verifyFile', {
+      'sourcePath': sourcePath,
       'keyset': keyset,
       'associatedData': associatedData,
     });
@@ -355,28 +373,23 @@ class DocumentVaultStorage {
     }
   }
 
-  /// Authenticates the complete encrypted stream using Tink before reporting
-  /// an attachment healthy. The temporary plaintext preview is always removed.
+  /// Authenticates the complete encrypted stream using Tink without writing
+  /// decrypted bytes to disk. Memory use is bounded by the native stream buffer.
   /// Paths and crypto errors are intentionally not returned to callers.
   Future<bool> isAvailableVaultFile(String vaultPath) async {
     if (vaultPath.isEmpty) return false;
-    VaultPreviewFile? preview;
     try {
-      preview = await decryptToTemporaryFile(
-        vaultPath: vaultPath,
-        originalFileName: 'health-check.bin',
+      final source = await _requireVaultFile(vaultPath);
+      final keyset = await _manager().loadOrCreate();
+      final id = p.basenameWithoutExtension(source.path).substring(2);
+      await _cryptoBridge.verifyFile(
+        sourcePath: source.path,
+        keyset: keyset,
+        associatedData: '$_aadPrefix$id',
       );
-      return await preview.file.exists();
+      return true;
     } catch (_) {
       return false;
-    } finally {
-      if (preview != null) {
-        try {
-          await preview.dispose();
-        } catch (_) {
-          // A later cache cleanup may retry; never expose a private path here.
-        }
-      }
     }
   }
 

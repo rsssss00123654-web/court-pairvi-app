@@ -64,6 +64,19 @@ class _FakeVaultCryptoBridge implements VaultCryptoBridge {
     }
     await File(destinationPath).writeAsBytes(encrypted.sublist(1), flush: true);
   }
+
+  @override
+  Future<void> verifyFile({
+    required String sourcePath,
+    required String keyset,
+    required String associatedData,
+  }) async {
+    lastAssociatedData = associatedData;
+    final encrypted = await File(sourcePath).readAsBytes();
+    if (encrypted.isEmpty || encrypted.first != 0xC7) {
+      throw const FormatException('Invalid fake ciphertext.');
+    }
+  }
 }
 
 void main() {
@@ -188,7 +201,7 @@ void main() {
       expect(await preview.file.exists(), isFalse);
     });
 
-    test('health availability authenticates ciphertext and removes the decrypted preview', () async {
+    test('health availability authenticates ciphertext without staging plaintext', () async {
       final source = File('${sourceDirectory.path}/auth-check.pdf');
       await source.writeAsBytes([9, 8, 7, 6]);
       final stored = await vault.encryptFile(source.path);
@@ -197,26 +210,13 @@ void main() {
       final previewDirectory = Directory(
         '${temporary.path}/court_pairvi_vault_previews',
       );
-      expect(await previewDirectory.exists(), isTrue);
-      expect(
-        await previewDirectory
-            .list()
-            .where((entity) => entity is File)
-            .toList(),
-        isEmpty,
-      );
+      expect(await previewDirectory.exists(), isFalse);
 
       // The fake authenticated bridge rejects this corrupted ciphertext. This
       // mirrors Tink's authenticated stream failure for truncated/tampered data.
       await File(stored.filePath).writeAsBytes([0x00, 1, 2, 3], flush: true);
       expect(await vault.isAvailableVaultFile(stored.filePath), isFalse);
-      expect(
-        await previewDirectory
-            .list()
-            .where((entity) => entity is File)
-            .toList(),
-        isEmpty,
-      );
+      expect(await previewDirectory.exists(), isFalse);
     });
 
     test('health availability rejects missing and out-of-vault files', () async {

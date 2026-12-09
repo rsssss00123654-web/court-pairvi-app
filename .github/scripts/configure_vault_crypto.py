@@ -86,6 +86,10 @@ internal object DocumentVaultChannel {
                         transform(activity, args, encrypt = false)
                         null
                     }
+                    "verifyFile" -> runWorker(result) {
+                        verifyFile(activity, args)
+                        null
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -127,6 +131,54 @@ internal object DocumentVaultChannel {
         // Parsing alone is insufficient: disabled/missing key material or an
         // incompatible key type must fail before startup removes staged data.
         handle.getPrimitive(StreamingAead::class.java)
+    }
+
+    private fun verifyFile(context: Context, args: Map<*, *>) {
+        requireStreamingAead()
+        val keyset = args["keyset"] as? String ?: error("Missing keyset")
+        val sourcePath = args["sourcePath"] as? String ?: error("Missing source path")
+        val associatedData = args["associatedData"] as? String ?: error("Missing associated data")
+        require(associatedData.startsWith(AAD_PREFIX) && associatedData.length <= 128)
+
+        val source = File(sourcePath).canonicalFile
+        val vaultRoot = File(context.filesDir, "court_pairvi_vault").canonicalFile
+        require(source.isFile)
+        require(source.parentFile == vaultRoot)
+        require(Regex("^v_[a-f0-9]{32}\\.cpv$").matches(source.name))
+        require(isInside(context.filesDir, source))
+
+        val handle = TinkJsonProtoKeysetFormat.parseKeyset(
+            keyset,
+            InsecureSecretKeyAccess.get()
+        )
+        val streamingAead = handle.getPrimitive(StreamingAead::class.java)
+
+        // Read all authenticated plaintext segments into a bounded direct
+        // buffer, discarding each segment in memory. No cache file or second
+        // plaintext copy is created. Reading to EOF authenticates the final
+        // segment and detects truncation as well as tampering.
+        FileInputStream(source).channel.use { input ->
+            val decrypted: ReadableByteChannel = streamingAead.newDecryptingChannel(
+                input,
+                associatedData.toByteArray(UTF_8)
+            )
+            decrypted.use { clear -> drain(clear) }
+        }
+    }
+
+    private fun drain(input: ReadableByteChannel) {
+        val buffer = ByteBuffer.allocateDirect(BUFFER_SIZE)
+        while (true) {
+            buffer.clear()
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) {
+                Thread.yield()
+            } else {
+                // The decrypted bytes are deliberately discarded.
+                buffer.clear()
+            }
+        }
     }
 
     private fun transform(context: Context, args: Map<*, *>, encrypt: Boolean) {
