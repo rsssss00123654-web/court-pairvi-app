@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../models/case_audit_timeline_item.dart';
+import '../models/case_checklist_item.dart';
 import '../services/attachment_vault_service.dart';
 import '../utils/constants.dart';
 
@@ -37,6 +38,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   bool _auditTimelineUnavailable = false;
   List<WitnessItem> _witnesses = [];
   List<AttachmentItem> _attachments = [];
+  List<CaseChecklistItem> _checklistItems = [];
+  bool _checklistUnavailable = false;
   bool _loading = true;
 
   @override
@@ -79,11 +82,20 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     } catch (_) {
       auditUnavailable = true;
     }
+    List<CaseChecklistItem> checklistItems = [];
+    var checklistUnavailable = false;
+    try {
+      checklistItems = await db.getCaseChecklistItems(id);
+    } catch (_) {
+      checklistUnavailable = true;
+    }
     if (!mounted) return;
     setState(() {
       _history = res[0] as List<HearingHistoryItem>;
       _witnesses = res[1] as List<WitnessItem>;
       _attachments = res[2] as List<AttachmentItem>;
+      _checklistItems = checklistItems;
+      _checklistUnavailable = checklistUnavailable;
       _caseAuditEvents = auditEvents;
       _auditTimelineUnavailable = auditUnavailable;
       _loading = false;
@@ -299,7 +311,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: Text(widget.caseItem.parties),
@@ -310,6 +322,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
             unselectedLabelColor: Colors.white70,
             tabs: [
               Tab(text: 'इतिहास'),
+              Tab(text: 'तैयारी'),
               Tab(text: 'गवाह / समन'),
               Tab(text: 'अटैचमेंट'),
             ],
@@ -320,6 +333,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
             : TabBarView(
                 children: [
                   _buildTimelineTab(),
+                  _buildChecklistTab(),
                   _buildWitnessTab(),
                   _buildAttachmentsTab(),
                 ],
@@ -366,6 +380,200 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
               )),
         ],
       );
+
+
+  Future<void> _createDefaultCaseChecklist() async {
+    final caseId = widget.caseItem.id;
+    if (caseId == null || _checklistUnavailable) return;
+    try {
+      await DatabaseHelper.instance.addDefaultCaseChecklistItems(caseId);
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('तैयारी सूची शुरू नहीं हुई: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _addCaseChecklistItem() async {
+    final caseId = widget.caseItem.id;
+    if (caseId == null || _checklistUnavailable) return;
+    final controller = TextEditingController();
+    final title = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('तैयारी का कार्य जोड़ें'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 120,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'कार्य का नाम',
+            hintText: 'जैसे: आदेश की प्रति सत्यापित करें',
+          ),
+          onSubmitted: (value) {
+            final clean = value.trim();
+            if (clean.isNotEmpty && clean.length <= 120) {
+              Navigator.pop(ctx, clean);
+            }
+          },
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द करें')),
+          FilledButton(
+            onPressed: () {
+              final clean = controller.text.trim();
+              if (clean.isNotEmpty && clean.length <= 120) {
+                Navigator.pop(ctx, clean);
+              }
+            },
+            child: const Text('जोड़ें'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (title == null || !mounted) return;
+    try {
+      await DatabaseHelper.instance.addCaseChecklistItem(caseId, title);
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('कार्य नहीं जुड़ा: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _setCaseChecklistItemDone(int itemId, bool isDone) async {
+    try {
+      await DatabaseHelper.instance.updateCaseChecklistItemDone(itemId, isDone);
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('स्थिति अपडेट नहीं हुई: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _removeCaseChecklistItem(CaseChecklistItem item) async {
+    if (item.id == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('तैयारी का कार्य हटाएँ?'),
+        content: Text('\"${item.title}\" सूची से हट जाएगा।'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('हटाएँ')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await DatabaseHelper.instance.deleteCaseChecklistItem(item.id!);
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('कार्य नहीं हटाया गया: $e')),
+        );
+      }
+    }
+  }
+
+  Widget _buildChecklistTab() {
+    final total = _checklistItems.length;
+    final done = _checklistItems.where((item) => item.isDone).length;
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'सुनवाई तैयारी चेकलिस्ट',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    Text('$done / $total'),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (total > 0) LinearProgressIndicator(value: done / total),
+                const SizedBox(height: 10),
+                if (_checklistUnavailable)
+                  const Text('तैयारी सूची अभी उपलब्ध नहीं है। डेटा सुरक्षित रखने के लिए बदलाव रोक दिए गए हैं।')
+                else if (_checklistItems.isEmpty)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('इस मुकदमे के लिए अभी तैयारी सूची शुरू नहीं की गई है।'),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _createDefaultCaseChecklist,
+                        icon: const Icon(Icons.playlist_add_check),
+                        label: const Text('सामान्य तैयारी सूची शुरू करें'),
+                      ),
+                    ],
+                  )
+                else
+                  ..._checklistItems.map((item) => CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: item.isDone,
+                        onChanged: item.id == null
+                            ? null
+                            : (value) {
+                                if (value != null) _setCaseChecklistItemDone(item.id!, value);
+                              },
+                        title: Text(
+                          item.title,
+                          style: TextStyle(
+                            decoration: item.isDone ? TextDecoration.lineThrough : null,
+                          ),
+                        ),
+                        secondary: IconButton(
+                          tooltip: 'कार्य हटाएँ',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: item.id == null ? null : () => _removeCaseChecklistItem(item),
+                        ),
+                      )),
+                if (!_checklistUnavailable) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _addCaseChecklistItem,
+                    icon: const Icon(Icons.add),
+                    label: const Text('अपना कार्य जोड़ें'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 4),
+          child: Text(
+            'यह केवल तैयारी की व्यक्तिगत सूची है; टिक करना न्यायालयी आदेश या कार्यवाही का विकल्प नहीं है।',
+            style: TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _buildWitnessTab() => ListView(
         padding: const EdgeInsets.all(12),
