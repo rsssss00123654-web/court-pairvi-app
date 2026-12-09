@@ -89,6 +89,13 @@ jobs:
           grep -Fq 'ScheduledNotificationReceiver' "$MANIFEST"
           grep -Fq 'ScheduledNotificationBootReceiver' "$MANIFEST"
 
+      - name: Audit Android permissions and SDK dependencies (S06)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/audit_android_permissions.py app/android/app/src/main/AndroidManifest.xml app/pubspec.yaml
+          python3 .github/scripts/test_android_permissions.py
+
           # local_auth requires FragmentActivity and an AppCompat launch theme.
           ACTIVITY_FILE="$(find android/app/src/main/kotlin -type f -name 'MainActivity.kt' -print -quit)"
           test -n "$ACTIVITY_FILE"
