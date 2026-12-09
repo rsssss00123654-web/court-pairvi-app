@@ -28,6 +28,7 @@ replacement = """class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         DocumentVaultChannel.register(this, flutterEngine)
+        HealthCheckChannel.register(this, flutterEngine)
     }
 }"""
 source, count = activity_class.subn(replacement, source, count=1)
@@ -85,6 +86,10 @@ internal object DocumentVaultChannel {
                         transform(activity, args, encrypt = false)
                         null
                     }
+                    "verifyFile" -> runWorker(result) {
+                        verifyFile(activity, args)
+                        null
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -126,6 +131,54 @@ internal object DocumentVaultChannel {
         // Parsing alone is insufficient: disabled/missing key material or an
         // incompatible key type must fail before startup removes staged data.
         handle.getPrimitive(StreamingAead::class.java)
+    }
+
+    private fun verifyFile(context: Context, args: Map<*, *>) {
+        requireStreamingAead()
+        val keyset = args["keyset"] as? String ?: error("Missing keyset")
+        val sourcePath = args["sourcePath"] as? String ?: error("Missing source path")
+        val associatedData = args["associatedData"] as? String ?: error("Missing associated data")
+        require(associatedData.startsWith(AAD_PREFIX) && associatedData.length <= 128)
+
+        val source = File(sourcePath).canonicalFile
+        val vaultRoot = File(context.filesDir, "court_pairvi_vault").canonicalFile
+        require(source.isFile)
+        require(source.parentFile == vaultRoot)
+        require(Regex("^v_[a-f0-9]{32}\\.cpv$").matches(source.name))
+        require(isInside(context.filesDir, source))
+
+        val handle = TinkJsonProtoKeysetFormat.parseKeyset(
+            keyset,
+            InsecureSecretKeyAccess.get()
+        )
+        val streamingAead = handle.getPrimitive(StreamingAead::class.java)
+
+        // Read all authenticated plaintext segments into a bounded direct
+        // buffer, discarding each segment in memory. No cache file or second
+        // plaintext copy is created. Reading to EOF authenticates the final
+        // segment and detects truncation as well as tampering.
+        FileInputStream(source).channel.use { input ->
+            val decrypted: ReadableByteChannel = streamingAead.newDecryptingChannel(
+                input,
+                associatedData.toByteArray(UTF_8)
+            )
+            decrypted.use { clear -> drain(clear) }
+        }
+    }
+
+    private fun drain(input: ReadableByteChannel) {
+        val buffer = ByteBuffer.allocateDirect(BUFFER_SIZE)
+        while (true) {
+            buffer.clear()
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) {
+                Thread.yield()
+            } else {
+                // The decrypted bytes are deliberately discarded.
+                buffer.clear()
+            }
+        }
     }
 
     private fun transform(context: Context, args: Map<*, *>, encrypt: Boolean) {
@@ -224,3 +277,50 @@ internal object DocumentVaultChannel {
 channel_source = channel_source.replace("__PACKAGE__", package_name)
 (activity_path.parent / "DocumentVaultChannel.kt").write_text(channel_source, encoding="utf-8")
 print("Configured Tink Streaming AEAD host bridge.")
+
+
+health_channel_source = r'''package __PACKAGE__
+
+import android.os.Handler
+import android.os.Looper
+import android.os.StatFs
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+
+internal object HealthCheckChannel {
+    private const val CHANNEL = "com.pairvi.register/health"
+    private val worker = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun register(activity: FlutterFragmentActivity, engine: FlutterEngine) {
+        MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "availableStorageBytes" -> worker.execute {
+                        try {
+                            // filesDir and the encrypted database share the
+                            // app-private Android data filesystem.
+                            val bytes = StatFs(activity.filesDir.absolutePath).availableBytes
+                            mainHandler.post { result.success(bytes) }
+                        } catch (_: Exception) {
+                            mainHandler.post {
+                                result.error(
+                                    "HEALTH_STORAGE_UNAVAILABLE",
+                                    "Available device storage could not be read.",
+                                    null
+                                )
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+}
+'''
+health_channel_source = health_channel_source.replace("__PACKAGE__", package_name)
+(activity_path.parent / "HealthCheckChannel.kt").write_text(
+    health_channel_source, encoding="utf-8"
+)

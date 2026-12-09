@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 import '../utils/full_backup.dart';
+import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
 import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
@@ -28,6 +29,9 @@ class BackupScreen extends StatefulWidget {
 class _BackupScreenState extends State<BackupScreen> {
   bool _busy = false;
   TimeOfDay _alertTime = const TimeOfDay(hour: 8, minute: 0);
+  bool _healthCheckRunning = false;
+  List<HealthCheckItem>? _healthCheckResults;
+  DateTime? _healthCheckedAt;
 
   Future<void> _exportCsv() async {
     setState(() => _busy = true);
@@ -259,6 +263,110 @@ class _BackupScreenState extends State<BackupScreen> {
     }
   }
 
+  Future<void> _runHealthChecks() async {
+    if (_healthCheckRunning) return;
+    setState(() => _healthCheckRunning = true);
+    try {
+      final results = await HealthCheckService.instance.runChecks();
+      if (!mounted) return;
+      setState(() {
+        _healthCheckResults = results;
+        _healthCheckedAt = DateTime.now();
+      });
+    } catch (_) {
+      _snack('स्वास्थ्य जाँच पूरी नहीं हो सकी। ऐप दोबारा खोलकर प्रयास करें।');
+    } finally {
+      if (mounted) setState(() => _healthCheckRunning = false);
+    }
+  }
+
+  Widget _buildHealthCheckRow(HealthCheckItem item) {
+    final scheme = Theme.of(context).colorScheme;
+    final Color color;
+    final IconData icon;
+    final String status;
+    switch (item.status) {
+      case HealthCheckStatus.healthy:
+        color = Colors.green.shade700;
+        icon = Icons.check_circle_outline;
+        status = 'ठीक';
+        break;
+      case HealthCheckStatus.warning:
+        color = Colors.orange.shade800;
+        icon = Icons.warning_amber_rounded;
+        status = 'चेतावनी';
+        break;
+      case HealthCheckStatus.problem:
+        color = scheme.error;
+        icon = Icons.error_outline;
+        status = 'समस्या';
+        break;
+    }
+
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon, color: color),
+      title: Text(item.title),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$status: ${item.detail}'),
+          if (item.status != HealthCheckStatus.healthy)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                'क्या करें: ${item.action}',
+                style: TextStyle(color: color, fontWeight: FontWeight.w500),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHealthCheckCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'रजिस्टर स्वास्थ्य जाँच (S07)',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 5),
+            const Text(
+              'डेटाबेस, केस लिंक, encrypted फ़ाइलें, बैकअप की उम्र और खाली जगह जाँचें। जाँच केवल पढ़ती है; डेटा अपने-आप repair या delete नहीं होता।',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _healthCheckRunning ? null : _runHealthChecks,
+              icon: _healthCheckRunning
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.health_and_safety_outlined),
+              label: Text(_healthCheckRunning ? 'जाँच जारी है...' : 'स्वास्थ्य जाँच चलाएँ'),
+            ),
+            if (_healthCheckResults != null) ...[
+              const Divider(),
+              Text(
+                'अंतिम जाँच: ${_healthCheckedAt!.toLocal().toString().split('.').first}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              ..._healthCheckResults!.map(_buildHealthCheckRow),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   void _snack(String msg) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
@@ -268,6 +376,8 @@ class _BackupScreenState extends State<BackupScreen> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        _buildHealthCheckCard(),
+        const SizedBox(height: 10),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
