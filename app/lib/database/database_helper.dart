@@ -1840,7 +1840,11 @@ class DatabaseHelper {
   Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
     final db = await database;
     return db.transaction((txn) async {
-      await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
+      final unresolvedWrites = await txn.query(tableAttachmentWriteJournal, columns: ['vault_id']);
+      if (unresolvedWrites.isNotEmpty) {
+        throw StateError('Pending attachment recovery must finish before exporting a backup.');
+      }
+      await AuditTrailService.append(txn, eventType: 'backup.export',
         details: const {'format': 'database_snapshot'});
       final cases = await txn.query(tableCases, orderBy: 'id ASC');
       final accused = await txn.query(tableAccused, orderBy: 'id ASC');

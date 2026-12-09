@@ -48,6 +48,13 @@ class FullBackup {
       throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
     }
     final db = await DatabaseHelper.instance.database;
+    final unresolvedWrites = await db.query(
+      DatabaseHelper.tableAttachmentWriteJournal,
+      columns: ['vault_id', 'status'],
+    );
+    if (unresolvedWrites.isNotEmpty) {
+      throw StateError('अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।');
+    }
     if (!await AuditTrailService.verifyDatabase(db)) {
       throw StateError('Audit trail integrity check failed; backup export was stopped.');
     }
@@ -284,6 +291,13 @@ class FullBackup {
 
     final db = await DatabaseHelper.instance.database;
     final helper = DatabaseHelper.instance;
+    final unresolvedWrites = await db.query(
+      DatabaseHelper.tableAttachmentWriteJournal,
+      columns: ['vault_id', 'status'],
+    );
+    if (unresolvedWrites.isNotEmpty) {
+      throw StateError('पहले पिछली interrupted attachment recovery पूरी करें; फिर restore करें।');
+    }
     // Preflight before creating any restored ciphertext. The transaction below
     // repeats this check to protect against concurrent writes during staging.
     for (final table in _tables) {
