@@ -17,6 +17,14 @@ def write_manifest(path: Path, permissions: list[str], permission_tag: str = "us
     ET.SubElement(root, "application")
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
 
+def assert_audit_rejects(manifest: Path, pubspec: Path, expected_message: str, expected_name: str) -> None:
+    try:
+        audit(manifest, pubspec)
+        raise AssertionError(f"expected audit to reject {expected_name}")
+    except ValueError as error:
+        assert expected_message in str(error), str(error)
+        assert expected_name in str(error), str(error)
+
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     manifest = root / "AndroidManifest.xml"
@@ -36,11 +44,9 @@ with tempfile.TemporaryDirectory() as temp:
 
     # Broad media/storage and unrelated sensitive permissions must be rejected.
     write_manifest(manifest, ["android.permission.READ_EXTERNAL_STORAGE"])
-    try:
-        audit(manifest, pubspec)
-        raise AssertionError("broad storage permission was accepted")
-    except ValueError as error:
-        assert "Unexpected Android permissions" in str(error)
+    assert_audit_rejects(
+        manifest, pubspec, "Unexpected Android permissions", "READ_EXTERNAL_STORAGE"
+    )
 
     # SDK-qualified declarations are also permission requests and must be audited.
     write_manifest(
@@ -48,26 +54,32 @@ with tempfile.TemporaryDirectory() as temp:
         ["android.permission.READ_CONTACTS"],
         permission_tag="uses-permission-sdk-23",
     )
-    try:
-        audit(manifest, pubspec)
-        raise AssertionError("SDK-qualified permission was accepted")
-    except ValueError as error:
-        assert "Unexpected Android permissions" in str(error)
-        assert "READ_CONTACTS" in str(error)
+    assert_audit_rejects(
+        manifest, pubspec, "Unexpected Android permissions", "READ_CONTACTS"
+    )
 
-    # Comments inside dependencies must not hide later telemetry SDK entries.
     write_manifest(manifest, ["android.permission.POST_NOTIFICATIONS"])
+
+    # Top-level comments must not hide dependencies; four-space YAML indentation
+    # is valid and must be handled just like the usual two-space formatting.
     pubspec.write_text(
-        "dependencies:\n  flutter:\n    sdk: flutter\n"
-        "# A column-zero YAML comment must not terminate this section.\n"
-        "  firebase_analytics: ^1.0.0\n",
+        "dependencies:\n    flutter:\n      sdk: flutter\n"
+        "# This comment must not terminate the dependencies section.\n"
+        "    firebase_analytics: ^1.0.0\n",
         encoding="utf-8",
     )
-    try:
-        audit(manifest, pubspec)
-        raise AssertionError("analytics SDK after top-level comment was accepted")
-    except ValueError as error:
-        assert "telemetry/analytics SDK" in str(error)
-        assert "firebase_analytics" in str(error)
+    assert_audit_rejects(
+        manifest, pubspec, "telemetry/analytics/advertising SDK", "firebase_analytics"
+    )
+
+    # Common ad SDKs, including Google Mobile Ads, must not bypass the SDK audit.
+    pubspec.write_text(
+        "dependencies:\n  flutter:\n    sdk: flutter\n"
+        "  google_mobile_ads: ^5.0.0\n",
+        encoding="utf-8",
+    )
+    assert_audit_rejects(
+        manifest, pubspec, "telemetry/analytics/advertising SDK", "google_mobile_ads"
+    )
 
 print("S06 permission and SDK audit regression tests passed.")

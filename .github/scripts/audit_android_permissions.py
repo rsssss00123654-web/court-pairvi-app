@@ -13,13 +13,18 @@ ALLOWED_PERMISSIONS = {
     "android.permission.CAMERA",
 }
 FORBIDDEN_SDK_PATTERNS = (
+    # Analytics, crash reporting and telemetry SDKs.
     r"firebase", r"analytics", r"crashlytics", r"sentry", r"amplitude",
     r"mixpanel", r"posthog", r"appsflyer", r"adjust_sdk", r"facebook_app_events",
     r"segment", r"datadog", r"newrelic", r"appcenter",
+    # Common advertising and mediation SDK packages.
+    r"google_mobile_ads", r"facebook_audience_network", r"admob",
+    r"applovin", r"unity_ads", r"ironsource", r"chartboost",
+    r"mopub", r"pangle", r"vungle", r"inmobi", r"startapp", r"tapjoy",
 )
 
 def direct_dependencies(pubspec: str) -> list[str]:
-    """Read direct dependency keys without letting YAML comments end the section."""
+    """Read direct dependency keys with YAML comments and valid indentation."""
     lines = pubspec.splitlines()
     section_start = None
     for index, line in enumerate(lines):
@@ -30,6 +35,7 @@ def direct_dependencies(pubspec: str) -> list[str]:
         raise ValueError("pubspec.yaml dependencies section is missing")
 
     names = []
+    dependency_indent = None
     for line in lines[section_start:]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -37,9 +43,20 @@ def direct_dependencies(pubspec: str) -> list[str]:
         # A non-comment, column-zero key begins the next top-level YAML section.
         if not line[0].isspace():
             break
-        item = re.match(r"^  ([A-Za-z0-9_-]+):(?:\s|$)", line)
+
+        indent = len(line) - len(line.lstrip(" "))
+        if "\t" in line[:indent]:
+            raise ValueError("pubspec.yaml uses a tab for dependency indentation")
+        if dependency_indent is None:
+            dependency_indent = indent
+        if indent != dependency_indent:
+            continue
+
+        # Package keys may be plain or quoted. Nested SDK/path/git keys have
+        # deeper indentation and are intentionally not treated as packages.
+        item = re.match(r"""^\s*(['"]?)([A-Za-z0-9_-]+)\1\s*:""", line)
         if item:
-            names.append(item.group(1))
+            names.append(item.group(2))
     return names
 
 def audit(manifest_path: Path, pubspec_path: Path) -> list[str]:
@@ -62,7 +79,10 @@ def audit(manifest_path: Path, pubspec_path: Path) -> list[str]:
         if any(re.search(pattern, name, re.IGNORECASE) for pattern in FORBIDDEN_SDK_PATTERNS)
     ]
     if suspicious:
-        raise ValueError("Unapproved telemetry/analytics SDK dependency: " + ", ".join(suspicious))
+        raise ValueError(
+            "Unapproved telemetry/analytics/advertising SDK dependency: "
+            + ", ".join(suspicious)
+        )
     return declared
 
 if __name__ == "__main__":
