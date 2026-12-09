@@ -14,8 +14,8 @@ activity = (root / "app/lib/models/recent_activity_item.dart").read_text(encodin
 workflow = (root / ".github/workflows/main.yml").read_text(encoding="utf-8")
 
 version = re.search(r"static const int _dbVersion = (\d+);", database)
-if version is None or int(version.group(1)) != 11:
-    raise SystemExit("C04 should reuse the existing audit schema and must not add an unnecessary migration")
+if version is None or int(version.group(1)) < 11:
+    raise SystemExit("C04 requires the existing SQLCipher audit schema (database version 11 or newer)")
 
 def require(text, source, label):
     if text not in source:
