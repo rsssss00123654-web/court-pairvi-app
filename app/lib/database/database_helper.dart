@@ -1024,9 +1024,14 @@ class DatabaseHelper {
     final args = <Object?>[];
 
     if (overdueOnly) {
-      where.add("next_date < ? AND disposal_status = 'लंबित'");
+      where.add("date(next_date) = next_date AND next_date < ? AND disposal_status = 'लंबित' AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
       args.add(AppConstants.todayYmd());
     } else {
+      // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
+      if ((dateFrom != null && dateFrom.isNotEmpty) ||
+          (dateTo != null && dateTo.isNotEmpty)) {
+        where.add('date(next_date) = next_date');
+      }
       if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
       if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
     }
