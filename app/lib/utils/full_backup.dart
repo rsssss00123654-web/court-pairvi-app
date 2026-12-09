@@ -153,8 +153,9 @@ class FullBackup {
         DateTime.now().toUtc().toIso8601String(),
       );
     } catch (_) {
-      if (await file.exists()) await file.delete();
-      rethrow;
+      // Backup bytes are already complete. A health-metadata write failure
+      // must not block the user from saving the backup; S07 will report the
+      // timestamp as unavailable on the next check.
     }
     return file;
   }
