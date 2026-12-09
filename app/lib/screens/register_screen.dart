@@ -672,10 +672,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
       await DatabaseHelper.instance.purgeCase(c.id!,
         confirmationPhrase: result['phrase']!, reason: result['reason']!);
       widget.onDataChanged(); await _loadData(); await _loadDraftCount();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('मुकदमा और संबंधित फ़ाइलें स्थायी रूप से हटा दी गईं।')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('मुकदमा और संबंधित फ़ाइलें स्थायी रूप से हटा दी गईं।')),
+        );
+      }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('स्थायी रूप से नहीं हटाया गया: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('स्थायी रूप से नहीं हटाया गया: $e')),
+        );
+      }
     }
   }
 
