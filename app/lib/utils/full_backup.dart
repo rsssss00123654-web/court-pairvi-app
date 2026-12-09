@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../database/database_helper.dart';
 import '../services/attachment_vault_service.dart';
+import '../services/document_vault_storage.dart';
 import '../services/audit_trail_service.dart';
 import 'secure_settings.dart';
 
@@ -73,11 +74,11 @@ class FullBackup {
 
     final temporaryDirectory = await getTemporaryDirectory();
     final tableDirectory = Directory(
-      p.join(temporaryDirectory.path, 'pairvi_tables_' + backupId),
+      p.join(temporaryDirectory.path, 'pairvi_tables_$backupId'),
     );
     await tableDirectory.create(recursive: true);
     final payloadFile = File(
-      p.join(temporaryDirectory.path, 'pairvi_payload_' + backupId + '.json'),
+      p.join(temporaryDirectory.path, 'pairvi_payload_$backupId.json'),
     );
     final tableFiles = <String, File>{};
     final tableManifest = <String, dynamic>{};
@@ -104,7 +105,7 @@ class FullBackup {
         );
 
         for (final table in _tables) {
-          final tableFile = File(p.join(tableDirectory.path, table + '.json'));
+          final tableFile = File(p.join(tableDirectory.path, '$table.json'));
           final sink = tableFile.openWrite();
           var firstRow = true;
           var offset = 0;
