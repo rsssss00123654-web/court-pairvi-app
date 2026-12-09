@@ -215,12 +215,17 @@ class DocumentVaultStorage {
     );
   }
 
-  Future<bool> _hasVaultArtifacts() async {
+  Future<bool> _hasCommittedVaultArtifacts() async {
     final root = await _vaultRoot();
     if (!await root.exists()) return false;
     await for (final entity in root.list(followLinks: false)) {
       if (entity is File && entity.path.endsWith(_vaultExtension)) return true;
     }
+    return false;
+  }
+
+  Future<bool> _hasVaultArtifacts() async {
+    if (await _hasCommittedVaultArtifacts()) return true;
     final staging = await _stagingDirectory();
     if (!await staging.exists()) return false;
     await for (final entity in staging.list(followLinks: false)) {
@@ -237,6 +242,17 @@ class DocumentVaultStorage {
     final staging = await _stagingDirectory();
     await root.create(recursive: true);
     await staging.create(recursive: true);
+    // Remove stale plaintext previews even if key validation below blocks
+    // vault recovery. Preview cleanup is independent of encrypted staging.
+    final previews = await _previewDirectory();
+    if (await previews.exists()) {
+      await for (final entity in previews.list(followLinks: false)) {
+        if (entity is File && p.basename(entity.path).startsWith('preview_')) {
+          await entity.delete();
+        }
+      }
+    }
+
     // A pending file may already contain a complete authenticated ciphertext
     // if the process crashed after encryption but before the final rename.
     // Never discard it while the protected keyset is missing: the keyset
@@ -258,38 +274,95 @@ class DocumentVaultStorage {
           'Stored document vault keyset is invalid; staging files were preserved.',
         );
       }
-      await for (final entity in staging.list(followLinks: false)) {
-        if (entity is File) await entity.delete();
-      }
+      // Preserve encrypted staging files for the database-backed S08 reconciler.
+      // A completed authenticated ciphertext may exist here after process death.
+    } else if (await _hasCommittedVaultArtifacts()) {
+      // The write journal may be empty after all attachments were committed.
+      // Never allow the register to open with saved ciphertext but no keyset:
+      // a later attachment preview would otherwise fail after startup.
+      throw StateError(
+        'Document vault keyset is missing; existing encrypted files were preserved.',
+      );
     }
 
-    final previews = await _previewDirectory();
-    if (await previews.exists()) {
-      await for (final entity in previews.list(followLinks: false)) {
-        if (entity is File && p.basename(entity.path).startsWith('preview_')) {
-          await entity.delete();
-        }
-      }
-    }
     _initialized = true;
   }
 
-  /// Encrypts to staging and atomically renames into the vault. The selected
-  /// source file is never deleted or modified.
-  Future<VaultStoredFile> encryptFile(String sourcePath) async {
+  /// Reserve an opaque ID before the database write-intent is committed.
+  String newVaultId() => _newOpaqueId();
+
+  static void _validateVaultId(String id) {
+    if (id.length != 32) throw ArgumentError('Invalid opaque vault identifier.');
+    for (final unit in id.codeUnits) {
+      final isDigit = unit >= 48 && unit <= 57;
+      final isLowerHex = unit >= 97 && unit <= 102;
+      if (!isDigit && !isLowerHex) {
+        throw ArgumentError('Invalid opaque vault identifier.');
+      }
+    }
+  }
+
+  Future<String> stagingPathFor(String id) async {
+    _validateVaultId(id);
+    final staging = await _stagingDirectory();
+    return p.join(staging.path, '$id.pending');
+  }
+
+  Future<String> finalPathFor(String id) async {
+    _validateVaultId(id);
+    final root = await _vaultRoot();
+    return p.join(root.path, 'v_$id$_vaultExtension');
+  }
+
+  /// Atomically promotes a staged encrypted file. Never overwrites collisions.
+  Future<bool> promoteStagedFile(String id) async {
+    final stage = File(await stagingPathFor(id));
+    final target = File(await finalPathFor(id));
+    final hasStage = await stage.exists();
+    final hasTarget = await target.exists();
+    if (hasStage && hasTarget) {
+      throw StateError('Both staged and final vault artifacts exist.');
+    }
+    if (hasTarget) return true;
+    if (!hasStage) return false;
+    if (await stage.length() == 0) {
+      throw StateError('Staged vault artifact is empty.');
+    }
+    await stage.rename(target.path);
+    return true;
+  }
+
+  /// Deletes only exact app-private artifact paths derived from the opaque ID.
+  Future<void> deleteVaultArtifacts(String id) async {
+    final stage = File(await stagingPathFor(id));
+    final targetPath = await finalPathFor(id);
+    if (await stage.exists()) await stage.delete();
+    final target = File(targetPath);
+    if (await target.exists()) await deleteEncryptedFile(targetPath);
+  }
+
+  /// Encrypts to staging and atomically renames into the vault. The source is
+  /// never deleted or modified. The caller may supply a journaled opaque ID.
+  Future<VaultStoredFile> encryptFile(
+    String sourcePath, {String? vaultId}
+  ) async {
     final source = File(sourcePath);
     if (!await source.exists()) {
       throw FileSystemException('Selected attachment does not exist.', sourcePath);
     }
 
+    final id = vaultId ?? _newOpaqueId();
+    _validateVaultId(id);
     final root = await _vaultRoot();
     final staging = await _stagingDirectory();
     await root.create(recursive: true);
     await staging.create(recursive: true);
 
-    final id = _newOpaqueId();
     final stageFile = File(p.join(staging.path, '$id.pending'));
     final finalFile = File(p.join(root.path, 'v_$id$_vaultExtension'));
+    if (await stageFile.exists() || await finalFile.exists()) {
+      throw StateError('Opaque vault identifier is already in use.');
+    }
     final keyset = await _manager().loadOrCreate();
     final aad = '$_aadPrefix$id';
 
@@ -309,6 +382,9 @@ class DocumentVaultStorage {
       final committed = await stageFile.rename(finalFile.path);
       return VaultStoredFile(id: id, filePath: committed.path);
     } catch (_) {
+      // On an in-process write failure the source remains intact and the
+      // incomplete stage is removed. If the process is killed, catch does not
+      // run; the durable SQLCipher intent lets startup reconcile the artifact.
       if (await stageFile.exists()) await stageFile.delete();
       rethrow;
     }
@@ -319,6 +395,7 @@ class DocumentVaultStorage {
   Future<VaultStoredFile> encryptBytes(
     List<int> bytes, {
     String fileExtension = '',
+    String? vaultId,
   }) async {
     if (bytes.isEmpty) {
       throw const FormatException('Attachment data is empty.');
@@ -332,7 +409,7 @@ class DocumentVaultStorage {
     );
     try {
       await temporary.writeAsBytes(bytes, flush: true);
-      return await encryptFile(temporary.path);
+      return await encryptFile(temporary.path, vaultId: vaultId);
     } finally {
       if (await temporary.exists()) await temporary.delete();
     }

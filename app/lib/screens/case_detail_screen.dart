@@ -465,22 +465,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       }
       if (!mounted) return;
 
-      final stored = await AttachmentVaultService.instance.storeFile(srcPath);
-      try {
-        await DatabaseHelper.instance.addAttachment(
-          AttachmentItem(
-            caseId: widget.caseItem.id!,
-            fileName: fileName,
-            filePath: stored.filePath,
-            fileType: type,
-            storageKind: 'vault',
-            vaultId: stored.id,
-          ),
-        );
-      } catch (_) {
-        await AttachmentVaultService.instance.deleteVaultFile(stored.filePath);
-        rethrow;
-      }
+      final staged = await DatabaseHelper.instance.stageVaultAttachment(
+        sourcePath: srcPath,
+        fileName: fileName,
+        fileType: type,
+        caseId: widget.caseItem.id!,
+      );
+      await DatabaseHelper.instance.addAttachment(staged);
 
       if (!mounted) return;
       await _loadAll();

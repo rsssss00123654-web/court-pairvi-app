@@ -9,7 +9,7 @@ detail = (ROOT / "app/lib/screens/case_detail_screen.dart").read_text(encoding="
 audit = (ROOT / "app/lib/models/case_audit_timeline_item.dart").read_text(encoding="utf-8")
 backup = (ROOT / "app/lib/utils/full_backup.dart").read_text(encoding="utf-8")
 
-assert "_dbVersion = 13" in db_code
+assert "_dbVersion = 14" in db_code
 assert "tableRelatedCases = 'case_related_cases'" in db_code
 assert "CREATE TABLE IF NOT EXISTS $tableRelatedCases" in db_code
 assert "CHECK(case_id > 0 AND related_case_id > 0 AND case_id < related_case_id)" in db_code

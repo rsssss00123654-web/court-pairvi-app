@@ -243,7 +243,7 @@ void main() {
       expect(remaining, isEmpty);
     });
 
-    test('startup cleanup removes interrupted staging but keeps vault files when keyset exists', () async {
+    test('startup preserves interrupted staging for database reconciliation', () async {
       store.values[VaultKeysetManager.storageKey] = 'existing-test-keyset';
       final opaque = 'a' * 32;
       final committed = File('${root.path}/v_$opaque.cpv');
@@ -256,7 +256,49 @@ void main() {
       await vault.initialize();
 
       expect(await committed.exists(), isTrue);
-      expect(await pending.exists(), isFalse);
+      expect(await pending.exists(), isTrue);
+    });
+
+    test('promotes an interrupted authenticated staging file idempotently', () async {
+      store.values[VaultKeysetManager.storageKey] = 'existing-test-keyset';
+      final id = 'b' * 32;
+      final staged = File(await vault.stagingPathFor(id));
+      await staged.parent.create(recursive: true);
+      await staged.writeAsBytes([0xC7, 3, 4, 5], flush: true);
+
+      expect(await vault.promoteStagedFile(id), isTrue);
+      final finalFile = File(await vault.finalPathFor(id));
+      expect(await finalFile.exists(), isTrue);
+      expect(await finalFile.readAsBytes(), [0xC7, 3, 4, 5]);
+      expect(await staged.exists(), isFalse);
+      expect(await vault.promoteStagedFile(id), isTrue);
+      expect(await vault.isAvailableVaultFile(finalFile.path), isTrue);
+    });
+
+    test('refuses to overwrite when both staged and final vault files exist', () async {
+      final id = 'c' * 32;
+      final staged = File(await vault.stagingPathFor(id));
+      final finalFile = File(await vault.finalPathFor(id));
+      await staged.parent.create(recursive: true);
+      await staged.writeAsBytes([0xC7, 1]);
+      await finalFile.writeAsBytes([0xC7, 2]);
+
+      await expectLater(vault.promoteStagedFile(id), throwsStateError);
+      expect(await staged.readAsBytes(), [0xC7, 1]);
+      expect(await finalFile.readAsBytes(), [0xC7, 2]);
+    });
+
+    test('deletes only ID-derived staging and final vault artifacts', () async {
+      final id = 'd' * 32;
+      final staged = File(await vault.stagingPathFor(id));
+      final finalFile = File(await vault.finalPathFor(id));
+      await staged.parent.create(recursive: true);
+      await staged.writeAsBytes([0xC7, 1]);
+      await finalFile.writeAsBytes([0xC7, 2]);
+
+      await vault.deleteVaultArtifacts(id);
+      expect(await staged.exists(), isFalse);
+      expect(await finalFile.exists(), isFalse);
     });
 
     test('startup preserves staging artifacts when a non-empty keyset is malformed', () async {
@@ -266,6 +308,10 @@ void main() {
       await staging.create();
       final pending = File('${staging.path}/possibly-complete.pending');
       await pending.writeAsBytes([0xC7, 1, 2, 3]);
+      final previewDirectory = Directory('${temporary.path}/court_pairvi_vault_previews');
+      await previewDirectory.create(recursive: true);
+      final stalePreview = File('${previewDirectory.path}/preview_stale.pdf');
+      await stalePreview.writeAsBytes([1, 2, 3]);
 
       await expectLater(
         vault.initialize(),
@@ -278,6 +324,26 @@ void main() {
 
       expect(bridge.validateKeysetCount, 1);
       expect(await pending.exists(), isTrue);
+      expect(await stalePreview.exists(), isFalse);
+    });
+
+    test('startup blocks when committed vault files exist but protected keyset is missing', () async {
+      final id = 'e' * 32;
+      final committed = File('${root.path}/v_$id.cpv');
+      await committed.writeAsBytes([0xC7, 1, 2, 3], flush: true);
+
+      await expectLater(
+        vault.initialize(),
+        throwsA(isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('keyset is missing'),
+        )),
+      );
+
+      expect(bridge.createKeysetCount, 0);
+      expect(await committed.exists(), isTrue);
+      expect(store.values, isEmpty);
     });
 
     test('startup preserves staging artifacts when protected keyset is missing', () async {

@@ -48,11 +48,25 @@ class FullBackup {
       throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
     }
     final db = await DatabaseHelper.instance.database;
+    final unresolvedWrites = await db.query(
+      DatabaseHelper.tableAttachmentWriteJournal,
+      columns: ['vault_id', 'status'],
+    );
+    if (unresolvedWrites.isNotEmpty) {
+      throw StateError('अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।');
+    }
     if (!await AuditTrailService.verifyDatabase(db)) {
       throw StateError('Audit trail integrity check failed; backup export was stopped.');
     }
     var attachmentBytes = 0;
     final tables = await db.transaction((txn) async {
+      final pendingWrites = await txn.query(
+        DatabaseHelper.tableAttachmentWriteJournal,
+        columns: ['vault_id', 'status'],
+      );
+      if (pendingWrites.isNotEmpty) {
+        throw StateError('अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।');
+      }
       await AuditTrailService.append(
         txn,
         eventType: 'backup.export',
@@ -283,62 +297,82 @@ class FullBackup {
     }
 
     final db = await DatabaseHelper.instance.database;
-    final vault = AttachmentVaultService.instance;
-    final createdVaultPaths = <String>[];
-    var totalAttachmentBytes = 0;
-    try {
-      await db.transaction((txn) async {
-        for (final table in _tables) {
-          if ((await txn.query(table, limit: 1)).isNotEmpty) {
-            throw StateError('Restore केवल खाली रजिस्टर में किया जा सकता है।');
-          }
-        }
-        if (backupAuditKey is String) {
-          await AuditTrailService.installBackupKey(txn, backupAuditKey);
-        }
-
-        for (final table in _tables) {
-          for (final rawRow in rowsByTable[table]!) {
-            final row = Map<String, dynamic>.from(rawRow);
-            if (table == 'case_attachments') {
-              final encoded = row.remove('content');
-              if (encoded is! String) {
-                throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
-              }
-              final content = base64Decode(encoded);
-              totalAttachmentBytes += content.length;
-              if (totalAttachmentBytes > _maxAttachmentBytes) {
-                throw const FormatException('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
-              }
-              final extension = p.extension((row['file_name'] ?? '').toString())
-                  .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
-              final stored = await vault.storeBytes(
-                content,
-                fileExtension: extension,
-              );
-              createdVaultPaths.add(stored.filePath);
-              row['file_path'] = stored.filePath;
-              row['storage_kind'] = 'vault';
-              row['vault_id'] = stored.id;
-            }
-            await txn.insert(table, row);
-          }
-        }
-        await AuditTrailService.append(
-          txn,
-          eventType: 'backup.restored',
-          entityType: 'backup',
-          details: {'case_count': rowsByTable['cases']!.length},
-        );
-      });
-      createdVaultPaths.clear();
-    } catch (_) {
-      for (final path in createdVaultPaths) {
-        try {
-          await vault.deleteVaultFile(path);
-        } catch (_) {}
-      }
-      rethrow;
+    final helper = DatabaseHelper.instance;
+    final unresolvedWrites = await db.query(
+      DatabaseHelper.tableAttachmentWriteJournal,
+      columns: ['vault_id', 'status'],
+    );
+    if (unresolvedWrites.isNotEmpty) {
+      throw StateError('पहले पिछली interrupted attachment recovery पूरी करें; फिर restore करें।');
     }
+    // Preflight before creating any restored ciphertext. The transaction below
+    // repeats this check to protect against concurrent writes during staging.
+    for (final table in _tables) {
+      if ((await db.query(table, limit: 1)).isNotEmpty) {
+        throw StateError('Restore केवल खाली रजिस्टर में किया जा सकता है।');
+      }
+    }
+
+    var totalAttachmentBytes = 0;
+    final attachmentRows = rowsByTable['case_attachments']!;
+    for (final row in attachmentRows) {
+      final encoded = row.remove('content');
+      if (encoded is! String) {
+        throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
+      }
+      final content = base64Decode(encoded);
+      totalAttachmentBytes += content.length;
+      if (totalAttachmentBytes > _maxAttachmentBytes) {
+        throw const FormatException('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+      }
+      final fileName = (row['file_name'] ?? '').toString();
+      final rawType = (row['file_type'] ?? 'image').toString();
+      final fileType = rawType == 'pdf' ? 'pdf' : 'image';
+      // This writes a durable pending row before encrypted bytes are created.
+      // On interruption the startup reconciler can preserve/offer the file
+      // instead of leaving an untracked vault artifact.
+      final staged = await helper.stageVaultBytes(
+        bytes: content,
+        fileName: fileName,
+        fileType: fileType,
+      );
+      row['file_path'] = staged.filePath;
+      row['storage_kind'] = 'vault';
+      row['vault_id'] = staged.vaultId;
+      row['file_type'] = fileType;
+    }
+
+    await db.transaction((txn) async {
+      for (final table in _tables) {
+        if ((await txn.query(table, limit: 1)).isNotEmpty) {
+          throw StateError('Restore केवल खाली रजिस्टर में किया जा सकता है।');
+        }
+      }
+      if (backupAuditKey is String) {
+        await AuditTrailService.installBackupKey(txn, backupAuditKey);
+      }
+
+      for (final table in _tables) {
+        for (final row in rowsByTable[table]!) {
+          await txn.insert(table, row);
+          if (table == 'case_attachments') {
+            await helper.commitStagedAttachmentJournal(
+              txn,
+              vaultId: (row['vault_id'] ?? '').toString(),
+              filePath: (row['file_path'] ?? '').toString(),
+              fileName: (row['file_name'] ?? '').toString(),
+              fileType: (row['file_type'] ?? 'image').toString(),
+              caseId: row['case_id'] as int,
+            );
+          }
+        }
+      }
+      await AuditTrailService.append(
+        txn,
+        eventType: 'backup.restored',
+        entityType: 'backup',
+        details: {'case_count': rowsByTable['cases']!.length},
+      );
+    });
   }
 }

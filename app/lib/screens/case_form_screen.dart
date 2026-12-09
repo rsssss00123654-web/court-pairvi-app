@@ -94,7 +94,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(_recoverLostCameraData());
+    unawaited(_initializePendingAttachments());
     final c = widget.existingCase;
     if (c != null) {
       _thanaCtrl.text = c.thana;
@@ -342,6 +342,64 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
+  Future<void> _initializePendingAttachments() async {
+    await _recoverLostCameraData();
+    if (!mounted) return;
+    try {
+      final recoveredIds = _pendingAttachments
+          .map((attachment) => attachment['vaultId'])
+          .whereType<String>()
+          .toSet();
+      final pending = (await DatabaseHelper.instance.getUnassignedVaultAttachments())
+          .where((row) => !recoveredIds.contains(row['vault_id']))
+          .toList(growable: false);
+      if (!mounted || pending.isEmpty) return;
+      final attach = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('पिछली अधूरी अटैचमेंट मिली'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('ये एन्क्रिप्टेड फ़ाइलें पिछली बार केस में जोड़ने से पहले सुरक्षित रह गई थीं। इन्हें इसी केस प्रविष्टि में जोड़ें?'),
+                const SizedBox(height: 8),
+                ...pending.map((row) => ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.lock_outline),
+                  title: Text((row['file_name'] ?? 'अटैचमेंट').toString(), maxLines: 2, overflow: TextOverflow.ellipsis),
+                  subtitle: const Text('सुरक्षित एन्क्रिप्टेड फ़ाइल'),
+                )),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('अभी नहीं')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('इस प्रविष्टि में जोड़ें')),
+          ],
+        ),
+      );
+      if (attach != true || !mounted) return;
+      setState(() {
+        _pendingAttachments.addAll(pending.map((row) => {
+          'name': (row['file_name'] ?? '').toString(),
+          'path': (row['file_path'] ?? '').toString(),
+          'type': (row['file_type'] ?? 'image').toString(),
+          'storageKind': 'vault',
+          'vaultId': (row['vault_id'] ?? '').toString(),
+        }));
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('पिछली अटैचमेंट की जाँच नहीं हो सकी: $error')),
+        );
+      }
+    }
+  }
+
   /// Android may destroy the Flutter activity while the external camera app
   /// is open. Recover the returned image on form restoration instead of silently
   /// losing the user's attachment.
@@ -361,21 +419,25 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           RegExp(r'[^A-Za-z0-9._-]'),
           '_',
         );
-        final stored = await AttachmentVaultService.instance.storeFile(source.path);
+        final stored = await DatabaseHelper.instance.stageVaultAttachment(
+          sourcePath: source.path,
+          fileName: safeName,
+          fileType: 'image',
+        );
         recovered.add({
-          'name': safeName,
+          'name': stored.fileName,
           'path': stored.filePath,
-          'type': 'image',
+          'type': stored.fileType,
           'storageKind': 'vault',
-          'vaultId': stored.id,
+          'vaultId': stored.vaultId!,
         });
       }
 
       if (!mounted) {
         for (final attachment in recovered) {
-          final path = attachment['path'];
-          if (path != null) {
-            await AttachmentVaultService.instance.deleteVaultFile(path);
+          final vaultId = attachment['vaultId'];
+          if (vaultId != null) {
+            await DatabaseHelper.instance.discardPendingVaultAttachment(vaultId);
           }
         }
         return;
@@ -396,9 +458,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       // If recovery failed part-way through, discard only the vault files
       // created by this attempt; never delete the camera source or legacy data.
       for (final attachment in recovered) {
-        final path = attachment['path'];
-        if (path != null) {
-          await AttachmentVaultService.instance.deleteVaultFile(path);
+        final vaultId = attachment['vaultId'];
+        if (vaultId != null) {
+          try { await DatabaseHelper.instance.discardPendingVaultAttachment(vaultId); } catch (_) {}
         }
       }
       if (mounted) {
@@ -445,7 +507,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   @override
   void dispose() {
-    unawaited(_deletePendingAttachmentFiles());
+    // Do not purge staged journaled files merely because the form was closed.
+    // They remain encrypted and can be explicitly attached or discarded later.
     for (final c in [
       _thanaCtrl, _customCourtCtrl, _cnrCtrl, _mukadmaCtrl, _crimeCtrl, _yearCtrl, _sectionsCtrl, _partiesCtrl,
       _officerCtrl, _disposalNoteCtrl, _remarksCtrl, _csDateCtrl, _cogDateCtrl,
@@ -468,20 +531,16 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   Future<void> _deletePendingAttachment(Map<String, String> attachment) async {
     final path = attachment['path'];
     if (path == null || path.isEmpty) return;
-    try {
-      if (attachment['storageKind'] == 'vault') {
-        await AttachmentVaultService.instance.deleteVaultFile(path);
-      } else {
-        final file = File(path);
-        if (await file.exists()) await file.delete();
+    if (attachment['storageKind'] == 'vault') {
+      final vaultId = attachment['vaultId'];
+      if (vaultId == null || vaultId.isEmpty) {
+        throw StateError('अटैचमेंट recovery पहचान उपलब्ध नहीं है।');
       }
-    } catch (_) {}
-  }
-
-  Future<void> _deletePendingAttachmentFiles() async {
-    for (final attachment in _pendingAttachments) {
-      await _deletePendingAttachment(attachment);
+      await DatabaseHelper.instance.discardPendingVaultAttachment(vaultId);
+      return;
     }
+    final file = File(path);
+    if (await file.exists()) await file.delete();
   }
 
   Future<void> _runOcr(ImageSource source) async {
@@ -551,19 +610,23 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       if (!mounted) return;
 
-      final stored = await AttachmentVaultService.instance.storeFile(srcPath);
+      final stored = await DatabaseHelper.instance.stageVaultAttachment(
+        sourcePath: srcPath,
+        fileName: name,
+        fileType: type,
+      );
       if (!mounted) {
-        await AttachmentVaultService.instance.deleteVaultFile(stored.filePath);
+        await DatabaseHelper.instance.discardPendingVaultAttachment(stored.vaultId!);
         return;
       }
 
       setState(() {
         _pendingAttachments.add({
-          'name': name,
+          'name': stored.fileName,
           'path': stored.filePath,
-          'type': type,
+          'type': stored.fileType,
           'storageKind': 'vault',
-          'vaultId': stored.id,
+          'vaultId': stored.vaultId!,
         });
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -643,6 +706,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           throw Exception('इस नाम की फ़ाइल पहले से मौजूद है');
         }
         if (newPath != oldPath) await oldFile.rename(newPath);
+      }
+      final vaultId = attachment['vaultId'];
+      if (attachment['storageKind'] == 'vault') {
+        if (vaultId == null || vaultId.isEmpty) {
+          throw StateError('अटैचमेंट का recovery journal नहीं मिला।');
+        }
+        await DatabaseHelper.instance.renameStagedVaultAttachment(vaultId, newName);
       }
       if (!mounted) return;
       setState(() {
@@ -1353,8 +1423,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                     label: Text(a['name']!, style: const TextStyle(fontSize: 11)),
                                     onPressed: () => _renamePendingAttachment(a),
                                     onDeleted: () {
-                                      setState(() => _pendingAttachments.remove(a));
-                                      unawaited(_deletePendingAttachment(a));
+                                      final messenger = ScaffoldMessenger.of(context);
+                                      unawaited(() async {
+                                        try {
+                                          await _deletePendingAttachment(a);
+                                          if (mounted) setState(() => _pendingAttachments.remove(a));
+                                        } catch (error) {
+                                          if (!mounted) return;
+                                          messenger.showSnackBar(
+                                            SnackBar(content: Text('अटैचमेंट सुरक्षित रूप से नहीं हटाई गई: $error')),
+                                          );
+                                        }
+                                      }());
                                     },
                                   ))
                               .toList(),

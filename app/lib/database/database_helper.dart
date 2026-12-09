@@ -12,6 +12,7 @@ import '../utils/constants.dart';
 import '../utils/case_identity.dart';
 import '../utils/attachment_storage.dart';
 import '../services/document_vault_storage.dart';
+import '../services/attachment_vault_service.dart';
 import '../services/audit_trail_service.dart';
 
 class DashboardSummary {
@@ -45,13 +46,14 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 13;
+  static const int _dbVersion = 14;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
   static const String tableAccused = 'accused';
   static const String tableAttachments = 'case_attachments';
   static const String tableAttachmentFileJournal = 'attachment_file_journal';
+  static const String tableAttachmentWriteJournal = 'attachment_write_journal';
   static const String tablePairviTasks = 'pairvi_tasks';
   static const String tableCaseChecklistItems = 'case_checklist_items';
   static const String tableCaseDrafts = 'case_drafts';
@@ -361,6 +363,7 @@ class DatabaseHelper {
       )
     ''');
     await _createAttachmentFileJournal(db);
+    await _createAttachmentWriteJournal(db);
     await _createPairviTasksTable(db);
     await _createCaseChecklistTable(db);
     await _createCaseDraftsTable(db);
@@ -438,6 +441,25 @@ class DatabaseHelper {
         created_at TEXT NOT NULL
       )
     ''');
+  }
+
+  Future<void> _createAttachmentWriteJournal(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tableAttachmentWriteJournal (
+        vault_id TEXT PRIMARY KEY,
+        case_id INTEGER,
+        file_name TEXT NOT NULL,
+        file_type TEXT NOT NULL,
+        staging_path TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending', 'ready', 'discard_pending')),
+        created_at_utc TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_attachment_write_case_status '
+      'ON $tableAttachmentWriteJournal(case_id, status)',
+    );
   }
 
   Future<void> _createAuditTable(DatabaseExecutor db) async {
@@ -590,6 +612,7 @@ class DatabaseHelper {
       db, tableAttachments, 'vault_id', "TEXT DEFAULT ''",
     );
     await _createAttachmentFileJournal(db);
+    await _createAttachmentWriteJournal(db);
     await _ensureColumn(
       db, tableAccused, 'custody_status', "TEXT DEFAULT 'ज़मानत पर'",
     );
@@ -1009,6 +1032,12 @@ class DatabaseHelper {
     required List<AttachmentItem> attachments,
     int? sourceDraftId,
   }) async {
+    for (final attachment in attachments.where((item) => item.storageKind == 'vault')) {
+      if (attachment.vaultId == null ||
+          !await AttachmentVaultService.instance.isAvailableVaultFile(attachment.filePath)) {
+        throw StateError('एक encrypted attachment सत्यापित नहीं हुआ; केस सुरक्षित नहीं किया गया।');
+      }
+    }
     final db = await database;
     return db.transaction((txn) async {
       if (sourceDraftId != null) {
@@ -1074,6 +1103,7 @@ class DatabaseHelper {
         final values = attachment.toMap()..remove('id');
         values['case_id'] = caseId;
         await txn.insert(tableAttachments, values);
+        await _consumePendingVaultAttachment(txn, attachment, caseId);
       }
       if (sourceDraftId != null) {
         await txn.delete(tableCaseDrafts, where: 'id = ?', whereArgs: [sourceDraftId]);
@@ -1271,8 +1301,17 @@ class DatabaseHelper {
     }
   }
 
-  /// Retries file cleanup after DB commits. Journal rows survive process death,
-  /// so a failed or interrupted delete never loses the file's cleanup intent.
+  bool _isValidVaultId(String value) {
+    if (value.length != 32) return false;
+    for (final unit in value.codeUnits) {
+      final isDigit = unit >= 48 && unit <= 57;
+      final isLowerHex = unit >= 97 && unit <= 102;
+      if (!isDigit && !isLowerHex) return false;
+    }
+    return true;
+  }
+
+  /// Retryable delete journal. Any malformed/unsafe item stops recovery.
   Future<void> processPendingAttachmentFileDeletions() async {
     final db = await database;
     final pending = await db.query(
@@ -1286,32 +1325,457 @@ class DatabaseHelper {
       final operationId = operation['id'];
       final path = (operation['file_path'] ?? '').toString();
       final kind = (operation['storage_kind'] ?? 'legacy').toString();
-      if (operationId is! int || path.isEmpty) continue;
-
-      try {
-        final file = File(path);
-        if (await file.exists()) {
-          if (kind == 'vault') {
-            await vault.deleteEncryptedFile(path);
-          } else {
-            final removed = await AttachmentStorage.deleteManagedFile(
-              documentsDirectoryPath: documents.path,
-              filePath: path,
-            );
-            // Keep the journal when the legacy path exists but is outside the
-            // guarded private attachments directory.
-            if (!removed && await file.exists()) continue;
-          }
-        }
-        await db.delete(
-          tableAttachmentFileJournal,
-          where: 'id = ?',
-          whereArgs: [operationId],
-        );
-      } catch (_) {
-        // Leave the journal row for an idempotent retry on the next launch.
+      if (operationId is! int || path.isEmpty) {
+        throw StateError('Pending attachment deletion journal is malformed.');
       }
+      final file = File(path);
+      if (await file.exists()) {
+        if (kind == 'vault') {
+          await vault.deleteEncryptedFile(path);
+        } else if (kind == 'legacy') {
+          final removed = await AttachmentStorage.deleteManagedFile(
+            documentsDirectoryPath: documents.path,
+            filePath: path,
+          );
+          if (!removed && await file.exists()) {
+            throw StateError('Legacy attachment path is outside managed private storage.');
+          }
+        } else {
+          throw StateError('Unknown attachment deletion storage type.');
+        }
+      } else if (kind != 'vault' && kind != 'legacy') {
+        throw StateError('Unknown attachment deletion storage type.');
+      }
+      final removed = await db.delete(
+        tableAttachmentFileJournal,
+        where: 'id = ?',
+        whereArgs: [operationId],
+      );
+      if (removed != 1) throw StateError('Pending attachment deletion journal commit failed.');
     }
+  }
+
+  /// Write-ahead attachment staging: commit the intent before encrypted I/O.
+  Future<AttachmentItem> stageVaultAttachment({
+    required String sourcePath,
+    required String fileName,
+    required String fileType,
+    int? caseId,
+  }) async {
+    final cleanName = fileName.trim();
+    if (cleanName.isEmpty || cleanName.length > 255 ||
+        cleanName.contains('/') || cleanName.contains(r'\')) {
+      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
+    }
+    if (fileType != 'image' && fileType != 'pdf') {
+      throw ArgumentError('अटैचमेंट का प्रकार अमान्य है।');
+    }
+
+    final vault = AttachmentVaultService.instance;
+    final vaultId = vault.newVaultId();
+    final stagingPath = await vault.stagingPathFor(vaultId);
+    final filePath = await vault.finalPathFor(vaultId);
+    final db = await database;
+    await db.transaction((txn) async {
+      if (caseId != null) await _ensureCaseActive(txn, caseId);
+      await txn.insert(tableAttachmentWriteJournal, {
+        'vault_id': vaultId,
+        'case_id': caseId,
+        'file_name': cleanName,
+        'file_type': fileType,
+        'staging_path': stagingPath,
+        'file_path': filePath,
+        'status': 'pending',
+        'created_at_utc': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.abort);
+    });
+
+    // Keep the pending row on any I/O or verification failure. Recovery can
+    // then distinguish no write from a staged or already-promoted ciphertext.
+    final stored = await vault.storeFile(sourcePath, vaultId: vaultId);
+    if (stored.id != vaultId || stored.filePath != filePath ||
+        !await vault.isAvailableVaultFile(filePath)) {
+      throw StateError('एन्क्रिप्टेड अटैचमेंट सत्यापित नहीं हुआ; डेटा सुरक्षित रखा गया है।');
+    }
+    final changed = await db.update(
+      tableAttachmentWriteJournal,
+      {'status': 'ready'},
+      where: 'vault_id = ? AND status = ?',
+      whereArgs: [vaultId, 'pending'],
+    );
+    if (changed != 1) {
+      throw StateError('अटैचमेंट recovery journal की स्थिति नहीं बदली।');
+    }
+    return AttachmentItem(
+      caseId: caseId ?? 0,
+      fileName: cleanName,
+      filePath: filePath,
+      fileType: fileType,
+      storageKind: 'vault',
+      vaultId: vaultId,
+    );
+  }
+
+  /// Backup restore uses the same durable intent before encrypting each file.
+  Future<AttachmentItem> stageVaultBytes({
+    required List<int> bytes,
+    required String fileName,
+    required String fileType,
+  }) async {
+    if (bytes.isEmpty) throw const FormatException('अटैचमेंट डेटा खाली है।');
+    final cleanName = fileName.trim();
+    if (cleanName.isEmpty || cleanName.length > 255 ||
+        cleanName.contains('/') || cleanName.contains(r'\')) {
+      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
+    }
+    if (fileType != 'image' && fileType != 'pdf') {
+      throw ArgumentError('अटैचमेंट का प्रकार अमान्य है।');
+    }
+
+    final vault = AttachmentVaultService.instance;
+    final vaultId = vault.newVaultId();
+    final stagingPath = await vault.stagingPathFor(vaultId);
+    final filePath = await vault.finalPathFor(vaultId);
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.insert(tableAttachmentWriteJournal, {
+        'vault_id': vaultId,
+        'case_id': null,
+        'file_name': cleanName,
+        'file_type': fileType,
+        'staging_path': stagingPath,
+        'file_path': filePath,
+        'status': 'pending',
+        'created_at_utc': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.abort);
+    });
+
+    final safeExtension = extension(cleanName)
+        .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
+    final stored = await vault.storeBytes(
+      bytes,
+      fileExtension: safeExtension,
+      vaultId: vaultId,
+    );
+    if (stored.id != vaultId || stored.filePath != filePath ||
+        !await vault.isAvailableVaultFile(filePath)) {
+      throw StateError('बैकअप अटैचमेंट सत्यापित नहीं हुआ; डेटा सुरक्षित रखा गया है।');
+    }
+    final changed = await db.update(
+      tableAttachmentWriteJournal,
+      {'status': 'ready'},
+      where: 'vault_id = ? AND status = ?',
+      whereArgs: [vaultId, 'pending'],
+    );
+    if (changed != 1) {
+      throw StateError('बैकअप अटैचमेंट recovery journal की स्थिति नहीं बदली।');
+    }
+    return AttachmentItem(
+      caseId: 0,
+      fileName: cleanName,
+      filePath: filePath,
+      fileType: fileType,
+      storageKind: 'vault',
+      vaultId: vaultId,
+    );
+  }
+
+  Future<List<Map<String, Object?>>> getUnassignedVaultAttachments() async {
+    final db = await database;
+    return db.query(
+      tableAttachmentWriteJournal,
+      columns: ['vault_id', 'file_name', 'file_type', 'file_path'],
+      where: 'case_id IS NULL AND status = ?',
+      whereArgs: ['ready'],
+      orderBy: 'created_at_utc ASC',
+    );
+  }
+
+  Future<void> renameStagedVaultAttachment(
+    String vaultId,
+    String fileName,
+  ) async {
+    if (!_isValidVaultId(vaultId)) {
+      throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
+    }
+    final cleanName = fileName.trim();
+    if (cleanName.isEmpty || cleanName.length > 255 ||
+        cleanName.contains('/') || cleanName.contains(r'\')) {
+      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      final changed = await txn.update(
+        tableAttachmentWriteJournal,
+        {'file_name': cleanName},
+        where: 'vault_id = ? AND status = ?',
+        whereArgs: [vaultId, 'ready'],
+      );
+      if (changed != 1) {
+        throw StateError('अटैचमेंट rename journal अपडेट नहीं हुआ।');
+      }
+      await AuditTrailService.append(
+        txn,
+        eventType: 'attachment.staged_renamed',
+        entityType: 'attachment',
+        entityId: vaultId,
+        details: const {'source': 'user_action'},
+      );
+    });
+  }
+
+  Future<void> discardPendingVaultAttachment(String vaultId) async {
+    if (!_isValidVaultId(vaultId)) {
+      throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
+    }
+    final db = await database;
+    final shouldReconcile = await db.transaction((txn) async {
+      final rows = await txn.query(
+        tableAttachmentWriteJournal,
+        columns: ['status'],
+        where: 'vault_id = ?',
+        whereArgs: [vaultId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return false;
+      if (rows.first['status'] != 'discard_pending') {
+        await txn.update(
+          tableAttachmentWriteJournal,
+          {'status': 'discard_pending'},
+          where: 'vault_id = ?',
+          whereArgs: [vaultId],
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'attachment.staged_discarded',
+          entityType: 'attachment',
+          entityId: vaultId,
+          details: const {'source': 'user_action'},
+        );
+      }
+      return true;
+    });
+    if (shouldReconcile) await reconcilePendingAttachmentFileOperations();
+  }
+
+  /// Consumes the staging intent in the same transaction as attachment metadata.
+  Future<void> commitStagedAttachmentJournal(
+    DatabaseExecutor txn, {
+    required String vaultId,
+    required String filePath,
+    required String fileName,
+    required String fileType,
+    required int caseId,
+  }) async {
+    if (!_isValidVaultId(vaultId)) {
+      throw StateError('अटैचमेंट का recovery ID अमान्य है।');
+    }
+    final rows = await txn.query(
+      tableAttachmentWriteJournal,
+      where: 'vault_id = ?',
+      whereArgs: [vaultId],
+      limit: 1,
+    );
+    if (rows.length != 1) {
+      throw StateError('अटैचमेंट का recovery journal नहीं मिला।');
+    }
+    final row = rows.first;
+    if (row['status'] != 'ready' || row['file_path'] != filePath ||
+        row['file_name'] != fileName || row['file_type'] != fileType ||
+        (row['case_id'] != null && row['case_id'] != caseId)) {
+      throw StateError('अटैचमेंट metadata और recovery journal मेल नहीं खाते।');
+    }
+    final removed = await txn.delete(
+      tableAttachmentWriteJournal,
+      where: 'vault_id = ? AND status = ?',
+      whereArgs: [vaultId, 'ready'],
+    );
+    if (removed != 1) throw StateError('अटैचमेंट recovery journal commit नहीं हुआ।');
+  }
+
+  Future<void> _consumePendingVaultAttachment(
+    DatabaseExecutor txn,
+    AttachmentItem item,
+    int caseId,
+  ) async {
+    if (item.storageKind != 'vault') return;
+    final vaultId = item.vaultId;
+    if (vaultId == null || !_isValidVaultId(vaultId)) {
+      throw StateError('अटैचमेंट का सुरक्षित recovery journal नहीं मिला।');
+    }
+    await commitStagedAttachmentJournal(
+      txn,
+      vaultId: vaultId,
+      filePath: item.filePath,
+      fileName: item.fileName,
+      fileType: item.fileType,
+      caseId: caseId,
+    );
+  }
+
+  /// Reconciles the encrypted-file and SQLCipher metadata sides after a restart.
+  /// All states are idempotent and any mismatch fails closed without deletion.
+  Future<void> reconcilePendingAttachmentFileOperations() async {
+    final db = await database;
+    final vault = AttachmentVaultService.instance;
+    final pending = await db.query(
+      tableAttachmentWriteJournal,
+      orderBy: 'created_at_utc ASC, vault_id ASC',
+    );
+
+    for (final operation in pending) {
+      final vaultId = (operation['vault_id'] ?? '').toString();
+      if (!_isValidVaultId(vaultId)) {
+        throw StateError('एक attachment recovery record अमान्य है; रजिस्टर सुरक्षित रूप से लॉक रखा गया।');
+      }
+      final expectedStage = await vault.stagingPathFor(vaultId);
+      final expectedFile = await vault.finalPathFor(vaultId);
+      if (operation['staging_path'] != expectedStage ||
+          operation['file_path'] != expectedFile) {
+        throw StateError('एक attachment recovery path सत्यापित नहीं हुआ; कोई फ़ाइल नहीं हटाई गई।');
+      }
+
+      final status = (operation['status'] ?? '').toString();
+      if (status == 'discard_pending') {
+        await vault.deleteVaultArtifacts(vaultId);
+        final removed = await db.delete(
+          tableAttachmentWriteJournal,
+          where: 'vault_id = ? AND status = ?',
+          whereArgs: [vaultId, 'discard_pending'],
+        );
+        if (removed != 1) throw StateError('लंबित अटैचमेंट हटाने का journal पूरा नहीं हुआ।');
+        continue;
+      }
+      if (status != 'pending' && status != 'ready') {
+        throw StateError('एक attachment recovery स्थिति अमान्य है; कोई फ़ाइल नहीं बदली गई।');
+      }
+
+      final linkedRows = await db.query(
+        tableAttachments,
+        where: 'vault_id = ? AND storage_kind = ?',
+        whereArgs: [vaultId, 'vault'],
+      );
+      if (linkedRows.length > 1) {
+        throw StateError('एक vault attachment के duplicate records मिले; recovery रोक दी गई।');
+      }
+      if (linkedRows.isNotEmpty) {
+        final row = linkedRows.single;
+        if (row['file_path'] != expectedFile ||
+            row['file_name'] != operation['file_name'] ||
+            row['file_type'] != operation['file_type'] ||
+            row['case_id'] != operation['case_id'] ||
+            !await vault.isAvailableVaultFile(expectedFile)) {
+          throw StateError('Attachment metadata journal से मेल नहीं खाता; recovery रोक दी गई।');
+        }
+        final removed = await db.delete(
+          tableAttachmentWriteJournal,
+          where: 'vault_id = ?',
+          whereArgs: [vaultId],
+        );
+        if (removed != 1) throw StateError('Attachment journal पूरा नहीं हुआ।');
+        continue;
+      }
+
+      if (status == 'pending') {
+        final promoted = await vault.promoteStagedFile(vaultId);
+        if (!promoted) {
+          // No staged or final bytes exist; no attachment row was committed.
+          final removed = await db.delete(
+            tableAttachmentWriteJournal,
+            where: 'vault_id = ? AND status = ?',
+            whereArgs: [vaultId, 'pending'],
+          );
+          if (removed != 1) throw StateError('खाली pending journal साफ़ नहीं हुआ।');
+          continue;
+        }
+      }
+      if (!await vault.isAvailableVaultFile(expectedFile)) {
+        throw StateError('एक pending encrypted attachment सत्यापित नहीं हुआ; ciphertext सुरक्षित रखा गया।');
+      }
+
+      final caseId = operation['case_id'] as int?;
+      if (caseId == null) {
+        if (status == 'pending') {
+          final changed = await db.update(
+            tableAttachmentWriteJournal,
+            {'status': 'ready'},
+            where: 'vault_id = ? AND status = ?',
+            whereArgs: [vaultId, 'pending'],
+          );
+          if (changed != 1) throw StateError('Unassigned attachment journal update failed.');
+        }
+        continue;
+      }
+
+      final ownerCaseRows = await db.query(
+        tableCases,
+        columns: ['archived_at_utc', 'deleted_at_utc'],
+        where: 'id = ?',
+        whereArgs: [caseId],
+        limit: 1,
+      );
+      final caseUnavailable = ownerCaseRows.isEmpty ||
+          ownerCaseRows.single['archived_at_utc'] != null ||
+          ownerCaseRows.single['deleted_at_utc'] != null;
+      if (caseUnavailable) {
+        await db.transaction((txn) async {
+          final changed = await txn.update(
+            tableAttachmentWriteJournal,
+            {'case_id': null, 'status': 'ready'},
+            where: 'vault_id = ? AND case_id = ?',
+            whereArgs: [vaultId, caseId],
+          );
+          if (changed != 1) throw StateError('Orphan attachment journal update failed.');
+          await AuditTrailService.append(
+            txn,
+            eventType: 'attachment.recovery_unassigned',
+            entityType: 'attachment',
+            entityId: vaultId,
+            details: const {'reason': 'target_case_unavailable'},
+          );
+        });
+        continue;
+      }
+
+      await db.transaction((txn) async {
+        await _ensureCaseActive(txn, caseId);
+        final linked = await txn.query(
+          tableAttachments,
+          columns: ['id', 'case_id', 'file_path'],
+          where: 'vault_id = ? AND storage_kind = ?',
+          whereArgs: [vaultId, 'vault'],
+          limit: 1,
+        );
+        if (linked.isEmpty) {
+          final id = await txn.insert(tableAttachments, {
+            'case_id': caseId,
+            'file_name': operation['file_name'],
+            'file_path': expectedFile,
+            'file_type': operation['file_type'],
+            'storage_kind': 'vault',
+            'vault_id': vaultId,
+          }, conflictAlgorithm: ConflictAlgorithm.abort);
+          await AuditTrailService.append(
+            txn,
+            eventType: 'attachment.created',
+            entityType: 'attachment',
+            entityId: id.toString(),
+            details: {'case_id': caseId, 'recovered': true},
+          );
+        } else if (linked.single['case_id'] != caseId ||
+            linked.single['file_path'] != expectedFile) {
+          throw StateError('Recovered attachment किसी दूसरे record से जुड़ा है।');
+        }
+        final removed = await txn.delete(
+          tableAttachmentWriteJournal,
+          where: 'vault_id = ?',
+          whereArgs: [vaultId],
+        );
+        if (removed != 1) throw StateError('Recovered attachment journal commit नहीं हुआ।');
+      });
+    }
+
+    await processPendingAttachmentFileDeletions();
   }
 
   Future<int> archiveCase(int id, {required String reason}) async {
@@ -1442,6 +1906,10 @@ class DatabaseHelper {
   Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
     final db = await database;
     return db.transaction((txn) async {
+      final unresolvedWrites = await txn.query(tableAttachmentWriteJournal, columns: ['vault_id']);
+      if (unresolvedWrites.isNotEmpty) {
+        throw StateError('Pending attachment recovery must finish before exporting a backup.');
+      }
       await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
         details: const {'format': 'database_snapshot'});
       final cases = await txn.query(tableCases, orderBy: 'id ASC');
@@ -1696,9 +2164,15 @@ class DatabaseHelper {
   // Attachment CRUD
   Future<int> addAttachment(AttachmentItem item) async {
     final db = await database;
+    if (item.storageKind == 'vault' &&
+        (item.vaultId == null ||
+            !await AttachmentVaultService.instance.isAvailableVaultFile(item.filePath))) {
+      throw StateError('Encrypted attachment सत्यापित नहीं हुआ; रिकॉर्ड नहीं जोड़ा गया।');
+    }
     return db.transaction((txn) async {
       await _ensureCaseActive(txn, item.caseId);
       final id = await txn.insert(tableAttachments, item.toMap()..remove('id'));
+      await _consumePendingVaultAttachment(txn, item, item.caseId);
       await AuditTrailService.append(txn, eventType: 'attachment.created', entityType: 'attachment',
         entityId: '$id', details: {'case_id': item.caseId});
       return id;
