@@ -294,6 +294,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_s08_crash_recovery.py
 
+      - name: Test portable backup and recovery contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_portable_backup_contract.py
+
       - name: Test S09 diagnostics privacy contract
         shell: bash
         run: |
