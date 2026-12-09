@@ -100,6 +100,9 @@ require("न्यायालय स्थानांतरण", detail, "tran
 require("मुकदमा फिर खोलें", detail, "reopen action in case detail")
 require("if (event.detail.isNotEmpty) Text(event.detail)", detail, "show transfer/reopen detail in case history")
 require("enabled: widget.existingCase == null", form, "existing case court cannot be changed through ordinary edit")
+require("_customCourtCtrl.text = c.courtName;", form, "legacy manual court value including अन्य is preserved in edit form")
+if "_customCourtCtrl.text = c.courtName == 'अन्य' ? ''" in form:
+    raise SystemExit("Legacy court fallback must not be cleared on edit")
 require("पहले कारण सहित मुकदमा फिर खोलें", form, "disposed outcome remains read-only")
 require("enabled: widget.existingCase == null ||", form, "disposed outcome note is read-only")
 require("न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।", database, "database transfer bypass guard")
