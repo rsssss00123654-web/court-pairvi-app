@@ -88,6 +88,7 @@ class _BackupScreenState extends State<BackupScreen> {
           return;
         }
         await FullBackup.restore(File(picked.files.single.path!), password);
+        if (!mounted) return;
         widget.onDataChanged();
 
         var remindersReady = true;
