@@ -94,7 +94,34 @@ if "offset: _tasks.length" not in home_source:
     raise SystemExit("Dashboard task pagination does not use the loaded offset")
 if "await NotificationHelper.scheduleTaskReminder(" not in backup_screen_source:
     raise SystemExit("Restored task reminders are not re-scheduled")
-if "if (task.id == null || task.isDone || task.reminderAtUtc == null) continue;" not in backup_screen_source:
-    raise SystemExit("Restore reminder sync does not skip completed tasks or tasks without reminders")
+restore_helper_start = backup_screen_source.find(
+    "Future<List<PairviTask>> _getPendingReminderTasksForRestore()"
+)
+restore_helper_end = backup_screen_source.find(
+    "Future<void> _fullBackup(bool restore)", restore_helper_start
+)
+if restore_helper_start < 0 or restore_helper_end < 0:
+    raise SystemExit("Paginated restore reminder helper is missing")
+restore_helper = backup_screen_source[restore_helper_start:restore_helper_end]
+for required in (
+    "const pageSize = 500;",
+    "limit: pageSize",
+    "offset: offset",
+    "offset += page.length;",
+    "if (page.length < pageSize) break;",
+    "task.id != null && !task.isDone && task.reminderAtUtc != null",
+):
+    if required not in restore_helper:
+        raise SystemExit(f"Restore reminder pagination/filter is incomplete: {required}")
+if "getPairviTasks(limit: 500)" in backup_screen_source:
+    raise SystemExit("Restore reminder sync still truncates the task list at 500")
+permission_guard = backup_screen_source.find("if (reminderTasks.isNotEmpty)")
+permission_request = backup_screen_source.find(
+    "NotificationHelper.requestNotificationPermission()", permission_guard
+)
+if permission_guard < 0 or permission_request < permission_guard:
+    raise SystemExit("Restore must find eligible reminders before asking for notification permission")
+if "reminderTasks.isEmpty" not in backup_screen_source:
+    raise SystemExit("Restore should report when there are no eligible reminders")
 
 print("D04 task schema/order/backup/reminder regression tests passed:", ids)
