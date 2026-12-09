@@ -79,7 +79,8 @@ if "'case_checklist_items'," not in backup[backup.find("const relatedTables"):]:
     raise SystemExit("Restore does not validate checklist-to-case relationships")
 
 for required_text in (
-    "length: 4",
+    "length: 5",
+    "Tab(text: 'संबंधित मुकदमे')",
     "Tab(text: 'तैयारी')",
     "_buildChecklistTab()",
     "_setCaseChecklistItemDone",
