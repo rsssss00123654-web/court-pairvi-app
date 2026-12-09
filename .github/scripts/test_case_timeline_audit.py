@@ -13,8 +13,8 @@ if "limit: safeLimit" not in database or "limit = 100" not in database:
     raise SystemExit("C01 audit query must be bounded")
 if "entity_id = ?" not in database or "details_json = ?" not in database:
     raise SystemExit("C01 query must scope direct and case-linked audit records")
-if "event_type IN ('case.created', 'case.updated', 'case.imported')" not in database:
-    raise SystemExit("C01 case records must be restricted to allow-listed event types")
+if "event_type IN ('case.created', 'case.updated', 'case.imported'," not in database:
+    raise SystemExit("C01/C03 case records must be restricted to allow-listed event types")
 if "event_type = 'accused.replaced'" not in database or "event_type = 'witnesses.replaced'" not in database:
     raise SystemExit("C01 group records must be restricted to their matching event types")
 if "details_json = ? AND event_type IN ('witness.created', 'attachment.created')" not in database:
