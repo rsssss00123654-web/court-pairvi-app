@@ -404,10 +404,11 @@ class PortableBackupService {
       }
 
       final raf = await importCopy.open(mode: FileMode.read);
-      final sink = ciphertextFile.openWrite();
+      IOSink? sink;
       var sinkClosed = false;
       try {
         await raf.setPosition(headerInfo.payloadOffset);
+        sink = ciphertextFile.openWrite();
         while (true) {
           final chunk = await raf.read(64 * 1024);
           if (chunk.isEmpty) break;
@@ -417,7 +418,7 @@ class PortableBackupService {
         await sink.close();
         sinkClosed = true;
       } finally {
-        if (!sinkClosed) {
+        if (sink != null && !sinkClosed) {
           try {
             await sink.close();
           } catch (_) {
