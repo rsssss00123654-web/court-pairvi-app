@@ -42,6 +42,8 @@ if "DatabaseHelper.instance.getFilteredCases(query: query)" not in main:
     raise SystemExit("Quick action picker does not reuse the database search for witness names")
 if "request != _searchGeneration" not in main:
     raise SystemExit("Quick action picker does not guard against stale asynchronous search results")
+if "_filteredCases = [];" not in main:
+    raise SystemExit("Quick action picker keeps stale case results selectable during a new search")
 if "item.year.toString()" not in main or "item.courtName" not in main:
     raise SystemExit("Quick action picker lost its year or court-name search")
 if "EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?)" not in database:
