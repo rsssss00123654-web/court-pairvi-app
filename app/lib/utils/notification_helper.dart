@@ -57,6 +57,54 @@ class NotificationHelper {
     return true;
   }
 
+  static int _taskNotificationId(int taskId) {
+    if (taskId <= 0 || taskId > 1000000000) {
+      throw RangeError.range(taskId, 1, 1000000000, 'taskId');
+    }
+    // Reserved namespace; daily and test reminders use IDs 1001 and 1002.
+    return 1000000000 + taskId;
+  }
+
+  static Future<bool> scheduleTaskReminder({
+    required int taskId,
+    required String taskTitle,
+    required DateTime reminderAtUtc,
+  }) async {
+    final id = _taskNotificationId(taskId);
+    if (!await requestNotificationPermission()) return false;
+    final scheduled = tz.TZDateTime.from(reminderAtUtc.toUtc(), tz.local);
+    if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) {
+      await _plugin.cancel(id);
+      return false;
+    }
+
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'pairvi_task_channel',
+        'कार्य रिमाइंडर',
+        channelDescription: 'नियत कार्य के लिए उपयोगकर्ता द्वारा तय किया गया अलर्ट',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
+    // Same ID replaces the previous instance if the user edits the reminder.
+    await _plugin.cancel(id);
+    await _plugin.zonedSchedule(
+      id,
+      'कोर्ट पैरवी कार्य रिमाइंडर',
+      taskTitle,
+      scheduled,
+      details,
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+    );
+    return true;
+  }
+
+  static Future<void> cancelTaskReminder(int taskId) async {
+    await _plugin.cancel(_taskNotificationId(taskId));
+  }
+
   static Future<void> showInstantTestAlert(int todayCount) async {
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
