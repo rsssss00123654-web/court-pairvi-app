@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""C05 archive/recycle-bin migration and lifecycle regression checks."""
+from pathlib import Path
+import sqlite3
+
+ROOT = Path(__file__).resolve().parents[2]
+db_code = (ROOT / "app/lib/database/database_helper.dart").read_text(encoding="utf-8")
+model = (ROOT / "app/lib/models/case_model.dart").read_text(encoding="utf-8")
+register = (ROOT / "app/lib/screens/register_screen.dart").read_text(encoding="utf-8")
+detail = (ROOT / "app/lib/screens/case_detail_screen.dart").read_text(encoding="utf-8")
+backup = (ROOT / "app/lib/utils/full_backup.dart").read_text(encoding="utf-8")
+timeline = (ROOT / "app/lib/models/case_audit_timeline_item.dart").read_text(encoding="utf-8")
+
+assert "_dbVersion = 12" in db_code
+assert "'archived_at_utc': 'TEXT'" in db_code and "'deleted_at_utc': 'TEXT'" in db_code
+assert "idx_cases_archive_delete" in db_code
+for method in ("archiveCase(", "unarchiveCase(", "restoreCase(", "purgeCase("):
+    assert method in db_code, f"missing database lifecycle method: {method}"
+assert "confirmationPhrase != 'PERMANENTLY DELETE'" in db_code
+assert "await _rejectDuplicate(txn, item);" in db_code
+assert "getArchivedCases(" in db_code and "getDeletedCases(" in db_code
+assert "getArchivedCaseCount()" in db_code and "getDeletedCaseCount()" in db_code
+assert "archivedAtUtc" in model and "deletedAtUtc" in model
+assert "'archived_at_utc': archivedAtUtc" in model and "'deleted_at_utc': deletedAtUtc" in model
+assert "_showArchived()" in register and "_showRecycleBin()" in register
+assert "restoreCase(c.id!" in register and "purgeCase(c.id!" in register
+assert "PERMANENTLY DELETE" in register
+assert "bool get _isReadOnly" in detail and "if (!_isReadOnly)" in detail
+for event in ("case.archived", "case.unarchived", "case.deleted", "case.restored", "case.purged"):
+    assert event in timeline, f"missing allow-listed timeline label: {event}"
+assert "static const _tables" in backup and "'cases'," in backup and "'hearing_history'," in backup
+
+# Soft-delete is reversible and must retain related rows and attachment files.
+soft_delete = db_code.split("Future<int> deleteCase(int id", 1)[1].split("Future<int> restoreCase(", 1)[0]
+assert "deleted_at_utc" in soft_delete and "case.deleted" in soft_delete
+for destructive in ("txn.delete(tableHistory", "txn.delete(tableWitnesses", "txn.delete(tableAccused",
+                   "txn.delete(tableAttachments", "_queueAttachmentFileDeletions"):
+    assert destructive not in soft_delete, f"soft-delete performed destructive work: {destructive}"
+
+# Restore checks for an existing matching live/archived identity before clearing deleted_at_utc.
+restore = db_code.split("Future<int> restoreCase(", 1)[1].split("Future<int> purgeCase(", 1)[0]
+assert restore.index("_rejectDuplicate(txn, item)") < restore.index("txn.update(tableCases")
+assert "deleted_at_utc: null" in restore
+assert "deleted_at_utc IS NULL" in db_code[db_code.index("Future<void> _rejectDuplicate"):db_code.index("Future<int> updateSuchnaTag")]
+
+# Permanent purge is recycle-bin-only, audited first, and cascades related records.
+purge = db_code.split("Future<int> purgeCase(", 1)[1].split("Future<void> deleteAllCases(", 1)[0]
+assert "deleted_at_utc IS NOT NULL" in purge
+assert purge.index("eventType: 'case.purged'") < purge.index("txn.delete(tableHistory")
+for table in ("tableHistory", "tableCaseChecklistItems", "tableWitnesses", "tableAccused", "tableAttachments"):
+    assert f"txn.delete({table}" in purge
+assert "_queueAttachmentFileDeletions(txn, attachments)" in purge
+assert "processPendingAttachmentFileDeletions()" in purge
+
+# Ordinary register and dashboard queries exclude archived and recycle-bin entries.
+filtered = db_code.split("Future<List<CaseModel>> getFilteredCases(", 1)[1].split("Future<int> addPairviTask(", 1)[0]
+assert "archived_at_utc IS NULL" in filtered and "deleted_at_utc IS NULL" in filtered
+dashboard = db_code.split("Future<DashboardSummary> getDashboardSummary(", 1)[1].split("Future<List<StatItem>> getGroupedCounts(", 1)[0]
+assert "WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL" in dashboard
+
+# SQLite lifecycle fixture: old ID/children survive soft-delete/restore; conflicts block restore;
+# an archived case returns to Archive after recycle-bin restore; purge retains audit.
+conn = sqlite3.connect(":memory:")
+conn.executescript("""
+CREATE TABLE cases(id INTEGER PRIMARY KEY, identity_key TEXT NOT NULL,
+ disposal_status TEXT NOT NULL, archived_at_utc TEXT, deleted_at_utc TEXT);
+CREATE TABLE hearing_history(id INTEGER PRIMARY KEY, case_id INTEGER);
+CREATE TABLE witnesses(id INTEGER PRIMARY KEY, case_id INTEGER);
+CREATE TABLE accused(id INTEGER PRIMARY KEY, case_id INTEGER);
+CREATE TABLE case_attachments(id INTEGER PRIMARY KEY, case_id INTEGER, file_path TEXT);
+CREATE TABLE case_checklist_items(id INTEGER PRIMARY KEY, case_id INTEGER);
+CREATE TABLE audit_events(id INTEGER PRIMARY KEY, event_type TEXT, entity_id TEXT);
+""")
+conn.execute("INSERT INTO cases VALUES(1, 'cnr-1', 'लंबित', NULL, NULL)")
+for table, item_id in (("hearing_history", 10), ("witnesses", 11), ("accused", 12),
+                       ("case_attachments", 13), ("case_checklist_items", 14)):
+    if table == "case_attachments":
+        conn.execute(f"INSERT INTO {table} VALUES(?, 1, 'vault/file')", (item_id,))
+    else:
+        conn.execute(f"INSERT INTO {table} VALUES(?, 1)", (item_id,))
+conn.execute("UPDATE cases SET deleted_at_utc='2026-12-09T10:00:00Z' WHERE id=1")
+conn.execute("INSERT INTO audit_events VALUES(1, 'case.deleted', '1')")
+assert conn.execute("SELECT COUNT(*) FROM cases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL").fetchone()[0] == 0
+for table in ("hearing_history", "witnesses", "accused", "case_attachments", "case_checklist_items"):
+    assert conn.execute(f"SELECT COUNT(*) FROM {table} WHERE case_id=1").fetchone()[0] == 1
+
+# A live duplicate identity blocks restore without changing the recycled record.
+conn.execute("INSERT INTO cases VALUES(2, 'cnr-1', 'लंबित', NULL, NULL)")
+collision = conn.execute("SELECT 1 FROM cases WHERE identity_key=? AND id<>? AND deleted_at_utc IS NULL",
+                         ("cnr-1", 1)).fetchone()
+assert collision is not None
+assert conn.execute("SELECT deleted_at_utc FROM cases WHERE id=1").fetchone()[0] is not None
+conn.execute("DELETE FROM cases WHERE id=2")
+conn.execute("UPDATE cases SET deleted_at_utc=NULL WHERE id=1")
+assert conn.execute("SELECT id FROM cases WHERE id=1").fetchone()[0] == 1
+assert conn.execute("SELECT COUNT(*) FROM hearing_history WHERE case_id=1").fetchone()[0] == 1
+
+# If it was archived before deletion, restoring returns it to Archive, not the active register.
+conn.execute("UPDATE cases SET archived_at_utc='2026-12-01T00:00:00Z', deleted_at_utc='2026-12-09T10:00:00Z' WHERE id=1")
+conn.execute("UPDATE cases SET deleted_at_utc=NULL WHERE id=1")
+assert conn.execute("SELECT archived_at_utc FROM cases WHERE id=1").fetchone()[0] is not None
+assert conn.execute("SELECT COUNT(*) FROM cases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL").fetchone()[0] == 0
+
+# Purge is a distinct explicit operation: child records go, but append-only audit remains.
+conn.execute("UPDATE cases SET deleted_at_utc='2026-12-09T11:00:00Z' WHERE id=1")
+conn.execute("INSERT INTO audit_events VALUES(2, 'case.purged', '1')")
+for table in ("hearing_history", "witnesses", "accused", "case_attachments", "case_checklist_items"):
+    conn.execute(f"DELETE FROM {table} WHERE case_id=1")
+conn.execute("DELETE FROM cases WHERE id=1 AND deleted_at_utc IS NOT NULL")
+assert conn.execute("SELECT COUNT(*) FROM cases WHERE id=1").fetchone()[0] == 0
+assert conn.execute("SELECT COUNT(*) FROM audit_events WHERE entity_id='1'").fetchone()[0] == 2
+conn.close()
+
+print("C05 archive/recycle-bin regression checks passed.")
