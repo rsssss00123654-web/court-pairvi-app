@@ -17,8 +17,11 @@ class NotificationHelper {
   static Future<bool> requestNotificationPermission() async {
     final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     if (android == null) return true;
-    return await android.requestNotificationsPermission() ??
-        await android.areNotificationsEnabled() ?? true;
+    final requested = await android.requestNotificationsPermission();
+    if (requested != null) return requested;
+    // A missing platform result is not proof of consent. Fail closed so
+    // reminder scheduling stays optional and core case/backup data is unaffected.
+    return await android.areNotificationsEnabled() ?? false;
   }
 
   /// सुबह तय समय पर दैनिक पैरवी रिमाइंडर शेड्यूल करता है
