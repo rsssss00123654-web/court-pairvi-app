@@ -8,6 +8,7 @@ database_source = (root / "app/lib/database/database_helper.dart").read_text(enc
 backup_source = (root / "app/lib/utils/full_backup.dart").read_text(encoding="utf-8")
 notification_source = (root / "app/lib/utils/notification_helper.dart").read_text(encoding="utf-8")
 home_source = (root / "app/lib/screens/home_screen.dart").read_text(encoding="utf-8")
+backup_screen_source = (root / "app/lib/screens/backup_screen.dart").read_text(encoding="utf-8")
 
 if "static const int _dbVersion = 8;" not in database_source:
     raise SystemExit("D04 schema version 8 migration is missing")
@@ -65,12 +66,19 @@ if "'pairvi_tasks'" not in backup_source or "rawTables[table] == null" not in ba
 
 if "return 1000000000 + taskId;" not in notification_source:
     raise SystemExit("Stable task notification ID namespace is missing")
-reminder_section = notification_source[notification_source.find("scheduleTaskReminder"):]
+reminder_section = notification_source[notification_source.find("static Future<bool> scheduleTaskReminder"):]
 cancel_position = reminder_section.find("await _plugin.cancel(id);")
+permission_position = reminder_section.find("requestNotificationPermission()")
 schedule_position = reminder_section.find("await _plugin.zonedSchedule(")
-if cancel_position < 0 or schedule_position < 0 or cancel_position > schedule_position:
-    raise SystemExit("Task reminder reschedule does not cancel the previous notification first")
+if cancel_position < 0 or permission_position < 0 or cancel_position > permission_position:
+    raise SystemExit("Task reminder must cancel the stale schedule before permission checks")
+if schedule_position < 0 or permission_position > schedule_position:
+    raise SystemExit("Task reminder should schedule only after permission is granted")
 if "await NotificationHelper.cancelTaskReminder(task.id!);" not in home_source:
-    raise SystemExit("Completing a task does not cancel its reminder")
+    raise SystemExit("Completing/deleting a task does not cancel its reminder")
+if "await NotificationHelper.scheduleTaskReminder(" not in backup_screen_source:
+    raise SystemExit("Restored task reminders are not re-scheduled")
+if "if (task.id == null || task.isDone || task.reminderAtUtc == null) continue;" not in backup_screen_source:
+    raise SystemExit("Restore reminder sync does not skip completed tasks or tasks without reminders")
 
 print("D04 task schema/order/backup/reminder regression tests passed:", ids)
