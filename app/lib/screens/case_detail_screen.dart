@@ -160,6 +160,224 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     noteCtrl.dispose();
   }
 
+  Future<void> _transferCase() async {
+    final caseId = widget.caseItem.id;
+    if (caseId == null) return;
+    final customCourtCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController();
+    final manualCourt = AppConstants.courts.last;
+    var selectedCourt = AppConstants.courts.firstWhere(
+      (court) => court != widget.caseItem.courtName && court != manualCourt,
+      orElse: () => manualCourt,
+    );
+    var transferDate = DateTime.now();
+    var validationError = '';
+
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('न्यायालय स्थानांतरण दर्ज करें'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('वर्तमान न्यायालय: ${widget.caseItem.courtName}'),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: selectedCourt,
+                  decoration: const InputDecoration(
+                    labelText: 'नया न्यायालय',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: AppConstants.courts
+                      .map((court) => DropdownMenuItem<String>(
+                            value: court,
+                            child: Text(court),
+                          ))
+                      .toList(),
+                  onChanged: (value) => setDlg(() {
+                    selectedCourt = value ?? selectedCourt;
+                    validationError = '';
+                  }),
+                ),
+                if (selectedCourt == manualCourt) ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: customCourtCtrl,
+                    maxLength: 120,
+                    decoration: const InputDecoration(
+                      labelText: 'नए न्यायालय का नाम',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.calendar_today, size: 16),
+                  label: Text(
+                    'स्थानांतरण तारीख़: ${AppConstants.formatDisplayDate(AppConstants.toYmd(transferDate))}',
+                  ),
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: transferDate,
+                      firstDate: DateTime(1990),
+                      lastDate: DateTime(2040),
+                    );
+                    if (picked != null) setDlg(() => transferDate = picked);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: reasonCtrl,
+                  maxLength: 1000,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'स्थानांतरण का कारण *',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setDlg(() => validationError = ''),
+                ),
+                if (validationError.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      validationError,
+                      style: const TextStyle(color: Colors.red),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द करें'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final targetCourt = selectedCourt == manualCourt
+                    ? customCourtCtrl.text.trim()
+                    : selectedCourt;
+                if (targetCourt.isEmpty || targetCourt.length > 120) {
+                  setDlg(() => validationError = 'नए न्यायालय का सही नाम लिखें।');
+                  return;
+                }
+                if (targetCourt == widget.caseItem.courtName.trim()) {
+                  setDlg(() => validationError = 'नया न्यायालय वर्तमान न्यायालय से अलग होना चाहिए।');
+                  return;
+                }
+                if (reasonCtrl.text.trim().isEmpty) {
+                  setDlg(() => validationError = 'स्थानांतरण का कारण आवश्यक है।');
+                  return;
+                }
+                Navigator.pop(ctx, {
+                  'court': targetCourt,
+                  'date': AppConstants.toYmd(transferDate),
+                  'reason': reasonCtrl.text.trim(),
+                });
+              },
+              child: const Text('स्थानांतरण सुरक्षित करें'),
+            ),
+          ],
+        ),
+      ),
+    );
+    customCourtCtrl.dispose();
+    reasonCtrl.dispose();
+    if (result == null || !mounted) return;
+
+    try {
+      await DatabaseHelper.instance.transferCase(
+        caseId: caseId,
+        newCourt: result['court']!,
+        transferDate: result['date']!,
+        reason: result['reason']!,
+      );
+      widget.onUpdated();
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('न्यायालय स्थानांतरण सुरक्षित नहीं हुआ: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _reopenCase() async {
+    final caseId = widget.caseItem.id;
+    if (caseId == null ||
+        !AppConstants.disposalOptions.contains(widget.caseItem.disposalStatus) ||
+        widget.caseItem.disposalStatus == 'लंबित') {
+      return;
+    }
+    final reasonCtrl = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('निस्तारित मुकदमा फिर खोलें'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('पूर्व निस्तारण: ${widget.caseItem.disposalStatus}'),
+              if (widget.caseItem.disposalNote.trim().isNotEmpty)
+                Text('पूर्व विवरण: ${widget.caseItem.disposalNote}'),
+              const SizedBox(height: 8),
+              const Text(
+                'पुराना निस्तारण विवरण इतिहास में सुरक्षित रहेगा। फिर खोलने का कारण अनिवार्य है।',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonCtrl,
+                maxLength: 1000,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'फिर खोलने का कारण *',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final clean = reasonCtrl.text.trim();
+              if (clean.isNotEmpty && clean.length <= 1000) {
+                Navigator.pop(ctx, clean);
+              }
+            },
+            child: const Text('मुकदमा फिर खोलें'),
+          ),
+        ],
+      ),
+    );
+    reasonCtrl.dispose();
+    if (reason == null || !mounted) return;
+
+    try {
+      await DatabaseHelper.instance.reopenCase(caseId: caseId, reason: reason);
+      widget.onUpdated();
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('मुकदमा फिर नहीं खुला: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _addWitness() async {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
@@ -345,6 +563,25 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Widget _buildTimelineTab() => ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _transferCase,
+                icon: const Icon(Icons.swap_horiz),
+                label: const Text('न्यायालय स्थानांतरण'),
+              ),
+              if (AppConstants.disposalOptions.contains(widget.caseItem.disposalStatus) &&
+                  widget.caseItem.disposalStatus != 'लंबित')
+                FilledButton.tonalIcon(
+                  onPressed: _reopenCase,
+                  icon: const Icon(Icons.lock_open),
+                  label: const Text('मुकदमा फिर खोलें'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
           FilledButton.icon(
             onPressed: _addHearingEntry,
             icon: const Icon(Icons.add),
@@ -363,7 +600,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                     dense: true,
                     leading: const Icon(Icons.history),
                     title: Text(event.label),
-                    subtitle: Text(event.timestampLabel),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(event.timestampLabel),
+                        if (event.detail.isNotEmpty) Text(event.detail),
+                      ],
+                    ),
                   ),
                 )),
           const SizedBox(height: 12),
