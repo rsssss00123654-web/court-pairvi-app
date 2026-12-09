@@ -33,6 +33,7 @@ assert "commitStagedAttachmentJournal(" in db
 
 for source, label in ((form, "case form"), (detail, "case detail")):
     assert "stageVaultAttachment(" in source, f"{label} bypasses durable attachment staging"
+assert "caseId: widget.existingCase?.id" not in form, "form draft attachments must stay unassigned until Save"
 assert "stageVaultBytes(" in backup and "commitStagedAttachmentJournal(" in backup
 
 assert "reconcilePendingAttachmentFileOperations()" in main
