@@ -1191,8 +1191,10 @@ class DatabaseHelper {
       if (rows.first['deleted_at_utc'] != null) throw StateError('रीसायकल बिन के मुकदमे को पहले Restore करें।');
       final changed = await txn.update(tableCases, {'archived_at_utc': null},
         where: 'id = ? AND archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
-      if (changed == 1) await AuditTrailService.append(txn, eventType: 'case.unarchived', entityType: 'case',
-        entityId: '$id', details: {'reason': cleanReason});
+      if (changed == 1) {
+        await AuditTrailService.append(txn, eventType: 'case.unarchived', entityType: 'case',
+          entityId: '$id', details: {'reason': cleanReason});
+      }
       return changed;
     });
   }
