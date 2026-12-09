@@ -404,7 +404,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   Expanded(
                     child: TextField(
                       controller: _searchCtrl,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         hintText: _draftsMode ? 'ड्राफ्ट का नाम, मुकदमा संख्या या पक्षकार खोजें...' : 'क्राइम नं., धारा, अभियुक्त या साक्षी खोजें...',
                         prefixIcon: Icon(Icons.search),
                         isDense: true,
@@ -413,10 +413,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       onChanged: (v) { _filter = _filter.copyWith(search: v); _scheduleSearchLoad(); },
                     ),
                   ),
-                  IconButton(
-                    icon: Icon(_filter.ascending ? Icons.arrow_upward : Icons.arrow_downward),
-                    onPressed: () { setState(() => _filter = _filter.copyWith(ascending: !_filter.ascending)); _loadData(); },
-                  ),
+                  if (!_draftsMode)
+                    IconButton(
+                      icon: Icon(_filter.ascending ? Icons.arrow_upward : Icons.arrow_downward),
+                      onPressed: () { setState(() => _filter = _filter.copyWith(ascending: !_filter.ascending)); _loadData(); },
+                    ),
                 ],
               ),
               const SizedBox(height: 8),
