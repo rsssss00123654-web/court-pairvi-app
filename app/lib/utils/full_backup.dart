@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../database/database_helper.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/audit_trail_service.dart';
+import 'secure_settings.dart';
 
 /// Password-protected, authenticated backup. Restore is intentionally limited
 /// to an empty register so an accidental import cannot overwrite live records.
@@ -145,7 +146,17 @@ class FullBackup {
       dir.path,
       'court-pairvi-${DateTime.now().microsecondsSinceEpoch}.pairvi',
     ));
-    return file.writeAsString(envelope, flush: true);
+    await file.writeAsString(envelope, flush: true);
+    try {
+      await SecureSettings.write(
+        'health_last_full_backup_utc',
+        DateTime.now().toUtc().toIso8601String(),
+      );
+    } catch (_) {
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
+    return file;
   }
 
   static Future<void> restore(File file, String password) async {

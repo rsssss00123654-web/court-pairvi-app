@@ -27,6 +27,9 @@ class AttachmentVaultService {
         originalFileName: originalFileName,
       );
 
+  Future<bool> isAvailableVaultFile(String vaultPath) =>
+      _storage.isAvailableVaultFile(vaultPath);
+
   /// Deletion is idempotent so a durable database cleanup journal can retry it.
   Future<void> deleteVaultFile(String vaultPath) async {
     if (vaultPath.isEmpty) return;

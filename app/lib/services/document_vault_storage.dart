@@ -355,6 +355,18 @@ class DocumentVaultStorage {
     }
   }
 
+  /// Returns false for missing, malformed, or out-of-vault paths without
+  /// exposing the path to callers or diagnostics.
+  Future<bool> isAvailableVaultFile(String vaultPath) async {
+    if (vaultPath.isEmpty) return false;
+    try {
+      await _requireVaultFile(vaultPath);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   /// Call after the database row is removed or updated.
   Future<void> deleteEncryptedFile(String vaultPath) async {
     final file = await _requireVaultFile(vaultPath);

@@ -282,6 +282,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_android_manifest.py
 
+      - name: Test generated Android health-check storage channel (S07)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_health_check_channel.py
+
       - name: Test dashboard quick action wiring
         shell: bash
         run: |

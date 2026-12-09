@@ -28,6 +28,7 @@ replacement = """class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         DocumentVaultChannel.register(this, flutterEngine)
+        HealthCheckChannel.register(this, flutterEngine)
     }
 }"""
 source, count = activity_class.subn(replacement, source, count=1)
@@ -224,3 +225,50 @@ internal object DocumentVaultChannel {
 channel_source = channel_source.replace("__PACKAGE__", package_name)
 (activity_path.parent / "DocumentVaultChannel.kt").write_text(channel_source, encoding="utf-8")
 print("Configured Tink Streaming AEAD host bridge.")
+
+
+health_channel_source = r'''package __PACKAGE__
+
+import android.os.Handler
+import android.os.Looper
+import android.os.StatFs
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+
+internal object HealthCheckChannel {
+    private const val CHANNEL = "com.pairvi.register/health"
+    private val worker = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun register(activity: FlutterFragmentActivity, engine: FlutterEngine) {
+        MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "availableStorageBytes" -> worker.execute {
+                        try {
+                            // filesDir and the encrypted database share the
+                            // app-private Android data filesystem.
+                            val bytes = StatFs(activity.filesDir.absolutePath).availableBytes
+                            mainHandler.post { result.success(bytes) }
+                        } catch (_: Exception) {
+                            mainHandler.post {
+                                result.error(
+                                    "HEALTH_STORAGE_UNAVAILABLE",
+                                    "Available device storage could not be read.",
+                                    null
+                                )
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+}
+'''
+health_channel_source = health_channel_source.replace("__PACKAGE__", package_name)
+(activity_path.parent / "HealthCheckChannel.kt").write_text(
+    health_channel_source, encoding="utf-8"
+)
