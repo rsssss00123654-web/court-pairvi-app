@@ -817,6 +817,8 @@ class DatabaseHelper {
     final db = await database;
     return db.transaction((txn) async {
       await _ensureCaseActive(txn, caseId);
+      // Both endpoints must be active: an archived/recycled related case is read-only.
+      await _ensureCaseActive(txn, relatedCaseId);
       final deleted = await txn.delete(
         tableRelatedCases,
         where: 'case_id = ? AND related_case_id = ?',
