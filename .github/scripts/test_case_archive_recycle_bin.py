@@ -40,7 +40,7 @@ for destructive in ("txn.delete(tableHistory", "txn.delete(tableWitnesses", "txn
 # Restore checks for an existing matching live/archived identity before clearing deleted_at_utc.
 restore = db_code.split("Future<int> restoreCase(", 1)[1].split("Future<int> purgeCase(", 1)[0]
 assert restore.index("_rejectDuplicate(txn, item)") < restore.index("txn.update(tableCases")
-assert "deleted_at_utc: null" in restore
+assert "'deleted_at_utc': null" in restore
 assert "deleted_at_utc IS NULL" in db_code[db_code.index("Future<void> _rejectDuplicate"):db_code.index("Future<int> updateSuchnaTag")]
 
 # Permanent purge is recycle-bin-only, audited first, and cascades related records.
