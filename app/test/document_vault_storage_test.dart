@@ -221,7 +221,7 @@ void main() {
 
     test('health availability rejects missing and out-of-vault files', () async {
       expect(
-        await vault.isAvailableVaultFile('${root.path}/v_${'a' * 32}.cpv'),
+        await vault.isAvailableVaultFile('${root.path}/v_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.cpv'),
         isFalse,
       );
       final outside = File('${sourceDirectory.path}/outside.cpv');
