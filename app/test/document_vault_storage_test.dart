@@ -329,7 +329,7 @@ void main() {
 
     test('startup blocks when committed vault files exist but protected keyset is missing', () async {
       final id = 'e' * 32;
-      final committed = File('${root.path}/v_${id}.cpv');
+      final committed = File('${root.path}/v_$id.cpv');
       await committed.writeAsBytes([0xC7, 1, 2, 3], flush: true);
 
       await expectLater(
