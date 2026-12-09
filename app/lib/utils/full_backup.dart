@@ -20,6 +20,7 @@ class FullBackup {
     'case_attachments',
     'pairvi_tasks',
     'case_checklist_items',
+    'case_drafts',
     AuditTrailService.tableName,
   ];
   static const _maxPayloadBytes = 64 * 1024 * 1024;
@@ -190,11 +191,12 @@ class FullBackup {
       throw const FormatException('बैकअप डेटा अमान्य है।');
     }
     final rawTables = decoded['tables'] as Map;
-    // Older v1/v2 payloads predate the task and case-checklist tables.
+    // Older v1/v2 payloads predate tasks, checklist and case-draft tables.
     // Missing optional tables are restored as empty collections.
     final requiredTables = _tables.where((table) =>
         table != 'pairvi_tasks' &&
         table != 'case_checklist_items' &&
+        table != 'case_drafts' &&
         (payloadVersion == 2 || table != AuditTrailService.tableName));
     for (final table in requiredTables) {
       if (rawTables[table] is! List) {
@@ -205,7 +207,7 @@ class FullBackup {
     final rowsByTable = <String, List<Map<String, dynamic>>>{};
     for (final table in _tables) {
       final rawRows = (payloadVersion == 1 && table == AuditTrailService.tableName) ||
-              ((table == 'pairvi_tasks' || table == 'case_checklist_items') && rawTables[table] == null)
+              ((table == 'pairvi_tasks' || table == 'case_checklist_items' || table == 'case_drafts') && rawTables[table] == null)
           ? const <dynamic>[]
           : rawTables[table] as List;
       rowsByTable[table] = rawRows.map((raw) {
@@ -240,6 +242,21 @@ class FullBackup {
         if (row['case_id'] is! int || !caseIds.contains(row['case_id'])) {
           throw FormatException('बैकअप में $table का केस लिंक अमान्य है।');
         }
+      }
+    }
+
+    // Draft JSON is user-controlled text, but it is only a versioned form
+    // payload. Reject malformed/oversized entries before inserting the backup.
+    for (final row in rowsByTable['case_drafts']!) {
+      final title = row['title'];
+      final encoded = row['payload_json'];
+      if (title is! String || title.trim().isEmpty || title.length > 120 ||
+          encoded is! String || encoded.length > 131072) {
+        throw const FormatException('बैकअप में केस ड्राफ्ट अमान्य है।');
+      }
+      final payload = jsonDecode(encoded);
+      if (payload is! Map || payload['version'] != 1 || payload['fields'] is! Map) {
+        throw const FormatException('बैकअप में केस ड्राफ्ट का प्रारूप अमान्य है।');
       }
     }
 
