@@ -30,6 +30,9 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   DashboardSummary? _summary;
   List<PairviTask> _tasks = [];
+  static const int _taskPageSize = 40;
+  bool _hasMoreTasks = false;
+  bool _loadingMoreTasks = false;
   bool _loading = true;
   Object? _loadError;
 
@@ -43,20 +46,46 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() { _loading = true; _loadError = null; });
     try {
       final summary = await DatabaseHelper.instance.getDashboardSummary();
-      final tasks = await DatabaseHelper.instance.getPairviTasks(limit: 40);
+      final tasks = await DatabaseHelper.instance.getPairviTasks(limit: _taskPageSize + 1);
       if (!mounted) return;
       setState(() {
         _summary = summary;
-        _tasks = tasks;
+        _hasMoreTasks = tasks.length > _taskPageSize;
+        _tasks = tasks.take(_taskPageSize).toList();
+        _loadingMoreTasks = false;
         _loading = false;
         _loadError = null;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
+        _loadingMoreTasks = false;
         _loading = false;
         _loadError = error;
       });
+    }
+  }
+
+  Future<void> _loadMoreTasks() async {
+    if (_loadingMoreTasks || !_hasMoreTasks) return;
+    setState(() => _loadingMoreTasks = true);
+    try {
+      final next = await DatabaseHelper.instance.getPairviTasks(
+        limit: _taskPageSize + 1,
+        offset: _tasks.length,
+      );
+      if (!mounted) return;
+      setState(() {
+        _tasks = [..._tasks, ...next.take(_taskPageSize)];
+        _hasMoreTasks = next.length > _taskPageSize;
+        _loadingMoreTasks = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _loadingMoreTasks = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('अगले कार्य लोड नहीं हो सके: $error')),
+      );
     }
   }
 
@@ -338,7 +367,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _tasksSection() {
-    final pending = _tasks.where((task) => !task.isDone).length;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -349,7 +377,7 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    'मेरे कार्य ($pending शेष)',
+                    'मेरे कार्य',
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -367,6 +395,17 @@ class _HomeScreenState extends State<HomeScreen> {
               )
             else
               ..._tasks.map(_taskTile),
+            if (_hasMoreTasks)
+              Align(
+                alignment: Alignment.center,
+                child: TextButton.icon(
+                  onPressed: _loadingMoreTasks ? null : _loadMoreTasks,
+                  icon: _loadingMoreTasks
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.expand_more),
+                  label: Text(_loadingMoreTasks ? 'लोड हो रहा है...' : 'और कार्य देखें'),
+                ),
+              ),
           ],
         ),
       ),
