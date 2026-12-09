@@ -781,6 +781,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_recoveringCameraData) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('कैमरे से वापस आ रही फ़ोटो की जाँच पूरी होने दें।')),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
 
@@ -1278,7 +1284,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             SizedBox(
               height: 48,
               child: FilledButton(
-                onPressed: _saving || _draftRestoreError ? null : _save,
+                onPressed: _saving || _draftRestoreError || _recoveringCameraData ? null : _save,
                 child: Text(isEdit
                     ? 'बदलाव सुरक्षित करें'
                     : widget.initialDraft == null
