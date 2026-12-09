@@ -90,40 +90,24 @@ class PortableBackupService {
   /// The returned file is the verified local copy intended for sharing.
   Future<File> export(String password) async {
     _validatePassword(password);
-    File? legacyFile;
     File? plaintextFile;
     File? ciphertextFile;
     File? stagedContainer;
     final work = await _workDirectory();
     final backupDirectory = await _backupDirectory();
     final backupId = _newId();
-    final timestamp = DateTime.now().toUtc().toIso8601String();
 
     try {
-      // Reuse the established consistent SQL snapshot and attachment journal
-      // checks, then upgrade the authenticated payload into the manifest format.
-      legacyFile = await FullBackup.export(password);
-      final legacyPayload = await _decryptLegacyEnvelope(legacyFile, password);
-      final payload = Map<String, dynamic>.from(legacyPayload);
-      payload['version'] = 3;
-      payload['backupId'] = backupId;
-      payload['schemaVersion'] = DatabaseHelper.schemaVersion;
-      payload['createdAt'] = payload['createdAt'] is String
-          ? payload['createdAt']
-          : timestamp;
-      payload['manifest'] = await BackupManifest.create(
-        payload: payload,
+      // Serialize table pages and attachment bytes to an app-private payload
+      // file without building a large in-memory JSON/base64 object.
+      plaintextFile = await FullBackup.exportPayload(
+        password,
         backupId: backupId,
-        schemaVersion: DatabaseHelper.schemaVersion,
       );
-
-      final clearBytes = utf8.encode(jsonEncode(payload));
-      if (clearBytes.length > _maxPayloadBytes) {
+      final clearLength = await plaintextFile.length();
+      if (clearLength == 0 || clearLength > _maxPayloadBytes) {
         throw StateError('बैकअप का कुल आकार 64 MiB से अधिक है।');
       }
-
-      plaintextFile = File(p.join(work.path, 'export_$backupId.plain'));
-      await plaintextFile.writeAsBytes(clearBytes, flush: true);
 
       final keyset = await _crypto.createKeyset();
       final salt = _randomBytes(16);
@@ -206,7 +190,7 @@ class PortableBackupService {
       }
       rethrow;
     } finally {
-      for (final file in [legacyFile, plaintextFile, ciphertextFile, stagedContainer]) {
+      for (final file in [plaintextFile, ciphertextFile, stagedContainer]) {
         if (file != null && await file.exists()) {
           try {
             await file.delete();
