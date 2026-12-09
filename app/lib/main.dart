@@ -454,13 +454,13 @@ class _CaseQuickActionPickerDialogState
                                   ),
                                   title: Text(
                                     item.parties.isEmpty
-                                        ? 'मुकदमा \${item.mukadmaNo}'
+                                        ? 'मुकदमा ${item.mukadmaNo}'
                                         : item.parties,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   subtitle: Text(
-                                    'मु.अ.सं. \${item.crimeNo}/\${item.year} • \${item.courtName} • \${AppConstants.formatDisplayDate(item.nextDate)}',
+                                    'मु.अ.सं. ${item.crimeNo}/${item.year} • ${item.courtName} • ${AppConstants.formatDisplayDate(item.nextDate)}',
                                   ),
                                   onTap: () => Navigator.pop(context, item),
                                 );
