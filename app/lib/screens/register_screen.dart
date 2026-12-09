@@ -193,7 +193,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
       MaterialPageRoute(builder: (_) => CaseFormScreen(initialDraft: draft)),
     );
     if (result == 'activated' && mounted) {
-      setState(() => _draftsMode = false);
+      setState(() {
+        _draftsMode = false;
+        _filter = const RegisterFilter();
+        _searchCtrl.clear();
+      });
       widget.onDataChanged();
       await _loadData();
       await _loadDraftCount();
