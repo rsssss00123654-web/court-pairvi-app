@@ -190,7 +190,7 @@ filtered_end = database.find("Future<int> addPairviTask(", filtered_start)
 if filtered_start < 0 or filtered_end < 0:
     raise SystemExit("Active register query boundaries are missing")
 active_register_query = database[filtered_start:filtered_end]
-if "FROM $tableCases" not in active_register_query or "FROM $tableCaseDrafts" in active_register_query:
+if "db.query(\n      tableCases," not in active_register_query or "tableCaseDrafts" in active_register_query:
     raise SystemExit("Incomplete drafts must not leak into the active register query")
 
 dashboard_sql = database[database.find("Future<DashboardSummary> getDashboardSummary"):]
