@@ -20,6 +20,8 @@ class RecentActivityItem {
   static const Map<String, String> _labels = {
     'case.created': 'मुकदमा जोड़ा गया',
     'case.updated': 'मुकदमे में बदलाव किया गया',
+    'case.transferred': 'मुकदमा दूसरे न्यायालय में स्थानांतरित किया गया',
+    'case.reopened': 'निस्तारित मुकदमा फिर खोला गया',
     'case.deleted': 'मुकदमा हटाया गया',
     'case.deleted_all': 'रजिस्टर के मुकदमे हटाए गए',
     'case.imported': 'मुकदमा आयात किया गया',
