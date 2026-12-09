@@ -7,6 +7,7 @@ import 'screens/app_lock_screen.dart';
 import 'screens/backup_screen.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/case_form_screen.dart';
+import 'screens/case_detail_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/officer_report_screen.dart';
 import 'screens/register_screen.dart';
@@ -193,11 +194,105 @@ class _MainShellState extends State<MainShell> {
     if (saved == true) _triggerRefresh();
   }
 
+  Future<void> _openCaseQuickAction(CaseDetailQuickAction action) async {
+    List<CaseModel> cases;
+    try {
+      cases = await DatabaseHelper.instance.getAllCases();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('मुकदमे लोड नहीं हो सके: $error')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    if (cases.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('पहले एक मुकदमा जोड़ें।')),
+      );
+      return;
+    }
+
+    final selected = await showDialog<CaseModel>(
+      context: context,
+      builder: (_) => _CaseQuickActionPickerDialog(cases: cases),
+    );
+    if (!mounted || selected == null) return;
+
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CaseDetailScreen(
+          caseItem: selected,
+          onUpdated: _triggerRefresh,
+          initialQuickAction: action,
+        ),
+      ),
+    );
+    if (mounted) _triggerRefresh();
+  }
+
+  Future<void> _openSearch() async {
+    final controller = TextEditingController();
+    final query = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('रजिस्टर में खोजें'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textInputAction: TextInputAction.search,
+          decoration: const InputDecoration(
+            labelText: 'मुकदमा, अपराध संख्या, नाम या धारा',
+            prefixIcon: Icon(Icons.search),
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('खोजें'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || query == null) return;
+    if (query.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('खोजने के लिए कोई शब्द लिखें।')),
+      );
+      return;
+    }
+    _openRegisterWithFilter(RegisterFilter(search: query.trim()));
+  }
+
+  void _openReports() => setState(() => _tabIndex = 2);
+
+  void _openBackup() => setState(() => _tabIndex = 4);
+
   @override
   Widget build(BuildContext context) {
     final titles = ['कोर्ट पैरवी रजिस्टर', 'रजिस्टर सूची', 'अधिकारी सूचना प्रारूप', 'सांख्यिकी व सज़ा दर', 'रिपोर्ट व बैकअप'];
     final Widget body = switch (_tabIndex) {
-      0 => HomeScreen(key: ValueKey('h_$_refreshToken'), onOpenRegister: _openRegisterWithFilter, onAddCase: () => _openCaseForm(), onEditCase: (c) => _openCaseForm(c), onOpenCalendar: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CalendarScreen(onDataChanged: _triggerRefresh)))),
+      0 => HomeScreen(
+        key: ValueKey('h_$_refreshToken'),
+        onOpenRegister: _openRegisterWithFilter,
+        onAddCase: () => _openCaseForm(),
+        onEditCase: (c) => _openCaseForm(c),
+        onOpenCalendar: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CalendarScreen(onDataChanged: _triggerRefresh))),
+        onAddWitness: () => _openCaseQuickAction(CaseDetailQuickAction.addWitness),
+        onAddHearingEntry: () => _openCaseQuickAction(CaseDetailQuickAction.addHearingEntry),
+        onSearch: _openSearch,
+        onOpenReports: _openReports,
+        onOpenBackup: _openBackup,
+      ),
       1 => RegisterScreen(key: ValueKey('r_$_refreshToken'), initialFilter: _registerFilter, onDataChanged: _triggerRefresh),
       2 => OfficerReportScreen(key: ValueKey('o_$_refreshToken')),
       3 => StatsScreen(key: ValueKey('s_$_refreshToken'), onSelectFilter: _openRegisterWithFilter),
@@ -229,6 +324,102 @@ class _MainShellState extends State<MainShell> {
           NavigationDestination(icon: Icon(Icons.backup_outlined), label: 'बैकअप'),
         ],
       ),
+    );
+  }
+}
+
+class _CaseQuickActionPickerDialog extends StatefulWidget {
+  final List<CaseModel> cases;
+
+  const _CaseQuickActionPickerDialog({required this.cases});
+
+  @override
+  State<_CaseQuickActionPickerDialog> createState() =>
+      _CaseQuickActionPickerDialogState();
+}
+
+class _CaseQuickActionPickerDialogState
+    extends State<_CaseQuickActionPickerDialog> {
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<CaseModel> get _filteredCases {
+    final query = _searchController.text.trim().toLowerCase();
+    if (query.isEmpty) return widget.cases;
+    return widget.cases.where((item) {
+      final searchable = [
+        item.parties,
+        item.mukadmaNo,
+        item.crimeNo,
+        item.year.toString(),
+        item.courtName,
+        item.sections,
+      ].join(' ').toLowerCase();
+      return searchable.contains(query);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cases = _filteredCases;
+    return AlertDialog(
+      title: const Text('मुकदमा चुनें'),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 440,
+        child: Column(
+          children: [
+            TextField(
+              controller: _searchController,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'नाम, मुकदमा या अपराध संख्या खोजें',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: cases.isEmpty
+                  ? const Center(child: Text('इस खोज से कोई मुकदमा नहीं मिला।'))
+                  : ListView.separated(
+                      itemCount: cases.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final item = cases[index];
+                        return ListTile(
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                          title: Text(
+                            item.parties.isEmpty
+                                ? 'मुकदमा ${item.mukadmaNo}'
+                                : item.parties,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            'मु.अ.सं. ${item.crimeNo}/${item.year} • ${item.courtName} • ${AppConstants.formatDisplayDate(item.nextDate)}',
+                          ),
+                          onTap: () => Navigator.pop(context, item),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('रद्द करें'),
+        ),
+      ],
     );
   }
 }
