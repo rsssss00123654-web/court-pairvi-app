@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models/case_model.dart';
+import 'database/database_helper.dart';
 import 'screens/app_lock_screen.dart';
 import 'screens/backup_screen.dart';
 import 'screens/calendar_screen.dart';
@@ -11,12 +12,24 @@ import 'screens/officer_report_screen.dart';
 import 'screens/register_screen.dart';
 import 'screens/stats_screen.dart';
 import 'services/device_authentication_service.dart';
+import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/notification_helper.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await NotificationHelper.init();
+
+  // Recover pending attachment deletions durably recorded before a prior
+  // process exit. Vault initialization is best-effort here: a damaged/missing
+  // keyset must keep the app fail-closed for vault operations, not rotate keys.
+  try {
+    await AttachmentVaultService.instance.initialize();
+  } catch (_) {}
+  try {
+    await DatabaseHelper.instance.processPendingAttachmentFileDeletions();
+  } catch (_) {}
+
   runApp(const CourtPairviApp());
 }
 

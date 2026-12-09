@@ -171,7 +171,7 @@ jobs:
           grep -Fq 'compileOptions {' "$GRADLE_FILE"
           grep -Fq 'signingConfig = signingConfigs.getByName("debug")' "$GRADLE_FILE"
 
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' "$GRADLE_FILE"
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/g' "$GRADLE_FILE"
           sed -i 's/ndkVersion = flutter.ndkVersion/ndkVersion = "27.0.12077973"/g' "$GRADLE_FILE"
           sed -i 's/compileOptions {/compileOptions {\n        isCoreLibraryDesugaringEnabled = true/' "$GRADLE_FILE"
 
@@ -187,7 +187,7 @@ jobs:
 
           sed -i '/signingConfig = signingConfigs.getByName/a\            isMinifyEnabled = false\n            isShrinkResources = false' "$GRADLE_FILE"
 
-          grep -Fq 'minSdk = 21' "$GRADLE_FILE"
+          grep -Fq 'minSdk = 23' "$GRADLE_FILE"
           grep -Fq 'ndkVersion = "27.0.12077973"' "$GRADLE_FILE"
           grep -Fq 'isCoreLibraryDesugaringEnabled = true' "$GRADLE_FILE"
           grep -Fq 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")' "$GRADLE_FILE"

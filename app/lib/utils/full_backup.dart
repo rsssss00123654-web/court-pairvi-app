@@ -6,6 +6,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../database/database_helper.dart';
+import '../services/attachment_vault_service.dart';
 
 /// Password-protected, authenticated backup. Restore is intentionally limited
 /// to an empty register so an accidental import cannot overwrite live records.
@@ -53,16 +54,38 @@ class FullBackup {
             if (path.isEmpty) {
               throw StateError('एक अटैचमेंट का फ़ाइल पथ उपलब्ध नहीं है।');
             }
-            final file = File(path);
-            if (!await file.exists()) {
-              throw StateError('एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।');
+            final remainingBytes = _maxAttachmentBytes - attachmentBytes;
+            final storageKind = (row['storage_kind'] ?? 'legacy').toString();
+            late final List<int> content;
+            if (storageKind == 'vault') {
+              final preview = await AttachmentVaultService.instance.createPreview(
+                vaultPath: path,
+                originalFileName: (row['file_name'] ?? 'attachment').toString(),
+              );
+              try {
+                // Check the decrypted file's size before loading it into memory.
+                // The vault decrypt itself is streaming and writes only to cache.
+                final previewLength = await preview.file.length();
+                if (previewLength > remainingBytes) {
+                  throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+                }
+                content = await preview.file.readAsBytes();
+              } finally {
+                await preview.dispose();
+              }
+            } else {
+              final file = File(path);
+              if (!await file.exists()) {
+                throw StateError('एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।');
+              }
+              final fileLength = await file.length();
+              if (fileLength > remainingBytes) {
+                throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+              }
+              content = await file.readAsBytes();
             }
-            final length = await file.length();
-            attachmentBytes += length;
-            if (attachmentBytes > _maxAttachmentBytes) {
-              throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
-            }
-            row['content'] = base64Encode(await file.readAsBytes());
+            attachmentBytes += content.length;
+            row['content'] = base64Encode(content);
           }
         }
         result[table] = rows;
@@ -179,10 +202,8 @@ class FullBackup {
     }
 
     final db = await DatabaseHelper.instance.database;
-    final root = await getApplicationDocumentsDirectory();
-    final attachmentDir = Directory(p.join(root.path, 'attachments'));
-    await attachmentDir.create(recursive: true);
-    final createdFiles = <File>[];
+    final vault = AttachmentVaultService.instance;
+    final createdVaultPaths = <String>[];
     var totalAttachmentBytes = 0;
     try {
       await db.transaction((txn) async {
@@ -205,28 +226,27 @@ class FullBackup {
               if (totalAttachmentBytes > _maxAttachmentBytes) {
                 throw const FormatException('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
               }
-              final random = Random.secure();
-              final suffix = List<int>.generate(
-                12, (_) => random.nextInt(256),
-              ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
               final extension = p.extension((row['file_name'] ?? '').toString())
                   .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
-              final target = File(p.join(
-                attachmentDir.path,
-                'restore_$suffix$extension',
-              ));
-              await target.writeAsBytes(content, flush: true);
-              createdFiles.add(target);
-              row['file_path'] = target.path;
+              final stored = await vault.storeBytes(
+                content,
+                fileExtension: extension,
+              );
+              createdVaultPaths.add(stored.filePath);
+              row['file_path'] = stored.filePath;
+              row['storage_kind'] = 'vault';
+              row['vault_id'] = stored.id;
             }
             await txn.insert(table, row);
           }
         }
       });
-      createdFiles.clear();
+      createdVaultPaths.clear();
     } catch (_) {
-      for (final created in createdFiles) {
-        if (await created.exists()) await created.delete();
+      for (final path in createdVaultPaths) {
+        try {
+          await vault.deleteVaultFile(path);
+        } catch (_) {}
       }
       rethrow;
     }

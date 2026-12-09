@@ -4,6 +4,39 @@ import 'package:court_pairvi_register/utils/ocr_helper.dart';
 import 'package:court_pairvi_register/screens/register_screen.dart';
 
 void main() {
+  group('Attachment storage metadata', () {
+    test('round-trips vault identity without changing display filename', () {
+      const item = AttachmentItem(
+        caseId: 7,
+        fileName: 'court-order.pdf',
+        filePath: '/private/vault/v_0123456789abcdef0123456789abcdef.cpv',
+        fileType: 'pdf',
+        storageKind: 'vault',
+        vaultId: '0123456789abcdef0123456789abcdef',
+      );
+
+      final restored = AttachmentItem.fromMap(item.toMap());
+      expect(restored.storageKind, 'vault');
+      expect(restored.vaultId, item.vaultId);
+      expect(restored.fileName, 'court-order.pdf');
+      expect(restored.filePath, item.filePath);
+    });
+
+    test('treats old attachment rows without storage metadata as legacy', () {
+      final legacy = AttachmentItem.fromMap({
+        'id': 4,
+        'case_id': 9,
+        'file_name': 'old-photo.jpg',
+        'file_path': '/app/attachments/old-photo.jpg',
+        'file_type': 'image',
+      });
+
+      expect(legacy.storageKind, 'legacy');
+      expect(legacy.vaultId, isNull);
+      expect(legacy.toMap()['storage_kind'], 'legacy');
+    });
+  });
+
   group('CaseModel persistence', () {
     test('new case map includes summon_status for fresh database schema', () {
       const item = CaseModel(

@@ -188,6 +188,20 @@ void main() {
       expect(await preview.file.exists(), isFalse);
     });
 
+    test('encryptBytes removes temporary plaintext after committing ciphertext', () async {
+      final stored = await vault.encryptBytes([8, 7, 6, 5], fileExtension: '.pdf');
+      expect(await File(stored.filePath).exists(), isTrue);
+
+      final previewDirectory = Directory(
+        '${temporary.path}/court_pairvi_vault_previews',
+      );
+      final remaining = await previewDirectory
+          .list()
+          .where((entity) => entity is File)
+          .toList();
+      expect(remaining, isEmpty);
+    });
+
     test('startup cleanup removes interrupted staging but keeps vault files when keyset exists', () async {
       store.values[VaultKeysetManager.storageKey] = 'existing-test-keyset';
       final opaque = 'a' * 32;
