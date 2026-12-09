@@ -273,6 +273,12 @@ jobs:
           test -s android/app/upload-keystore.jks
           test -s android/key.properties
 
+      - name: Test dashboard SQL date boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_dashboard_query.py
+
       - name: Analyze, test and build APK
         shell: bash
         run: |
