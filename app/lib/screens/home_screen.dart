@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../models/pairvi_task.dart';
+import '../models/recent_activity_item.dart';
 import 'pairvi_task_editor_dialog.dart';
 import '../utils/notification_helper.dart';
 import '../utils/constants.dart';
@@ -45,6 +46,11 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _loadingMoreTasks = false;
   bool _loading = true;
   Object? _loadError;
+  List<RecentActivityItem> _recentActivity = [];
+  static const int _recentActivityLimit = 8;
+  bool _loadingRecentActivity = true;
+  bool _recentActivityUnavailable = false;
+  int _recentActivityLoadGeneration = 0;
 
   @override
   void initState() {
@@ -54,6 +60,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _load() async {
     if (mounted) setState(() { _loading = true; _loadError = null; });
+    final activityLoad = _loadRecentActivity();
     try {
       final summary = await DatabaseHelper.instance.getDashboardSummary();
       final tasks = await DatabaseHelper.instance.getPairviTasks(limit: _taskPageSize + 1);
@@ -72,6 +79,39 @@ class _HomeScreenState extends State<HomeScreen> {
         _loadingMoreTasks = false;
         _loading = false;
         _loadError = error;
+      });
+    } finally {
+      await activityLoad;
+    }
+  }
+
+  Future<void> _loadRecentActivity() async {
+    final generation = ++_recentActivityLoadGeneration;
+    if (mounted) {
+      setState(() {
+        _loadingRecentActivity = true;
+        _recentActivityUnavailable = false;
+      });
+    }
+
+    try {
+      final events = await DatabaseHelper.instance.getAuditEvents(
+        limit: _recentActivityLimit,
+      );
+      final activity = events
+          .map(RecentActivityItem.fromAuditEvent)
+          .toList(growable: false);
+      if (!mounted || generation != _recentActivityLoadGeneration) return;
+      setState(() {
+        _recentActivity = activity;
+        _loadingRecentActivity = false;
+        _recentActivityUnavailable = false;
+      });
+    } catch (_) {
+      if (!mounted || generation != _recentActivityLoadGeneration) return;
+      setState(() {
+        _loadingRecentActivity = false;
+        _recentActivityUnavailable = true;
       });
     }
   }
@@ -179,6 +219,8 @@ class _HomeScreenState extends State<HomeScreen> {
           _quickActionsSection(),
           const SizedBox(height: 12),
           _tasksSection(),
+          const SizedBox(height: 12),
+          _recentActivitySection(),
           const SizedBox(height: 12),
           GridView.count(
             crossAxisCount: 2,
@@ -523,6 +565,96 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
+  Widget _recentActivitySection() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'हाल की गतिविधियाँ',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'गतिविधियाँ रीफ्रेश करें',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _loadingRecentActivity ? null : _loadRecentActivity,
+                  icon: const Icon(Icons.refresh, size: 20),
+                ),
+              ],
+            ),
+            if (_loadingRecentActivity && _recentActivity.isEmpty)
+              const LinearProgressIndicator()
+            else if (_recentActivityUnavailable)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text('हाल की गतिविधियाँ लोड नहीं हो सकीं।'),
+                    ),
+                    TextButton(
+                      onPressed: _loadingRecentActivity
+                          ? null
+                          : _loadRecentActivity,
+                      child: const Text('पुनः प्रयास'),
+                    ),
+                  ],
+                ),
+              )
+            else if (_recentActivity.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('अभी तक कोई गतिविधि दर्ज नहीं है।'),
+              )
+            else ...[
+              if (_loadingRecentActivity)
+                const LinearProgressIndicator(minHeight: 2),
+              for (var index = 0; index < _recentActivity.length; index++) ...[
+                ListTile(
+                  key: ValueKey(
+                    'recent-activity-${_recentActivity[index].id ?? index}',
+                  ),
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    _recentActivityIcon(_recentActivity[index].category),
+                    size: 20,
+                  ),
+                  title: Text(
+                    _recentActivity[index].label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(_recentActivity[index].timestampLabel),
+                ),
+                if (index < _recentActivity.length - 1)
+                  const Divider(height: 1),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  IconData _recentActivityIcon(String category) => switch (category) {
+        'case' => Icons.folder_outlined,
+        'hearing' => Icons.gavel_outlined,
+        'witness' => Icons.people_outline,
+        'document' => Icons.description_outlined,
+        'task' => Icons.check_circle_outline,
+        'backup' => Icons.backup_outlined,
+        'settings' => Icons.settings_outlined,
+        _ => Icons.history,
+      };
 
   Widget _kpiCard(String title, String value, Color color, VoidCallback onTap) => InkWell(
         onTap: onTap,
