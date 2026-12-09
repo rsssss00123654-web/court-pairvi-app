@@ -1,35 +1,42 @@
 #!/usr/bin/env python3
 """Execute dashboard and linked-register SQL predicates against SQLite fixtures."""
 from pathlib import Path
-import re
 import sqlite3
 
 root = Path(__file__).resolve().parents[2]
 database_source = (root / "app/lib/database/database_helper.dart").read_text(encoding="utf-8")
 register_source = (root / "app/lib/screens/register_screen.dart").read_text(encoding="utf-8")
 
-aggregate_match = re.search(
-    r"final aggregate = await db\\.rawQuery\\('''(.*?)'''\\s*,\\s*\\[today, today, today, weekEnd\\]\\);",
-    database_source,
-    re.DOTALL,
-)
-if not aggregate_match:
+aggregate_marker = "final aggregate = await db.rawQuery('''"
+aggregate_start = database_source.find(aggregate_marker)
+if aggregate_start < 0:
     raise SystemExit("Dashboard aggregate SQL block was not found")
-aggregate_sql = aggregate_match.group(1).replace("$tableCases", "cases")
+sql_start = aggregate_start + len(aggregate_marker)
+aggregate_end_marker = "''', [today, today, today, weekEnd]);"
+aggregate_end = database_source.find(aggregate_end_marker, sql_start)
+if aggregate_end < 0:
+    raise SystemExit("Dashboard aggregate SQL terminator was not found")
+aggregate_sql = database_source[sql_start:aggregate_end].replace("$tableCases", "cases")
 
-overdue_match = re.search(
-    r'if \\(overdueOnly\\) \\{\\s*where\\.add\\("([^"]+)"\\);',
-    database_source,
-)
-if not overdue_match:
+overdue_start = database_source.find("if (overdueOnly) {")
+if overdue_start < 0:
+    raise SystemExit("Overdue register branch was not found")
+predicate_marker = 'where.add("'
+predicate_start = database_source.find(predicate_marker, overdue_start)
+if predicate_start < 0:
     raise SystemExit("Overdue register predicate was not found")
-overdue_predicate = overdue_match.group(1)
+predicate_start += len(predicate_marker)
+predicate_end = database_source.find('");', predicate_start)
+if predicate_end < 0:
+    raise SystemExit("Overdue register predicate terminator was not found")
+overdue_predicate = database_source[predicate_start:predicate_end]
 
-week_match = re.search(
-    r"else if \\(_filter\\.preset == 'week'\\) \\{\\s*from = AppConstants\\.addDaysYmd\\(1\\);\\s*to = AppConstants\\.addDaysYmd\\(7\\); \\}",
-    register_source,
+expected_week_branch = (
+    "else if (_filter.preset == 'week') { "
+    "from = AppConstants.addDaysYmd(1); "
+    "to = AppConstants.addDaysYmd(7); }"
 )
-if not week_match:
+if expected_week_branch not in register_source:
     raise SystemExit("Register week preset does not match tomorrow through day 7")
 
 db = sqlite3.connect(":memory:")
@@ -85,15 +92,13 @@ overdue_ids = [row[0] for row in overdue_rows]
 if overdue_ids != [5]:
     raise SystemExit(f"overdue register mismatch: expected [5], got {overdue_ids}")
 
-# The week preset is explicitly tomorrow through day 7; execute that same range.
+# The week preset is tomorrow through day 7 and must match the dashboard KPI.
 week_rows = db.execute(
     """SELECT id FROM cases
        WHERE date(next_date) = next_date
          AND next_date >= ? AND next_date <= ?
          AND disposal_status = 'लंबित'
-       ORDER BY next_date ASC, court_name ASC, id DESC""".replace(
-           ", court_name ASC", ""
-       ),
+       ORDER BY next_date ASC, id DESC""",
     ("2026-12-10", week_end),
 ).fetchall()
 week_ids = [row[0] for row in week_rows]
