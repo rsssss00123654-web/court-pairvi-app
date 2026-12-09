@@ -207,8 +207,20 @@ class DocumentVaultStorage {
     final staging = await _stagingDirectory();
     await root.create(recursive: true);
     await staging.create(recursive: true);
-    await for (final entity in staging.list(followLinks: false)) {
-      if (entity is File) await entity.delete();
+    // A pending file may already contain a complete authenticated ciphertext
+    // if the process crashed after encryption but before the final rename.
+    // Never discard it while the protected keyset is missing: the keyset
+    // manager must see the artifact and fail closed rather than rotate keys.
+    final storedKeyset = await _secureStore.read(VaultKeysetManager.storageKey);
+    if (storedKeyset != null && storedKeyset.trim().isEmpty) {
+      throw StateError(
+        'Stored document vault keyset is invalid; staging files were preserved.',
+      );
+    }
+    if (storedKeyset != null) {
+      await for (final entity in staging.list(followLinks: false)) {
+        if (entity is File) await entity.delete();
+      }
     }
 
     final previews = await _previewDirectory();
