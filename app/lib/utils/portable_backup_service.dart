@@ -270,7 +270,11 @@ class PortableBackupService {
       final portableSettings = opened.payload['portableSettings'];
       if (portableSettings is Map) {
         final retention = portableSettings['backupRetentionCount'];
-        if (retention is int && retention >= 1 && retention <= 10) {
+        final localRetention = await SecureSettings.read('backup_retention_count');
+        if (localRetention == null &&
+            retention is int &&
+            retention >= 1 &&
+            retention <= 10) {
           await setRetentionCount(retention);
         }
       }
@@ -405,7 +409,7 @@ class PortableBackupService {
         throw const FormatException('Backup ciphertext उपलब्ध नहीं है।');
       }
 
-      plaintextFile = File(p.join(temp.path, 'restore_${backupId}.plain'));
+      plaintextFile = File(p.join(temp.path, 'restore_$backupId.plain'));
       await _crypto.decryptFile(
         sourcePath: ciphertextFile.path,
         destinationPath: plaintextFile.path,
