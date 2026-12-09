@@ -666,9 +666,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   Future<void> _pickPendingSinceDate() async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    final selectedDate = _pendingSinceDate;
+    final initialDate =
+        selectedDate == null || selectedDate.isAfter(today) ? today : selectedDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _pendingSinceDate ?? today,
+      initialDate: initialDate,
       firstDate: DateTime(1900),
       lastDate: today,
     );
