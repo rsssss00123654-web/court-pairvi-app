@@ -1117,10 +1117,23 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               widget.existingCase != null &&
                       AppConstants.disposalOptions.contains(widget.existingCase!.disposalStatus) &&
                       widget.existingCase!.disposalStatus != 'लंबित'
-                  ? AppConstants.disposalOptions.where((value) => value != 'लंबित').toList()
+                  ? [widget.existingCase!.disposalStatus]
                   : AppConstants.disposalOptions,
               (v) => setState(() => _disposalStatus = v),
+              enabled: widget.existingCase == null ||
+                  !AppConstants.disposalOptions.contains(widget.existingCase!.disposalStatus) ||
+                  widget.existingCase!.disposalStatus == 'लंबित',
             ),
+            if (widget.existingCase != null &&
+                AppConstants.disposalOptions.contains(widget.existingCase!.disposalStatus) &&
+                widget.existingCase!.disposalStatus != 'लंबित')
+              const Padding(
+                padding: EdgeInsets.only(bottom: 10),
+                child: Text(
+                  'पूर्व निस्तारण और उसका विवरण सुरक्षित है। बदलाव के लिए पहले कारण सहित मुकदमा फिर खोलें।',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ),
             DropdownButtonFormField<String>(
               value: _priority,
               decoration: const InputDecoration(
@@ -1171,7 +1184,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   label: const Text('आधार तारीख़ अज्ञात रखें'),
                 ),
               ),
-            _field(_disposalNoteCtrl, 'सज़ा / निस्तारण विवरण (वैकल्पिक)'),
+            _field(
+              _disposalNoteCtrl,
+              'सज़ा / निस्तारण विवरण (वैकल्पिक)',
+              enabled: widget.existingCase == null ||
+                  !AppConstants.disposalOptions.contains(widget.existingCase!.disposalStatus) ||
+                  widget.existingCase!.disposalStatus == 'लंबित',
+            ),
             _field(_officerCtrl, 'अभियोजन अधिकारी / पैरोकार'),
             Wrap(
               spacing: 6,
