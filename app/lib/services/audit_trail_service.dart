@@ -34,9 +34,17 @@ class AuditTrailService {
       final generated = List<int>.generate(32, (_) => random.nextInt(256));
       await keyStore.write(_keyName, base64UrlEncode(generated));
       _key = generated;
-      return;
+    } else {
+      _key = _decodeKey(stored);
     }
-    _key = _decodeKey(stored);
+
+    // Never append to a chain whose existing records fail authentication.
+    if (!await verifyDatabase(db)) {
+      _key = null;
+      throw StateError(
+        'Audit trail integrity verification failed. Do not continue modifying this register.',
+      );
+    }
   }
 
   static Future<void> installBackupKey(
