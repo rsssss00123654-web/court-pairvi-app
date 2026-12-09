@@ -297,13 +297,31 @@ class PortableBackupService {
 
   /// Removes only stale files created by this service in its private work area.
   Future<void> cleanupTemporaryFiles({Duration olderThan = const Duration(days: 1)}) async {
-    final work = await _workDirectory();
     final now = DateTime.now();
+    final work = await _workDirectory();
     await for (final entity in work.list(followLinks: false)) {
-      if (entity is! File ||
-          !p.basename(entity.path).startsWith('export_')) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      // Only remove temporary files owned by this service; never touch retained
+      // *.pairvi backups, arbitrary user files, or vault content.
+      if (!(name.startsWith('export_') || name.startsWith('import_'))) {
         continue;
       }
+      final modified = await entity.lastModified();
+      if (now.difference(modified) >= olderThan) {
+        await _deleteQuietly(entity);
+      }
+    }
+
+    final temporary = await _temporaryDirectory();
+    await for (final entity in temporary.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      final ownedPlaintext = name.startsWith('restore_') &&
+          (name.endsWith('.plain') || name.endsWith('.pairvi'));
+      final ownedLegacyExport = name.startsWith('court-pairvi-') &&
+          name.endsWith('.pairvi');
+      if (!ownedPlaintext && !ownedLegacyExport) continue;
       final modified = await entity.lastModified();
       if (now.difference(modified) >= olderThan) {
         await _deleteQuietly(entity);
