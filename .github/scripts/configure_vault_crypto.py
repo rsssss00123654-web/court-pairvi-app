@@ -73,6 +73,10 @@ internal object DocumentVaultChannel {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 when (call.method) {
                     "createKeyset" -> runWorker(result) { createKeyset() }
+                    "validateKeyset" -> runWorker(result) {
+                        validateKeyset(args)
+                        null
+                    }
                     "encryptFile" -> runWorker(result) {
                         transform(activity, args, encrypt = true)
                         null
@@ -110,6 +114,18 @@ internal object DocumentVaultChannel {
             handle,
             InsecureSecretKeyAccess.get()
         )
+    }
+
+    private fun validateKeyset(args: Map<*, *>) {
+        requireStreamingAead()
+        val keyset = args["keyset"] as? String ?: error("Missing keyset")
+        val handle = TinkJsonProtoKeysetFormat.parseKeyset(
+            keyset,
+            InsecureSecretKeyAccess.get()
+        )
+        // Parsing alone is insufficient: disabled/missing key material or an
+        // incompatible key type must fail before startup removes staged data.
+        handle.getPrimitive(StreamingAead::class.java)
     }
 
     private fun transform(context: Context, args: Map<*, *>, encrypt: Boolean) {
