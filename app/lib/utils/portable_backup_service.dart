@@ -308,13 +308,26 @@ class PortableBackupService {
 
     final temporary = await _temporaryDirectory();
     await for (final entity in temporary.list(followLinks: false)) {
-      if (entity is! File) continue;
       final name = p.basename(entity.path);
+      if (entity is Directory && name.startsWith('pairvi_tables_')) {
+        final modified = await entity.stat();
+        if (now.difference(modified.modified) >= olderThan) {
+          try {
+            await entity.delete(recursive: true);
+          } catch (_) {
+            // Retry this app-owned plaintext table folder on the next cleanup.
+          }
+        }
+        continue;
+      }
+      if (entity is! File) continue;
       final ownedPlaintext = name.startsWith('restore_') &&
           (name.endsWith('.plain') || name.endsWith('.pairvi'));
       final ownedLegacyExport = name.startsWith('court-pairvi-') &&
           name.endsWith('.pairvi');
-      if (!ownedPlaintext && !ownedLegacyExport) continue;
+      final ownedPayload = name.startsWith('pairvi_payload_') &&
+          name.endsWith('.json');
+      if (!ownedPlaintext && !ownedLegacyExport && !ownedPayload) continue;
       final modified = await entity.lastModified();
       if (now.difference(modified) >= olderThan) {
         await _deleteQuietly(entity);
