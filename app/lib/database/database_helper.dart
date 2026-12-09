@@ -45,7 +45,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 11;
+  static const int _dbVersion = 12;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
@@ -120,7 +120,7 @@ class DatabaseHelper {
       where: "(entity_type = 'case' AND entity_id = ? "
           "AND event_type IN ('case.created', 'case.updated', 'case.imported', "
           "'case_checklist.initialized', 'case_checklist.item_added', "
-          "'case_checklist.item_updated', 'case_checklist.item_deleted', 'case.transferred', 'case.reopened')) "
+          "'case_checklist.item_updated', 'case_checklist.item_deleted', 'case.transferred', 'case.reopened', 'case.archived', 'case.unarchived', 'case.deleted', 'case.restored', 'case.purged')) "
           "OR (entity_type = 'accused_group' AND entity_id = ? "
           "AND event_type = 'accused.replaced') "
           "OR (entity_type = 'witness_group' AND entity_id = ? "
@@ -310,7 +310,9 @@ class DatabaseHelper {
         cnr_no TEXT DEFAULT '',
         pairvi_done_date TEXT DEFAULT '',
         suchna_tag TEXT DEFAULT '',
-        remarks TEXT DEFAULT ''
+        remarks TEXT DEFAULT '',
+        archived_at_utc TEXT,
+        deleted_at_utc TEXT
       )
     ''');
 
@@ -366,6 +368,7 @@ class DatabaseHelper {
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
     await db.execute('CREATE INDEX idx_cases_court ON $tableCases(court_name)');
     await db.execute('CREATE INDEX idx_cases_disposal ON $tableCases(disposal_status)');
+    await db.execute('CREATE INDEX idx_cases_archive_delete ON $tableCases(archived_at_utc, deleted_at_utc)');
   }
 
   Future<void> _ensureColumn(
@@ -544,6 +547,8 @@ class DatabaseHelper {
       'pairvi_done_date': "TEXT DEFAULT ''",
       'suchna_tag': "TEXT DEFAULT ''",
       'remarks': "TEXT DEFAULT ''",
+      'archived_at_utc': 'TEXT',
+      'deleted_at_utc': 'TEXT',
     };
     for (final entry in caseColumns.entries) {
       await _ensureColumn(db, tableCases, entry.key, entry.value);
@@ -577,6 +582,9 @@ class DatabaseHelper {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_cases_disposal ON $tableCases(disposal_status)',
     );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cases_archive_delete ON $tableCases(archived_at_utc, deleted_at_utc)',
+    );
   }
 
   /// Rejects a case whose stable identity already exists. A shared FIR alone
@@ -606,7 +614,7 @@ class DatabaseHelper {
     final rows = await db.query(
       tableCases,
       columns: ['id', 'cnr_no', 'year', 'court_name', 'mukadma_no', 'thana', 'crime_no'],
-      where: 'id != ? AND (${predicates.join(' OR ')})',
+      where: "id != ? AND deleted_at_utc IS NULL AND (${predicates.join(' OR ')})",
       whereArgs: args,
     );
     if (rows.any((row) => CaseIdentity.matches(candidate, row))) {
@@ -614,9 +622,19 @@ class DatabaseHelper {
     }
   }
 
+    Future<void> _ensureCaseActive(DatabaseExecutor txn, int caseId) async {
+    final rows = await txn.query(tableCases, columns: ['archived_at_utc', 'deleted_at_utc'],
+      where: 'id = ?', whereArgs: [caseId], limit: 1);
+    if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+    if (rows.first['archived_at_utc'] != null || rows.first['deleted_at_utc'] != null) {
+      throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में बदलाव नहीं किया जा सकता।');
+    }
+  }
+
   Future<int> updateSuchnaTag(int caseId, String tag) async {
     final db = await database;
     return db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
       final changed = await txn.update(tableCases, {'suchna_tag': tag}, where: 'id = ?', whereArgs: [caseId]);
       if (changed > 0) {
         await AuditTrailService.append(txn, eventType: 'case.updated', entityType: 'case',
@@ -629,6 +647,7 @@ class DatabaseHelper {
   Future<void> togglePairviDone(int caseId, String doneDateOrEmpty) async {
     final db = await database;
     await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
       final changed = await txn.update(tableCases, {'pairvi_done_date': doneDateOrEmpty}, where: 'id = ?', whereArgs: [caseId]);
       if (changed > 0) {
         await AuditTrailService.append(txn, eventType: 'case.updated', entityType: 'case',
@@ -642,7 +661,7 @@ class DatabaseHelper {
     final prefix = '$year-${month.toString().padLeft(2, '0')}-';
     final rows = await db.query(
       tableCases,
-      where: 'next_date LIKE ?',
+      where: 'next_date LIKE ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL',
       whereArgs: ['$prefix%'],
       orderBy: 'next_date ASC, court_name ASC',
     );
@@ -663,7 +682,11 @@ class DatabaseHelper {
 
   Future<List<CaseModel>> getAllCases({bool ascending = true}) async {
     final db = await database;
-    final rows = await db.query(tableCases, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC');
+    final rows = await db.query(
+      tableCases,
+      where: 'archived_at_utc IS NULL AND deleted_at_utc IS NULL',
+      orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+    );
     return rows.map(CaseModel.fromMap).toList();
   }
 
@@ -674,13 +697,16 @@ class DatabaseHelper {
     return db.transaction((txn) async {
       final currentRows = await txn.query(
         tableCases,
-        columns: ['court_name', 'disposal_status', 'disposal_note'],
+        columns: ['court_name', 'disposal_status', 'disposal_note', 'archived_at_utc', 'deleted_at_utc'],
         where: 'id = ?',
         whereArgs: [caseId],
         limit: 1,
       );
       if (currentRows.isEmpty) return 0;
       final current = currentRows.first;
+      if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
+        throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
+      }
       final currentCourt = (current['court_name'] ?? '').toString();
       final currentDisposal = (current['disposal_status'] ?? '').toString();
       final currentDisposalNote = (current['disposal_note'] ?? '').toString();
@@ -729,12 +755,15 @@ class DatabaseHelper {
     return db.transaction((txn) async {
       final rows = await txn.query(
         tableCases,
-        columns: ['court_name', 'disposal_status', 'disposal_note'],
+        columns: ['court_name', 'disposal_status', 'disposal_note', 'archived_at_utc', 'deleted_at_utc'],
         where: 'id = ?',
         whereArgs: [caseId],
         limit: 1,
       );
       if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      if (rows.first['archived_at_utc'] != null || rows.first['deleted_at_utc'] != null) {
+        throw StateError('आर्काइव या रीसायकल बिन के मुकदमे का न्यायालय नहीं बदला जा सकता।');
+      }
       final previousCourt = (rows.first['court_name'] ?? '').toString();
       final previousDisposal = (rows.first['disposal_status'] ?? '').toString();
       final previousOutcomeNote = (rows.first['disposal_note'] ?? '').toString();
@@ -780,12 +809,15 @@ class DatabaseHelper {
     return db.transaction((txn) async {
       final rows = await txn.query(
         tableCases,
-        columns: ['disposal_status', 'disposal_note'],
+        columns: ['disposal_status', 'disposal_note', 'archived_at_utc', 'deleted_at_utc'],
         where: 'id = ?',
         whereArgs: [caseId],
         limit: 1,
       );
       if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      if (rows.first['archived_at_utc'] != null || rows.first['deleted_at_utc'] != null) {
+        throw StateError('आर्काइव या रीसायकल बिन के मुकदमे को फिर नहीं खोला जा सकता।');
+      }
       final previousDisposal = (rows.first['disposal_status'] ?? '').toString();
       final previousOutcomeNote = (rows.first['disposal_note'] ?? '').toString();
       if (!AppConstants.disposalOptions.contains(previousDisposal) ||
@@ -839,13 +871,16 @@ class DatabaseHelper {
       if (item.id != null) {
         final currentRows = await txn.query(
           tableCases,
-          columns: ['court_name', 'disposal_status', 'disposal_note'],
+          columns: ['court_name', 'disposal_status', 'disposal_note', 'archived_at_utc', 'deleted_at_utc'],
           where: 'id = ?',
           whereArgs: [item.id],
           limit: 1,
         );
         if (currentRows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; बदलाव सुरक्षित नहीं हुए।');
         final current = currentRows.first;
+        if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
+          throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
+        }
         final currentCourt = (current['court_name'] ?? '').toString();
         final currentDisposal = (current['disposal_status'] ?? '').toString();
         final currentDisposalNote = (current['disposal_note'] ?? '').toString();
@@ -1125,15 +1160,97 @@ class DatabaseHelper {
     }
   }
 
-  Future<int> deleteCase(int id) async {
+  Future<int> archiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव करने का कारण लिखें।');
     final db = await database;
-    final deleted = await db.transaction((txn) async {
-      final attachments = await txn.query(
-        tableAttachments,
-        columns: ['file_path', 'storage_kind'],
-        where: 'case_id = ?',
-        whereArgs: [id],
-      );
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['disposal_status', 'archived_at_utc', 'deleted_at_utc'],
+        where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      final row = rows.first;
+      final status = (row['disposal_status'] ?? '').toString();
+      if (row['deleted_at_utc'] != null || row['archived_at_utc'] != null) throw StateError('मुकदमा पहले से आर्काइव या रीसायकल बिन में है।');
+      if (!AppConstants.disposalOptions.contains(status) || status == 'लंबित') throw StateError('केवल निस्तारित मुकदमा आर्काइव किया जा सकता है।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('आर्काइव स्थिति सुरक्षित नहीं हुई।');
+      await AuditTrailService.append(txn, eventType: 'case.archived', entityType: 'case',
+        entityId: '$id', details: {'reason': cleanReason, 'disposal_status': status});
+      return changed;
+    });
+  }
+
+  Future<int> unarchiveCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('आर्काइव से वापस लाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['archived_at_utc', 'deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['archived_at_utc'] == null) throw StateError('आर्काइव मुकदमा नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('रीसायकल बिन के मुकदमे को पहले Restore करें।');
+      final changed = await txn.update(tableCases, {'archived_at_utc': null},
+        where: 'id = ? AND archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed == 1) await AuditTrailService.append(txn, eventType: 'case.unarchived', entityType: 'case',
+        entityId: '$id', details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  /// Reversible delete: preserve the case ID and every related record/file.
+  Future<int> deleteCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('हटाने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, columns: ['deleted_at_utc'], where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला।');
+      if (rows.first['deleted_at_utc'] != null) throw StateError('मुकदमा पहले से रीसायकल बिन में है।');
+      final changed = await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'id = ? AND deleted_at_utc IS NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा रीसायकल बिन में नहीं भेजा जा सका।');
+      await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  Future<int> restoreCase(int id, {required String reason}) async {
+    final cleanReason = reason.trim();
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('Restore करने का कारण लिखें।');
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty || rows.first['deleted_at_utc'] == null) throw StateError('रीसायकल बिन का मुकदमा नहीं मिला।');
+      final item = CaseModel.fromMap(Map<String, dynamic>.from(rows.first));
+      await _rejectDuplicate(txn, item);
+      final changed = await txn.update(tableCases, {'deleted_at_utc': null},
+        where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id]);
+      if (changed != 1) throw StateError('मुकदमा Restore नहीं हो सका।');
+      await AuditTrailService.append(txn, eventType: 'case.restored', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason});
+      return changed;
+    });
+  }
+
+  /// Permanent purge is recycle-bin-only and needs typed confirmation plus reason.
+  Future<int> purgeCase(int id, {required String confirmationPhrase, required String reason}) async {
+    final cleanReason = reason.trim();
+    if (confirmationPhrase != 'PERMANENTLY DELETE') throw ArgumentError('स्थायी हटाने की पुष्टि सही नहीं है।');
+    if (id <= 0 || cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('स्थायी हटाने का कारण लिखें।');
+    final db = await database;
+    final purged = await db.transaction((txn) async {
+      final rows = await txn.query(tableCases, where: 'id = ? AND deleted_at_utc IS NOT NULL', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('स्थायी रूप से हटाने के लिए रिकॉर्ड रीसायकल बिन में होना चाहिए।');
+      final attachments = await txn.query(tableAttachments, columns: ['file_path', 'storage_kind'], where: 'case_id = ?', whereArgs: [id]);
+      final counts = <String, int>{
+        'hearing_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableHistory WHERE case_id = ?', [id])) ?? 0,
+        'witness_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableWitnesses WHERE case_id = ?', [id])) ?? 0,
+        'accused_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableAccused WHERE case_id = ?', [id])) ?? 0,
+        'checklist_count': Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCaseChecklistItems WHERE case_id = ?', [id])) ?? 0,
+      };
+      await AuditTrailService.append(txn, eventType: 'case.purged', entityType: 'case', entityId: '$id',
+        details: {'reason': cleanReason, 'attachment_count': attachments.length, ...counts});
       await _queueAttachmentFileDeletions(txn, attachments);
       await txn.delete(tableHistory, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableCaseChecklistItems, where: 'case_id = ?', whereArgs: [id]);
@@ -1141,37 +1258,25 @@ class DatabaseHelper {
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
       final deleted = await txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
-      if (deleted > 0) {
-        await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case',
-          entityId: '$id', details: {'attachment_count': attachments.length});
-      }
+      if (deleted != 1) throw StateError('रिकॉर्ड स्थायी रूप से हटाया नहीं जा सका।');
       return deleted;
     });
     await processPendingAttachmentFileDeletions();
-    return deleted;
+    return purged;
   }
 
-  Future<void> deleteAllCases() async {
+  /// Legacy bulk delete now moves every record to the reversible recycle bin.
+  Future<void> deleteAllCases({String reason = 'Bulk register delete'}) async {
+    final cleanReason = reason.trim();
+    if (cleanReason.isEmpty || cleanReason.length > 1000) throw ArgumentError('सभी मुकदमों को हटाने का कारण लिखें।');
     final db = await database;
     await db.transaction((txn) async {
-      final caseCount = Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCases')) ?? 0;
-      final attachments = await txn.query(
-        tableAttachments,
-        columns: ['file_path', 'storage_kind'],
-      );
-      await _queueAttachmentFileDeletions(txn, attachments);
-      await txn.delete(tableHistory);
-      await txn.delete(tableCaseChecklistItems);
-      await txn.delete(tableWitnesses);
-      await txn.delete(tableAccused);
-      await txn.delete(tableAttachments);
-      await txn.delete(tableCases);
-      if (caseCount > 0) {
-        await AuditTrailService.append(txn, eventType: 'case.deleted_all', entityType: 'register',
-          details: {'case_count': caseCount});
-      }
+      final count = Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NULL')) ?? 0;
+      if (count == 0) return;
+      await txn.update(tableCases, {'deleted_at_utc': DateTime.now().toUtc().toIso8601String()}, where: 'deleted_at_utc IS NULL');
+      await AuditTrailService.append(txn, eventType: 'case.deleted_all', entityType: 'register',
+        details: {'case_count': count, 'reason': cleanReason});
     });
-    await processPendingAttachmentFileDeletions();
   }
 
   /// Returns a consistent snapshot of every user-data table for a full backup.
@@ -1302,6 +1407,7 @@ class DatabaseHelper {
   Future<int> addHearingHistory(HearingHistoryItem item) async {
     final db = await database;
     return db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
       final id = await txn.insert(tableHistory, item.toMap()..remove('id'));
       await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
         entityId: '$id', details: {'case_id': item.caseId});
@@ -1312,6 +1418,7 @@ class DatabaseHelper {
   Future<void> addHearingEntryAndUpdateCase(HearingHistoryItem item, {required String nextDate, required String caseStage}) async {
     final db = await database;
     await db.transaction((txn) async {
+      await _ensureCaseActive(txn, item.caseId);
       await txn.insert(tableHistory, item.toMap()..remove('id'));
       final updated = await txn.update(tableCases, {'next_date': nextDate, 'case_stage': caseStage}, where: 'id = ?', whereArgs: [item.caseId]);
       if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; कार्यवाही सुरक्षित नहीं हुई');
@@ -1330,6 +1437,7 @@ class DatabaseHelper {
   Future<void> replaceAccusedForCase(int caseId, List<AccusedItem> list) async {
     final db = await database;
     await db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [caseId]);
       for (final a in list) {
         await txn.insert(tableAccused, a.toMap()..remove('id'));
@@ -1462,6 +1570,39 @@ class DatabaseHelper {
     return rows.map(AttachmentItem.fromMap).toList();
   }
 
+  Future<List<CaseModel>> _getLifecycleCases({required String where, String? query, bool ascending = true}) async {
+    final db = await database;
+    final clauses = <String>[where];
+    final args = <Object?>[];
+    if (query != null && query.trim().isNotEmpty) {
+      final like = '%${query.trim()}%';
+      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      args.addAll([like, like, like, like, like, like, like, like]);
+    }
+    final rows = await db.query(tableCases, where: clauses.join(' AND '),
+      whereArgs: args.isEmpty ? null : args, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC');
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<List<CaseModel>> getArchivedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL',
+        query: query, ascending: ascending);
+
+  Future<List<CaseModel>> getDeletedCases({String? query, bool ascending = true}) =>
+      _getLifecycleCases(where: 'deleted_at_utc IS NOT NULL', query: query, ascending: ascending);
+
+  Future<int> getArchivedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL')) ?? 0;
+  }
+
+  Future<int> getDeletedCaseCount() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+      'SELECT COUNT(*) FROM $tableCases WHERE deleted_at_utc IS NOT NULL')) ?? 0;
+  }
+
   Future<List<CaseModel>> getFilteredCases({
     String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
     String? courtName, String? caseStage, String? fileCategory,
@@ -1469,7 +1610,7 @@ class DatabaseHelper {
     int? year, bool ascending = true,
   }) async {
     final db = await database;
-    final where = <String>[];
+    final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];
     final args = <Object?>[];
 
     if (overdueOnly) {
@@ -1701,18 +1842,19 @@ class DatabaseHelper {
           WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
           THEN 1 ELSE 0 END) AS next7_count
       FROM $tableCases
+      WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
     ''', [today, today, today, weekEnd]);
     final counts = aggregate.single;
 
     final todayRows = await db.query(
       tableCases,
-      where: "date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
       whereArgs: [today],
       orderBy: 'court_name ASC, id DESC',
     );
     final upcomingRows = await db.query(
       tableCases,
-      where: "date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
       whereArgs: [today, weekEnd],
       orderBy: 'next_date ASC, court_name ASC, id DESC',
     );
@@ -1744,7 +1886,7 @@ class DatabaseHelper {
           : "COALESCE(NULLIF(TRIM($column), ''), 'अनिर्दिष्ट')";
       final orderBy = column == 'year' ? 'year DESC' : 'total DESC';
       final rows = await db.rawQuery(
-        'SELECT $labelExpr AS label, COUNT(*) AS total FROM $tableCases GROUP BY $labelExpr ORDER BY $orderBy',
+        'SELECT $labelExpr AS label, COUNT(*) AS total FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL GROUP BY $labelExpr ORDER BY $orderBy',
       );
       return rows
           .map((r) => StatItem(label: '${r['label'] ?? 'अनिर्दिष्ट'}', count: (r['total'] as int?) ?? 0))
@@ -1756,7 +1898,7 @@ class DatabaseHelper {
 
   Future<List<int>> getDistinctYears() async {
     final db = await database;
-    final rows = await db.rawQuery('SELECT DISTINCT year FROM $tableCases ORDER BY year DESC');
+    final rows = await db.rawQuery('SELECT DISTINCT year FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL ORDER BY year DESC');
     return rows.map((r) => (r['year'] as int?) ?? 0).where((y) => y > 0).toList();
   }
 
