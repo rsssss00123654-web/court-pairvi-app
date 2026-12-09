@@ -140,6 +140,7 @@ for required_text in (
     "Navigator.pop(context, _currentDraftId == null ? true : 'activated')",
     "sourceDraftId: _currentDraftId",
     "_pendingAttachments.isNotEmpty",
+    "_recoveringCameraData",
     "ड्राफ्ट सक्रिय मुकदमा/डैशबोर्ड की गिनती में शामिल नहीं होगा",
 ):
     if required_text not in form:
