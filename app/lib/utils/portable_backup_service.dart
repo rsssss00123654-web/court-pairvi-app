@@ -247,7 +247,6 @@ class PortableBackupService {
     }
 
     final opened = await _decryptV2Payload(file, password);
-    File? legacyRestoreFile;
     try {
       await _validateManifestPayload(
         opened.payload,
@@ -266,7 +265,6 @@ class PortableBackupService {
         }
       }
     } finally {
-      await _deleteQuietly(legacyRestoreFile);
       await _deleteQuietly(opened.plaintextFile);
       await _deleteQuietly(opened.ciphertextFile);
       await _deleteQuietly(opened.importCopy);
