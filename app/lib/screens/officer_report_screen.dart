@@ -97,6 +97,11 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
         AppConstants.formatDisplayDate(c.nextDate),
       ]);
     }
+    await DatabaseHelper.instance.recordAuditEvent(
+      eventType: 'report.exported',
+      entityType: 'report',
+      details: {'format': 'csv', 'case_count': list.length},
+    );
     final csvText = '\uFEFF${const ListToCsvConverter().convert(rows)}';
     final dir = await getApplicationDocumentsDirectory();
     final file = File('${dir.path}/adhikari_suchna_${AppConstants.todayYmd()}.csv');
@@ -137,6 +142,11 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
           ),
         ],
       ),
+    );
+    await DatabaseHelper.instance.recordAuditEvent(
+      eventType: 'report.exported',
+      entityType: 'report',
+      details: {'format': 'pdf', 'case_count': list.length},
     );
     await Printing.sharePdf(bytes: await doc.save(), filename: 'adhikari_suchna_${AppConstants.todayYmd()}.pdf');
   }

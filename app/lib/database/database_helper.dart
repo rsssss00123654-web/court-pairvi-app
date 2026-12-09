@@ -8,6 +8,7 @@ import '../utils/constants.dart';
 import '../utils/case_identity.dart';
 import '../utils/attachment_storage.dart';
 import '../services/document_vault_storage.dart';
+import '../services/audit_trail_service.dart';
 
 class DashboardSummary {
   final int totalCount;
@@ -35,8 +36,9 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._privateConstructor();
 
   static Database? _database;
+  static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 6;
+  static const int _dbVersion = 7;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';
@@ -46,8 +48,50 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDatabase();
-    return _database!;
+    final opening = _databaseOpening ??= _openAndInitialize();
+    try {
+      final opened = await opening;
+      _database = opened;
+      return opened;
+    } catch (_) {
+      if (identical(_databaseOpening, opening)) _databaseOpening = null;
+      rethrow;
+    }
+  }
+
+  Future<Database> _openAndInitialize() async {
+    final opened = await _initDatabase();
+    try {
+      await AuditTrailService.initialize(opened);
+      return opened;
+    } catch (_) {
+      await opened.close();
+      rethrow;
+    }
+  }
+
+  Future<void> recordAuditEvent({
+    required String eventType,
+    required String entityType,
+    String? entityId,
+    Map<String, Object?> details = const {},
+  }) async {
+    final db = await database;
+    await db.transaction((txn) => AuditTrailService.append(
+      txn, eventType: eventType, entityType: entityType,
+      entityId: entityId, details: details,
+    ));
+  }
+
+  Future<bool> verifyAuditTrail() async {
+    final db = await database;
+    return AuditTrailService.verifyDatabase(db);
+  }
+
+  Future<List<Map<String, Object?>>> getAuditEvents({int limit = 100}) async {
+    final db = await database;
+    final safeLimit = limit.clamp(1, 1000).toInt();
+    return db.query(AuditTrailService.tableName, orderBy: 'id DESC', limit: safeLimit);
   }
 
   Future<Database> _openEncrypted(String path, String password) => openDatabase(
@@ -273,6 +317,7 @@ class DatabaseHelper {
       )
     ''');
     await _createAttachmentFileJournal(db);
+    await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
     await db.execute('CREATE INDEX idx_cases_court ON $tableCases(court_name)');
@@ -346,10 +391,36 @@ class DatabaseHelper {
     ''');
   }
 
+  Future<void> _createAuditTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS audit_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        occurred_at_utc TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT,
+        details_json TEXT NOT NULL,
+        previous_digest TEXT NOT NULL,
+        digest TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+      BEFORE UPDATE ON audit_events
+      BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+      BEFORE DELETE ON audit_events
+      BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END
+    ''');
+  }
+
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     // SQLite runs onUpgrade in a transaction. Do not swallow migration errors:
     // a failed migration must abort so the database version is not advanced.
     await _createMissingRelatedTables(db);
+    await _createAuditTable(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -442,12 +513,25 @@ class DatabaseHelper {
 
   Future<int> updateSuchnaTag(int caseId, String tag) async {
     final db = await database;
-    return db.update(tableCases, {'suchna_tag': tag}, where: 'id = ?', whereArgs: [caseId]);
+    return db.transaction((txn) async {
+      final changed = await txn.update(tableCases, {'suchna_tag': tag}, where: 'id = ?', whereArgs: [caseId]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'case.updated', entityType: 'case',
+          entityId: '$caseId', details: const {'field': 'suchna_tag'});
+      }
+      return changed;
+    });
   }
 
   Future<void> togglePairviDone(int caseId, String doneDateOrEmpty) async {
     final db = await database;
-    await db.update(tableCases, {'pairvi_done_date': doneDateOrEmpty}, where: 'id = ?', whereArgs: [caseId]);
+    await db.transaction((txn) async {
+      final changed = await txn.update(tableCases, {'pairvi_done_date': doneDateOrEmpty}, where: 'id = ?', whereArgs: [caseId]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'case.updated', entityType: 'case',
+          entityId: '$caseId', details: const {'field': 'pairvi_done_date'});
+      }
+    });
   }
 
   Future<List<CaseModel>> getCasesByMonth(int year, int month) async {
@@ -467,7 +551,10 @@ class DatabaseHelper {
     final map = item.toMap()..remove('id');
     return db.transaction((txn) async {
       await _rejectDuplicate(txn, item);
-      return txn.insert(tableCases, map, conflictAlgorithm: ConflictAlgorithm.abort);
+      final id = await txn.insert(tableCases, map, conflictAlgorithm: ConflictAlgorithm.abort);
+      await AuditTrailService.append(txn, eventType: 'case.created', entityType: 'case',
+        entityId: '$id', details: const {'source': 'form'});
+      return id;
     });
   }
 
@@ -481,7 +568,12 @@ class DatabaseHelper {
     final db = await database;
     return db.transaction((txn) async {
       await _rejectDuplicate(txn, item);
-      return txn.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [item.id]);
+      final changed = await txn.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [item.id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'case.updated', entityType: 'case',
+          entityId: item.id.toString(), details: const {'source': 'form'});
+      }
+      return changed;
     });
   }
 
@@ -521,6 +613,18 @@ class DatabaseHelper {
         values['case_id'] = caseId;
         await txn.insert(tableAttachments, values);
       }
+      await AuditTrailService.append(
+        txn,
+        eventType: item.id == null ? 'case.created' : 'case.updated',
+        entityType: 'case',
+        entityId: '$caseId',
+        details: {
+          'source': 'case_form',
+          'accused_count': accused.length,
+          'witness_count': witnesses.length,
+          'attachment_count': attachments.length,
+        },
+      );
       return caseId;
     });
   }
@@ -597,7 +701,12 @@ class DatabaseHelper {
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
-      return txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
+      final deleted = await txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case',
+          entityId: '$id', details: {'attachment_count': attachments.length});
+      }
+      return deleted;
     });
     await processPendingAttachmentFileDeletions();
     return deleted;
@@ -606,6 +715,7 @@ class DatabaseHelper {
   Future<void> deleteAllCases() async {
     final db = await database;
     await db.transaction((txn) async {
+      final caseCount = Sqflite.firstIntValue(await txn.rawQuery('SELECT COUNT(*) FROM $tableCases')) ?? 0;
       final attachments = await txn.query(
         tableAttachments,
         columns: ['file_path', 'storage_kind'],
@@ -616,6 +726,10 @@ class DatabaseHelper {
       await txn.delete(tableAccused);
       await txn.delete(tableAttachments);
       await txn.delete(tableCases);
+      if (caseCount > 0) {
+        await AuditTrailService.append(txn, eventType: 'case.deleted_all', entityType: 'register',
+          details: {'case_count': caseCount});
+      }
     });
     await processPendingAttachmentFileDeletions();
   }
@@ -624,6 +738,8 @@ class DatabaseHelper {
   Future<Map<String, List<Map<String, Object?>>>> exportBackupTables() async {
     final db = await database;
     return db.transaction((txn) async {
+      await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
+        details: const {'format': 'database_snapshot'});
       final cases = await txn.query(tableCases, orderBy: 'id ASC');
       final accused = await txn.query(tableAccused, orderBy: 'id ASC');
       final witnesses = await txn.query(tableWitnesses, orderBy: 'id ASC');
@@ -635,6 +751,10 @@ class DatabaseHelper {
         'witnesses': witnesses,
         'hearing_history': history,
         'attachments': attachments,
+        AuditTrailService.tableName: await txn.query(
+          AuditTrailService.tableName,
+          orderBy: 'id ASC',
+        ),
       };
     });
   }
@@ -695,6 +815,8 @@ class DatabaseHelper {
         row['file_path'] = localPath;
         await txn.insert(tableAttachments, row, conflictAlgorithm: ConflictAlgorithm.abort);
       }
+      await AuditTrailService.append(txn, eventType: 'backup.restored', entityType: 'backup',
+        details: {'case_count': cases.length});
     });
   }
 
@@ -706,10 +828,17 @@ class DatabaseHelper {
       for (final item in items) {
         await _rejectDuplicate(txn, item);
         final map = item.toMap()..remove('id');
-        await txn.insert(
+        final caseId = await txn.insert(
           tableCases,
           map,
           conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.imported',
+          entityType: 'case',
+          entityId: '$caseId',
+          details: const {'source': 'csv'},
         );
         count++;
       }
@@ -720,7 +849,12 @@ class DatabaseHelper {
   // Hearing History CRUD
   Future<int> addHearingHistory(HearingHistoryItem item) async {
     final db = await database;
-    return db.insert(tableHistory, item.toMap()..remove('id'));
+    return db.transaction((txn) async {
+      final id = await txn.insert(tableHistory, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
   }
 
   Future<void> addHearingEntryAndUpdateCase(HearingHistoryItem item, {required String nextDate, required String caseStage}) async {
@@ -729,6 +863,8 @@ class DatabaseHelper {
       await txn.insert(tableHistory, item.toMap()..remove('id'));
       final updated = await txn.update(tableCases, {'next_date': nextDate, 'case_stage': caseStage}, where: 'id = ?', whereArgs: [item.caseId]);
       if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; कार्यवाही सुरक्षित नहीं हुई');
+      await AuditTrailService.append(txn, eventType: 'hearing.created', entityType: 'hearing',
+        details: {'case_id': item.caseId});
     });
   }
 
@@ -746,6 +882,8 @@ class DatabaseHelper {
       for (final a in list) {
         await txn.insert(tableAccused, a.toMap()..remove('id'));
       }
+      await AuditTrailService.append(txn, eventType: 'accused.replaced', entityType: 'accused_group',
+        entityId: '$caseId', details: {'count': list.length});
     });
   }
 
@@ -757,7 +895,14 @@ class DatabaseHelper {
 
   Future<int> updateWitnessExamStatus(int id, String examStatus) async {
     final db = await database;
-    return db.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
+    return db.transaction((txn) async {
+      final changed = await txn.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'exam_status'});
+      }
+      return changed;
+    });
   }
 
   Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
@@ -767,22 +912,42 @@ class DatabaseHelper {
       for (final w in list) {
         await txn.insert(tableWitnesses, w.toMap()..remove('id'));
       }
+      await AuditTrailService.append(txn, eventType: 'witnesses.replaced', entityType: 'witness_group',
+        entityId: '$caseId', details: {'count': list.length});
     });
   }
 
   Future<int> addWitness(WitnessItem item) async {
     final db = await database;
-    return db.insert(tableWitnesses, item.toMap()..remove('id'));
+    return db.transaction((txn) async {
+      final id = await txn.insert(tableWitnesses, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'witness.created', entityType: 'witness',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
   }
 
   Future<int> updateWitnessStatus(int id, String status) async {
     final db = await database;
-    return db.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
+    return db.transaction((txn) async {
+      final changed = await txn.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.updated', entityType: 'witness',
+          entityId: '$id', details: const {'field': 'summon_status'});
+      }
+      return changed;
+    });
   }
 
   Future<int> deleteWitness(int id) async {
     final db = await database;
-    return db.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+    return db.transaction((txn) async {
+      final deleted = await txn.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'witness.deleted', entityType: 'witness', entityId: '$id');
+      }
+      return deleted;
+    });
   }
 
   Future<List<WitnessItem>> getWitnesses(int caseId) async {
@@ -794,7 +959,12 @@ class DatabaseHelper {
   // Attachment CRUD
   Future<int> addAttachment(AttachmentItem item) async {
     final db = await database;
-    return db.insert(tableAttachments, item.toMap()..remove('id'));
+    return db.transaction((txn) async {
+      final id = await txn.insert(tableAttachments, item.toMap()..remove('id'));
+      await AuditTrailService.append(txn, eventType: 'attachment.created', entityType: 'attachment',
+        entityId: '$id', details: {'case_id': item.caseId});
+      return id;
+    });
   }
 
   Future<int> deleteAttachment(int id) async {
@@ -809,7 +979,11 @@ class DatabaseHelper {
       );
       if (rows.isEmpty) return 0;
       await _queueAttachmentFileDeletions(txn, rows);
-      return txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+      final deleted = await txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
+      if (deleted > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.deleted', entityType: 'attachment', entityId: '$id');
+      }
+      return deleted;
     });
     await processPendingAttachmentFileDeletions();
     return deleted;
@@ -817,12 +991,17 @@ class DatabaseHelper {
 
   Future<int> renameAttachment(int id, String fileName, String filePath) async {
     final db = await database;
-    return db.update(
-      tableAttachments,
-      {'file_name': fileName, 'file_path': filePath},
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        tableAttachments, {'file_name': fileName, 'file_path': filePath},
+        where: 'id = ?', whereArgs: [id],
+      );
+      if (changed > 0) {
+        await AuditTrailService.append(txn, eventType: 'attachment.renamed',
+          entityType: 'attachment', entityId: '$id');
+      }
+      return changed;
+    });
   }
 
   Future<List<AttachmentItem>> getAttachments(int caseId) async {

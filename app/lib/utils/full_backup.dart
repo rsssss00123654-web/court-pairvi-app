@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../database/database_helper.dart';
 import '../services/attachment_vault_service.dart';
+import '../services/audit_trail_service.dart';
 
 /// Password-protected, authenticated backup. Restore is intentionally limited
 /// to an empty register so an accidental import cannot overwrite live records.
@@ -17,6 +18,7 @@ class FullBackup {
     'witnesses',
     'accused',
     'case_attachments',
+    AuditTrailService.tableName,
   ];
   static const _maxPayloadBytes = 64 * 1024 * 1024;
   static const _maxAttachmentBytes = 40 * 1024 * 1024;
@@ -41,11 +43,23 @@ class FullBackup {
       throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
     }
     final db = await DatabaseHelper.instance.database;
+    if (!await AuditTrailService.verifyDatabase(db)) {
+      throw StateError('Audit trail integrity check failed; backup export was stopped.');
+    }
     var attachmentBytes = 0;
     final tables = await db.transaction((txn) async {
+      await AuditTrailService.append(
+        txn,
+        eventType: 'backup.export',
+        entityType: 'backup',
+        details: const {'format': 'pairvi', 'version': 2},
+      );
       final result = <String, dynamic>{};
       for (final table in _tables) {
-        final rows = (await txn.query(table))
+        final rows = (await txn.query(
+          table,
+          orderBy: table == AuditTrailService.tableName ? 'id ASC' : null,
+        ))
             .map((row) => Map<String, dynamic>.from(row))
             .toList();
         if (table == 'case_attachments') {
@@ -95,8 +109,9 @@ class FullBackup {
 
     final payload = utf8.encode(jsonEncode({
       'format': 'court-pairvi-encrypted-backup',
-      'version': 1,
+      'version': 2,
       'createdAt': DateTime.now().toUtc().toIso8601String(),
+      'auditKey': AuditTrailService.exportKey(),
       'tables': tables,
     }));
     if (payload.length > _maxPayloadBytes) {
@@ -165,14 +180,18 @@ class FullBackup {
       throw const FormatException('बैकअप का खुला हुआ आकार सीमा से अधिक है।');
     }
     final decoded = jsonDecode(utf8.decode(clearText));
+    final payloadVersion = decoded is Map ? decoded['version'] : null;
     if (decoded is! Map ||
         decoded['format'] != 'court-pairvi-encrypted-backup' ||
-        decoded['version'] != 1 ||
+        (payloadVersion != 1 && payloadVersion != 2) ||
         decoded['tables'] is! Map) {
       throw const FormatException('बैकअप डेटा अमान्य है।');
     }
     final rawTables = decoded['tables'] as Map;
-    for (final table in _tables) {
+    final requiredTables = payloadVersion == 1
+        ? _tables.where((table) => table != AuditTrailService.tableName)
+        : _tables;
+    for (final table in requiredTables) {
       if (rawTables[table] is! List) {
         throw FormatException('बैकअप में $table डेटा उपलब्ध नहीं है।');
       }
@@ -180,11 +199,24 @@ class FullBackup {
 
     final rowsByTable = <String, List<Map<String, dynamic>>>{};
     for (final table in _tables) {
-      final rawRows = rawTables[table] as List;
+      final rawRows = payloadVersion == 1 && table == AuditTrailService.tableName
+          ? const <dynamic>[]
+          : rawTables[table] as List;
       rowsByTable[table] = rawRows.map((raw) {
         if (raw is! Map) throw const FormatException('बैकअप रिकॉर्ड अमान्य है।');
         return Map<String, dynamic>.from(raw);
       }).toList();
+    }
+
+    final backupAuditKey = payloadVersion == 2 ? decoded['auditKey'] : null;
+    if (payloadVersion == 2) {
+      if (backupAuditKey is! String ||
+          !await AuditTrailService.verifyRows(
+            rowsByTable[AuditTrailService.tableName]!,
+            encodedKey: backupAuditKey,
+          )) {
+        throw const FormatException('बैकअप की audit history सत्यापित नहीं हुई।');
+      }
     }
 
     final caseIds = <int>{};
@@ -193,7 +225,10 @@ class FullBackup {
         throw const FormatException('बैकअप में केस ID अमान्य या दोहराई गई है।');
       }
     }
-    for (final table in _tables.skip(1)) {
+    const relatedTables = [
+      'hearing_history', 'witnesses', 'accused', 'case_attachments',
+    ];
+    for (final table in relatedTables) {
       for (final row in rowsByTable[table]!) {
         if (row['case_id'] is! int || !caseIds.contains(row['case_id'])) {
           throw FormatException('बैकअप में $table का केस लिंक अमान्य है।');
@@ -211,6 +246,9 @@ class FullBackup {
           if ((await txn.query(table, limit: 1)).isNotEmpty) {
             throw StateError('Restore केवल खाली रजिस्टर में किया जा सकता है।');
           }
+        }
+        if (backupAuditKey is String) {
+          await AuditTrailService.installBackupKey(txn, backupAuditKey);
         }
 
         for (final table in _tables) {
@@ -240,6 +278,12 @@ class FullBackup {
             await txn.insert(table, row);
           }
         }
+        await AuditTrailService.append(
+          txn,
+          eventType: 'backup.restored',
+          entityType: 'backup',
+          details: {'case_count': rowsByTable['cases']!.length},
+        );
       });
       createdVaultPaths.clear();
     } catch (_) {

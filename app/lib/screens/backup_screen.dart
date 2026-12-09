@@ -33,6 +33,11 @@ class _BackupScreenState extends State<BackupScreen> {
     try {
       final cases = await DatabaseHelper.instance.getAllCases();
       if (cases.isEmpty) { _snack('कोई केस उपलब्ध नहीं है।'); return; }
+      await DatabaseHelper.instance.recordAuditEvent(
+        eventType: 'export.csv',
+        entityType: 'backup',
+        details: {'case_count': cases.length, 'format': 'csv'},
+      );
       final rows = <List<dynamic>>[CaseModel.csvHeaders, ...cases.map((c) => c.toCsvRow())];
       final csvText = '\uFEFF${const ListToCsvConverter().convert(rows)}';
       final dir = await getApplicationDocumentsDirectory();
@@ -190,6 +195,11 @@ class _BackupScreenState extends State<BackupScreen> {
         list = await DatabaseHelper.instance.getFilteredCases(fileCategory: 'Operation Conviction');
         title = 'Operation Conviction Progress';
       }
+      await DatabaseHelper.instance.recordAuditEvent(
+        eventType: 'report.exported',
+        entityType: 'report',
+        details: {'format': 'pdf', 'mode': mode, 'case_count': list.length},
+      );
       await PdfReportHelper.generateAndShareReport(title: title, cases: list);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -257,6 +267,17 @@ class _BackupScreenState extends State<BackupScreen> {
                             todayCaseCount: sum.todayCount,
                           );
                           if (!mounted) return;
+                          if (scheduled) {
+                            await DatabaseHelper.instance.recordAuditEvent(
+                              eventType: 'settings.updated',
+                              entityType: 'setting',
+                              entityId: 'daily_notification',
+                              details: {
+                                'hour': alertTime.hour,
+                                'minute': alertTime.minute,
+                              },
+                            );
+                          }
                           _snack(scheduled
                               ? 'सुबह $alertTimeLabel का दैनिक अलर्ट सेट हो गया।'
                               : 'नोटिफ़िकेशन अनुमति नहीं मिली। फ़ोन की Settings में अनुमति दें।');
