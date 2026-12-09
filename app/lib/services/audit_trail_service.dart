@@ -1,0 +1,210 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart';
+
+import '../utils/secure_settings.dart';
+
+/// Local tamper-evident audit log. This is not tamper-proof or externally
+/// anchored: a compromised device may expose both the database and key.
+class AuditTrailService {
+  AuditTrailService._();
+
+  static const String tableName = 'audit_events';
+  static const String _keyName = 'audit_hmac_key_v1';
+  static const String _genesis = 'GENESIS';
+  static final Hmac _hmac = Hmac.sha256();
+  static List<int>? _key;
+
+  static Future<void> initialize(Database db, {SecureValueStore? store}) async {
+    final keyStore = store ?? SecureSettings.valueStore;
+    final stored = await keyStore.read(_keyName);
+    final count = Sqflite.firstIntValue(
+      await db.rawQuery('SELECT COUNT(*) FROM $tableName'),
+    ) ?? 0;
+
+    if (stored == null || stored.isEmpty) {
+      if (count != 0) {
+        throw StateError(
+          'Audit signing key is missing while audit records exist. Restore a verified encrypted backup.',
+        );
+      }
+      final random = Random.secure();
+      final generated = List<int>.generate(32, (_) => random.nextInt(256));
+      await keyStore.write(_keyName, base64UrlEncode(generated));
+      _key = generated;
+      return;
+    }
+    _key = _decodeKey(stored);
+  }
+
+  static Future<void> installBackupKey(
+    DatabaseExecutor db,
+    String encodedKey, {
+    SecureValueStore? store,
+  }) async {
+    final key = _decodeKey(encodedKey);
+    final count = Sqflite.firstIntValue(
+      await db.rawQuery('SELECT COUNT(*) FROM $tableName'),
+    ) ?? 0;
+    if (count != 0) {
+      throw StateError('An audit key cannot be replaced after audit events exist.');
+    }
+    final keyStore = store ?? SecureSettings.valueStore;
+    await keyStore.write(_keyName, encodedKey);
+    _key = key;
+  }
+
+  static String exportKey() {
+    final key = _key;
+    if (key == null) {
+      throw StateError('Audit signing key has not been initialized.');
+    }
+    return base64UrlEncode(key);
+  }
+
+  static Future<void> append(
+    DatabaseExecutor db, {
+    required String eventType,
+    required String entityType,
+    String? entityId,
+    Map<String, Object?> details = const {},
+  }) async {
+    final key = _key;
+    if (key == null) {
+      throw StateError('Audit signing key has not been initialized.');
+    }
+
+    final previousRows = await db.query(
+      tableName,
+      columns: ['id', 'digest'],
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+    final previousId = previousRows.isEmpty ? 0 : previousRows.first['id'] as int;
+    final previousDigest = previousRows.isEmpty
+        ? _genesis
+        : previousRows.first['digest'] as String;
+    final id = previousId + 1;
+    final occurredAt = DateTime.now().toUtc().toIso8601String();
+    final detailsJson = jsonEncode(details);
+    final digest = await calculateDigest(
+      key: key,
+      id: id,
+      occurredAtUtc: occurredAt,
+      eventType: eventType,
+      entityType: entityType,
+      entityId: entityId,
+      detailsJson: detailsJson,
+      previousDigest: previousDigest,
+    );
+
+    await db.insert(tableName, {
+      'id': id,
+      'occurred_at_utc': occurredAt,
+      'event_type': eventType,
+      'entity_type': entityType,
+      'entity_id': entityId,
+      'details_json': detailsJson,
+      'previous_digest': previousDigest,
+      'digest': digest,
+    });
+  }
+
+  static Future<bool> verifyDatabase(DatabaseExecutor db) async {
+    final rows = await db.query(tableName, orderBy: 'id ASC');
+    final key = _key;
+    if (key == null) return false;
+    return verifyRows(rows, encodedKey: base64UrlEncode(key));
+  }
+
+  static Future<bool> verifyRows(
+    List<Map<String, Object?>> rows, {
+    required String encodedKey,
+  }) async {
+    late final List<int> key;
+    try {
+      key = _decodeKey(encodedKey);
+    } on StateError {
+      return false;
+    }
+
+    var expectedId = 1;
+    var previousDigest = _genesis;
+    for (final row in rows) {
+      final id = row['id'];
+      final occurredAt = row['occurred_at_utc'];
+      final eventType = row['event_type'];
+      final entityType = row['entity_type'];
+      final entityId = row['entity_id'];
+      final detailsJson = row['details_json'];
+      final storedPrevious = row['previous_digest'];
+      final storedDigest = row['digest'];
+      if (id is! int ||
+          id != expectedId ||
+          occurredAt is! String ||
+          eventType is! String ||
+          entityType is! String ||
+          (entityId != null && entityId is! String) ||
+          detailsJson is! String ||
+          storedPrevious != previousDigest ||
+          storedDigest is! String) {
+        return false;
+      }
+
+      final calculated = await calculateDigest(
+        key: key,
+        id: id,
+        occurredAtUtc: occurredAt,
+        eventType: eventType,
+        entityType: entityType,
+        entityId: entityId as String?,
+        detailsJson: detailsJson,
+        previousDigest: previousDigest,
+      );
+      if (calculated != storedDigest) return false;
+      previousDigest = storedDigest;
+      expectedId++;
+    }
+    return true;
+  }
+
+  static Future<String> calculateDigest({
+    required List<int> key,
+    required int id,
+    required String occurredAtUtc,
+    required String eventType,
+    required String entityType,
+    required String? entityId,
+    required String detailsJson,
+    required String previousDigest,
+  }) async {
+    final canonical = jsonEncode([
+      id,
+      occurredAtUtc,
+      eventType,
+      entityType,
+      entityId,
+      detailsJson,
+      previousDigest,
+    ]);
+    final mac = await _hmac.calculateMac(
+      utf8.encode(canonical),
+      secretKey: SecretKey(key),
+    );
+    return base64UrlEncode(mac.bytes);
+  }
+
+  static List<int> _decodeKey(String encoded) {
+    try {
+      final key = base64Url.decode(base64Url.normalize(encoded));
+      if (key.length != 32) {
+        throw const FormatException('Wrong key length.');
+      }
+      return key;
+    } on FormatException {
+      throw StateError('Stored audit signing key is invalid; it will not be replaced.');
+    }
+  }
+}
