@@ -161,16 +161,8 @@ class FullBackup {
       'court-pairvi-${DateTime.now().microsecondsSinceEpoch}.pairvi',
     ));
     await file.writeAsString(envelope, flush: true);
-    try {
-      await SecureSettings.write(
-        'health_last_full_backup_utc',
-        DateTime.now().toUtc().toIso8601String(),
-      );
-    } catch (_) {
-      // Backup bytes are already complete. A health-metadata write failure
-      // must not block the user from saving the backup; S07 will report the
-      // timestamp as unavailable on the next check.
-    }
+    // The portable wrapper records a successful timestamp only after the
+    // streamed container has been independently reopened and verified.
     return file;
   }
 
@@ -373,6 +365,64 @@ class FullBackup {
         entityType: 'backup',
         details: {'case_count': rowsByTable['cases']!.length},
       );
+
+      // Verify all inserted row counts and application-managed relationships
+      // before SQLite commits. Any mismatch throws and rolls back the full
+      // restore transaction, leaving the original empty register unchanged.
+      for (final table in _tables) {
+        final countRows = await txn.rawQuery('SELECT COUNT(*) AS count FROM $table');
+        final actualCount = (countRows.first['count'] as num?)?.toInt() ?? -1;
+        final expectedCount = rowsByTable[table]!.length +
+            (table == AuditTrailService.tableName ? 1 : 0);
+        if (actualCount != expectedCount) {
+          throw StateError('Restore के बाद $table रिकॉर्ड संख्या सत्यापित नहीं हुई।');
+        }
+      }
+
+      final sqlForeignKeyIssues = await txn.rawQuery('PRAGMA foreign_key_check');
+      if (sqlForeignKeyIssues.isNotEmpty) {
+        throw StateError('Restore के बाद database foreign-key जाँच असफल हुई।');
+      }
+
+      const childTables = [
+        'hearing_history',
+        'witnesses',
+        'accused',
+        'case_attachments',
+        'case_checklist_items',
+      ];
+      for (final table in childTables) {
+        final result = await txn.rawQuery(
+          'SELECT COUNT(*) AS count FROM $table child '
+          'LEFT JOIN cases parent ON parent.id = child.case_id '
+          'WHERE parent.id IS NULL',
+        );
+        if (((result.first['count'] as num?)?.toInt() ?? 0) != 0) {
+          throw StateError('Restore के बाद $table केस लिंक सत्यापित नहीं हुआ।');
+        }
+      }
+      final relatedIssues = await txn.rawQuery(
+        'SELECT COUNT(*) AS count FROM case_related_cases link '
+        'LEFT JOIN cases first_case ON first_case.id = link.case_id '
+        'LEFT JOIN cases second_case ON second_case.id = link.related_case_id '
+        'WHERE first_case.id IS NULL OR second_case.id IS NULL',
+      );
+      if (((relatedIssues.first['count'] as num?)?.toInt() ?? 0) != 0) {
+        throw StateError('Restore के बाद संबंधित मुकदमों के लिंक सत्यापित नहीं हुए।');
+      }
+
+      if (backupAuditKey is String) {
+        final restoredAuditRows = await txn.query(
+          AuditTrailService.tableName,
+          orderBy: 'id ASC',
+        );
+        if (!await AuditTrailService.verifyRows(
+          restoredAuditRows,
+          encodedKey: backupAuditKey,
+        )) {
+          throw StateError('Restore के बाद audit history की जाँच असफल हुई।');
+        }
+      }
     });
   }
 }
