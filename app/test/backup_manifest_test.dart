@@ -4,11 +4,11 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:court_pairvi_register/utils/backup_manifest.dart';
 import 'package:court_pairvi_register/utils/backup_stream_crypto.dart';
 import 'package:court_pairvi_register/utils/portable_backup_service.dart';
-
 
 class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
   @override
@@ -33,58 +33,7 @@ class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
   }) async {
     await File(sourcePath).copy(destinationPath);
   }
-
-  test('temporary cleanup removes only stale service-owned files', () async {
-    final support = await Directory.systemTemp.createTemp('pairvi-cleanup-support-');
-    final temporary = await Directory.systemTemp.createTemp('pairvi-cleanup-cache-');
-    try {
-      final work = Directory('\${support.path}/court_pairvi_backup_work');
-      final retained = Directory('\${support.path}/court_pairvi_backups');
-      await work.create(recursive: true);
-      await retained.create(recursive: true);
-
-      final exportTemp = File('\${work.path}/export_interrupted.plain');
-      final importTemp = File('\${work.path}/import_interrupted.tink');
-      final unrelated = File('\${work.path}/notes.txt');
-      final localBackup = File('\${retained.path}/kept.pairvi');
-      final restoreTemp = File('\${temporary.path}/restore_stale.plain');
-      final legacyTemp = File('\${temporary.path}/court-pairvi-stale.pairvi');
-      final userFile = File('\${temporary.path}/keep.txt');
-
-      for (final file in [
-        exportTemp,
-        importTemp,
-        unrelated,
-        localBackup,
-        restoreTemp,
-        legacyTemp,
-        userFile,
-      ]) {
-        await file.writeAsString('synthetic');
-      }
-
-      final service = PortableBackupService(
-        crypto: _CopyOnlyStreamingCrypto(),
-        supportDirectory: support,
-        temporaryDirectory: temporary,
-      );
-      await service.cleanupTemporaryFiles(olderThan: Duration.zero);
-
-      expect(await exportTemp.exists(), isFalse);
-      expect(await importTemp.exists(), isFalse);
-      expect(await restoreTemp.exists(), isFalse);
-      expect(await legacyTemp.exists(), isFalse);
-      expect(await unrelated.exists(), isTrue);
-      expect(await localBackup.exists(), isTrue);
-      expect(await userFile.exists(), isTrue);
-    } finally {
-      await support.delete(recursive: true);
-      await temporary.delete(recursive: true);
-    }
-  });
-
 }
-
 
 void main() {
   const backupId = '0123456789abcdef0123456789abcdef';
@@ -174,6 +123,7 @@ void main() {
     final payload = await fixture();
     payload['schemaVersion'] = 99;
     (payload['manifest'] as Map)['schema_version'] = 99;
+
     await expectLater(
       BackupManifest.verify(
         payload: payload,
@@ -194,16 +144,16 @@ void main() {
     );
   });
 
-  test('streamed container inspection authenticates the wrapped keyset and manifest', () async {
+  test('streamed container inspection authenticates wrapped key and manifest', () async {
     const password = 'synthetic-backup-password-123';
     final support = await Directory.systemTemp.createTemp('pairvi-support-test-');
     final temporary = await Directory.systemTemp.createTemp('pairvi-cache-test-');
     final outside = await Directory.systemTemp.createTemp('pairvi-import-test-');
     try {
       final payload = await fixture();
-      final backupId = payload['backupId'] as String;
-      final plain = File('${support.path}/payload.json');
+      final plain = File(p.join(support.path, 'payload.json'));
       await plain.writeAsString(jsonEncode(payload));
+
       const magic = [0x43, 0x50, 0x41, 0x49, 0x52, 0x56, 0x32, 0x0a];
       final salt = List<int>.filled(16, 9);
       final nonce = List<int>.filled(12, 7);
@@ -211,13 +161,16 @@ void main() {
         macAlgorithm: Hmac.sha256(),
         iterations: 600000,
         bits: 256,
-      ).deriveKey(secretKey: SecretKey(utf8.encode(password)), nonce: salt);
+      ).deriveKey(
+        secretKey: SecretKey(utf8.encode(password)),
+        nonce: salt,
+      );
       const aadPrefix = 'court-pairvi:portable-backup:v2:keyset:';
       final wrapped = await AesGcm.with256bits().encrypt(
         utf8.encode('synthetic-test-keyset'),
         secretKey: wrappingKey,
         nonce: nonce,
-        aad: utf8.encode('$aadPrefix$backupId'),
+        aad: utf8.encode(aadPrefix + backupId),
       );
       final header = utf8.encode(jsonEncode({
         'format': 'court-pairvi-encrypted-backup',
@@ -231,7 +184,7 @@ void main() {
         'wrapMac': base64Encode(wrapped.mac.bytes),
         'wrappedKeyset': base64Encode(wrapped.cipherText),
       }));
-      final container = File('${outside.path}/valid.pairvi');
+      final container = File(p.join(outside.path, 'valid.pairvi'));
       final sink = container.openWrite();
       sink.add(magic);
       final headerLength = ByteData(4)..setUint32(0, header.length, Endian.big);
@@ -254,10 +207,66 @@ void main() {
         service.inspect(container, 'incorrect-password-000'),
         throwsA(isA<SecretBoxAuthenticationError>()),
       );
+
+      final truncated = File(p.join(outside.path, 'truncated.pairvi'));
+      await truncated.writeAsBytes(magic);
+      await expectLater(
+        service.inspect(truncated, password),
+        throwsA(isA<FormatException>()),
+      );
     } finally {
       await support.delete(recursive: true);
       await temporary.delete(recursive: true);
       await outside.delete(recursive: true);
+    }
+  });
+
+  test('temporary cleanup removes only stale service-owned files', () async {
+    final support = await Directory.systemTemp.createTemp('pairvi-cleanup-support-');
+    final temporary = await Directory.systemTemp.createTemp('pairvi-cleanup-cache-');
+    try {
+      final work = Directory(p.join(support.path, 'court_pairvi_backup_work'));
+      final retained = Directory(p.join(support.path, 'court_pairvi_backups'));
+      await work.create(recursive: true);
+      await retained.create(recursive: true);
+
+      final exportTemp = File(p.join(work.path, 'export_interrupted.plain'));
+      final importTemp = File(p.join(work.path, 'import_interrupted.tink'));
+      final unrelated = File(p.join(work.path, 'notes.txt'));
+      final localBackup = File(p.join(retained.path, 'kept.pairvi'));
+      final restoreTemp = File(p.join(temporary.path, 'restore_stale.plain'));
+      final legacyTemp = File(p.join(temporary.path, 'court-pairvi-stale.pairvi'));
+      final userFile = File(p.join(temporary.path, 'keep.txt'));
+
+      for (final file in [
+        exportTemp,
+        importTemp,
+        unrelated,
+        localBackup,
+        restoreTemp,
+        legacyTemp,
+        userFile,
+      ]) {
+        await file.writeAsString('synthetic');
+      }
+
+      final service = PortableBackupService(
+        crypto: _CopyOnlyStreamingCrypto(),
+        supportDirectory: support,
+        temporaryDirectory: temporary,
+      );
+      await service.cleanupTemporaryFiles(olderThan: Duration.zero);
+
+      expect(await exportTemp.exists(), isFalse);
+      expect(await importTemp.exists(), isFalse);
+      expect(await restoreTemp.exists(), isFalse);
+      expect(await legacyTemp.exists(), isFalse);
+      expect(await unrelated.exists(), isTrue);
+      expect(await localBackup.exists(), isTrue);
+      expect(await userFile.exists(), isTrue);
+    } finally {
+      await support.delete(recursive: true);
+      await temporary.delete(recursive: true);
     }
   });
 }
