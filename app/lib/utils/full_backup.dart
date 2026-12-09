@@ -152,6 +152,9 @@ class FullBackup {
                     }
 
                     final fileLength = await sourceFile.length();
+                    if (fileLength == 0) {
+                      throw StateError('एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।');
+                    }
                     if (fileLength > remainingBytes) {
                       throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
                     }
@@ -321,6 +324,9 @@ class FullBackup {
                 // Check the decrypted file's size before loading it into memory.
                 // The vault decrypt itself is streaming and writes only to cache.
                 final previewLength = await preview.file.length();
+                if (previewLength == 0) {
+                  throw StateError('एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।');
+                }
                 if (previewLength > remainingBytes) {
                   throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
                 }
@@ -334,6 +340,9 @@ class FullBackup {
                 throw StateError('एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।');
               }
               final fileLength = await file.length();
+              if (fileLength == 0) {
+                throw StateError('एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।');
+              }
               if (fileLength > remainingBytes) {
                 throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
               }
@@ -566,6 +575,9 @@ class FullBackup {
         throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
       }
       final content = base64Decode(encoded);
+      if (content.isEmpty) {
+        throw const FormatException('बैकअप में खाली अटैचमेंट डेटा मिला।');
+      }
       totalAttachmentBytes += content.length;
       if (totalAttachmentBytes > _maxAttachmentBytes) {
         throw const FormatException('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
