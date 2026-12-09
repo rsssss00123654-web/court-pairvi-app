@@ -956,7 +956,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   ),
                   isThreeLine: true,
                   onTap: () => _openRelatedCase(related),
-                  trailing: _isReadOnly
+                  trailing: _isReadOnly ||
+                          related.archivedAtUtc != null ||
+                          related.deletedAtUtc != null
                       ? null
                       : IconButton(
                           icon: const Icon(Icons.link_off),
