@@ -171,7 +171,7 @@ class PortableBackupService {
       await inspect(stagedContainer, password);
       final finalFile = File(p.join(
         backupDirectory.path,
-        'court-pairvi-\${DateTime.now().toUtc().microsecondsSinceEpoch}.pairvi',
+        'court-pairvi-${DateTime.now().toUtc().microsecondsSinceEpoch}.pairvi',
       ));
       await stagedContainer.rename(finalFile.path);
       stagedContainer = null;
@@ -313,8 +313,8 @@ class PortableBackupService {
 
     final work = await _workDirectory();
     final temp = await _temporaryDirectory();
-    final importCopy = File(p.join(work.path, 'import_\${DateTime.now().microsecondsSinceEpoch}.pairvi'));
-    final ciphertextFile = File(p.join(work.path, 'import_\${DateTime.now().microsecondsSinceEpoch}.tink'));
+    final importCopy = File(p.join(work.path, 'import_${DateTime.now().microsecondsSinceEpoch}.pairvi'));
+    final ciphertextFile = File(p.join(work.path, 'import_${DateTime.now().microsecondsSinceEpoch}.tink'));
     File? plaintextFile;
     await input.copy(importCopy.path);
 
@@ -369,7 +369,7 @@ class PortableBackupService {
         throw const FormatException('Backup ciphertext उपलब्ध नहीं है।');
       }
 
-      plaintextFile = File(p.join(temp.path, 'restore_\${backupId}.plain'));
+      plaintextFile = File(p.join(temp.path, 'restore_${backupId}.plain'));
       await _crypto.decryptFile(
         sourcePath: ciphertextFile.path,
         destinationPath: plaintextFile.path,
