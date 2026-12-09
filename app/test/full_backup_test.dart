@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:court_pairvi_register/utils/full_backup.dart';
 
 void main() {
@@ -71,5 +72,49 @@ void main() {
         await directory.delete(recursive: true);
       }
     });
+
+    test('restore rejects a wrong password using authenticated AES-GCM data', () async {
+      const password = 'correct-test-password-123';
+      final salt = List<int>.generate(16, (index) => index + 1);
+      final key = await Pbkdf2(
+        macAlgorithm: Hmac.sha256(),
+        iterations: 600000,
+        bits: 256,
+      ).deriveKey(
+        secretKey: SecretKey(utf8.encode(password)),
+        nonce: salt,
+      );
+      final box = await AesGcm.with256bits().encrypt(
+        utf8.encode(jsonEncode({
+          'format': 'court-pairvi-encrypted-backup',
+          'version': 2,
+          'auditKey': 'test-key',
+          'tables': <String, dynamic>{},
+        })),
+        secretKey: key,
+      );
+      final directory = await Directory.systemTemp.createTemp('pairvi-backup-auth-test-');
+      try {
+        final file = File('${directory.path}/wrong-password.pairvi');
+        await file.writeAsString(jsonEncode({
+          'format': 'court-pairvi-encrypted-backup',
+          'version': 1,
+          'kdf': 'PBKDF2-HMAC-SHA256',
+          'iterations': 600000,
+          'cipher': 'AES-256-GCM',
+          'salt': base64Encode(salt),
+          'nonce': base64Encode(box.nonce),
+          'mac': base64Encode(box.mac.bytes),
+          'data': base64Encode(box.cipherText),
+        }));
+        await expectLater(
+          FullBackup.restore(file, 'incorrect-test-password-456'),
+          throwsA(isA<SecretBoxAuthenticationError>()),
+        );
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    });
+
   });
 }
