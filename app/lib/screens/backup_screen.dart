@@ -10,7 +10,6 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
-import '../utils/full_backup.dart';
 import '../utils/portable_backup_service.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
@@ -144,13 +143,13 @@ class _BackupScreenState extends State<BackupScreen> {
           builder: (dialogContext) => AlertDialog(
             title: const Text('बैकअप सत्यापित हो गया'),
             content: Text(
-              'केस: ${inspection.caseCount}\\n'
-              'सुनवाई: ${inspection.hearingCount}\\n'
-              'गवाह: ${inspection.witnessCount}\\n'
-              'अभियुक्त: ${inspection.accusedCount}\\n'
-              'अटैचमेंट: ${inspection.attachmentCount}\\n'
-              'कार्य: ${inspection.taskCount}\\n'
-              'Audit events: ${inspection.auditEventCount}\\n\\n'
+              'केस: ${inspection.caseCount}\n'
+              'सुनवाई: ${inspection.hearingCount}\n'
+              'गवाह: ${inspection.witnessCount}\n'
+              'अभियुक्त: ${inspection.accusedCount}\n'
+              'अटैचमेंट: ${inspection.attachmentCount}\n'
+              'कार्य: ${inspection.taskCount}\n'
+              'Audit events: ${inspection.auditEventCount}\n\n'
               'यह Restore केवल खाली रजिस्टर में होगा। आगे बढ़ने पर डेटा इस डिवाइस में जोड़ा जाएगा।',
             ),
             actions: [
