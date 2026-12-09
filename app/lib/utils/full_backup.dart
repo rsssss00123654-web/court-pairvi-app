@@ -54,14 +54,21 @@ class FullBackup {
             if (path.isEmpty) {
               throw StateError('एक अटैचमेंट का फ़ाइल पथ उपलब्ध नहीं है।');
             }
-            late final List<int> content;
+            final remainingBytes = _maxAttachmentBytes - attachmentBytes;
             final storageKind = (row['storage_kind'] ?? 'legacy').toString();
+            late final List<int> content;
             if (storageKind == 'vault') {
               final preview = await AttachmentVaultService.instance.createPreview(
                 vaultPath: path,
                 originalFileName: (row['file_name'] ?? 'attachment').toString(),
               );
               try {
+                // Check the decrypted file's size before loading it into memory.
+                // The vault decrypt itself is streaming and writes only to cache.
+                final previewLength = await preview.file.length();
+                if (previewLength > remainingBytes) {
+                  throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+                }
                 content = await preview.file.readAsBytes();
               } finally {
                 await preview.dispose();
@@ -71,12 +78,13 @@ class FullBackup {
               if (!await file.exists()) {
                 throw StateError('एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।');
               }
+              final fileLength = await file.length();
+              if (fileLength > remainingBytes) {
+                throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+              }
               content = await file.readAsBytes();
             }
             attachmentBytes += content.length;
-            if (attachmentBytes > _maxAttachmentBytes) {
-              throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
-            }
             row['content'] = base64Encode(content);
           }
         }
