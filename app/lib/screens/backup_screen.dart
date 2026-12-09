@@ -89,7 +89,32 @@ class _BackupScreenState extends State<BackupScreen> {
         }
         await FullBackup.restore(File(picked.files.single.path!), password);
         widget.onDataChanged();
-        _snack('एन्क्रिप्टेड बैकअप Restore हो गया।');
+
+        var remindersReady = true;
+        final notificationsAllowed =
+            await NotificationHelper.requestNotificationPermission();
+        if (notificationsAllowed) {
+          final tasks = await DatabaseHelper.instance.getPairviTasks(limit: 500);
+          for (final task in tasks) {
+            if (task.id == null || task.isDone || task.reminderAtUtc == null) continue;
+            try {
+              final scheduled = await NotificationHelper.scheduleTaskReminder(
+                taskId: task.id!,
+                taskTitle: task.title,
+                reminderAtUtc: DateTime.parse(task.reminderAtUtc!),
+              );
+              if (!scheduled) remindersReady = false;
+            } catch (_) {
+              remindersReady = false;
+            }
+          }
+        } else {
+          remindersReady = false;
+        }
+
+        _snack(remindersReady
+            ? 'एन्क्रिप्टेड बैकअप Restore हो गया और कार्य रिमाइंडर फिर से सेट हो गए।'
+            : 'बैकअप Restore हो गया। कुछ कार्य रिमाइंडर फिर से सेट नहीं हो सके; Notification अनुमति और समय जाँचें।');
       } else {
         final file = await FullBackup.export(password);
         if (!mounted) return;
