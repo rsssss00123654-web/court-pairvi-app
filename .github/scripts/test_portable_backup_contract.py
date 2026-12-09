@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Static contract regression checks for the portable backup/recovery path."""
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def read(relative: str) -> str:
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+full_backup = read("app/lib/utils/full_backup.dart")
+portable = read("app/lib/utils/portable_backup_service.dart")
+manifest = read("app/lib/utils/backup_manifest.dart")
+crypto = read("app/lib/utils/backup_stream_crypto.dart")
+screen = read("app/lib/screens/backup_screen.dart")
+workflow = read(".github/workflows/main.yml")
+
+checks = {
+    "paged DB snapshot": "limit: 200" in full_backup and "offset: offset" in full_backup,
+    "attachment base64 streaming": "_writeBase64ToJson" in full_backup and "file.openRead()" in full_backup,
+    "streaming SHA-256": "newHashSink()" in full_backup and "newHashSink()" in manifest,
+    "Tink streaming backup bridge": "encryptFile" in crypto and "decryptFile" in crypto,
+    "passphrase key wrapping": "Pbkdf2(" in portable and "AesGcm.with256bits()" in portable,
+    "per-backup unique ID and salt": "_newId()" in portable and "_randomBytes(16)" in portable,
+    "authenticated preflight before local publish": "await inspect(stagedContainer, password)" in portable and "await stagedContainer.rename(finalFile.path)" in portable,
+    "default three local copies": "parsed ?? 3" in portable,
+    "configurable retention": "setRetentionCount" in portable and "_rotateBackups()" in portable,
+    "old v1 backup restore compatibility": "FullBackup.restore(file, password)" in portable,
+    "streamed restore uses shared validator": "FullBackup.restorePayload(payload)" in portable,
+    "manifest counts and hashes": "record_count" in manifest and "sha256" in manifest and "schemaVersion" in manifest,
+    "restore transaction row count verification": "Restore के बाद $table रिकॉर्ड संख्या सत्यापित नहीं हुई।" in full_backup,
+    "restore relationship verification": "PRAGMA foreign_key_check" in full_backup and "related_case_id" in full_backup,
+    "restore audit verification": "AuditTrailService.verifyRows" in full_backup,
+    "restore preview before explicit confirmation": "PortableBackupService.instance.inspect" in screen and "Restore की पुष्टि करें" in screen,
+    "backup screen uses portable v2 service": "PortableBackupService.instance.export(password)" in screen,
+    "CI runs flutter tests and release build": "flutter test" in workflow and "flutter build apk --release" in workflow,
+}
+
+failed = [name for name, passed in checks.items() if not passed]
+for name, passed in checks.items():
+    print(f"{'PASS' if passed else 'FAIL'}: {name}")
+
+if failed:
+    raise SystemExit(f"{len(failed)} portable backup contract check(s) failed")
+print(f"Portable backup/recovery contract checks passed ({len(checks)}).")
