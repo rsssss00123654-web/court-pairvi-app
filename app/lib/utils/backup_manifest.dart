@@ -102,6 +102,18 @@ class BackupManifest {
       throw const FormatException('बैकअप संस्करण या schema metadata अमान्य है।');
     }
 
+    final portableSettings = payload['portableSettings'];
+    if (portableSettings != null) {
+      if (portableSettings is! Map ||
+          portableSettings.keys.any((key) => key != 'backupRetentionCount') ||
+          (portableSettings['backupRetentionCount'] != null &&
+              (portableSettings['backupRetentionCount'] is! int ||
+                  (portableSettings['backupRetentionCount'] as int) < 1 ||
+                  (portableSettings['backupRetentionCount'] as int) > 10))) {
+        throw const FormatException('बैकअप में portable settings अमान्य हैं।');
+      }
+    }
+
     final rawManifest = payload['manifest'];
     final rawTables = payload['tables'];
     if (rawManifest is! Map || rawTables is! Map ||
