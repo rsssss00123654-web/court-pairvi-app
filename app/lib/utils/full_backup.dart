@@ -46,6 +46,9 @@ class FullBackup {
   /// Builds the authenticated logical payload using disk-backed table streams.
   /// Only one DB page and one 64 KiB base64 chunk are held while exporting.
   /// The returned plaintext file is app-private and must be deleted by caller.
+  /// Creates an authenticated, disk-backed JSON payload for the portable
+  /// streaming container. Database rows are read in bounded pages and
+  /// attachment bytes are base64 encoded in bounded chunks.
   static Future<File> exportPayload(
     String password, {
     required String backupId,
@@ -54,10 +57,11 @@ class FullBackup {
     if (password.length < 12) {
       throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
     }
-    if (!RegExp(r'^[a-f0-9]{32}
-    if (password.length < 12) {
-      throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
-    }
+    final validId = backupId.length == 32 &&
+        backupId.codeUnits.every((unit) =>
+            (unit >= 48 && unit <= 57) || (unit >= 97 && unit <= 102));
+    if (!validId) throw ArgumentError('Backup ID अमान्य है।');
+
     final db = await DatabaseHelper.instance.database;
     final unresolvedWrites = await db.query(
       DatabaseHelper.tableAttachmentWriteJournal,
@@ -69,112 +73,208 @@ class FullBackup {
     if (!await AuditTrailService.verifyDatabase(db)) {
       throw StateError('Audit trail integrity check failed; backup export was stopped.');
     }
-    var attachmentBytes = 0;
-    final tables = await db.transaction((txn) async {
-      final pendingWrites = await txn.query(
-        DatabaseHelper.tableAttachmentWriteJournal,
-        columns: ['vault_id', 'status'],
-      );
-      if (pendingWrites.isNotEmpty) {
-        throw StateError('अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।');
-      }
-      await AuditTrailService.append(
-        txn,
-        eventType: 'backup.export',
-        entityType: 'backup',
-        details: const {'format': 'pairvi', 'version': 2},
-      );
-      final result = <String, dynamic>{};
-      for (final table in _tables) {
-        final rows = (await txn.query(
-          table,
-          orderBy: table == AuditTrailService.tableName ? 'id ASC' : null,
-        ))
-            .map((row) => Map<String, dynamic>.from(row))
-            .toList();
-        if (table == 'case_attachments') {
-          for (final row in rows) {
-            final path = (row.remove('file_path') ?? '').toString();
-            if (path.isEmpty) {
-              throw StateError('एक अटैचमेंट का फ़ाइल पथ उपलब्ध नहीं है।');
-            }
-            final remainingBytes = _maxAttachmentBytes - attachmentBytes;
-            final storageKind = (row['storage_kind'] ?? 'legacy').toString();
-            late final List<int> content;
-            if (storageKind == 'vault') {
-              final preview = await AttachmentVaultService.instance.createPreview(
-                vaultPath: path,
-                originalFileName: (row['file_name'] ?? 'attachment').toString(),
-              );
-              try {
-                // Check the decrypted file's size before loading it into memory.
-                // The vault decrypt itself is streaming and writes only to cache.
-                final previewLength = await preview.file.length();
-                if (previewLength > remainingBytes) {
-                  throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
-                }
-                content = await preview.file.readAsBytes();
-              } finally {
-                await preview.dispose();
-              }
-            } else {
-              final file = File(path);
-              if (!await file.exists()) {
-                throw StateError('एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।');
-              }
-              final fileLength = await file.length();
-              if (fileLength > remainingBytes) {
-                throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
-              }
-              content = await file.readAsBytes();
-            }
-            attachmentBytes += content.length;
-            row['content'] = base64Encode(content);
-          }
-        }
-        result[table] = rows;
-      }
-      return result;
-    });
 
-    final payload = utf8.encode(jsonEncode({
-      'format': 'court-pairvi-encrypted-backup',
-      'version': 2,
-      'createdAt': DateTime.now().toUtc().toIso8601String(),
-      'auditKey': AuditTrailService.exportKey(),
-      'tables': tables,
-    }));
-    if (payload.length > _maxPayloadBytes) {
-      throw StateError('बैकअप का कुल आकार 64 MB से अधिक है।');
-    }
-
-    final random = Random.secure();
-    final salt = List<int>.generate(16, (_) => random.nextInt(256));
-    final box = await AesGcm.with256bits().encrypt(
-      payload,
-      secretKey: await _deriveKey(password, salt),
+    final temporaryDirectory = await getTemporaryDirectory();
+    final tableDirectory = Directory(
+      p.join(temporaryDirectory.path, 'pairvi_tables_' + backupId),
     );
-    final envelope = jsonEncode({
-      'format': 'court-pairvi-encrypted-backup',
-      'version': 1,
-      'kdf': 'PBKDF2-HMAC-SHA256',
-      'iterations': _iterations,
-      'cipher': 'AES-256-GCM',
-      'salt': base64Encode(salt),
-      'nonce': base64Encode(box.nonce),
-      'mac': base64Encode(box.mac.bytes),
-      'data': base64Encode(box.cipherText),
-    });
+    await tableDirectory.create(recursive: true);
+    final payloadFile = File(
+      p.join(temporaryDirectory.path, 'pairvi_payload_' + backupId + '.json'),
+    );
+    final tableFiles = <String, File>{};
+    final tableManifest = <String, dynamic>{};
+    var attachmentBytes = 0;
 
-    final dir = await getTemporaryDirectory();
-    final file = File(p.join(
-      dir.path,
-      'court-pairvi-${DateTime.now().microsecondsSinceEpoch}.pairvi',
-    ));
-    await file.writeAsString(envelope, flush: true);
-    // The portable wrapper records a successful timestamp only after the
-    // streamed container has been independently reopened and verified.
-    return file;
+    try {
+      final createdAt = DateTime.now().toUtc().toIso8601String();
+      final auditKey = AuditTrailService.exportKey();
+
+      await db.transaction((txn) async {
+        final pendingWrites = await txn.query(
+          DatabaseHelper.tableAttachmentWriteJournal,
+          columns: ['vault_id', 'status'],
+        );
+        if (pendingWrites.isNotEmpty) {
+          throw StateError('अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।');
+        }
+
+        await AuditTrailService.append(
+          txn,
+          eventType: 'backup.export',
+          entityType: 'backup',
+          details: const {'format': 'pairvi', 'version': 3},
+        );
+
+        for (final table in _tables) {
+          final tableFile = File(p.join(tableDirectory.path, table + '.json'));
+          final sink = tableFile.openWrite();
+          var firstRow = true;
+          var offset = 0;
+          var rowCount = 0;
+          sink.write('[');
+
+          try {
+            while (true) {
+              final page = await txn.query(
+                table,
+                orderBy: 'id ASC',
+                limit: 200,
+                offset: offset,
+              );
+              for (final sourceRow in page) {
+                if (!firstRow) sink.write(',');
+                firstRow = false;
+                final row = Map<String, dynamic>.from(sourceRow);
+
+                if (table == 'case_attachments') {
+                  final path = (row.remove('file_path') ?? '').toString();
+                  row.remove('storage_kind');
+                  row.remove('vault_id');
+                  if (path.isEmpty) {
+                    throw StateError('एक अटैचमेंट का फ़ाइल पथ उपलब्ध नहीं है।');
+                  }
+
+                  final remainingBytes = _maxAttachmentBytes - attachmentBytes;
+                  VaultPreviewFile? preview;
+                  late final File sourceFile;
+                  try {
+                    if ((sourceRow['storage_kind'] ?? 'legacy') == 'vault') {
+                      preview = await AttachmentVaultService.instance.createPreview(
+                        vaultPath: path,
+                        originalFileName:
+                            (sourceRow['file_name'] ?? 'attachment').toString(),
+                      );
+                      sourceFile = preview.file;
+                    } else {
+                      sourceFile = File(path);
+                      if (!await sourceFile.exists()) {
+                        throw StateError('एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।');
+                      }
+                    }
+
+                    final fileLength = await sourceFile.length();
+                    if (fileLength > remainingBytes) {
+                      throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+                    }
+                    attachmentBytes += fileLength;
+
+                    final encodedRow = jsonEncode(row);
+                    if (!encodedRow.endsWith('}')) {
+                      throw StateError('अटैचमेंट metadata अमान्य है।');
+                    }
+                    sink.write(encodedRow.substring(0, encodedRow.length - 1));
+                    if (row.isNotEmpty) sink.write(',');
+                    sink.write('"content":"');
+                    await _writeBase64ToJson(sink, sourceFile);
+                    sink.write('"}');
+                  } finally {
+                    await preview?.dispose();
+                  }
+                } else {
+                  sink.write(jsonEncode(row));
+                }
+                rowCount++;
+              }
+              if (page.length < 200) break;
+              offset += page.length;
+            }
+            sink.write(']');
+            await sink.flush();
+          } finally {
+            await sink.close();
+          }
+
+          final hashSink = Sha256().newHashSink();
+          await for (final chunk in tableFile.openRead()) {
+            hashSink.add(chunk);
+          }
+          hashSink.close();
+          final digest = await hashSink.hash();
+
+          tableFiles[table] = tableFile;
+          tableManifest[table] = {
+            'record_count': rowCount,
+            'byte_length': await tableFile.length(),
+            'sha256': base64Encode(digest.bytes),
+          };
+        }
+      });
+
+      final metadata = <String, dynamic>{
+        'format': 'court-pairvi-encrypted-backup',
+        'version': 3,
+        'createdAt': createdAt,
+        'backupId': backupId,
+        'schemaVersion': DatabaseHelper.schemaVersion,
+        'auditKey': auditKey,
+        'portableSettings': Map<String, dynamic>.from(portableSettings),
+        'manifest': {
+          'format': 'court-pairvi-entry-manifest',
+          'version': 1,
+          'backup_id': backupId,
+          'schema_version': DatabaseHelper.schemaVersion,
+          'entries': tableManifest,
+        },
+      };
+
+      final metadataJson = jsonEncode(metadata);
+      final sink = payloadFile.openWrite();
+      try {
+        sink.write(metadataJson.substring(0, metadataJson.length - 1));
+        sink.write(',"tables":{');
+        var firstTable = true;
+        for (final table in _tables) {
+          if (!firstTable) sink.write(',');
+          firstTable = false;
+          sink.write(jsonEncode(table));
+          sink.write(':');
+          await sink.addStream(tableFiles[table]!.openRead());
+        }
+        sink.write('}}');
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+
+      if (await payloadFile.length() > _maxPayloadBytes) {
+        throw StateError('बैकअप का कुल आकार 64 MiB से अधिक है।');
+      }
+      return payloadFile;
+    } catch (_) {
+      if (await payloadFile.exists()) await payloadFile.delete();
+      rethrow;
+    } finally {
+      for (final file in tableFiles.values) {
+        if (await file.exists()) await file.delete();
+      }
+      if (await tableDirectory.exists()) {
+        await tableDirectory.delete(recursive: true);
+      }
+    }
+  }
+
+  static Future<void> _writeBase64ToJson(IOSink sink, File file) async {
+    var carry = <int>[];
+    await for (final chunk in file.openRead()) {
+      final combined = <int>[...carry, ...chunk];
+      final completeLength = combined.length - (combined.length % 3);
+      if (completeLength > 0) {
+        sink.write(base64Encode(combined.sublist(0, completeLength)));
+      }
+      carry = combined.sublist(completeLength);
+    }
+    if (carry.isNotEmpty) sink.write(base64Encode(carry));
+  }
+
+  /// Compatibility entry point retained for the legacy password validation
+  /// test. New UI exports must use PortableBackupService.
+  @Deprecated('Use PortableBackupService.export for new backups.')
+  static Future<File> export(String password) async {
+    if (password.length < 12) {
+      throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
+    }
+    throw StateError('नया बैकअप PortableBackupService से बनाएँ।');
   }
 
   static Future<void> restore(File file, String password) async {
