@@ -10,7 +10,7 @@
 - Audit details deliberately avoid storing case names, CNR, phone numbers, document contents, raw before/after values or plaintext keys.
 
 ## Integrity boundary
-This is tamper-evident, not tamper-proof. HMAC verification detects modified records and broken/missing sequence links while the local key remains protected. A person controlling the device/OS or extracting both the database and key may alter or recreate a local chain. There is no external trusted timestamp, server anchor or legal non-repudiation guarantee.
+This is tamper-evident, not tamper-proof. HMAC verification detects altered retained records and missing sequence links inside the retained history while the local key remains protected. Because there is no external trusted checkpoint or monotonic counter, deleting only the trailing events may not be detectable: the remaining prefix can still verify. SQLite triggers stop ordinary in-app UPDATE/DELETE statements, but a person controlling the device/OS or extracting both the database and key may remove triggers, alter records or recreate a local chain. There is no external trusted timestamp, server anchor or legal non-repudiation guarantee.
 
 ## Migration and historical coverage
 Schema v7 creates an empty audit table on upgrade. Events are recorded from the first S05-enabled app launch onward; past operations are not reconstructed or represented as audited. Existing case, witness, hearing and attachment rows are not rewritten.
