@@ -206,91 +206,14 @@ class CaseModel {
 
   int? pendingAgeDays({DateTime? asOf}) {
     if (disposalStatus != 'लंबित' ||
-        !RegExp(r'^\\d{4}-\\d{2}-\\d{2} {
-  final int? id;
-  final int caseId;
-  final String hearingDate;
-  final String stage;
-  final String orderNote;
-  final String nextDate;
-  const HearingHistoryItem({this.id, required this.caseId, required this.hearingDate, required this.stage, required this.orderNote, required this.nextDate});
-  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'hearing_date': hearingDate, 'stage': stage, 'order_note': orderNote, 'next_date': nextDate};
-  factory HearingHistoryItem.fromMap(Map<String, dynamic> m) => HearingHistoryItem(id: m['id'] as int?, caseId: m['case_id'] as int, hearingDate: '${m['hearing_date'] ?? ''}', stage: '${m['stage'] ?? ''}', orderNote: '${m['order_note'] ?? ''}', nextDate: '${m['next_date'] ?? ''}');
-}
-
-class AccusedItem {
-  final int? id;
-  final int caseId;
-  final String name;
-  final String custodyStatus;
-  const AccusedItem({this.id, required this.caseId, required this.name, this.custodyStatus = 'ज़मानत पर'});
-  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'custody_status': custodyStatus};
-  factory AccusedItem.fromMap(Map<String, dynamic> m) => AccusedItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', custodyStatus: '${m['custody_status'] ?? 'ज़मानत पर'}');
-}
-
-class WitnessItem {
-  final int? id;
-  final int caseId;
-  final String name;
-  final String role;
-  final String phone;
-  final String summonStatus;
-  final String examStatus;
-  const WitnessItem({this.id, required this.caseId, required this.name, required this.role, this.phone = '', this.summonStatus = 'लंबित', this.examStatus = 'अपरीक्षित'});
-  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'role': role, 'phone': phone, 'summon_status': summonStatus, 'exam_status': examStatus};
-  factory WitnessItem.fromMap(Map<String, dynamic> m) => WitnessItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', role: '${m['role'] ?? ''}', phone: '${m['phone'] ?? ''}', summonStatus: '${m['summon_status'] ?? 'लंबित'}', examStatus: '${m['exam_status'] ?? 'अपरीक्षित'}');
-}
-
-class AttachmentItem {
-  final int? id;
-  final int caseId;
-  final String fileName;
-  final String filePath;
-  final String fileType;
-  final String storageKind;
-  final String? vaultId;
-
-  const AttachmentItem({
-    this.id,
-    required this.caseId,
-    required this.fileName,
-    required this.filePath,
-    required this.fileType,
-    this.storageKind = 'legacy',
-    this.vaultId,
-  });
-
-  Map<String, dynamic> toMap() => {
-        if (id != null) 'id': id,
-        'case_id': caseId,
-        'file_name': fileName,
-        'file_path': filePath,
-        'file_type': fileType,
-        'storage_kind': storageKind,
-        'vault_id': vaultId ?? '',
-      };
-
-  factory AttachmentItem.fromMap(Map<String, dynamic> m) => AttachmentItem(
-        id: m['id'] as int?,
-        caseId: m['case_id'] as int,
-        fileName: '${m['file_name'] ?? ''}',
-        filePath: '${m['file_path'] ?? ''}',
-        fileType: '${m['file_type'] ?? 'image'}',
-        // Rows from pre-v6 databases and portable backups remain legacy.
-        storageKind: '${m['storage_kind'] ?? 'legacy'}',
-        vaultId: (m['vault_id'] as String?)?.isEmpty == true
-            ? null
-            : m['vault_id'] as String?,
-      );
-}
-).hasMatch(pendingSinceDate)) {
+        !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(pendingSinceDate)) {
       return null;
     }
     final parsed = DateTime.tryParse(pendingSinceDate);
     if (parsed == null) return null;
-    final canonical = '\${parsed.year.toString().padLeft(4, '0')}-'
-        '\${parsed.month.toString().padLeft(2, '0')}-'
-        '\${parsed.day.toString().padLeft(2, '0')}';
+    final canonical = '${parsed.year.toString().padLeft(4, '0')}-'
+        '${parsed.month.toString().padLeft(2, '0')}-'
+        '${parsed.day.toString().padLeft(2, '0')}';
     if (canonical != pendingSinceDate) return null;
 
     final start = DateTime(parsed.year, parsed.month, parsed.day);
@@ -303,7 +226,7 @@ class AttachmentItem {
   String pendingAgeLabel({DateTime? asOf}) {
     if (disposalStatus != 'लंबित') return 'लंबित आयु लागू नहीं';
     final days = pendingAgeDays(asOf: asOf);
-    return days == null ? 'आधार तारीख़ अज्ञात' : '\${days} दिन';
+    return days == null ? 'आधार तारीख़ अज्ञात' : '$days दिन';
   }
 }
 
