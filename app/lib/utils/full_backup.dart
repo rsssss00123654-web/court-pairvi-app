@@ -60,6 +60,13 @@ class FullBackup {
     }
     var attachmentBytes = 0;
     final tables = await db.transaction((txn) async {
+      final pendingWrites = await txn.query(
+        DatabaseHelper.tableAttachmentWriteJournal,
+        columns: ['vault_id', 'status'],
+      );
+      if (pendingWrites.isNotEmpty) {
+        throw StateError('अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।');
+      }
       await AuditTrailService.append(
         txn,
         eventType: 'backup.export',

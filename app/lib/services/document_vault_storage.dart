@@ -237,6 +237,17 @@ class DocumentVaultStorage {
     final staging = await _stagingDirectory();
     await root.create(recursive: true);
     await staging.create(recursive: true);
+    // Remove stale plaintext previews even if key validation below blocks
+    // vault recovery. Preview cleanup is independent of encrypted staging.
+    final previews = await _previewDirectory();
+    if (await previews.exists()) {
+      await for (final entity in previews.list(followLinks: false)) {
+        if (entity is File && p.basename(entity.path).startsWith('preview_')) {
+          await entity.delete();
+        }
+      }
+    }
+
     // A pending file may already contain a complete authenticated ciphertext
     // if the process crashed after encryption but before the final rename.
     // Never discard it while the protected keyset is missing: the keyset
@@ -262,14 +273,6 @@ class DocumentVaultStorage {
       // A completed authenticated ciphertext may exist here after process death.
     }
 
-    final previews = await _previewDirectory();
-    if (await previews.exists()) {
-      await for (final entity in previews.list(followLinks: false)) {
-        if (entity is File && p.basename(entity.path).startsWith('preview_')) {
-          await entity.delete();
-        }
-      }
-    }
     _initialized = true;
   }
 

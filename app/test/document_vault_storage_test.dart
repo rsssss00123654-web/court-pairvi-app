@@ -308,6 +308,10 @@ void main() {
       await staging.create();
       final pending = File('${staging.path}/possibly-complete.pending');
       await pending.writeAsBytes([0xC7, 1, 2, 3]);
+      final previewDirectory = Directory('${temporary.path}/court_pairvi_vault_previews');
+      await previewDirectory.create(recursive: true);
+      final stalePreview = File('${previewDirectory.path}/preview_stale.pdf');
+      await stalePreview.writeAsBytes([1, 2, 3]);
 
       await expectLater(
         vault.initialize(),
@@ -320,6 +324,7 @@ void main() {
 
       expect(bridge.validateKeysetCount, 1);
       expect(await pending.exists(), isTrue);
+      expect(await stalePreview.exists(), isFalse);
     });
 
     test('startup preserves staging artifacts when protected keyset is missing', () async {
