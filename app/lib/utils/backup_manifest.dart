@@ -129,6 +129,25 @@ class BackupManifest {
       throw const FormatException('बैकअप manifest अमान्य है।');
     }
 
+    final attachmentRows = rawTables['case_attachments'];
+    if (attachmentRows is! List) {
+      throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
+    }
+    for (final attachment in attachmentRows) {
+      if (attachment is! Map || attachment['content'] is! String) {
+        throw const FormatException('बैकअप में अटैचमेंट डेटा अमान्य है।');
+      }
+      List<int> attachmentBytes;
+      try {
+        attachmentBytes = base64Decode(attachment['content'] as String);
+      } on FormatException {
+        throw const FormatException('बैकअप में अटैचमेंट encoding अमान्य है।');
+      }
+      if (attachmentBytes.isEmpty) {
+        throw const FormatException('बैकअप में खाली अटैचमेंट डेटा मिला।');
+      }
+    }
+
     final manifestEntries = rawManifest['entries'] as Map;
     for (final table in tableNames) {
       final rows = rawTables[table];
