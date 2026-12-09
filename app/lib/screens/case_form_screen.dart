@@ -330,7 +330,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         payload: _buildDraftPayload(),
       );
       if (!mounted) return;
-      Navigator.pop(context, 'draft_saved');
+      Navigator.pop(context, _currentDraftId == null ? true : 'draft_saved');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
