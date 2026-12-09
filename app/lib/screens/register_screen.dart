@@ -329,6 +329,27 @@ class _RegisterScreenState extends State<RegisterScreen> {
               Text(c.parties, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
             Text('मु.सं. ${c.mukadmaNo} | अ.सं. ${c.crimeNo} (${c.year}) | ${c.sections}'),
             Text('स्टेज: ${c.caseStage} | स्थिति: ${c.disposalStatus}'),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                Chip(
+                  label: Text('प्राथमिकता: ${c.priorityLabel}'),
+                  visualDensity: VisualDensity.compact,
+                ),
+                if (c.disposalStatus == 'लंबित')
+                  Chip(
+                    label: Text('लंबित अवधि: ${c.pendingAgeLabel()}'),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+            if (c.priorityReason.isNotEmpty)
+              Text(
+                'प्राथमिकता का कारण: ${c.priorityReason}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             const Divider(),
             Wrap(
               spacing: 8,
