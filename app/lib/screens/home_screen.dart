@@ -14,6 +14,11 @@ class HomeScreen extends StatefulWidget {
   final VoidCallback onAddCase;
   final ValueChanged<CaseModel> onEditCase;
   final VoidCallback onOpenCalendar;
+  final VoidCallback onAddWitness;
+  final VoidCallback onAddHearingEntry;
+  final VoidCallback onSearch;
+  final VoidCallback onOpenReports;
+  final VoidCallback onOpenBackup;
 
   const HomeScreen({
     super.key,
@@ -21,6 +26,11 @@ class HomeScreen extends StatefulWidget {
     required this.onAddCase,
     required this.onEditCase,
     required this.onOpenCalendar,
+    required this.onAddWitness,
+    required this.onAddHearingEntry,
+    required this.onSearch,
+    required this.onOpenReports,
+    required this.onOpenBackup,
   });
 
   @override
@@ -166,6 +176,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+          _quickActionsSection(),
+          const SizedBox(height: 12),
           _tasksSection(),
           const SizedBox(height: 12),
           GridView.count(
@@ -221,6 +233,60 @@ class _HomeScreenState extends State<HomeScreen> {
           else
             ...s.upcomingCases.map((c) => _miniCaseTile(c)),
         ],
+      ),
+    );
+  }
+
+  Widget _quickActionsSection() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'त्वरित कार्यवाही',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: widget.onAddCase,
+                  icon: const Icon(Icons.note_add_outlined, size: 18),
+                  label: const Text('नया मुकदमा'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: widget.onAddWitness,
+                  icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                  label: const Text('गवाह जोड़ें'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: widget.onAddHearingEntry,
+                  icon: const Icon(Icons.gavel_outlined, size: 18),
+                  label: const Text('सुनवाई दर्ज करें'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: widget.onSearch,
+                  icon: const Icon(Icons.search, size: 18),
+                  label: const Text('खोजें'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: widget.onOpenReports,
+                  icon: const Icon(Icons.description_outlined, size: 18),
+                  label: const Text('रिपोर्ट'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: widget.onOpenBackup,
+                  icon: const Icon(Icons.backup_outlined, size: 18),
+                  label: const Text('बैकअप'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
