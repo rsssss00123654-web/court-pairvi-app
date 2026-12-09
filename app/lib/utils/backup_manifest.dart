@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'dart:convert';
+
 import 'package:cryptography/cryptography.dart';
 
 import '../services/audit_trail_service.dart';
@@ -70,11 +72,15 @@ class BackupManifest {
       if (rows is! List) {
         throw FormatException('बैकअप में $table डेटा उपलब्ध नहीं है।');
       }
-      final canonical = utf8.encode(jsonEncode(rows));
-      final digest = await Sha256().hash(canonical);
+      final hashSink = Sha256().newHashSink();
+      final countingSink = _HashCountingSink(hashSink);
+      final jsonSink = JsonUtf8Encoder().startChunkedConversion(countingSink);
+      jsonSink.add(rows);
+      jsonSink.close();
+      final digest = await hashSink.hash();
       entries[table] = {
         'record_count': rows.length,
-        'byte_length': canonical.length,
+        'byte_length': countingSink.byteLength,
         'sha256': base64Encode(digest.bytes),
       };
     }
@@ -135,11 +141,15 @@ class BackupManifest {
           entry['sha256'] is! String) {
         throw FormatException('बैकअप में $table manifest entry अमान्य है।');
       }
-      final canonical = utf8.encode(jsonEncode(rows));
-      if (canonical.length != entry['byte_length']) {
+      final hashSink = Sha256().newHashSink();
+      final countingSink = _HashCountingSink(hashSink);
+      final jsonSink = JsonUtf8Encoder().startChunkedConversion(countingSink);
+      jsonSink.add(rows);
+      jsonSink.close();
+      final digest = await hashSink.hash();
+      if (countingSink.byteLength != entry['byte_length']) {
         throw FormatException('$table डेटा का आकार manifest से मेल नहीं खाता।');
       }
-      final digest = await Sha256().hash(canonical);
       if (base64Encode(digest.bytes) != entry['sha256']) {
         throw FormatException('$table डेटा की integrity जाँच असफल हुई।');
       }
@@ -173,4 +183,20 @@ class BackupManifest {
       auditEventCount: counts[AuditTrailService.tableName]!,
     );
   }
+}
+
+class _HashCountingSink implements Sink<List<int>> {
+  _HashCountingSink(this._hashSink);
+
+  final HashSink _hashSink;
+  int byteLength = 0;
+
+  @override
+  void add(List<int> chunk) {
+    byteLength += chunk.length;
+    _hashSink.add(chunk);
+  }
+
+  @override
+  void close() => _hashSink.close();
 }
