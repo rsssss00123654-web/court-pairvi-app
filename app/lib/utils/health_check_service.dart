@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import '../database/database_helper.dart';
 import '../services/attachment_vault_service.dart';
+import 'diagnostics_service.dart';
 import 'secure_settings.dart';
 
 enum HealthCheckStatus { healthy, warning, problem }
@@ -80,6 +81,18 @@ class HealthCheckService {
     try {
       return await check();
     } catch (_) {
+      final component = switch (id) {
+        'database' => DiagnosticComponent.healthDatabase,
+        'relations' => DiagnosticComponent.healthRelations,
+        'vault' => DiagnosticComponent.healthVault,
+        'backup' => DiagnosticComponent.healthBackup,
+        'storage' => DiagnosticComponent.healthStorage,
+        _ => DiagnosticComponent.healthService,
+      };
+      DiagnosticsService.instance.record(
+        code: DiagnosticErrorCode.healthCheckFailed,
+        component: component,
+      );
       return HealthCheckItem(
         id: id,
         title: title,

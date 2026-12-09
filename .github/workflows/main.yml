@@ -294,6 +294,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_s08_crash_recovery.py
 
+      - name: Test S09 diagnostics privacy contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_s09_diagnostics.py
+
       - name: Test dashboard quick action wiring
         shell: bash
         run: |
