@@ -17,6 +17,8 @@ assert "UNIQUE(case_id, related_case_id)" in db_code
 assert "Future<List<CaseModel>> getRelatedCases(int caseId)" in db_code
 assert "Future<int> linkRelatedCases(int caseId, int relatedCaseId)" in db_code
 assert "Future<int> unlinkRelatedCases(int caseId, int relatedCaseId)" in db_code
+unlink_method = db_code.split("Future<int> unlinkRelatedCases(", 1)[1].split("Future<int> updateCase(", 1)[0]
+assert unlink_method.count("_ensureCaseActive(txn,") == 2
 assert "if (caseId == relatedCaseId)" in db_code
 assert "final firstId = caseId < relatedCaseId ? caseId : relatedCaseId;" in db_code
 assert "final secondId = caseId < relatedCaseId ? relatedCaseId : caseId;" in db_code
