@@ -25,8 +25,14 @@ if "_auditTimelineUnavailable" not in screen:
     raise SystemExit("C01 audit timeline failure state is missing")
 if "सुनवाई / कार्यवाही इतिहास" not in screen or "रिकॉर्ड बदलाव" not in screen:
     raise SystemExit("C01 must retain hearing history and show audit changes separately")
-if "event['details_json']" in model or "event['entity_id']" in model:
-    raise SystemExit("C01 presentation model must not read raw audit payload or entity IDs")
+if "event['entity_id']" in model:
+    raise SystemExit("C01 presentation model must not read audit entity IDs")
+details_guard = "if (safeEventType == 'case.transferred' ||"
+details_read = "event['details_json']"
+if details_guard not in model or details_read not in model or model.index(details_guard) > model.index(details_read):
+    raise SystemExit("Audit details may only be read inside the C04 transfer/reopen allowlist")
+if "safeEventType == 'case.reopened'" not in model:
+    raise SystemExit("C04 audit detail allowlist must include both transfer and reopen events")
 for event_type in (
     "case.created", "case.updated", "case.imported",
     "accused.replaced", "witnesses.replaced",
