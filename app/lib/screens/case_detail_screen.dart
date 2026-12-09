@@ -12,11 +12,19 @@ import '../models/case_model.dart';
 import '../services/attachment_vault_service.dart';
 import '../utils/constants.dart';
 
+enum CaseDetailQuickAction { addWitness, addHearingEntry }
+
 class CaseDetailScreen extends StatefulWidget {
   final CaseModel caseItem;
   final VoidCallback onUpdated;
+  final CaseDetailQuickAction? initialQuickAction;
 
-  const CaseDetailScreen({super.key, required this.caseItem, required this.onUpdated});
+  const CaseDetailScreen({
+    super.key,
+    required this.caseItem,
+    required this.onUpdated,
+    this.initialQuickAction,
+  });
 
   @override
   State<CaseDetailScreen> createState() => _CaseDetailScreenState();
@@ -32,7 +40,23 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   void initState() {
     super.initState();
     _loadAll();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _initialQuickActionLaunched) return;
+      _initialQuickActionLaunched = true;
+      switch (widget.initialQuickAction) {
+        case CaseDetailQuickAction.addWitness:
+          _addWitness();
+          break;
+        case CaseDetailQuickAction.addHearingEntry:
+          _addHearingEntry();
+          break;
+        case null:
+          break;
+      }
+    });
   }
+
+  bool _initialQuickActionLaunched = false;
 
   Future<void> _loadAll() async {
     final id = widget.caseItem.id;
