@@ -42,7 +42,13 @@ void main() {
     final tables = <String, dynamic>{
       for (final name in BackupManifest.tableNames)
         name: <Map<String, dynamic>>[
-          {'id': 1, 'label': 'synthetic-$name'},
+          name == 'case_attachments'
+              ? {
+                  'id': 1,
+                  'label': 'synthetic-$name',
+                  'content': base64Encode([1, 2, 3]),
+                }
+              : {'id': 1, 'label': 'synthetic-$name'},
         ],
     };
     final payload = <String, dynamic>{
@@ -112,6 +118,52 @@ void main() {
     await expectLater(
       BackupManifest.verify(
         payload: unknownPayload,
+        expectedBackupId: backupId,
+        maximumSchemaVersion: 14,
+      ),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
+  test('manifest rejects empty attachment content even with a matching hash', () async {
+    final payload = await fixture();
+    final attachmentRows =
+        (payload['tables'] as Map)['case_attachments'] as List;
+    (attachmentRows.first as Map)['content'] = base64Encode(<int>[]);
+
+    // Rebuild the manifest so the test proves the empty-content rule itself,
+    // rather than merely detecting a table hash mismatch.
+    payload['manifest'] = await BackupManifest.create(
+      payload: payload,
+      backupId: backupId,
+      schemaVersion: 1,
+    );
+
+    await expectLater(
+      BackupManifest.verify(
+        payload: payload,
+        expectedBackupId: backupId,
+        maximumSchemaVersion: 14,
+      ),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
+  test('manifest rejects malformed attachment content', () async {
+    final payload = await fixture();
+    final attachmentRows =
+        (payload['tables'] as Map)['case_attachments'] as List;
+    (attachmentRows.first as Map)['content'] = 'not-base64!';
+
+    payload['manifest'] = await BackupManifest.create(
+      payload: payload,
+      backupId: backupId,
+      schemaVersion: 1,
+    );
+
+    await expectLater(
+      BackupManifest.verify(
+        payload: payload,
         expectedBackupId: backupId,
         maximumSchemaVersion: 14,
       ),
