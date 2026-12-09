@@ -9,6 +9,7 @@ import '../utils/secure_settings.dart';
 
 abstract interface class VaultCryptoBridge {
   Future<String> createKeyset();
+  Future<void> validateKeyset(String keyset);
   Future<void> encryptFile({
     required String sourcePath,
     required String destinationPath,
@@ -34,6 +35,11 @@ class _PlatformVaultCryptoBridge implements VaultCryptoBridge {
       throw StateError('Encrypted vault keyset could not be created.');
     }
     return value;
+  }
+
+  @override
+  Future<void> validateKeyset(String keyset) async {
+    await _channel.invokeMethod<void>('validateKeyset', {'keyset': keyset});
   }
 
   @override
@@ -73,15 +79,18 @@ class VaultKeysetManager {
     required SecureValueStore store,
     required Future<bool> Function() hasVaultArtifacts,
     required Future<String> Function() generateKeyset,
+    Future<void> Function(String keyset)? validateKeyset,
   })  : _store = store,
         _hasVaultArtifacts = hasVaultArtifacts,
-        _generateKeyset = generateKeyset;
+        _generateKeyset = generateKeyset,
+        _validateKeyset = validateKeyset;
 
   static const String storageKey = 'document_vault_tink_keyset_v1';
 
   final SecureValueStore _store;
   final Future<bool> Function() _hasVaultArtifacts;
   final Future<String> Function() _generateKeyset;
+  final Future<void> Function(String keyset)? _validateKeyset;
   Future<String>? _pendingLoad;
 
   Future<String> loadOrCreate() {
@@ -100,6 +109,7 @@ class VaultKeysetManager {
           'Stored document vault keyset is invalid; restore from a verified backup.',
         );
       }
+      await _validateKeyset?.call(stored);
       return stored;
     }
     if (await _hasVaultArtifacts()) {
@@ -112,6 +122,7 @@ class VaultKeysetManager {
     if (generated.trim().isEmpty) {
       throw StateError('Document vault keyset generation returned no key material.');
     }
+    await _validateKeyset?.call(generated);
     await _store.write(storageKey, generated);
     if (await _store.read(storageKey) != generated) {
       throw StateError('Document vault keyset could not be persisted safely.');
@@ -182,6 +193,7 @@ class DocumentVaultStorage {
       store: _secureStore,
       hasVaultArtifacts: _hasVaultArtifacts,
       generateKeyset: _cryptoBridge.createKeyset,
+      validateKeyset: _cryptoBridge.validateKeyset,
     );
   }
 
@@ -218,6 +230,16 @@ class DocumentVaultStorage {
       );
     }
     if (storedKeyset != null) {
+      try {
+        // A non-empty string is not proof that Tink can recover the vault key.
+        // Validate the actual StreamingAead primitive before deleting any
+        // pending ciphertext, otherwise preserve it for recovery.
+        await _cryptoBridge.validateKeyset(storedKeyset);
+      } catch (_) {
+        throw StateError(
+          'Stored document vault keyset is invalid; staging files were preserved.',
+        );
+      }
       await for (final entity in staging.list(followLinks: false)) {
         if (entity is File) await entity.delete();
       }
