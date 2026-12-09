@@ -327,6 +327,25 @@ void main() {
       expect(await stalePreview.exists(), isFalse);
     });
 
+    test('startup blocks when committed vault files exist but protected keyset is missing', () async {
+      final id = 'e' * 32;
+      final committed = File('${root.path}/v_${id}.cpv');
+      await committed.writeAsBytes([0xC7, 1, 2, 3], flush: true);
+
+      await expectLater(
+        vault.initialize(),
+        throwsA(isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('keyset is missing'),
+        )),
+      );
+
+      expect(bridge.createKeysetCount, 0);
+      expect(await committed.exists(), isTrue);
+      expect(store.values, isEmpty);
+    });
+
     test('startup preserves staging artifacts when protected keyset is missing', () async {
       final staging = Directory('${root.path}/.staging');
       await staging.create();
