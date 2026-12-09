@@ -47,6 +47,7 @@ class DatabaseHelper {
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
   static const int _dbVersion = 14;
+  static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
   static const String tableWitnesses = 'witnesses';

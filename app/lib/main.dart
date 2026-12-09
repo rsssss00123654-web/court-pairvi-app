@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -15,6 +17,7 @@ import 'screens/stats_screen.dart';
 import 'services/device_authentication_service.dart';
 import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
+import 'utils/diagnostics_service.dart';
 import 'utils/notification_helper.dart';
 
 Future<void> _runStartupRecovery() async {
@@ -24,10 +27,16 @@ Future<void> _runStartupRecovery() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  DiagnosticsService.instance.installGlobalHandlers();
   try {
     await _runStartupRecovery();
   } catch (_) {
+    DiagnosticsService.instance.record(
+      code: DiagnosticErrorCode.startupRecoveryFailed,
+      component: DiagnosticComponent.startupRecovery,
+    );
     runApp(const StartupRecoveryBlockedApp());
+    _initializeDiagnosticsAfterFirstFrame();
     return;
   }
   try {
@@ -36,6 +45,13 @@ Future<void> main() async {
     // Notifications are optional; database/vault recovery is not.
   }
   runApp(const CourtPairviApp());
+  _initializeDiagnosticsAfterFirstFrame();
+}
+
+void _initializeDiagnosticsAfterFirstFrame() {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(DiagnosticsService.instance.initialize());
+  });
 }
 
 class StartupRecoveryBlockedApp extends StatefulWidget {
@@ -54,7 +70,12 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
     try {
       await _runStartupRecovery();
       runApp(const CourtPairviApp());
+      _initializeDiagnosticsAfterFirstFrame();
     } catch (_) {
+      DiagnosticsService.instance.record(
+        code: DiagnosticErrorCode.startupRecoveryRetryFailed,
+        component: DiagnosticComponent.startupRecovery,
+      );
       if (mounted) setState(() => _retrying = false);
     }
   }
