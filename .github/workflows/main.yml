@@ -126,6 +126,9 @@ jobs:
           PY
           grep -Fq 'FlutterFragmentActivity' "$ACTIVITY_FILE"
           python3 ../.github/scripts/configure_vault_crypto.py "$ACTIVITY_FILE"
+          python3 ../.github/scripts/configure_screen_privacy.py "$ACTIVITY_FILE"
+          grep -Fq 'WindowManager.LayoutParams.FLAG_SECURE' "$ACTIVITY_FILE"
+          python3 ../.github/scripts/test_configure_screen_privacy.py
 
           python3 - <<'PY'
           from pathlib import Path
