@@ -11,7 +11,7 @@ form = (root / "app/lib/screens/case_form_screen.dart").read_text(encoding="utf-
 register = (root / "app/lib/screens/register_screen.dart").read_text(encoding="utf-8")
 backup = (root / "app/lib/screens/backup_screen.dart").read_text(encoding="utf-8")
 
-version_match = re.search(r"static const int _dbVersion = (\\d+);", database)
+version_match = re.search(r"static const int _dbVersion = (\d+);", database)
 if version_match is None or int(version_match.group(1)) < 9:
     raise SystemExit("C02 schema migration is missing from database version 9+")
 for column in ("priority", "priority_reason", "pending_since_date"):
