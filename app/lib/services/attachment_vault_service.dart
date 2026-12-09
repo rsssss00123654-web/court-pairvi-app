@@ -15,8 +15,14 @@ class AttachmentVaultService {
 
   Future<void> initialize() => _storage.initialize();
 
-  Future<VaultStoredFile> storeFile(String sourcePath) =>
-      _storage.encryptFile(sourcePath);
+  String newVaultId() => _storage.newVaultId();
+  Future<String> stagingPathFor(String id) => _storage.stagingPathFor(id);
+  Future<String> finalPathFor(String id) => _storage.finalPathFor(id);
+  Future<bool> promoteStagedFile(String id) => _storage.promoteStagedFile(id);
+  Future<void> deleteVaultArtifacts(String id) => _storage.deleteVaultArtifacts(id);
+
+  Future<VaultStoredFile> storeFile(String sourcePath, {String? vaultId}) =>
+      _storage.encryptFile(sourcePath, vaultId: vaultId);
 
   Future<VaultPreviewFile> createPreview({
     required String vaultPath,
@@ -43,7 +49,10 @@ class AttachmentVaultService {
   Future<VaultStoredFile> storeBytes(
     List<int> bytes, {
     String fileExtension = '',
+    String? vaultId,
   }) async {
-    return _storage.encryptBytes(bytes, fileExtension: fileExtension);
+    return _storage.encryptBytes(
+      bytes, fileExtension: fileExtension, vaultId: vaultId,
+    );
   }
 }

@@ -229,8 +229,8 @@ class DocumentVaultStorage {
     return false;
   }
 
-  /// Call once during startup. Removes incomplete staging and old preview
-  /// files, but never removes completed encrypted vault files.
+  /// Call once during startup. Preserve encrypted staging artifacts for the
+  /// database-backed S08 reconciler; only stale plaintext previews are cleaned.
   Future<void> initialize() async {
     if (_initialized) return;
     final root = await _vaultRoot();
@@ -258,9 +258,9 @@ class DocumentVaultStorage {
           'Stored document vault keyset is invalid; staging files were preserved.',
         );
       }
-      await for (final entity in staging.list(followLinks: false)) {
-        if (entity is File) await entity.delete();
-      }
+      // Preserve staging ciphertext. A process may have stopped after an
+      // authenticated write but before the atomic rename / SQLite commit.
+      // S08 reconciles these files after the encrypted database is opened.
     }
 
     final previews = await _previewDirectory();
@@ -274,9 +274,207 @@ class DocumentVaultStorage {
     _initialized = true;
   }
 
-  /// Encrypts to staging and atomically renames into the vault. The selected
-  /// source file is never deleted or modified.
-  Future<VaultStoredFile> encryptFile(String sourcePath) async {
+  /// Reserve an opaque ID before writing the matching SQLite journal entry.
+  String newVaultId() => _newOpaqueId();
+
+  Future<String> stagingPathFor(String vaultId) async {
+    _validateVaultId(vaultId);
+    return p.join((await _stagingDirectory()).path, '$vaultId.pending');
+  }
+
+  Future<String> finalPathFor(String vaultId) async {
+    _validateVaultId(vaultId);
+    return p.join((await _vaultRoot()).path, 'v_$vaultId$_vaultExtension');
+  }
+
+  /// Promote a staged ciphertext after a process interruption. Never overwrite
+  /// collisions; preserve both files for fail-closed review.
+  Future<bool> promoteStagedFile(String vaultId) async {
+    final stage = File(await stagingPathFor(vaultId));
+    final target = File(await finalPathFor(vaultId));
+    final hasStage = await stage.exists();
+    final hasTarget = await target.exists();
+    if (hasStage && hasTarget) {
+      throw StateError('Both staged and final vault artifacts exist.');
+    }
+    if (hasTarget) return true;
+    if (!hasStage) return false;
+    if (await stage.length() == 0) {
+      throw StateError('Staged vault artifact is empty.');
+    }
+    await stage.rename(target.path);
+    return true;
+  }
+
+  /// Retry-safe removal of only the exact app-private paths derived from ID.
+  Future<void> deleteVaultArtifacts(String vaultId) async {
+    final stage = File(await stagingPathFor(vaultId));
+    final target = File(await finalPathFor(vaultId));
+    if (await stage.exists()) await stage.delete();
+    if (await target.exists()) await deleteEncryptedFile(target.path);
+  }
+
+  static void _validateVaultId(String vaultId) {
+    if (!RegExp(r'^[a-f0-9]{32}    final source = File(sourcePath);
+    if (!await source.exists()) {
+      throw FileSystemException('Selected attachment does not exist.', sourcePath);
+    }
+
+    final root = await _vaultRoot();
+    final staging = await _stagingDirectory();
+    await root.create(recursive: true);
+    await staging.create(recursive: true);
+
+    final id = vaultId ?? _newOpaqueId();
+    _validateVaultId(id);
+    final stageFile = File(p.join(staging.path, '$id.pending'));
+    final finalFile = File(p.join(root.path, 'v_$id$_vaultExtension'));
+    if (await stageFile.exists() || await finalFile.exists()) {
+      throw StateError('Opaque vault identifier is already in use.');
+    }
+    final keyset = await _manager().loadOrCreate();
+    final aad = '$_aadPrefix$id';
+
+    try {
+      await _cryptoBridge.encryptFile(
+        sourcePath: source.path,
+        destinationPath: stageFile.path,
+        keyset: keyset,
+        associatedData: aad,
+      );
+      if (!await stageFile.exists() || await stageFile.length() == 0) {
+        throw StateError('Encrypted vault staging file was not produced.');
+      }
+      if (await finalFile.exists()) {
+        throw StateError('Opaque vault identifier collision; source was preserved.');
+      }
+      final committed = await stageFile.rename(finalFile.path);
+      return VaultStoredFile(id: id, filePath: committed.path);
+    } catch (_) {
+      if (await stageFile.exists()) await stageFile.delete();
+      rethrow;
+    }
+  }
+
+  /// Encrypts restored bytes through a short-lived app-cache source file.
+  /// The temporary plaintext is deleted even when encryption fails.
+  Future<VaultStoredFile> encryptBytes(
+    List<int> bytes, {
+    String fileExtension = '',
+    String? vaultId,
+  }) async {
+    if (bytes.isEmpty) {
+      throw const FormatException('Attachment data is empty.');
+    }
+    final extension = fileExtension
+        .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
+    final previews = await _previewDirectory();
+    await previews.create(recursive: true);
+    final temporary = File(
+      p.join(previews.path, 'preview_restore_${_newOpaqueId()}$extension'),
+    );
+    try {
+      await temporary.writeAsBytes(bytes, flush: true);
+      return await encryptFile(temporary.path, vaultId: vaultId);
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
+  }
+
+  /// Decrypts only a vault-owned file into app cache. The caller must dispose
+  /// the preview after the receiving viewer/export operation finishes.
+  Future<VaultPreviewFile> decryptToTemporaryFile({
+    required String vaultPath,
+    required String originalFileName,
+  }) async {
+    final source = await _requireVaultFile(vaultPath);
+    final keyset = await _manager().loadOrCreate();
+    final id = p.basenameWithoutExtension(source.path).substring(2);
+    final extension = p
+        .extension(originalFileName)
+        .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
+    final previews = await _previewDirectory();
+    await previews.create(recursive: true);
+    final preview = File(
+      p.join(previews.path, 'preview_${id}_${_newOpaqueId()}$extension'),
+    );
+
+    try {
+      await _cryptoBridge.decryptFile(
+        sourcePath: source.path,
+        destinationPath: preview.path,
+        keyset: keyset,
+        associatedData: '$_aadPrefix$id',
+      );
+      if (!await preview.exists()) {
+        throw StateError('Decrypted preview was not produced.');
+      }
+      return VaultPreviewFile(preview);
+    } catch (_) {
+      if (await preview.exists()) await preview.delete();
+      rethrow;
+    }
+  }
+
+  /// Authenticates the complete encrypted stream using Tink without writing
+  /// decrypted bytes to disk. Memory use is bounded by the native stream buffer.
+  /// Paths and crypto errors are intentionally not returned to callers.
+  Future<bool> isAvailableVaultFile(String vaultPath) async {
+    if (vaultPath.isEmpty) return false;
+    try {
+      final source = await _requireVaultFile(vaultPath);
+      final keyset = await _manager().loadOrCreate();
+      final id = p.basenameWithoutExtension(source.path).substring(2);
+      await _cryptoBridge.verifyFile(
+        sourcePath: source.path,
+        keyset: keyset,
+        associatedData: '$_aadPrefix$id',
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Call after the database row is removed or updated.
+  Future<void> deleteEncryptedFile(String vaultPath) async {
+    final file = await _requireVaultFile(vaultPath);
+    await file.delete();
+  }
+
+  Future<File> _requireVaultFile(String path) async {
+    final root = await _vaultRoot();
+    final supplied = File(path);
+    final name = p.basename(path);
+    if (!await supplied.exists() ||
+        !RegExp(r'^v_[a-f0-9]{32}\.cpv$').hasMatch(name)) {
+      throw FileSystemException('Encrypted vault file is unavailable.', path);
+    }
+
+    final rootReal = await root.resolveSymbolicLinks();
+    final fileReal = await supplied.resolveSymbolicLinks();
+    if (!p.isWithin(rootReal, fileReal) || p.dirname(fileReal) != rootReal) {
+      throw FileSystemException('Attachment path is outside the private vault.', path);
+    }
+    return File(fileReal);
+  }
+
+  static String _newOpaqueId() {
+    final random = Random.secure();
+    return List<int>.generate(16, (_) => random.nextInt(256))
+        .map((value) => value.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+}).hasMatch(vaultId)) {
+      throw ArgumentError('Invalid opaque vault identifier.');
+    }
+  }
+
+  /// Encrypt to staging and atomically rename. The source is never modified.
+  /// A caller may provide an ID already persisted in the S08 journal.
+  Future<VaultStoredFile> encryptFile(
+    String sourcePath, {String? vaultId}
+  ) async {
     final source = File(sourcePath);
     if (!await source.exists()) {
       throw FileSystemException('Selected attachment does not exist.', sourcePath);
