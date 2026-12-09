@@ -13,6 +13,14 @@ if "limit: safeLimit" not in database or "limit = 100" not in database:
     raise SystemExit("C01 audit query must be bounded")
 if "entity_id = ?" not in database or "details_json = ?" not in database:
     raise SystemExit("C01 query must scope direct and case-linked audit records")
+if "event_type IN ('case.created', 'case.updated', 'case.imported')" not in database:
+    raise SystemExit("C01 case records must be restricted to allow-listed event types")
+if "event_type = 'accused.replaced'" not in database or "event_type = 'witnesses.replaced'" not in database:
+    raise SystemExit("C01 group records must be restricted to their matching event types")
+if "details_json = ? AND event_type IN ('witness.created', 'attachment.created')" not in database:
+    raise SystemExit("C01 case_id matching must exclude hearing and unrelated audit events")
+if "whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails]" not in database:
+    raise SystemExit("C01 case query arguments must match the isolated predicates")
 if "_auditTimelineUnavailable" not in screen:
     raise SystemExit("C01 audit timeline failure state is missing")
 if "सुनवाई / कार्यवाही इतिहास" not in screen or "रिकॉर्ड बदलाव" not in screen:
@@ -26,5 +34,13 @@ for event_type in (
 ):
     if event_type not in model:
         raise SystemExit(f"C01 safe event label missing: {event_type}")
+
+# Hearing entries also use canonical {"case_id": ...} details and must not be
+# surfaced as generic record-change events.
+hearing_writer = database.split("Future<int> addHearingEntry(", 1)[-1].split(
+    "Future<List<HearingHistoryItem>> getHearingHistory", 1
+)[0]
+if "eventType: 'hearing.created'" not in hearing_writer:
+    raise SystemExit("C01 regression fixture could not locate the hearing audit writer")
 
 print("C01 case timeline regression checks passed.")
