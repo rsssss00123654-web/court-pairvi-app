@@ -254,32 +254,10 @@ class PortableBackupService {
         expectedBackupId: opened.backupId,
       );
       final payload = Map<String, dynamic>.from(opened.payload);
-      // The established restore engine accepts legacy payload schema v2. The
-      // signed manifest was already verified above and remains in the document.
+      // The manifest is authenticated and verified; pass the decoded payload
+      // directly to the shared row/link validator and atomic DB transaction.
       payload['version'] = 2;
-      final clearBytes = utf8.encode(jsonEncode(payload));
-      final salt = _randomBytes(16);
-      final key = await _deriveKey(password, salt);
-      final box = await AesGcm.with256bits().encrypt(
-        clearBytes,
-        secretKey: key,
-      );
-      legacyRestoreFile = File(p.join(
-        (await _temporaryDirectory()).path,
-        'restore_\${opened.backupId}.pairvi',
-      ));
-      await legacyRestoreFile.writeAsString(jsonEncode({
-        'format': _format,
-        'version': 1,
-        'kdf': _kdf,
-        'iterations': _iterations,
-        'cipher': 'AES-256-GCM',
-        'salt': base64Encode(salt),
-        'nonce': base64Encode(box.nonce),
-        'mac': base64Encode(box.mac.bytes),
-        'data': base64Encode(box.cipherText),
-      }), flush: true);
-      await FullBackup.restore(legacyRestoreFile, password);
+      await FullBackup.restorePayload(payload);
       final portableSettings = opened.payload['portableSettings'];
       if (portableSettings is Map) {
         final retention = portableSettings['backupRetentionCount'];
