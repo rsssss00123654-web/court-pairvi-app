@@ -70,17 +70,22 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       db.getHearingHistory(id),
       db.getWitnesses(id),
       db.getAttachments(id),
-      db.getCaseAuditEvents(id),
     ]);
+    List<CaseAuditTimelineItem> auditEvents = [];
+    var auditUnavailable = false;
+    try {
+      final rows = await db.getCaseAuditEvents(id);
+      auditEvents = rows.map(CaseAuditTimelineItem.fromAuditEvent).toList(growable: false);
+    } catch (_) {
+      auditUnavailable = true;
+    }
     if (!mounted) return;
     setState(() {
       _history = res[0] as List<HearingHistoryItem>;
       _witnesses = res[1] as List<WitnessItem>;
       _attachments = res[2] as List<AttachmentItem>;
-      _caseAuditEvents = (res[3] as List<Map<String, Object?>>)
-          .map(CaseAuditTimelineItem.fromAuditEvent)
-          .toList(growable: false);
-      _auditTimelineUnavailable = false;
+      _caseAuditEvents = auditEvents;
+      _auditTimelineUnavailable = auditUnavailable;
       _loading = false;
     });
   }
