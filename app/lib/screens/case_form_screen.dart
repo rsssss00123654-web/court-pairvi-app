@@ -1074,9 +1074,28 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               ),
             ),
 
-            _drop('न्यायालय *', _courtName, AppConstants.courts, (v) => setState(() => _courtName = v)),
+            _drop(
+              'न्यायालय *',
+              _courtName,
+              AppConstants.courts,
+              (v) => setState(() => _courtName = v),
+              enabled: widget.existingCase == null,
+            ),
             if (_courtName == 'अन्य (मैन्युअल लिखें)')
-              _field(_customCourtCtrl, 'न्यायालय का नाम मैन्युअल लिखें (जैसे: ACJM-IV / ASJ-VII) *', required: true),
+              _field(
+                _customCourtCtrl,
+                'न्यायालय का नाम मैन्युअल लिखें (जैसे: ACJM-IV / ASJ-VII) *',
+                required: true,
+                enabled: widget.existingCase == null,
+              ),
+            if (widget.existingCase != null)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 10),
+                child: Text(
+                  'मौजूदा मुकदमे का न्यायालय बदलने के लिए इतिहास में स्थानांतरण दर्ज करें।',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ),
             _drop('केस स्टेज *', _caseStage, AppConstants.stages, (v) => setState(() => _caseStage = v)),
             ListTile(
               shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(6)),
@@ -1092,7 +1111,16 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             _drop('फ़ाइल श्रेणी *', _fileCategory, AppConstants.fileCategories, (v) => setState(() => _fileCategory = v)),
             _drop('समन स्टेटस', _summonStatus, AppConstants.caseSummonStatuses, (v) => setState(() => _summonStatus = v)),
             _drop('अभियुक्त स्थिति (Custody)', _custodyStatus, AppConstants.custodyOptions, (v) => setState(() => _custodyStatus = v)),
-            _drop('निस्तारण स्थिति (Disposal)', _disposalStatus, AppConstants.disposalOptions, (v) => setState(() => _disposalStatus = v)),
+            _drop(
+              'निस्तारण स्थिति (Disposal)',
+              _disposalStatus,
+              widget.existingCase != null &&
+                      AppConstants.disposalOptions.contains(widget.existingCase!.disposalStatus) &&
+                      widget.existingCase!.disposalStatus != 'लंबित'
+                  ? AppConstants.disposalOptions.where((value) => value != 'लंबित').toList()
+                  : AppConstants.disposalOptions,
+              (v) => setState(() => _disposalStatus = v),
+            ),
             DropdownButtonFormField<String>(
               value: _priority,
               decoration: const InputDecoration(
@@ -1310,22 +1338,38 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         ),
       );
 
-  Widget _drop(String label, String val, List<String> items, ValueChanged<String> onChanged) => Padding(
+  Widget _drop(
+    String label,
+    String val,
+    List<String> items,
+    ValueChanged<String> onChanged, {
+    bool enabled = true,
+  }) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: DropdownButtonFormField<String>(
           value: val,
           decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
           items: items.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-          onChanged: (v) { if (v != null) onChanged(v); },
+          onChanged: enabled ? (v) { if (v != null) onChanged(v); } : null,
         ),
       );
 
-  Widget _field(TextEditingController ctrl, String label, {bool required = false, TextInputType? keyboard, int maxLines = 1}) => Padding(
+  Widget _field(
+    TextEditingController ctrl,
+    String label, {
+    bool required = false,
+    TextInputType? keyboard,
+    int maxLines = 1,
+    bool enabled = true,
+  }) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: TextFormField(
-          controller: ctrl, keyboardType: keyboard, maxLines: maxLines,
+          controller: ctrl,
+          keyboardType: keyboard,
+          maxLines: maxLines,
+          enabled: enabled,
           decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-          validator: required ? (v) => (v == null || v.trim().isEmpty) ? 'अनिवार्य फ़ील्ड' : null : null,
+          validator: required ? (v) => (v == null || v.trim().isEmpty) ? 'अनिवार्य फ़ील्ड' : null,
         ),
       );
 }
