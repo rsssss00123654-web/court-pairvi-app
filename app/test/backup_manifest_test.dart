@@ -33,6 +33,56 @@ class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
   }) async {
     await File(sourcePath).copy(destinationPath);
   }
+
+  test('temporary cleanup removes only stale service-owned files', () async {
+    final support = await Directory.systemTemp.createTemp('pairvi-cleanup-support-');
+    final temporary = await Directory.systemTemp.createTemp('pairvi-cleanup-cache-');
+    try {
+      final work = Directory('\${support.path}/court_pairvi_backup_work');
+      final retained = Directory('\${support.path}/court_pairvi_backups');
+      await work.create(recursive: true);
+      await retained.create(recursive: true);
+
+      final exportTemp = File('\${work.path}/export_interrupted.plain');
+      final importTemp = File('\${work.path}/import_interrupted.tink');
+      final unrelated = File('\${work.path}/notes.txt');
+      final localBackup = File('\${retained.path}/kept.pairvi');
+      final restoreTemp = File('\${temporary.path}/restore_stale.plain');
+      final legacyTemp = File('\${temporary.path}/court-pairvi-stale.pairvi');
+      final userFile = File('\${temporary.path}/keep.txt');
+
+      for (final file in [
+        exportTemp,
+        importTemp,
+        unrelated,
+        localBackup,
+        restoreTemp,
+        legacyTemp,
+        userFile,
+      ]) {
+        await file.writeAsString('synthetic');
+      }
+
+      final service = PortableBackupService(
+        crypto: _CopyOnlyStreamingCrypto(),
+        supportDirectory: support,
+        temporaryDirectory: temporary,
+      );
+      await service.cleanupTemporaryFiles(olderThan: Duration.zero);
+
+      expect(await exportTemp.exists(), isFalse);
+      expect(await importTemp.exists(), isFalse);
+      expect(await restoreTemp.exists(), isFalse);
+      expect(await legacyTemp.exists(), isFalse);
+      expect(await unrelated.exists(), isTrue);
+      expect(await localBackup.exists(), isTrue);
+      expect(await userFile.exists(), isTrue);
+    } finally {
+      await support.delete(recursive: true);
+      await temporary.delete(recursive: true);
+    }
+  });
+
 }
 
 
