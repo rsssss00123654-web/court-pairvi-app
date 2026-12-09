@@ -1255,9 +1255,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 ),
               ),
             if (!isEdit && !_draftRestoreError) ...[
-              Card(
+              const Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(10),
+                  padding: EdgeInsets.all(10),
                   child: Text(
                     'अधूरी जानकारी को ड्राफ्ट में सुरक्षित किया जा सकता है। ड्राफ्ट सक्रिय मुकदमा/डैशबोर्ड की गिनती में शामिल नहीं होगा। नई फ़ोटो/PDF ड्राफ्ट में शामिल नहीं होतीं; केस सक्रिय करने के बाद जोड़ें।',
                     style: TextStyle(fontSize: 12, color: Colors.black87),
