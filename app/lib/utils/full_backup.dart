@@ -56,7 +56,10 @@ class FullBackup {
       );
       final result = <String, dynamic>{};
       for (final table in _tables) {
-        final rows = (await txn.query(table))
+        final rows = (await txn.query(
+          table,
+          orderBy: table == AuditTrailService.tableName ? 'id ASC' : null,
+        ))
             .map((row) => Map<String, dynamic>.from(row))
             .toList();
         if (table == 'case_attachments') {
