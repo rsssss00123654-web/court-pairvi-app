@@ -7,12 +7,14 @@ import sys
 
 
 def transform_source(source: str) -> str:
-    class_match = re.search(
-        r"class\\s+MainActivity\\s*:\\s*FlutterFragmentActivity\\s*\\(\\s*\\)\\s*\\{",
-        source,
+    class_pattern = (
+        r"class\s+MainActivity\s*:\s*FlutterFragmentActivity\s*\(\s*\)\s*\{"
     )
+    class_match = re.search(class_pattern, source)
     if class_match is None:
-        raise ValueError("Expected generated MainActivity to extend FlutterFragmentActivity")
+        raise ValueError(
+            "Expected generated MainActivity to extend FlutterFragmentActivity"
+        )
 
     flag = "WindowManager.LayoutParams.FLAG_SECURE"
     if flag in source:
@@ -22,19 +24,18 @@ def transform_source(source: str) -> str:
 
     import_line = "import android.view.WindowManager"
     if import_line not in source:
-        package_match = re.search(r"^package [^\\n]+\\n", source, re.MULTILINE)
+        package_match = re.search(
+            r"^package [^\n]+\n", source, re.MULTILINE
+        )
         if package_match is None:
             raise ValueError("Could not locate Kotlin package declaration")
         source = (
             source[: package_match.end()]
-            + "\\n"
+            + "\n"
             + import_line
             + source[package_match.end() :]
         )
-        class_match = re.search(
-            r"class\\s+MainActivity\\s*:\\s*FlutterFragmentActivity\\s*\\(\\s*\\)\\s*\\{",
-            source,
-        )
+        class_match = re.search(class_pattern, source)
         if class_match is None:
             raise ValueError("MainActivity declaration changed unexpectedly")
 
