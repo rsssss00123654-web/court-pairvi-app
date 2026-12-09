@@ -1877,7 +1877,7 @@ class DatabaseHelper {
       if (unresolvedWrites.isNotEmpty) {
         throw StateError('Pending attachment recovery must finish before exporting a backup.');
       }
-      await AuditTrailService.append(txn, eventType: 'backup.export',
+      await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
         details: const {'format': 'database_snapshot'});
       final cases = await txn.query(tableCases, orderBy: 'id ASC');
       final accused = await txn.query(tableAccused, orderBy: 'id ASC');

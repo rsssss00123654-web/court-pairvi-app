@@ -1418,12 +1418,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                     label: Text(a['name']!, style: const TextStyle(fontSize: 11)),
                                     onPressed: () => _renamePendingAttachment(a),
                                     onDeleted: () {
+                                      final messenger = ScaffoldMessenger.of(context);
                                       unawaited(() async {
                                         try {
                                           await _deletePendingAttachment(a);
                                           if (mounted) setState(() => _pendingAttachments.remove(a));
                                         } catch (error) {
-                                          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                                          if (!mounted) return;
+                                          messenger.showSnackBar(
                                             SnackBar(content: Text('अटैचमेंट सुरक्षित रूप से नहीं हटाई गई: $error')),
                                           );
                                         }
