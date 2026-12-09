@@ -78,7 +78,7 @@ class DatabaseHelper {
 
   Future<List<Map<String, Object?>>> getAuditEvents({int limit = 100}) async {
     final db = await database;
-    final safeLimit = limit.clamp(1, 1000);
+    final safeLimit = limit.clamp(1, 1000).toInt();
     return db.query(AuditTrailService.tableName, orderBy: 'id DESC', limit: safeLimit);
   }
 
@@ -739,6 +739,10 @@ class DatabaseHelper {
         'witnesses': witnesses,
         'hearing_history': history,
         'attachments': attachments,
+        AuditTrailService.tableName: await txn.query(
+          AuditTrailService.tableName,
+          orderBy: 'id ASC',
+        ),
       };
     });
   }
@@ -812,13 +816,18 @@ class DatabaseHelper {
       for (final item in items) {
         await _rejectDuplicate(txn, item);
         final map = item.toMap()..remove('id');
-        await txn.insert(
+        final caseId = await txn.insert(
           tableCases,
           map,
           conflictAlgorithm: ConflictAlgorithm.abort,
         );
-        await AuditTrailService.append(txn, eventType: 'case.imported', entityType: 'case',
-          details: const {'source': 'csv'});
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.imported',
+          entityType: 'case',
+          entityId: '$caseId',
+          details: const {'source': 'csv'},
+        );
         count++;
       }
       return count;
