@@ -1,18 +1,36 @@
 #!/usr/bin/env python3
-"""Execute the dashboard aggregate SQL against SQLite edge-case fixtures."""
+"""Execute dashboard and linked-register SQL predicates against SQLite fixtures."""
 from pathlib import Path
 import re
 import sqlite3
 
-source = Path("app/lib/database/database_helper.dart").read_text(encoding="utf-8")
-match = re.search(
-    r"final aggregate = await db\.rawQuery\('''(.*?)'''\s*,\s*\[today, today, today, weekEnd\]\);",
-    source,
+root = Path(__file__).resolve().parents[2]
+database_source = (root / "app/lib/database/database_helper.dart").read_text(encoding="utf-8")
+register_source = (root / "app/lib/screens/register_screen.dart").read_text(encoding="utf-8")
+
+aggregate_match = re.search(
+    r"final aggregate = await db\\.rawQuery\\('''(.*?)'''\\s*,\\s*\\[today, today, today, weekEnd\\]\\);",
+    database_source,
     re.DOTALL,
 )
-if not match:
+if not aggregate_match:
     raise SystemExit("Dashboard aggregate SQL block was not found")
-sql = match.group(1).replace("$tableCases", "cases")
+aggregate_sql = aggregate_match.group(1).replace("$tableCases", "cases")
+
+overdue_match = re.search(
+    r'if \\(overdueOnly\\) \\{\\s*where\\.add\\("([^"]+)"\\);',
+    database_source,
+)
+if not overdue_match:
+    raise SystemExit("Overdue register predicate was not found")
+overdue_predicate = overdue_match.group(1)
+
+week_match = re.search(
+    r"else if \\(_filter\\.preset == 'week'\\) \\{\\s*from = AppConstants\\.addDaysYmd\\(1\\);\\s*to = AppConstants\\.addDaysYmd\\(7\\); \\}",
+    register_source,
+)
+if not week_match:
+    raise SystemExit("Register week preset does not match tomorrow through day 7")
 
 db = sqlite3.connect(":memory:")
 db.execute("""
@@ -40,8 +58,13 @@ db.executemany(
         (12, "लंबित", "2026-02-30", ""),                # impossible date
     ],
 )
-row = db.execute(sql, ("2026-12-09", "2026-12-09", "2026-12-09", "2026-12-16")).fetchone()
-actual = dict(zip([column[0] for column in db.execute(sql, ("2026-12-09", "2026-12-09", "2026-12-09", "2026-12-16")).description], row))
+
+today = "2026-12-09"
+week_end = "2026-12-16"
+
+aggregate_cursor = db.execute(aggregate_sql, (today, today, today, week_end))
+aggregate_row = aggregate_cursor.fetchone()
+actual = dict(zip([column[0] for column in aggregate_cursor.description], aggregate_row))
 expected = {
     "total_count": 12,
     "overdue_count": 1,
@@ -53,4 +76,31 @@ expected = {
 for key, value in expected.items():
     if actual.get(key) != value:
         raise SystemExit(f"{key}: expected {value}, got {actual.get(key)}")
-print("Dashboard SQL regression tests passed:", actual)
+
+overdue_rows = db.execute(
+    f"SELECT id FROM cases WHERE {overdue_predicate}",
+    (today,),
+).fetchall()
+overdue_ids = [row[0] for row in overdue_rows]
+if overdue_ids != [5]:
+    raise SystemExit(f"overdue register mismatch: expected [5], got {overdue_ids}")
+
+# The week preset is explicitly tomorrow through day 7; execute that same range.
+week_rows = db.execute(
+    """SELECT id FROM cases
+       WHERE date(next_date) = next_date
+         AND next_date >= ? AND next_date <= ?
+         AND disposal_status = 'लंबित'
+       ORDER BY next_date ASC, court_name ASC, id DESC""".replace(
+           ", court_name ASC", ""
+       ),
+    ("2026-12-10", week_end),
+).fetchall()
+week_ids = [row[0] for row in week_rows]
+if week_ids != [2, 3]:
+    raise SystemExit(f"week register mismatch: expected [2, 3], got {week_ids}")
+
+print(
+    "Dashboard/register SQL regression tests passed:",
+    {"dashboard": actual, "overdue_ids": overdue_ids, "week_ids": week_ids},
+)
