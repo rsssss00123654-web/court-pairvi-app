@@ -260,6 +260,7 @@ void main() {
     });
 
     test('promotes an interrupted authenticated staging file idempotently', () async {
+      store.values[VaultKeysetManager.storageKey] = 'existing-test-keyset';
       final id = 'b' * 32;
       final staged = File(await vault.stagingPathFor(id));
       await staged.parent.create(recursive: true);

@@ -1449,7 +1449,7 @@ class DatabaseHelper {
       }, conflictAlgorithm: ConflictAlgorithm.abort);
     });
 
-    final extension = p.extension(cleanName)
+    final extension = extension(cleanName)
         .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
     final stored = await vault.storeBytes(
       bytes, fileExtension: extension, vaultId: vaultId,
