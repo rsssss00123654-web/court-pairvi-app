@@ -2,8 +2,8 @@ import 'dart:convert';
 
 /// Safe, read-only presentation of an audit event linked to one case.
 ///
-/// Raw details_json, entity IDs and document/case names are intentionally
-/// excluded so timeline rendering cannot disclose sensitive payloads.
+/// Only bounded, allow-listed C04 transfer/reopen details are presented.
+/// Raw payloads, entity IDs and unrelated audit details remain hidden.
 class CaseAuditTimelineItem {
   final int id;
   final String label;
