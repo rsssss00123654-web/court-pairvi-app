@@ -665,7 +665,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
       ),
     );
     phraseCtrl.dispose(); reasonCtrl.dispose();
-    if (result == null || !mounted) return;
+    if (result == null || !mounted) {
+      return;
+    }
     try {
       await DatabaseHelper.instance.purgeCase(c.id!,
         confirmationPhrase: result['phrase']!, reason: result['reason']!);
