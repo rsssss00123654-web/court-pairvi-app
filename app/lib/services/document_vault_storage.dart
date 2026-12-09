@@ -296,6 +296,30 @@ class DocumentVaultStorage {
     }
   }
 
+  /// Encrypts restored bytes through a short-lived app-cache source file.
+  /// The temporary plaintext is deleted even when encryption fails.
+  Future<VaultStoredFile> encryptBytes(
+    List<int> bytes, {
+    String fileExtension = '',
+  }) async {
+    if (bytes.isEmpty) {
+      throw const FormatException('Attachment data is empty.');
+    }
+    final extension = fileExtension
+        .replaceAll(RegExp(r'[^A-Za-z0-9.]'), '');
+    final previews = await _previewDirectory();
+    await previews.create(recursive: true);
+    final temporary = File(
+      p.join(previews.path, 'preview_restore_${_newOpaqueId()}$extension'),
+    );
+    try {
+      await temporary.writeAsBytes(bytes, flush: true);
+      return await encryptFile(temporary.path);
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
+  }
+
   /// Decrypts only a vault-owned file into app cache. The caller must dispose
   /// the preview after the receiving viewer/export operation finishes.
   Future<VaultPreviewFile> decryptToTemporaryFile({
