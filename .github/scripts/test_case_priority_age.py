@@ -30,6 +30,8 @@ if "आधार तारीख़ अज्ञात" not in model:
     raise SystemExit("C02 must distinguish an unknown basis date from zero days")
 if "लंबित अवधि की आधार तारीख़" not in form or "_pickPendingSinceDate" not in form:
     raise SystemExit("C02 form does not capture an explicit pending-age basis date")
+if "selectedDate.isAfter(today)" not in form or "initialDate: initialDate" not in form:
+    raise SystemExit("C02 date picker does not clamp imported future dates to its allowed range")
 if "प्राथमिकता का कारण" not in form or "_priority != 'normal'" not in form:
     raise SystemExit("C02 priority reason validation is missing")
 if "priority: _priority" not in form or "pendingSinceDate:" not in form:
