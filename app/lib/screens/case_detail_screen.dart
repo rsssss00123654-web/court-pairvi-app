@@ -42,12 +42,15 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   bool _checklistUnavailable = false;
   bool _loading = true;
 
+  bool get _isReadOnly =>
+      widget.caseItem.archivedAtUtc != null || widget.caseItem.deletedAtUtc != null;
+
   @override
   void initState() {
     super.initState();
     _loadAll();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _initialQuickActionLaunched) return;
+      if (!mounted || _isReadOnly || _initialQuickActionLaunched) return;
       _initialQuickActionLaunched = true;
       switch (widget.initialQuickAction) {
         case CaseDetailQuickAction.addWitness:
@@ -563,30 +566,37 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Widget _buildTimelineTab() => ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _transferCase,
-                icon: const Icon(Icons.swap_horiz),
-                label: const Text('न्यायालय स्थानांतरण'),
-              ),
-              if (AppConstants.disposalOptions.contains(widget.caseItem.disposalStatus) &&
-                  widget.caseItem.disposalStatus != 'लंबित')
-                FilledButton.tonalIcon(
-                  onPressed: _reopenCase,
-                  icon: const Icon(Icons.lock_open),
-                  label: const Text('मुकदमा फिर खोलें'),
+          if (_isReadOnly)
+            const Card(child: Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('यह रिकॉर्ड आर्काइव या रीसायकल बिन में है। इसे केवल पढ़ा जा सकता है।'),
+            ))
+          else ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _transferCase,
+                  icon: const Icon(Icons.swap_horiz),
+                  label: const Text('न्यायालय स्थानांतरण'),
                 ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          FilledButton.icon(
-            onPressed: _addHearingEntry,
-            icon: const Icon(Icons.add),
-            label: const Text('नई कार्यवाही दर्ज करें'),
-          ),
+                if (AppConstants.disposalOptions.contains(widget.caseItem.disposalStatus) &&
+                    widget.caseItem.disposalStatus != 'लंबित')
+                  FilledButton.tonalIcon(
+                    onPressed: _reopenCase,
+                    icon: const Icon(Icons.lock_open),
+                    label: const Text('मुकदमा फिर खोलें'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: _addHearingEntry,
+              icon: const Icon(Icons.add),
+              label: const Text('नई कार्यवाही दर्ज करें'),
+            ),
+          ],
           const SizedBox(height: 12),
           const Text('रिकॉर्ड बदलाव', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           const SizedBox(height: 6),
@@ -765,7 +775,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                     children: [
                       const Text('इस मुकदमे के लिए अभी तैयारी सूची शुरू नहीं की गई है।'),
                       const SizedBox(height: 8),
-                      OutlinedButton.icon(
+                      if (!_isReadOnly) OutlinedButton.icon(
                         onPressed: _createDefaultCaseChecklist,
                         icon: const Icon(Icons.playlist_add_check),
                         label: const Text('सामान्य तैयारी सूची शुरू करें'),
@@ -778,7 +788,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                         dense: true,
                         controlAffinity: ListTileControlAffinity.leading,
                         value: item.isDone,
-                        onChanged: item.id == null
+                        onChanged: _isReadOnly || item.id == null
                             ? null
                             : (value) {
                                 if (value != null) _setCaseChecklistItemDone(item.id!, value);
@@ -789,13 +799,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                             decoration: item.isDone ? TextDecoration.lineThrough : null,
                           ),
                         ),
-                        secondary: IconButton(
+                        secondary: _isReadOnly ? null : IconButton(
                           tooltip: 'कार्य हटाएँ',
                           icon: const Icon(Icons.delete_outline),
                           onPressed: item.id == null ? null : () => _removeCaseChecklistItem(item),
                         ),
                       )),
-                if (!_checklistUnavailable) ...[
+                if (!_checklistUnavailable && !_isReadOnly) ...[
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
                     onPressed: _addCaseChecklistItem,
@@ -821,7 +831,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Widget _buildWitnessTab() => ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          FilledButton.icon(onPressed: _addWitness, icon: const Icon(Icons.person_add), label: const Text('गवाह / समन जोड़ें')),
+          if (!_isReadOnly) FilledButton.icon(onPressed: _addWitness, icon: const Icon(Icons.person_add), label: const Text('गवाह / समन जोड़ें')),
           const SizedBox(height: 10),
           if (_witnesses.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('कोई गवाह दर्ज नहीं है।'))),
           ..._witnesses.map((w) => Card(
@@ -841,7 +851,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                           icon: const Icon(Icons.chat, color: Colors.green),
                           onPressed: () => _openWhatsApp(w),
                         ),
-                      IconButton(
+                      if (!_isReadOnly) IconButton(
                         icon: const Icon(Icons.sync),
                         tooltip: 'स्थिति बदलें',
                         onPressed: () async {
@@ -861,7 +871,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Widget _buildAttachmentsTab() => ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          Row(
+          if (!_isReadOnly) Row(
             children: [
               Expanded(child: FilledButton.icon(onPressed: () => _attachFile(true), icon: const Icon(Icons.camera_alt), label: const Text('फ़ोटो खींचें'))),
               const SizedBox(width: 8),
@@ -876,7 +886,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   title: Text(a.fileName),
                   subtitle: const Text('खोलने के लिए टैप करें'),
                   onTap: () => _openAttachment(a),
-                  trailing: IconButton(
+                  trailing: _isReadOnly ? null : IconButton(
                     icon: const Icon(Icons.delete_outline, color: Colors.red),
                     tooltip: 'अटैचमेंट हटाएँ',
                     onPressed: () async {
