@@ -20,8 +20,8 @@ void main() {
         detailsJson: details,
         previousDigest: 'GENESIS',
       );
-      final secondDetails = '{"field":"next_date","changed":true}';
-      final secondTime = '2026-12-09T00:01:00.000Z';
+      const secondDetails = '{"field":"next_date","changed":true}';
+      const secondTime = '2026-12-09T00:01:00.000Z';
       final secondDigest = await AuditTrailService.calculateDigest(
         key: key,
         id: 2,
