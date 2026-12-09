@@ -20,12 +20,22 @@ class _MemorySecureValueStore implements SecureValueStore {
 
 class _FakeVaultCryptoBridge implements VaultCryptoBridge {
   int createKeysetCount = 0;
+  int validateKeysetCount = 0;
+  bool rejectKeyset = false;
   String? lastAssociatedData;
 
   @override
   Future<String> createKeyset() async {
     createKeysetCount++;
     return 'test-keyset';
+  }
+
+  @override
+  Future<void> validateKeyset(String keyset) async {
+    validateKeysetCount++;
+    if (rejectKeyset) {
+      throw const FormatException('Invalid fake Tink keyset.');
+    }
   }
 
   @override
@@ -192,6 +202,27 @@ void main() {
 
       expect(await committed.exists(), isTrue);
       expect(await pending.exists(), isFalse);
+    });
+
+    test('startup preserves staging artifacts when a non-empty keyset is malformed', () async {
+      store.values[VaultKeysetManager.storageKey] = 'malformed-but-non-empty';
+      bridge.rejectKeyset = true;
+      final staging = Directory('${root.path}/.staging');
+      await staging.create();
+      final pending = File('${staging.path}/possibly-complete.pending');
+      await pending.writeAsBytes([0xC7, 1, 2, 3]);
+
+      await expectLater(
+        vault.initialize(),
+        throwsA(isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('keyset is invalid'),
+        )),
+      );
+
+      expect(bridge.validateKeysetCount, 1);
+      expect(await pending.exists(), isTrue);
     });
 
     test('startup preserves staging artifacts when protected keyset is missing', () async {
