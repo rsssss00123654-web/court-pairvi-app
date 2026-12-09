@@ -754,6 +754,14 @@ class DatabaseHelper {
     });
   }
 
+  Future<int> getCaseDraftCount() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS draft_count FROM $tableCaseDrafts',
+    );
+    return Sqflite.firstIntValue(rows) ?? 0;
+  }
+
   Future<int> saveCaseDraft({
     int? id,
     required String title,
