@@ -162,8 +162,10 @@ class DocumentVaultStorage {
   Future<Directory> _vaultRoot() async {
     final override = _vaultDirectoryOverride;
     if (override != null) return override;
-    final documents = await getApplicationDocumentsDirectory();
-    return Directory(p.join(documents.path, 'court_pairvi_vault'));
+    // Android maps getApplicationSupportDirectory() to context.filesDir,
+    // which is the private root explicitly allow-listed by the native bridge.
+    final support = await getApplicationSupportDirectory();
+    return Directory(p.join(support.path, 'court_pairvi_vault'));
   }
 
   Future<Directory> _temporaryRoot() async =>
