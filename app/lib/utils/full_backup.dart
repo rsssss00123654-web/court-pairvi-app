@@ -441,7 +441,7 @@ class FullBackup {
   /// and relation. The final SQL transaction performs post-insert checks before
   /// commit so any mismatch rolls the entire restore back.
   static Future<void> restorePayload(Map<String, dynamic> decoded) async {
-    final payloadVersion = decoded is Map ? decoded['version'] : null;
+    final payloadVersion = decoded['version'];
     if (decoded['format'] != 'court-pairvi-encrypted-backup' ||
         (payloadVersion != 1 && payloadVersion != 2) ||
         decoded['tables'] is! Map) {
@@ -659,5 +659,6 @@ class FullBackup {
           throw StateError('Restore के बाद audit history की जाँच असफल हुई।');
         }
       }
-    });  }
+    });
+  }
 }
