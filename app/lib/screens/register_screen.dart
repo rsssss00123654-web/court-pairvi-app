@@ -188,13 +188,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _resumeDraft(CaseDraft draft) async {
-    final saved = await Navigator.push<bool>(
+    final result = await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => CaseFormScreen(initialDraft: draft)),
     );
-    if (saved == true) {
+    if (result == 'activated' && mounted) {
+      setState(() => _draftsMode = false);
       widget.onDataChanged();
       await _loadData();
+      await _loadDraftCount();
+    } else if (result == 'draft_saved' && mounted) {
+      await _loadData();
+      await _loadDraftCount();
     }
   }
 
