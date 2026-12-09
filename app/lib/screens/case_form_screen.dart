@@ -73,6 +73,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   String _summonStatus = AppConstants.caseSummonStatuses.first;
   String _custodyStatus = AppConstants.custodyOptions.first;
   String _disposalStatus = AppConstants.disposalOptions.first;
+  String _priority = 'normal';
+  String _priorityReason = '';
+  DateTime? _pendingSinceDate;
   DateTime _nextDate = DateTime.now();
 
   final List<_AccusedDraft> _accusedDrafts = [];
@@ -98,6 +101,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _partiesCtrl.text = c.parties;
       _officerCtrl.text = c.prosecutionOfficer;
       _disposalNoteCtrl.text = c.disposalNote;
+      _priority = CaseModel.priorityLabels.containsKey(c.priority) ? c.priority : 'normal';
+      _priorityReason = c.priorityReason;
+      _pendingSinceDate = _parsePendingSinceDate(c.pendingSinceDate);
       _remarksCtrl.text = c.remarks;
       _csDateCtrl.text = c.chargesheetDate;
       _cogDateCtrl.text = c.cognizanceDate;
@@ -590,6 +596,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       summonStatus: _summonStatus,
       custodyStatus: _custodyStatus,
       disposalStatus: _disposalStatus,
+      priority: _priority,
+      priorityReason: _priorityReason.trim(),
+      pendingSinceDate: _pendingSinceDate == null ? '' : AppConstants.toYmd(_pendingSinceDate!),
       disposalNote: _disposalNoteCtrl.text.trim(),
       chargesheetDate: _csDateCtrl.text.trim(),
       cognizanceDate: _cogDateCtrl.text.trim(),
@@ -643,6 +652,30 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
+  DateTime? _parsePendingSinceDate(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return null;
+    final parsed = DateTime.tryParse(value);
+    if (parsed == null) return null;
+    final canonical = '${parsed.year.toString().padLeft(4, '0')}-'
+        '${parsed.month.toString().padLeft(2, '0')}-'
+        '${parsed.day.toString().padLeft(2, '0')}';
+    if (canonical != value) return null;
+    return DateTime(parsed.year, parsed.month, parsed.day);
+  }
+
+  Future<void> _pickPendingSinceDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _pendingSinceDate ?? today,
+      firstDate: DateTime(1900),
+      lastDate: today,
+    );
+    if (picked != null && mounted) {
+      setState(() => _pendingSinceDate = DateTime(picked.year, picked.month, picked.day));
+    }
+  }
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existingCase != null;
@@ -833,6 +866,56 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             _drop('समन स्टेटस', _summonStatus, AppConstants.caseSummonStatuses, (v) => setState(() => _summonStatus = v)),
             _drop('अभियुक्त स्थिति (Custody)', _custodyStatus, AppConstants.custodyOptions, (v) => setState(() => _custodyStatus = v)),
             _drop('निस्तारण स्थिति (Disposal)', _disposalStatus, AppConstants.disposalOptions, (v) => setState(() => _disposalStatus = v)),
+            DropdownButtonFormField<String>(
+              value: _priority,
+              decoration: const InputDecoration(
+                labelText: 'मुकदमे की प्राथमिकता',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'high', child: Text('उच्च')),
+                DropdownMenuItem(value: 'normal', child: Text('सामान्य')),
+                DropdownMenuItem(value: 'low', child: Text('कम')),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _priority = value);
+              },
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              initialValue: _priorityReason,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'प्राथमिकता का कारण (उच्च / कम के लिए अनिवार्य)',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => _priorityReason = value,
+              validator: (value) => _priority != 'normal' &&
+                      (value == null || value.trim().isEmpty)
+                  ? 'उच्च या कम प्राथमिकता का कारण लिखें'
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('लंबित अवधि की आधार तारीख़ (वैकल्पिक)'),
+              subtitle: Text(
+                _pendingSinceDate == null
+                    ? 'अज्ञात — अवधि की गणना नहीं होगी'
+                    : AppConstants.formatDisplayDate(AppConstants.toYmd(_pendingSinceDate!)),
+              ),
+              trailing: const Icon(Icons.calendar_month),
+              onTap: _pickPendingSinceDate,
+            ),
+            if (_pendingSinceDate != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _pendingSinceDate = null),
+                  icon: const Icon(Icons.clear),
+                  label: const Text('आधार तारीख़ अज्ञात रखें'),
+                ),
+              ),
             _field(_disposalNoteCtrl, 'सज़ा / निस्तारण विवरण (वैकल्पिक)'),
             _field(_officerCtrl, 'अभियोजन अधिकारी / पैरोकार'),
             Wrap(
