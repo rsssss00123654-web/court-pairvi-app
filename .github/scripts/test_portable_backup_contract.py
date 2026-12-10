@@ -36,6 +36,8 @@ checks = {
     "temporary plaintext cleanup": "pairvi_payload_" in portable and "pairvi_tables_" in portable and "restore_" in portable,
     "startup stale-backup cleanup": "PortableBackupService.instance.cleanupTemporaryFiles()" in main,
     "old v1 backup restore compatibility": "FullBackup.restore(file, password)" in portable,
+    "legacy preview validates attachment bytes before showing verified": "_validateLegacyAttachments(payload)" in portable and "BackupInspection _legacyInspection" in portable,
+    "legacy preview rejects empty, malformed and oversized attachment data": "content.isEmpty" in portable and "totalBytes > _maxAttachmentBytes" in portable,
     "streamed restore uses shared validator": "FullBackup.restorePayload(payload)" in portable,
     "manifest counts and hashes": "record_count" in manifest and "sha256" in manifest and "schemaVersion" in manifest,
     "restore transaction row count verification": "Restore के बाद $table रिकॉर्ड संख्या सत्यापित नहीं हुई।" in full_backup,
