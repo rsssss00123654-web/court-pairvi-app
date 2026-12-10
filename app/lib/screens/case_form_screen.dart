@@ -20,12 +20,14 @@ class _AccusedDraft {
 }
 
 class _WitnessDraft {
+  final int? id;
   final TextEditingController nameCtrl;
   final TextEditingController roleCtrl;
   final TextEditingController phoneCtrl;
   String examStatus;
   String summonStatus;
   _WitnessDraft({
+    this.id,
     String name = '',
     String role = 'PW',
     String phone = '',
@@ -86,6 +88,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   List<AttachmentItem> _savedAttachments = [];
 
   bool _saving = false;
+  Set<int>? _loadedWitnessIds;
   bool _scanning = false;
   bool _draftRestoreError = false;
   bool _recoveringCameraData = true;
@@ -488,12 +491,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         }
       }
       _savedAttachments = attachments;
+      _loadedWitnessIds = wits.map((w) => w.id!).toSet();
       _witnessDrafts.clear();
       if (wits.isEmpty) {
         _witnessDrafts.add(_WitnessDraft(role: 'PW-1 (वादी)'));
       } else {
         for (final w in wits) {
           _witnessDrafts.add(_WitnessDraft(
+            id: w.id,
             name: w.name,
             role: w.role,
             phone: w.phone,
@@ -911,6 +916,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   }
 
   Future<void> _save() async {
+    if (widget.existingCase != null && _loadedWitnessIds == null) return;
     if (_recoveringCameraData) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('कैमरे से वापस आ रही फ़ोटो की जाँच पूरी होने दें।')),
@@ -983,11 +989,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         accused: validAccused.map((a) => AccusedItem(
           caseId: model.id ?? 0, name: a.nameCtrl.text.trim(), custodyStatus: a.custody,
         )).toList(),
+        expectedWitnessIds: _loadedWitnessIds,
         witnesses: validWitnesses.map((w) => WitnessItem(
+          id: w.id,
           caseId: model.id ?? 0, name: w.nameCtrl.text.trim(),
           role: w.roleCtrl.text.trim().isEmpty ? 'साक्षी' : w.roleCtrl.text.trim(),
           phone: w.phoneCtrl.text.trim(),
-          summonStatus: w.examStatus == 'परीक्षित' ? 'गवाही पूर्ण' : w.summonStatus,
+          summonStatus: w.summonStatus,
           examStatus: w.examStatus,
         )).toList(),
         attachments: pendingAttachments,
@@ -1477,7 +1485,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             SizedBox(
               height: 48,
               child: FilledButton(
-                onPressed: _saving || _draftRestoreError || _recoveringCameraData ? null : _save,
+                onPressed: _saving || _draftRestoreError || _recoveringCameraData || (widget.existingCase != null && _loadedWitnessIds == null) ? null : _save,
                 child: Text(isEdit
                     ? 'बदलाव सुरक्षित करें'
                     : widget.initialDraft == null

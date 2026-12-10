@@ -12,6 +12,8 @@ import 'screens/home_screen.dart';
 import 'screens/officer_report_screen.dart';
 import 'screens/register_screen.dart';
 import 'screens/stats_screen.dart';
+import 'screens/witness_overview_screen.dart';
+import 'services/witness_reminder_service.dart';
 import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/diagnostics_service.dart';
@@ -44,6 +46,7 @@ Future<void> main() async {
   }
   try {
     await NotificationHelper.init();
+    await WitnessReminderService.reconcile();
   } catch (_) {
     // Notifications are optional; database/vault recovery is not.
   }
@@ -141,7 +144,16 @@ class _MainShellState extends State<MainShell> {
   RegisterFilter _registerFilter = const RegisterFilter();
   int _refreshToken = 0;
 
-  void _triggerRefresh() => setState(() => _refreshToken++);
+  void _triggerRefresh() {
+    if (!mounted) return;
+    setState(() => _refreshToken++);
+    unawaited(WitnessReminderService.reconcile().catchError((Object _) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('साक्षी रिमाइंडर अपडेट नहीं हो सके।')));
+      }
+    }));
+  }
   void _openRegisterWithFilter(RegisterFilter filter) => setState(() { _registerFilter = filter; _tabIndex = 1; });
 
   Future<void> _openCaseForm([CaseModel? existing]) async {
@@ -260,6 +272,12 @@ class _MainShellState extends State<MainShell> {
         backgroundColor: AppConstants.primaryColor,
         foregroundColor: Colors.white,
         actions: [
+          IconButton(tooltip: 'लंबित साक्षी / रिपोर्ट', icon: const Icon(Icons.groups_outlined),
+              onPressed: () async {
+                await Navigator.push<void>(context, MaterialPageRoute(
+                    builder: (_) => const WitnessOverviewScreen()));
+                if (mounted) _triggerRefresh();
+              }),
           IconButton(tooltip: 'मासिक कैलेंडर', icon: const Icon(Icons.calendar_month), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CalendarScreen(onDataChanged: _triggerRefresh)))),
           IconButton(tooltip: 'नया केस', icon: const Icon(Icons.add_circle_outline), onPressed: () => _openCaseForm()),
         ],

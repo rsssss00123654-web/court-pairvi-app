@@ -11,7 +11,7 @@ detail = (ROOT / "app/lib/screens/case_detail_screen.dart").read_text(encoding="
 backup = (ROOT / "app/lib/utils/full_backup.dart").read_text(encoding="utf-8")
 timeline = (ROOT / "app/lib/models/case_audit_timeline_item.dart").read_text(encoding="utf-8")
 
-assert "_dbVersion = 14" in db_code
+assert "_dbVersion = 17" in db_code
 assert "'archived_at_utc': 'TEXT'" in db_code and "'deleted_at_utc': 'TEXT'" in db_code
 assert "idx_cases_archive_delete" in db_code
 for method in ("archiveCase(", "unarchiveCase(", "restoreCase(", "purgeCase("):
@@ -115,3 +115,98 @@ assert conn.execute("SELECT COUNT(*) FROM audit_events WHERE entity_id='1'").fet
 conn.close()
 
 print("C05 archive/recycle-bin regression checks passed.")
+
+# Witness lifecycle: archive-only restore/purge, scoped to its original case.
+save_witness = db_code.split("Future<void> _saveWitnessEdits(", 1)[1].split("Future<void> replaceWitnessesForCase(", 1)[0]
+assert "eventType: 'witness.created'" in save_witness
+assert "eventType: 'witness.archived'" in save_witness
+assert "details: {'case_id': caseId}" in save_witness
+assert "changed != 1" in save_witness
+restore_witness = db_code.split("Future<int> restoreWitness(", 1)[1].split("Future<int> purgeWitness(", 1)[0]
+purge_witness = db_code.split("Future<int> purgeWitness(", 1)[1].split("Future<List<WitnessItem>> getWitnesses(", 1)[0]
+for source, event in ((restore_witness, "witness.restored"), (purge_witness, "witness.purged")):
+    assert "db.transaction(" in source and "_ensureCaseActive(txn, caseId)" in source
+    assert "id = ? AND case_id = ? AND archived_at_utc IS NOT NULL" in source
+    assert "changed != 1" in source and event in source and event in timeline
+assert "{'archived_at_utc': null}" in restore_witness
+assert "confirmationPhrase != 'PERMANENTLY DELETE'" in purge_witness
+assert "txn.delete(tableWitnesses," in purge_witness
+assert "txn.delete(tableCases" not in purge_witness and "txn.delete(tableHistory" not in purge_witness
+assert "db.restoreWitness(" in detail and "db.purgeWitness(" in detail
+assert "phrase != 'PERMANENTLY DELETE'" in detail
+with sqlite3.connect(":memory:") as witness_db:
+    witness_db.executescript("""
+        CREATE TABLE witnesses(id INTEGER PRIMARY KEY AUTOINCREMENT, case_id INTEGER,
+            archived_at_utc TEXT, event_history_json TEXT);
+        INSERT INTO witnesses VALUES(1,7,'archived','history'),(2,7,NULL,'active'),(3,8,'archived','other');
+    """)
+    guard = "id = ? AND case_id = ? AND archived_at_utc IS NOT NULL"
+    assert witness_db.execute("UPDATE witnesses SET archived_at_utc = NULL WHERE " + guard, (1,7)).rowcount == 1
+    assert witness_db.execute("SELECT event_history_json FROM witnesses WHERE id=1").fetchone() == ("history",)
+    assert witness_db.execute("DELETE FROM witnesses WHERE " + guard, (1,7)).rowcount == 0
+    assert witness_db.execute("DELETE FROM witnesses WHERE " + guard, (3,7)).rowcount == 0
+    assert witness_db.execute("DELETE FROM witnesses WHERE " + guard, (3,8)).rowcount == 1
+    assert witness_db.execute("SELECT id FROM witnesses ORDER BY id").fetchall() == [(1,), (2,)]
+print("Witness archive restore/purge regression checks passed.")
+
+# V2.5 witness schema migration is additive and must preserve populated v16 rows.
+upgrade = db_code.split("Future<void> _onUpgrade(Database db", 1)[1].split(
+    "/// Returns all existing records", 1
+)[0]
+witness_columns = {
+    "archived_at_utc": "TEXT",
+    "event_history_json": "TEXT NOT NULL DEFAULT '[]'",
+    "testimony_date": "TEXT NOT NULL DEFAULT ''",
+    "reminder_offsets": "TEXT NOT NULL DEFAULT ''",
+}
+for column in witness_columns:
+    assert f"tableWitnesses, '{column}'" in upgrade, (
+        f"schema upgrade is missing witness column {column}"
+    )
+create_witness_table = db_code.split("CREATE TABLE $tableWitnesses", 1)[1].split(
+    "''');", 1
+)[0]
+for column in witness_columns:
+    assert column in create_witness_table, (
+        f"fresh witness schema is missing {column}"
+    )
+
+with sqlite3.connect(":memory:") as migration_db:
+    migration_db.execute("""
+        CREATE TABLE witnesses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            case_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL,
+            phone TEXT DEFAULT '',
+            summon_status TEXT DEFAULT 'लंबित',
+            exam_status TEXT DEFAULT 'अपरीक्षित'
+        )
+    """)
+    migration_db.execute(
+        "INSERT INTO witnesses (id, case_id, name, role, phone) VALUES (41, 7, 'राम', 'PW', '9999999999')"
+    )
+
+    def ensure_column(name, definition):
+        columns = {row[1] for row in migration_db.execute("PRAGMA table_info(witnesses)")}
+        if name not in columns:
+            migration_db.execute(
+                f"ALTER TABLE witnesses ADD COLUMN {name} {definition}"
+            )
+
+    for column, definition in witness_columns.items():
+        ensure_column(column, definition)
+    # Re-running the same migration must be idempotent.
+    for column, definition in witness_columns.items():
+        ensure_column(column, definition)
+
+    migrated = migration_db.execute(
+        "SELECT id, case_id, name, role, phone, archived_at_utc, "
+        "event_history_json, testimony_date, reminder_offsets FROM witnesses WHERE id=41"
+    ).fetchone()
+    assert migrated == (
+        41, 7, "राम", "PW", "9999999999", None, "[]", "", ""
+    )
+    assert len(migration_db.execute("PRAGMA table_info(witnesses)").fetchall()) == 11
+
+print("Witness v16-to-v17 additive migration regression checks passed.")

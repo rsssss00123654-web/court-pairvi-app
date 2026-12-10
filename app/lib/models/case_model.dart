@@ -271,9 +271,11 @@ class WitnessItem {
   final String phone;
   final String summonStatus;
   final String examStatus;
-  const WitnessItem({this.id, required this.caseId, required this.name, required this.role, this.phone = '', this.summonStatus = 'लंबित', this.examStatus = 'अपरीक्षित'});
-  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'role': role, 'phone': phone, 'summon_status': summonStatus, 'exam_status': examStatus};
-  factory WitnessItem.fromMap(Map<String, dynamic> m) => WitnessItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', role: '${m['role'] ?? ''}', phone: '${m['phone'] ?? ''}', summonStatus: '${m['summon_status'] ?? 'लंबित'}', examStatus: '${m['exam_status'] ?? 'अपरीक्षित'}');
+  final String? archivedAtUtc;
+  bool get isArchived => archivedAtUtc != null;
+  const WitnessItem({this.id, required this.caseId, required this.name, required this.role, this.phone = '', this.summonStatus = 'लंबित', this.examStatus = 'अपरीक्षित', this.archivedAtUtc});
+  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'role': role, 'phone': phone, 'summon_status': summonStatus, 'exam_status': examStatus, 'archived_at_utc': archivedAtUtc};
+  factory WitnessItem.fromMap(Map<String, dynamic> m) => WitnessItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', role: '${m['role'] ?? ''}', phone: '${m['phone'] ?? ''}', summonStatus: '${m['summon_status'] ?? 'लंबित'}', examStatus: '${m['exam_status'] ?? 'अपरीक्षित'}', archivedAtUtc: m['archived_at_utc'] as String?);
 }
 
 class AttachmentItem {

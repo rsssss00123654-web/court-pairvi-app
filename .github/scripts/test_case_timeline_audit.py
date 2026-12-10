@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression checks for Blueprint V2.4 C01 case timeline audit integration."""
 from pathlib import Path
+import re
+import sqlite3
 
 root = Path(__file__).resolve().parents[2]
 database = (root / "app/lib/database/database_helper.dart").read_text(encoding="utf-8")
@@ -17,10 +19,52 @@ if "event_type IN ('case.created', 'case.updated', 'case.imported'," not in data
     raise SystemExit("C01/C03 case records must be restricted to allow-listed event types")
 if "event_type = 'accused.replaced'" not in database or "event_type = 'witnesses.replaced'" not in database:
     raise SystemExit("C01 group records must be restricted to their matching event types")
-if "details_json = ? AND event_type IN ('witness.created', 'attachment.created')" not in database:
-    raise SystemExit("C01 case_id matching must exclude hearing and unrelated audit events")
-if "whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails]" not in database:
-    raise SystemExit("C01 case query arguments must match the isolated predicates")
+if "details_json = ? AND event_type = 'attachment.created'" not in database:
+    raise SystemExit("C01 attachment events must remain case-scoped")
+if "entity_type = 'witness' AND entity_id IN (" not in database:
+    raise SystemExit("Witness events must be scoped through stable witness IDs")
+for event_type in ("witness.created", "witness.updated", "witness.archived",
+                   "witness.restored", "witness.purged",
+                   "witness.observation_recorded", "witness.reminder_updated"):
+    if event_type not in database:
+        raise SystemExit(f"Witness audit query is missing {event_type}")
+if "whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseDetails]" not in database:
+    raise SystemExit("C01 case query arguments must match the scoped predicates")
+# Dart builds this SQL predicate from adjacent quoted string fragments.
+# Join the literals inside the production query before checking its semantics.
+query_source_for_purge = database.split("Future<List<Map<String, Object?>>> getCaseAuditEvents(", 1)[1].split(
+    "Future<Database> _openEncrypted", 1
+)[0]
+query_sql_for_purge = "".join(re.findall(r'"([^"]*)"', query_source_for_purge))
+if "SELECT entity_id FROM audit_events WHERE details_json = ? AND event_type = 'witness.purged'" not in query_sql_for_purge:
+    raise SystemExit("Purged witness history must remain linked through its case-scoped purge event")
+
+# Execute the production predicate to verify that the additional argument
+# does not expose lifecycle events from other cases or unrelated hearings.
+query = database.split("Future<List<Map<String, Object?>>> getCaseAuditEvents(", 1)[1]
+predicate_source = query.split("where:", 1)[1].split("whereArgs:", 1)[0]
+predicate = "".join(re.findall(r'"([^"]*)"', predicate_source))
+with sqlite3.connect(":memory:") as conn:
+    conn.execute("CREATE TABLE audit_events(id INTEGER, entity_type TEXT, entity_id TEXT, event_type TEXT, details_json TEXT)")
+    conn.execute("CREATE TABLE witnesses(id INTEGER, case_id INTEGER)")
+    conn.executemany("INSERT INTO witnesses VALUES (?, ?)", [(11, 7), (12, 8), (14, 7), (15, 7)])
+    conn.executemany("INSERT INTO audit_events VALUES (?, ?, ?, ?, ?)", [
+        (1, "witness", "11", "witness.observation_recorded", '{"case_id":7,"kind":"attendance"}'),
+        (2, "witness", "12", "witness.purged", '{"case_id":8}'),
+        (3, "hearing", "13", "hearing.created", '{"case_id":7}'),
+        (4, "witness", "14", "witness.archived", '{"case_id":7}'),
+        (5, "case", "7", "case.created", "{}"),
+        (6, "witness", "15", "witness.reminder_updated", '{"case_id":7}'),
+        (7, "witness", "16", "witness.created", '{"case_id":7}'),
+        (8, "witness", "16", "witness.purged", '{"case_id":7}'),
+        (9, "witness", "16", "witness.observation_recorded", '{"case_id":7,"kind":"cross"}'),
+        (10, "witness", "17", "witness.purged", '{"case_id":8}'),
+    ])
+    predicate = predicate.replace("$tableWitnesses", "witnesses")
+    assert conn.execute("SELECT id FROM audit_events WHERE " + predicate + " ORDER BY id",
+        ("7", "7", "7", "7", '{"case_id":7}', '{"case_id":7}')).fetchall() == [
+            (1,), (4,), (5,), (6,), (7,), (8,), (9,)
+        ]
 if "_auditTimelineUnavailable" not in screen:
     raise SystemExit("C01 audit timeline failure state is missing")
 if "सुनवाई / कार्यवाही इतिहास" not in screen or "रिकॉर्ड बदलाव" not in screen:
@@ -36,7 +80,8 @@ if "safeEventType == 'case.reopened'" not in model:
 for event_type in (
     "case.created", "case.updated", "case.imported",
     "accused.replaced", "witnesses.replaced",
-    "witness.created", "attachment.created",
+    "witness.created", "witness.updated", "witness.observation_recorded",
+    "witness.reminder_updated", "attachment.created",
     "case_checklist.initialized", "case_checklist.item_added",
     "case_checklist.item_updated", "case_checklist.item_deleted",
 ):

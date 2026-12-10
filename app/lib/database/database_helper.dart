@@ -5,6 +5,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../models/witness_edit_plan.dart';
+import '../models/witness_event.dart';
+import '../models/witness_overview.dart';
 import '../models/case_checklist_item.dart';
 import '../models/case_draft.dart';
 import '../models/pairvi_task.dart';
@@ -46,7 +49,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 14;
+  static const int _dbVersion = 17;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -129,8 +132,18 @@ class DatabaseHelper {
           "AND event_type = 'accused.replaced') "
           "OR (entity_type = 'witness_group' AND entity_id = ? "
           "AND event_type = 'witnesses.replaced') "
-          "OR (details_json = ? AND event_type IN ('witness.created', 'attachment.created'))",
-      whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails],
+          "OR (entity_type = 'witness' AND entity_id IN ("
+          "SELECT CAST(id AS TEXT) FROM $tableWitnesses WHERE case_id = ?) "
+          "AND event_type IN ('witness.created', 'witness.updated', 'witness.archived', "
+          "'witness.restored', 'witness.observation_recorded', 'witness.reminder_updated')) "
+          "OR (entity_type = 'witness' AND entity_id IN ("
+          "SELECT entity_id FROM audit_events WHERE details_json = ? "
+          "AND event_type = 'witness.purged') "
+          "AND event_type IN ('witness.created', 'witness.updated', 'witness.archived', "
+          "'witness.restored', 'witness.purged', 'witness.observation_recorded', "
+          "'witness.reminder_updated')) "
+          "OR (details_json = ? AND event_type = 'attachment.created')",
+      whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseDetails],
       orderBy: 'id DESC',
       limit: safeLimit,
     );
@@ -339,7 +352,11 @@ class DatabaseHelper {
         role TEXT NOT NULL,
         phone TEXT DEFAULT '',
         summon_status TEXT DEFAULT 'लंबित',
-        exam_status TEXT DEFAULT 'अपरीक्षित'
+        exam_status TEXT DEFAULT 'अपरीक्षित',
+        archived_at_utc TEXT,
+        event_history_json TEXT NOT NULL DEFAULT '[]',
+        testimony_date TEXT NOT NULL DEFAULT '',
+        reminder_offsets TEXT NOT NULL DEFAULT ''
       )
     ''');
 
@@ -408,7 +425,11 @@ class DatabaseHelper {
         role TEXT NOT NULL DEFAULT '',
         phone TEXT DEFAULT '',
         summon_status TEXT DEFAULT 'लंबित',
-        exam_status TEXT DEFAULT 'अपरीक्षित'
+        exam_status TEXT DEFAULT 'अपरीक्षित',
+        archived_at_utc TEXT,
+        event_history_json TEXT NOT NULL DEFAULT '[]',
+        testimony_date TEXT NOT NULL DEFAULT '',
+        reminder_offsets TEXT NOT NULL DEFAULT ''
       )
     ''');
     await db.execute('''
@@ -600,6 +621,10 @@ class DatabaseHelper {
     await _ensureColumn(
       db, tableWitnesses, 'exam_status', "TEXT DEFAULT 'अपरीक्षित'",
     );
+    await _ensureColumn(db, tableWitnesses, 'archived_at_utc', 'TEXT');
+    await _ensureColumn(db, tableWitnesses, 'event_history_json', "TEXT NOT NULL DEFAULT '[]'");
+    await _ensureColumn(db, tableWitnesses, 'testimony_date', "TEXT NOT NULL DEFAULT ''");
+    await _ensureColumn(db, tableWitnesses, 'reminder_offsets', "TEXT NOT NULL DEFAULT ''");
     await _ensureColumn(
       db, tableHistory, 'next_date', "TEXT DEFAULT ''",
     );
@@ -1030,6 +1055,7 @@ class DatabaseHelper {
     required CaseModel item,
     required List<AccusedItem> accused,
     required List<WitnessItem> witnesses,
+    Set<int>? expectedWitnessIds,
     required List<AttachmentItem> attachments,
     int? sourceDraftId,
   }) async {
@@ -1094,12 +1120,8 @@ class DatabaseHelper {
         values['case_id'] = caseId;
         await txn.insert(tableAccused, values);
       }
-      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
-      for (final witness in witnesses) {
-        final values = witness.toMap()..remove('id');
-        values['case_id'] = caseId;
-        await txn.insert(tableWitnesses, values);
-      }
+      await _saveWitnessEdits(txn, caseId, witnesses,
+          expectedIds: expectedWitnessIds);
       for (final attachment in attachments) {
         final values = attachment.toMap()..remove('id');
         values['case_id'] = caseId;
@@ -2091,7 +2113,7 @@ class DatabaseHelper {
   Future<int> updateWitnessExamStatus(int id, String examStatus) async {
     final db = await database;
     return db.transaction((txn) async {
-      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id], limit: 1);
       if (rows.isEmpty) return 0;
       await _ensureCaseActive(txn, rows.first['case_id'] as int);
       final changed = await txn.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
@@ -2103,14 +2125,71 @@ class DatabaseHelper {
     });
   }
 
+  /// Update existing witnesses by explicit ID, never by name or phone.
+  /// Omitted active rows are archived rather than destroyed.
+  Future<void> _saveWitnessEdits(
+    DatabaseExecutor txn,
+    int caseId,
+    List<WitnessItem> list, {
+    Set<int>? expectedIds,
+  }) async {
+    final rows = await txn.query(tableWitnesses, columns: ['id'],
+        where: 'case_id = ? AND archived_at_utc IS NULL', whereArgs: [caseId]);
+    final active = rows.map((row) => row['id'] as int).toSet();
+    final archived = witnessIdsToArchive(
+      activeIds: active,
+      submittedIds: list.map((w) => w.id),
+      expectedIds: expectedIds,
+    );
+    for (final witness in list) {
+      final values = witness.toMap()..remove('id')..remove('archived_at_utc');
+      values['case_id'] = caseId;
+      if (witness.id == null) {
+        final id = await txn.insert(
+          tableWitnesses,
+          values,
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'witness.created',
+          entityType: 'witness',
+          entityId: '$id',
+          details: {'case_id': caseId},
+        );
+      } else {
+        final changed = await txn.update(tableWitnesses, values,
+            where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
+            whereArgs: [witness.id, caseId]);
+        if (changed != 1) throw StateError('Witness changed during save.');
+      }
+    }
+    final now = DateTime.now().toUtc().toIso8601String();
+    for (final id in archived) {
+      final changed = await txn.update(
+        tableWitnesses,
+        {'archived_at_utc': now},
+        where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
+        whereArgs: [id, caseId],
+      );
+      if (changed != 1) {
+        throw StateError('Witness changed during archive.');
+      }
+      await AuditTrailService.append(
+        txn,
+        eventType: 'witness.archived',
+        entityType: 'witness',
+        entityId: '$id',
+        details: {'case_id': caseId},
+      );
+    }
+  }
+
   Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
     final db = await database;
     await db.transaction((txn) async {
       await _ensureCaseActive(txn, caseId);
-      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
-      for (final w in list) {
-        await txn.insert(tableWitnesses, w.toMap()..remove('id'));
-      }
+      await _saveWitnessEdits(txn, caseId, list);
       await AuditTrailService.append(txn, eventType: 'witnesses.replaced', entityType: 'witness_group',
         entityId: '$caseId', details: {'count': list.length});
     });
@@ -2130,7 +2209,7 @@ class DatabaseHelper {
   Future<int> updateWitnessStatus(int id, String status) async {
     final db = await database;
     return db.transaction((txn) async {
-      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id], limit: 1);
       if (rows.isEmpty) return 0;
       await _ensureCaseActive(txn, rows.first['case_id'] as int);
       final changed = await txn.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
@@ -2145,21 +2224,142 @@ class DatabaseHelper {
   Future<int> deleteWitness(int id) async {
     final db = await database;
     return db.transaction((txn) async {
-      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id], limit: 1);
       if (rows.isEmpty) return 0;
       await _ensureCaseActive(txn, rows.first['case_id'] as int);
-      final deleted = await txn.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+      final deleted = await txn.update(tableWitnesses,
+          {'archived_at_utc': DateTime.now().toUtc().toIso8601String()},
+          where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id]);
       if (deleted > 0) {
-        await AuditTrailService.append(txn, eventType: 'witness.deleted', entityType: 'witness', entityId: '$id');
+        await AuditTrailService.append(txn, eventType: 'witness.archived', entityType: 'witness', entityId: '$id',
+            details: {'case_id': rows.first['case_id'] as int});
       }
       return deleted;
     });
   }
 
-  Future<List<WitnessItem>> getWitnesses(int caseId) async {
+  /// Restore the existing row, including its ID, observations and reminder settings.
+  Future<int> restoreWitness(int caseId, int id) async {
     final db = await database;
-    final rows = await db.query(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      final changed = await txn.update(tableWitnesses, {'archived_at_utc': null},
+          where: 'id = ? AND case_id = ? AND archived_at_utc IS NOT NULL',
+          whereArgs: [id, caseId]);
+      if (changed != 1) throw StateError('आर्काइव साक्षी उपलब्ध नहीं है।');
+      await AuditTrailService.append(txn, eventType: 'witness.restored',
+          entityType: 'witness', entityId: '$id', details: {'case_id': caseId});
+      return changed;
+    });
+  }
+
+  /// Explicit archived-only purge. The case, hearings, attachments and signed
+  /// audit trail remain intact; existing external backups are not altered.
+  Future<int> purgeWitness(int caseId, int id, {required String confirmationPhrase}) async {
+    if (confirmationPhrase != 'PERMANENTLY DELETE') {
+      throw ArgumentError('स्थायी हटाने की पुष्टि सही नहीं है।');
+    }
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      final changed = await txn.delete(tableWitnesses,
+          where: 'id = ? AND case_id = ? AND archived_at_utc IS NOT NULL',
+          whereArgs: [id, caseId]);
+      if (changed != 1) throw StateError('आर्काइव साक्षी उपलब्ध नहीं है।');
+      await AuditTrailService.append(txn, eventType: 'witness.purged',
+          entityType: 'witness', entityId: '$id', details: {'case_id': caseId});
+      return changed;
+    });
+  }
+
+  Future<List<WitnessItem>> getWitnesses(int caseId, {bool includeArchived = false}) async {
+    final db = await database;
+    final rows = await db.query(tableWitnesses,
+        where: includeArchived ? 'case_id = ?' : 'case_id = ? AND archived_at_utc IS NULL',
+        whereArgs: [caseId], orderBy: 'id ASC');
     return rows.map(WitnessItem.fromMap).toList();
+  }
+
+  /// Read structured evidence separately from the legacy witness summary.
+  Future<List<WitnessEvent>> getWitnessEvents(int witnessId) async {
+    final db = await database;
+    final rows = await db.query(tableWitnesses, columns: ['event_history_json'],
+        where: 'id = ?', whereArgs: [witnessId], limit: 1);
+    if (rows.isEmpty) throw StateError('साक्षी उपलब्ध नहीं है।');
+    return WitnessEvent.decode(rows.single['event_history_json']);
+  }
+
+  Future<void> appendWitnessEvent(int witnessId, WitnessEvent event) async {
+    event.validate();
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses,
+          columns: ['case_id', 'event_history_json'],
+          where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [witnessId], limit: 1);
+      if (rows.isEmpty) throw StateError('साक्षी सक्रिय नहीं है।');
+      final caseId = rows.single['case_id'] as int;
+      await _ensureCaseActive(txn, caseId);
+      if (event.hearingId != null) {
+        final hearings = await txn.query(tableHistory, columns: ['hearing_date'],
+            where: 'id = ? AND case_id = ?', whereArgs: [event.hearingId, caseId], limit: 1);
+        if (hearings.isEmpty || hearings.single['hearing_date'] != event.date) {
+          throw StateError('सुनवाई और तारीख का लिंक अमान्य है।');
+        }
+      }
+      if (event.documentId != null) {
+        final docs = await txn.query(tableAttachments, columns: ['id'],
+            where: 'id = ? AND case_id = ?', whereArgs: [event.documentId, caseId], limit: 1);
+        if (docs.isEmpty) throw StateError('दस्तावेज़ का मुकदमा लिंक अमान्य है।');
+      }
+      final history = WitnessEvent.decode(rows.single['event_history_json']);
+      final previous = WitnessEvent.latest(history, 'summons')?.status;
+      if (event.kind == 'summons' &&
+          !WitnessEvent.canTransitionSummons(previous, event.status)) {
+        throw StateError(previous == null
+            ? 'पहले समन जारी होने का रिकॉर्ड दर्ज करें।'
+            : 'समन स्थिति का परिवर्तन अमान्य है।');
+      }
+      final changed = await txn.update(tableWitnesses,
+          {'event_history_json': WitnessEvent.encode([...history, event])},
+          where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
+          whereArgs: [witnessId, caseId]);
+      if (changed != 1) throw StateError('साक्षी रिकॉर्ड बदल गया।');
+      await AuditTrailService.append(txn, eventType: 'witness.observation_recorded',
+          entityType: 'witness', entityId: '$witnessId',
+          details: {'case_id': caseId, 'kind': event.kind});
+    });
+  }
+
+  Future<List<WitnessOverview>> getWitnessOverview() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+        'SELECT w.*, c.mukadma_no, c.next_date, c.disposal_status, '
+        'c.archived_at_utc AS case_archived, c.deleted_at_utc AS case_deleted '
+        'FROM $tableWitnesses w JOIN $tableCases c ON c.id = w.case_id '
+        'ORDER BY c.next_date, w.id');
+    return rows.map(WitnessOverview.fromMap).toList();
+  }
+
+  Future<void> saveWitnessReminder(int id, String date, List<int> offsets) async {
+    final normalized = WitnessOverview.parseOffsets(offsets.join(','));
+    if ((date.isNotEmpty && !WitnessEvent.validDate(date)) ||
+        (normalized.isNotEmpty && date.isEmpty)) {
+      throw const FormatException('गवाही की वैध तारीख आवश्यक है।');
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses,
+          where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('साक्षी सक्रिय नहीं है।');
+      final caseId = rows.single['case_id'] as int;
+      await _ensureCaseActive(txn, caseId);
+      await txn.update(tableWitnesses, {
+        'testimony_date': date,
+        'reminder_offsets': normalized.join(','),
+      }, where: 'id = ?', whereArgs: [id]);
+      await AuditTrailService.append(txn, eventType: 'witness.reminder_updated',
+          entityType: 'witness', entityId: '$id', details: {'case_id': caseId});
+    });
   }
 
   // Attachment CRUD
@@ -2192,6 +2392,14 @@ class DatabaseHelper {
       );
       if (rows.isEmpty) return 0;
       await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final linkedWitnesses = await txn.query(tableWitnesses,
+          columns: ['event_history_json'], where: 'case_id = ?',
+          whereArgs: [rows.first['case_id']]);
+      for (final witness in linkedWitnesses) {
+        if (WitnessEvent.decode(witness['event_history_json']).any((event) => event.documentId == id)) {
+          throw StateError('यह दस्तावेज़ साक्षी इतिहास से जुड़ा है।');
+        }
+      }
       await _queueAttachmentFileDeletions(txn, rows);
       final deleted = await txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
       if (deleted > 0) {
@@ -2245,7 +2453,7 @@ class DatabaseHelper {
     final args = <Object?>[];
     if (query != null && query.trim().isNotEmpty) {
       final like = '%${query.trim()}%';
-      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND w.name LIKE ?))');
       args.addAll([like, like, like, like, like, like, like, like]);
     }
     final rows = await db.query(tableCases, where: clauses.join(' AND '),
@@ -2306,7 +2514,7 @@ class DatabaseHelper {
     if (year != null) { where.add('year = ?'); args.add(year); }
     if (query != null && query.trim().isNotEmpty) {
       final like = '%${query.trim()}%';
-      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND w.name LIKE ?))');
       args.addAll([like, like, like, like, like, like, like, like]);
     }
 

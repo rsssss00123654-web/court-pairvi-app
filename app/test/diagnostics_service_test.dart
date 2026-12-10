@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/utils/diagnostics_service.dart';
+import 'package:court_pairvi_register/database/database_helper.dart';
 
 void main() {
   group('DiagnosticsService privacy contract', () {
@@ -69,7 +70,7 @@ void main() {
       final event = jsonDecode(encoded) as Map<String, dynamic>;
       expect(event['app_version'], 'unknown');
       expect(event['build_number'], 'unknown');
-      expect(event['schema_version'], 14);
+      expect(event['schema_version'], DatabaseHelper.schemaVersion);
     });
 
     test('rejects unsafe package metadata tokens', () async {
