@@ -118,6 +118,6 @@ class WitnessOverview {
           row.testimonyDate,
         ],
     ];
-    return lines.map((line) => line.map(csvCell).join(',')).join('\\r\\n');
+    return lines.map((line) => line.map(csvCell).join(',')).join('\r\n');
   }
 }

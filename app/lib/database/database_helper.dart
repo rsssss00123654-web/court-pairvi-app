@@ -135,10 +135,10 @@ class DatabaseHelper {
           "OR (entity_type = 'witness' AND entity_id IN ("
           "SELECT CAST(id AS TEXT) FROM $tableWitnesses WHERE case_id = ?) "
           "AND event_type IN ('witness.created', 'witness.updated', 'witness.archived', "
-          "'witness.restored', 'witness.purged', 'witness.observation_recorded', "
-          "'witness.reminder_updated')) "
+          "'witness.restored', 'witness.observation_recorded', 'witness.reminder_updated')) "
+          "OR (details_json = ? AND event_type = 'witness.purged') "
           "OR (details_json = ? AND event_type = 'attachment.created')",
-      whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails],
+      whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseDetails],
       orderBy: 'id DESC',
       limit: safeLimit,
     );
