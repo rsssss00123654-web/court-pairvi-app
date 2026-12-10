@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
+import '../utils/portable_backup_service.dart';
 import '../utils/full_backup.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
@@ -32,6 +33,95 @@ class _BackupScreenState extends State<BackupScreen> {
   bool _healthCheckRunning = false;
   List<HealthCheckItem>? _healthCheckResults;
   DateTime? _healthCheckedAt;
+  int _backupRetentionCount = 3;
+  int _localBackupCount = 0;
+  String? _lastBackupSuccess;
+  String? _lastBackupError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBackupPreferences();
+  }
+
+  Future<void> _loadBackupPreferences() async {
+    try {
+      final service = PortableBackupService.instance;
+      await service.cleanupTemporaryFiles();
+      final count = await service.retentionCount();
+      final backups = await service.localBackups();
+      final lastSuccess = await service.lastSuccessfulBackupAt();
+      final lastError = await service.lastBackupErrorAt();
+      if (mounted) {
+        setState(() {
+          _backupRetentionCount = count;
+          _localBackupCount = backups.length;
+          _lastBackupSuccess = lastSuccess;
+          _lastBackupError = lastError;
+        });
+      }
+    } catch (_) {
+      // Backup screen remains usable with the default retention count.
+    }
+  }
+
+
+  String _formatBackupTimestamp(String? value) {
+    final parsed = DateTime.tryParse(value ?? '');
+    return parsed == null
+        ? 'उपलब्ध नहीं'
+        : parsed.toLocal().toString().split('.').first;
+  }
+
+  Future<void> _shareExistingBackup() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final files = await PortableBackupService.instance.localBackups();
+      if (files.isEmpty) {
+        _snack('कोई verified स्थानीय backup copy उपलब्ध नहीं है।');
+        return;
+      }
+      if (!mounted) return;
+      final selected = await showDialog<File>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('स्थानीय encrypted backup चुनें'),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 300,
+            child: ListView(
+              children: files.map((file) => ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: Text(file.uri.pathSegments.last),
+                subtitle: const Text('Verified encrypted local copy'),
+                onTap: () => Navigator.pop(dialogContext, file),
+              )).toList(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('बंद करें'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || selected == null) return;
+      await Share.shareXFiles(
+        [XFile(selected.path)],
+        subject: 'कोर्ट पैरवी रजिस्टर – encrypted backup copy',
+        text: 'यह password-protected verified backup है। इसे सुरक्षित off-device स्थान पर रखें और पासवर्ड अलग सुरक्षित रखें।',
+      );
+    } catch (_) {
+      _snack('स्थानीय backup share नहीं हो सका।');
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        await _loadBackupPreferences();
+      }
+    }
+  }
 
   Future<void> _exportCsv() async {
     setState(() => _busy = true);
@@ -115,7 +205,45 @@ class _BackupScreenState extends State<BackupScreen> {
             picked.files.single.path == null) {
           return;
         }
-        await FullBackup.restore(File(picked.files.single.path!), password);
+        final selectedFile = File(picked.files.single.path!);
+        final destinationEmpty = await FullBackup.isRegisterEmpty();
+        if (!destinationEmpty) {
+          _snack('इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।');
+          return;
+        }
+        final inspection = await PortableBackupService.instance.inspect(
+          selectedFile,
+          password,
+        );
+        if (!mounted) return;
+        final confirmRestore = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('बैकअप सत्यापित हो गया'),
+            content: Text(
+              'केस: ${inspection.caseCount}\n'
+              'सुनवाई: ${inspection.hearingCount}\n'
+              'गवाह: ${inspection.witnessCount}\n'
+              'अभियुक्त: ${inspection.accusedCount}\n'
+              'अटैचमेंट: ${inspection.attachmentCount}\n'
+              'कार्य: ${inspection.taskCount}\n'
+              'Audit events: ${inspection.auditEventCount}\n\n'
+              'यह Restore केवल खाली रजिस्टर में होगा। आगे बढ़ने पर डेटा इस डिवाइस में जोड़ा जाएगा।',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('रद्द करें'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Restore की पुष्टि करें'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmRestore != true) return;
+        await PortableBackupService.instance.restore(selectedFile, password);
         if (!mounted) return;
         widget.onDataChanged();
 
@@ -148,13 +276,14 @@ class _BackupScreenState extends State<BackupScreen> {
                 ? 'एन्क्रिप्टेड बैकअप Restore हो गया। कोई लंबित कार्य रिमाइंडर नहीं था।'
                 : 'एन्क्रिप्टेड बैकअप Restore हो गया और कार्य रिमाइंडर फिर से सेट हो गए।');
       } else {
-        final file = await FullBackup.export(password);
+        final file = await PortableBackupService.instance.export(password);
         if (!mounted) return;
         await Share.shareXFiles(
           [XFile(file.path)],
           subject: 'कोर्ट पैरवी रजिस्टर – एन्क्रिप्टेड पूर्ण बैकअप',
           text: 'इस बैकअप में सक्रिय केस, अधूरे ड्राफ्ट, आरोपी, गवाह, सुनवाई इतिहास, तैयारी चेकलिस्ट और अटैचमेंट पासवर्ड से सुरक्षित हैं। पासवर्ड अलग सुरक्षित रखें।',
         );
+        await _loadBackupPreferences();
       }
     } catch (_) {
       _snack('बैकअप / Restore असफल: पासवर्ड, फ़ाइल और रजिस्टर की स्थिति जाँचें।');
@@ -466,9 +595,53 @@ class _BackupScreenState extends State<BackupScreen> {
                 const Text('पासवर्ड-सुरक्षित पूर्ण बैकअप', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 5),
                 const Text(
-                  'इसमें सक्रिय, आर्काइव और रीसायकल बिन के केस, अधूरे ड्राफ्ट, आरोपी, गवाह, सुनवाई इतिहास, तैयारी चेकलिस्ट और सभी फोटो/PDF AES-256-GCM से एन्क्रिप्ट होते हैं। Restore केवल खाली रजिस्टर में होगा; मौजूदा रिकॉर्ड नहीं मिटेंगे। पासवर्ड भूलने पर बैकअप नहीं खुलेगा।',
+                  'इसमें केस, सुनवाई, गवाह, आरोपी, कार्य, audit history और attachments शामिल हैं। नया बैकअप Tink Streaming AEAD से एन्क्रिप्ट होता है और उसकी key आपके पासवर्ड से सुरक्षित रहती है। पुराने encrypted backup भी Restore किए जा सकते हैं। Restore से पहले integrity जाँच और डेटा preview दिखेगा; Restore केवल खाली रजिस्टर में होगा।',
                   style: TextStyle(fontSize: 12),
                 ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Expanded(child: Text('स्थानीय verified backup copies')),
+                    DropdownButton<int>(
+                      value: _backupRetentionCount,
+                      items: const [1, 2, 3, 5, 10]
+                          .map((count) => DropdownMenuItem<int>(
+                                value: count,
+                                child: Text('$count'),
+                              ))
+                          .toList(),
+                      onChanged: _busy
+                          ? null
+                          : (value) async {
+                              if (value == null) return;
+                              try {
+                                await PortableBackupService.instance
+                                    .setRetentionCount(value);
+                                if (mounted) {
+                                  setState(() => _backupRetentionCount = value);
+                                  _snack('अब $value verified backup copies रखी जाएँगी।');
+                                }
+                              } catch (_) {
+                                _snack('Backup retention setting बदली नहीं जा सकी।');
+                              }
+                            },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'स्थानीय copies: $_localBackupCount / $_backupRetentionCount',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                Text(
+                  'अंतिम सफल backup: ${_formatBackupTimestamp(_lastBackupSuccess)}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                if (_lastBackupError != null && _lastBackupError!.isNotEmpty)
+                  Text(
+                    'अंतिम backup त्रुटि: ${_formatBackupTimestamp(_lastBackupError)}',
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
+                  ),
                 const SizedBox(height: 8),
                 FilledButton.icon(
                   onPressed: _busy ? null : () => _fullBackup(false),
@@ -479,6 +652,11 @@ class _BackupScreenState extends State<BackupScreen> {
                   onPressed: _busy ? null : () => _fullBackup(true),
                   icon: const Icon(Icons.restore),
                   label: const Text('एन्क्रिप्टेड बैकअप Restore करें'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _shareExistingBackup,
+                  icon: const Icon(Icons.share),
+                  label: const Text('पुरानी स्थानीय backup copy शेयर करें'),
                 ),
               ],
             ),

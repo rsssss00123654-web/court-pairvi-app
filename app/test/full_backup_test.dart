@@ -116,5 +116,52 @@ void main() {
       }
     });
 
+    test('correct password decrypts ciphertext and reaches payload validation', () async {
+      const password = 'correct-test-password-123';
+      final salt = List<int>.generate(16, (index) => index + 1);
+      final key = await Pbkdf2(
+        macAlgorithm: Hmac.sha256(),
+        iterations: 600000,
+        bits: 256,
+      ).deriveKey(
+        secretKey: SecretKey(utf8.encode(password)),
+        nonce: salt,
+      );
+      final clearPayload = utf8.encode(jsonEncode({
+        'format': 'court-pairvi-encrypted-backup',
+        'version': 2,
+        'auditKey': 'synthetic-test-key',
+        // Deliberately incomplete tables: after successful decryption the
+        // restore validator must reject this before opening the database.
+        'tables': <String, dynamic>{},
+      }));
+      final box = await AesGcm.with256bits().encrypt(
+        clearPayload,
+        secretKey: key,
+      );
+      final directory = await Directory.systemTemp.createTemp('pairvi-backup-correct-password-');
+      try {
+        final file = File('${directory.path}/correct-password.pairvi');
+        await file.writeAsString(jsonEncode({
+          'format': 'court-pairvi-encrypted-backup',
+          'version': 1,
+          'kdf': 'PBKDF2-HMAC-SHA256',
+          'iterations': 600000,
+          'cipher': 'AES-256-GCM',
+          'salt': base64Encode(salt),
+          'nonce': base64Encode(box.nonce),
+          'mac': base64Encode(box.mac.bytes),
+          'data': base64Encode(box.cipherText),
+        }));
+
+        await expectLater(
+          FullBackup.restore(file, password),
+          throwsA(isA<FormatException>()),
+        );
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    });
+
   });
 }

@@ -19,10 +19,16 @@ import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/diagnostics_service.dart';
 import 'utils/notification_helper.dart';
+import 'utils/portable_backup_service.dart';
 
 Future<void> _runStartupRecovery() async {
   await AttachmentVaultService.instance.initialize();
   await DatabaseHelper.instance.reconcilePendingAttachmentFileOperations();
+  try {
+    await PortableBackupService.instance.cleanupTemporaryFiles();
+  } catch (_) {
+    // A backup-cache cleanup failure must not block register recovery/open.
+  }
 }
 
 Future<void> main() async {

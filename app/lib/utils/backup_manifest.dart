@@ -1,0 +1,235 @@
+import 'dart:convert';
+
+import 'package:cryptography/cryptography.dart';
+
+import '../services/audit_trail_service.dart';
+
+/// Metadata returned after a portable backup has been authenticated and its
+/// encrypted payload manifest has been checked, but before any DB mutation.
+class BackupInspection {
+  const BackupInspection({
+    required this.backupId,
+    required this.createdAtUtc,
+    required this.schemaVersion,
+    required this.formatVersion,
+    required this.caseCount,
+    required this.hearingCount,
+    required this.witnessCount,
+    required this.accusedCount,
+    required this.attachmentCount,
+    required this.taskCount,
+    required this.auditEventCount,
+  });
+
+  final String backupId;
+  final String createdAtUtc;
+  final int schemaVersion;
+  final int formatVersion;
+  final int caseCount;
+  final int hearingCount;
+  final int witnessCount;
+  final int accusedCount;
+  final int attachmentCount;
+  final int taskCount;
+  final int auditEventCount;
+}
+
+/// Versioned, per-table integrity manifest. The manifest is embedded inside
+/// the authenticated Tink Streaming AEAD payload; SHA-256 checks each logical
+/// table entry after decryption and before restore can touch the database.
+class BackupManifest {
+  BackupManifest._();
+
+  static const int maxAttachmentBytes = 40 * 1024 * 1024;
+  static const String format = 'court-pairvi-entry-manifest';
+  static const List<String> tableNames = [
+    'cases',
+    'case_related_cases',
+    'hearing_history',
+    'witnesses',
+    'accused',
+    'case_attachments',
+    'pairvi_tasks',
+    'case_checklist_items',
+    'case_drafts',
+    AuditTrailService.tableName,
+  ];
+
+  static Future<Map<String, dynamic>> create({
+    required Map<String, dynamic> payload,
+    required String backupId,
+    required int schemaVersion,
+  }) async {
+    final rawTables = payload['tables'];
+    if (rawTables is! Map) {
+      throw const FormatException('बैकअप में table डेटा उपलब्ध नहीं है।');
+    }
+
+    final entries = <String, dynamic>{};
+    for (final table in tableNames) {
+      final rows = rawTables[table];
+      if (rows is! List) {
+        throw FormatException('बैकअप में $table डेटा उपलब्ध नहीं है।');
+      }
+      final hashSink = Sha256().newHashSink();
+      final countingSink = _HashCountingSink(hashSink);
+      final jsonSink = JsonUtf8Encoder().startChunkedConversion(countingSink);
+      jsonSink.add(rows);
+      jsonSink.close();
+      final digest = await hashSink.hash();
+      entries[table] = {
+        'record_count': rows.length,
+        'byte_length': countingSink.byteLength,
+        'sha256': base64Encode(digest.bytes),
+      };
+    }
+
+    return {
+      'format': format,
+      'version': 1,
+      'backup_id': backupId,
+      'schema_version': schemaVersion,
+      'entries': entries,
+    };
+  }
+
+  static Future<BackupInspection> verify({
+    required Map<String, dynamic> payload,
+    required String expectedBackupId,
+    required int maximumSchemaVersion,
+    int maximumAttachmentBytes = maxAttachmentBytes,
+  }) async {
+    if (payload['format'] != 'court-pairvi-encrypted-backup' ||
+        payload['version'] != 3 ||
+        payload['backupId'] != expectedBackupId ||
+        payload['schemaVersion'] is! int ||
+        (payload['schemaVersion'] as int) < 1 ||
+        (payload['schemaVersion'] as int) > maximumSchemaVersion) {
+      throw const FormatException('बैकअप संस्करण या schema metadata अमान्य है।');
+    }
+
+    final portableSettings = payload['portableSettings'];
+    if (portableSettings != null) {
+      if (portableSettings is! Map ||
+          portableSettings.keys.any((key) => key != 'backupRetentionCount') ||
+          (portableSettings['backupRetentionCount'] != null &&
+              (portableSettings['backupRetentionCount'] is! int ||
+                  (portableSettings['backupRetentionCount'] as int) < 1 ||
+                  (portableSettings['backupRetentionCount'] as int) > 10))) {
+        throw const FormatException('बैकअप में portable settings अमान्य हैं।');
+      }
+    }
+
+    final rawManifest = payload['manifest'];
+    final rawTables = payload['tables'];
+    if (rawManifest is! Map || rawTables is! Map ||
+        rawManifest['format'] != format ||
+        rawManifest['version'] != 1 ||
+        rawManifest['backup_id'] != expectedBackupId ||
+        rawManifest['schema_version'] != payload['schemaVersion'] ||
+        rawManifest['entries'] is! Map) {
+      throw const FormatException('बैकअप manifest अमान्य है।');
+    }
+
+    final attachmentRows = rawTables['case_attachments'];
+    if (attachmentRows is! List) {
+      throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
+    }
+    if (maximumAttachmentBytes < 0) {
+      throw ArgumentError.value(
+        maximumAttachmentBytes,
+        'maximumAttachmentBytes',
+        'अटैचमेंट आकार सीमा ऋणात्मक नहीं हो सकती।',
+      );
+    }
+    var totalAttachmentBytes = 0;
+    for (final attachment in attachmentRows) {
+      if (attachment is! Map || attachment['content'] is! String) {
+        throw const FormatException('बैकअप में अटैचमेंट डेटा अमान्य है।');
+      }
+      List<int> attachmentBytes;
+      try {
+        attachmentBytes = base64Decode(attachment['content'] as String);
+      } on FormatException {
+        throw const FormatException('बैकअप में अटैचमेंट encoding अमान्य है।');
+      }
+      if (attachmentBytes.isEmpty) {
+        throw const FormatException('बैकअप में खाली अटैचमेंट डेटा मिला।');
+      }
+      totalAttachmentBytes += attachmentBytes.length;
+      if (totalAttachmentBytes > maximumAttachmentBytes) {
+        throw const FormatException(
+          'बैकअप में अटैचमेंट का कुल आकार 40 MB से अधिक है।',
+        );
+      }
+    }
+
+    final manifestEntries = rawManifest['entries'] as Map;
+    for (final table in tableNames) {
+      final rows = rawTables[table];
+      final entry = manifestEntries[table];
+      if (rows is! List || entry is! Map ||
+          entry['record_count'] != rows.length ||
+          entry['byte_length'] is! int ||
+          entry['sha256'] is! String) {
+        throw FormatException('बैकअप में $table manifest entry अमान्य है।');
+      }
+      final hashSink = Sha256().newHashSink();
+      final countingSink = _HashCountingSink(hashSink);
+      final jsonSink = JsonUtf8Encoder().startChunkedConversion(countingSink);
+      jsonSink.add(rows);
+      jsonSink.close();
+      final digest = await hashSink.hash();
+      if (countingSink.byteLength != entry['byte_length']) {
+        throw FormatException('$table डेटा का आकार manifest से मेल नहीं खाता।');
+      }
+      if (base64Encode(digest.bytes) != entry['sha256']) {
+        throw FormatException('$table डेटा की integrity जाँच असफल हुई।');
+      }
+    }
+
+    final allowed = tableNames.toSet();
+    if (manifestEntries.keys.any((key) => key is! String || !allowed.contains(key)) ||
+        rawTables.keys.any((key) => key is! String || !allowed.contains(key))) {
+      throw const FormatException('बैकअप में अनजान table entry मिली।');
+    }
+
+    final counts = <String, int>{
+      for (final table in tableNames)
+        table: (rawTables[table] as List).length,
+    };
+    final createdAt = payload['createdAt'];
+    if (createdAt is! String || DateTime.tryParse(createdAt) == null) {
+      throw const FormatException('बैकअप निर्माण समय अमान्य है।');
+    }
+    return BackupInspection(
+      backupId: expectedBackupId,
+      createdAtUtc: createdAt,
+      schemaVersion: payload['schemaVersion'] as int,
+      formatVersion: 3,
+      caseCount: counts['cases']!,
+      hearingCount: counts['hearing_history']!,
+      witnessCount: counts['witnesses']!,
+      accusedCount: counts['accused']!,
+      attachmentCount: counts['case_attachments']!,
+      taskCount: counts['pairvi_tasks']!,
+      auditEventCount: counts[AuditTrailService.tableName]!,
+    );
+  }
+}
+
+class _HashCountingSink implements Sink<List<int>> {
+  _HashCountingSink(this._hashSink);
+
+  final HashSink _hashSink;
+  int byteLength = 0;
+
+  @override
+  void add(List<int> chunk) {
+    byteLength += chunk.length;
+    _hashSink.add(chunk);
+  }
+
+  @override
+  void close() => _hashSink.close();
+}
