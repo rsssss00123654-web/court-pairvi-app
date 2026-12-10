@@ -138,88 +138,9 @@ class PrintedOcrParser {
             final serial = row['serial'];
             final phone = row['phone'];
             final role = row['role'];
-            if (_nameOnly(name) && (serial == null || RegExp(r'^\d{1,3} = RegExp(r'^\s*\d{1,3}[.)।]\s+(.+)$').firstMatch(line);
-        if (row != null && _nameOnly(row.group(1)!.trim())) {
-          add(group, row.group(1)!, raw, i + 1);
-          continue;
-        }
-        group = null;
-      }
-      for (final field in fields.entries) {
-        final match = RegExp('^(?:${field.value})\\s*[:：]\\s*(.+)\$', caseSensitive: false).firstMatch(line);
-        if (match == null) continue;
-        final value = match.group(1)!.trim();
-        final key = field.key;
-        if (key == 'case_no' || key == 'crime_no') {
-          final id = value.replaceAll(RegExp(r'\s+'), '');
-          if (RegExp(r'^\d+(?:/\d{2,4})?$').hasMatch(id)) {
-            add(key, id, raw, i + 1);
-            if (key == 'crime_no') {
-              final year = RegExp(r'/((?:19|20)\d{2})$').firstMatch(id)?.group(1);
-              if (year != null) add('year', year, raw, i + 1);
-            }
-          }
-        } else if (key == 'year') {
-          if (RegExp(r'^(?:19|20)\d{2}$').hasMatch(value)) add(key, value, raw, i + 1);
-        } else if (key == 'cnr') {
-          final cnr = value.replaceAll(RegExp(r'\s+'), '').toUpperCase();
-          if (RegExp(r'^[A-Z]{4}[0-9]{12}$').hasMatch(cnr)) add(key, cnr, raw, i + 1);
-        } else if (key.endsWith('_date')) {
-          final parsed = date(value);
-          if (parsed != null) add(key, parsed, raw, i + 1);
-        } else if (key == 'witness' || key == 'accused') {
-          if (_nameOnly(value)) add(key, value, raw, i + 1);
-        } else if (value.length <= 500) {
-          add(key, raw.substring(raw.indexOf(RegExp(r'[:：]')) + 1), raw, i + 1);
-        }
-        break;
-      }
-    }
-    return OcrDraft(List.unmodifiable(candidates), text);
-  }
-}
-).hasMatch(serial)) &&
-                (phone == null || phone.isEmpty || RegExp(r'^\d{10} = RegExp(r'^\s*\d{1,3}[.)।]\s+(.+)$').firstMatch(line);
-        if (row != null && _nameOnly(row.group(1)!.trim())) {
-          add(group, row.group(1)!, raw, i + 1);
-          continue;
-        }
-        group = null;
-      }
-      for (final field in fields.entries) {
-        final match = RegExp('^(?:${field.value})\\s*[:：]\\s*(.+)\$', caseSensitive: false).firstMatch(line);
-        if (match == null) continue;
-        final value = match.group(1)!.trim();
-        final key = field.key;
-        if (key == 'case_no' || key == 'crime_no') {
-          final id = value.replaceAll(RegExp(r'\s+'), '');
-          if (RegExp(r'^\d+(?:/\d{2,4})?$').hasMatch(id)) {
-            add(key, id, raw, i + 1);
-            if (key == 'crime_no') {
-              final year = RegExp(r'/((?:19|20)\d{2})$').firstMatch(id)?.group(1);
-              if (year != null) add('year', year, raw, i + 1);
-            }
-          }
-        } else if (key == 'year') {
-          if (RegExp(r'^(?:19|20)\d{2}$').hasMatch(value)) add(key, value, raw, i + 1);
-        } else if (key == 'cnr') {
-          final cnr = value.replaceAll(RegExp(r'\s+'), '').toUpperCase();
-          if (RegExp(r'^[A-Z]{4}[0-9]{12}$').hasMatch(cnr)) add(key, cnr, raw, i + 1);
-        } else if (key.endsWith('_date')) {
-          final parsed = date(value);
-          if (parsed != null) add(key, parsed, raw, i + 1);
-        } else if (key == 'witness' || key == 'accused') {
-          if (_nameOnly(value)) add(key, value, raw, i + 1);
-        } else if (value.length <= 500) {
-          add(key, raw.substring(raw.indexOf(RegExp(r'[:：]')) + 1), raw, i + 1);
-        }
-        break;
-      }
-    }
-    return OcrDraft(List.unmodifiable(candidates), text);
-  }
-}
-).hasMatch(phone)) &&
+            if (_nameOnly(name) &&
+                (serial == null || RegExp(r'^\d{1,3}$').hasMatch(serial)) &&
+                (phone == null || phone.isEmpty || RegExp(r'^\d{10}$').hasMatch(phone)) &&
                 (role == null || role.length <= 80)) {
               candidates.add(OcrCandidate(group, name, raw, i + 1,
                   phone: group == 'witness' && phone != null && phone.isNotEmpty ? phone : null,
@@ -232,11 +153,12 @@ class PrintedOcrParser {
           continue;
         }
         final row = RegExp(r'^\s*\d{1,3}[.)।]\s+(.+)$').firstMatch(line);
-        if (row != null && _nameOnly(row.group(1)!.trim())) {
+        if (columns == null && row != null && _nameOnly(row.group(1)!.trim())) {
           add(group, row.group(1)!, raw, i + 1);
           continue;
         }
         group = null;
+        columns = null;
       }
       for (final field in fields.entries) {
         final match = RegExp('^(?:${field.value})\\s*[:：]\\s*(.+)\$', caseSensitive: false).firstMatch(line);
