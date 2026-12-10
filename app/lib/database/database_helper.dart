@@ -2140,7 +2140,18 @@ class DatabaseHelper {
       final values = witness.toMap()..remove('id')..remove('archived_at_utc');
       values['case_id'] = caseId;
       if (witness.id == null) {
-        await txn.insert(tableWitnesses, values, conflictAlgorithm: ConflictAlgorithm.abort);
+        final id = await txn.insert(
+          tableWitnesses,
+          values,
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        await AuditTrailService.append(
+          txn,
+          eventType: 'witness.created',
+          entityType: 'witness',
+          entityId: '$id',
+          details: {'case_id': caseId},
+        );
       } else {
         final changed = await txn.update(tableWitnesses, values,
             where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
@@ -2150,9 +2161,22 @@ class DatabaseHelper {
     }
     final now = DateTime.now().toUtc().toIso8601String();
     for (final id in archived) {
-      await txn.update(tableWitnesses, {'archived_at_utc': now},
-          where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
-          whereArgs: [id, caseId]);
+      final changed = await txn.update(
+        tableWitnesses,
+        {'archived_at_utc': now},
+        where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
+        whereArgs: [id, caseId],
+      );
+      if (changed != 1) {
+        throw StateError('Witness changed during archive.');
+      }
+      await AuditTrailService.append(
+        txn,
+        eventType: 'witness.archived',
+        entityType: 'witness',
+        entityId: '$id',
+        details: {'case_id': caseId},
+      );
     }
   }
 

@@ -117,6 +117,11 @@ conn.close()
 print("C05 archive/recycle-bin regression checks passed.")
 
 # Witness lifecycle: archive-only restore/purge, scoped to its original case.
+save_witness = db_code.split("Future<void> _saveWitnessEdits(", 1)[1].split("Future<void> replaceWitnessesForCase(", 1)[0]
+assert "eventType: 'witness.created'" in save_witness
+assert "eventType: 'witness.archived'" in save_witness
+assert "details: {'case_id': caseId}" in save_witness
+assert "changed != 1" in save_witness
 restore_witness = db_code.split("Future<int> restoreWitness(", 1)[1].split("Future<int> purgeWitness(", 1)[0]
 purge_witness = db_code.split("Future<int> purgeWitness(", 1)[1].split("Future<List<WitnessItem>> getWitnesses(", 1)[0]
 for source, event in ((restore_witness, "witness.restored"), (purge_witness, "witness.purged")):
