@@ -171,6 +171,43 @@ void main() {
     );
   });
 
+  test('manifest enforces the cumulative attachment size limit', () async {
+    final payload = await fixture();
+    final attachmentRows =
+        (payload['tables'] as Map)['case_attachments'] as List;
+    attachmentRows.add({
+      'id': 2,
+      'label': 'synthetic-second-attachment',
+      'content': base64Encode([4, 5, 6]),
+    });
+    payload['manifest'] = await BackupManifest.create(
+      payload: payload,
+      backupId: backupId,
+      schemaVersion: 1,
+    );
+
+    // Two valid 3-byte attachments are accepted at the exact 6-byte limit.
+    final atLimit = await BackupManifest.verify(
+      payload: payload,
+      expectedBackupId: backupId,
+      maximumSchemaVersion: 14,
+      maximumAttachmentBytes: 6,
+    );
+    expect(atLimit.attachmentCount, 2);
+
+    // The same authenticated manifest is rejected when the aggregate limit
+    // is one byte lower, before a verified preview can be returned.
+    await expectLater(
+      BackupManifest.verify(
+        payload: payload,
+        expectedBackupId: backupId,
+        maximumSchemaVersion: 14,
+        maximumAttachmentBytes: 5,
+      ),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
   test('manifest rejects future schema versions and wrong backup IDs', () async {
     final payload = await fixture();
     payload['schemaVersion'] = 99;
