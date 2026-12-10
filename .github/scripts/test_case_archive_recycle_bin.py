@@ -115,3 +115,31 @@ assert conn.execute("SELECT COUNT(*) FROM audit_events WHERE entity_id='1'").fet
 conn.close()
 
 print("C05 archive/recycle-bin regression checks passed.")
+
+# Witness lifecycle: archive-only restore/purge, scoped to its original case.
+restore_witness = db_code.split("Future<int> restoreWitness(", 1)[1].split("Future<int> purgeWitness(", 1)[0]
+purge_witness = db_code.split("Future<int> purgeWitness(", 1)[1].split("Future<List<WitnessItem>> getWitnesses(", 1)[0]
+for source, event in ((restore_witness, "witness.restored"), (purge_witness, "witness.purged")):
+    assert "db.transaction(" in source and "_ensureCaseActive(txn, caseId)" in source
+    assert "id = ? AND case_id = ? AND archived_at_utc IS NOT NULL" in source
+    assert "changed != 1" in source and event in source and event in timeline
+assert "{'archived_at_utc': null}" in restore_witness
+assert "confirmationPhrase != 'PERMANENTLY DELETE'" in purge_witness
+assert "txn.delete(tableWitnesses," in purge_witness
+assert "txn.delete(tableCases" not in purge_witness and "txn.delete(tableHistory" not in purge_witness
+assert "db.restoreWitness(" in detail and "db.purgeWitness(" in detail
+assert "phrase != 'PERMANENTLY DELETE'" in detail
+with sqlite3.connect(":memory:") as witness_db:
+    witness_db.executescript("""
+        CREATE TABLE witnesses(id INTEGER PRIMARY KEY AUTOINCREMENT, case_id INTEGER,
+            archived_at_utc TEXT, event_history_json TEXT);
+        INSERT INTO witnesses VALUES(1,7,'archived','history'),(2,7,NULL,'active'),(3,8,'archived','other');
+    """)
+    guard = "id = ? AND case_id = ? AND archived_at_utc IS NOT NULL"
+    assert witness_db.execute("UPDATE witnesses SET archived_at_utc = NULL WHERE " + guard, (1,7)).rowcount == 1
+    assert witness_db.execute("SELECT event_history_json FROM witnesses WHERE id=1").fetchone() == ("history",)
+    assert witness_db.execute("DELETE FROM witnesses WHERE " + guard, (1,7)).rowcount == 0
+    assert witness_db.execute("DELETE FROM witnesses WHERE " + guard, (3,7)).rowcount == 0
+    assert witness_db.execute("DELETE FROM witnesses WHERE " + guard, (3,8)).rowcount == 1
+    assert witness_db.execute("SELECT id FROM witnesses ORDER BY id").fetchall() == [(1,), (2,)]
+print("Witness archive restore/purge regression checks passed.")

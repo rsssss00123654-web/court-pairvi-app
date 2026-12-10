@@ -132,8 +132,9 @@ class DatabaseHelper {
           "AND event_type = 'accused.replaced') "
           "OR (entity_type = 'witness_group' AND entity_id = ? "
           "AND event_type = 'witnesses.replaced') "
-          "OR (details_json = ? AND event_type IN ('witness.created', 'attachment.created'))",
-      whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails],
+          "OR (details_json = ? AND event_type IN ('witness.created', 'attachment.created')) "
+          "OR (details_json = ? AND event_type IN ('witness.archived', 'witness.restored', 'witness.purged'))",
+      whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails, caseDetails],
       orderBy: 'id DESC',
       limit: safeLimit,
     );
@@ -2197,9 +2198,44 @@ class DatabaseHelper {
           {'archived_at_utc': DateTime.now().toUtc().toIso8601String()},
           where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id]);
       if (deleted > 0) {
-        await AuditTrailService.append(txn, eventType: 'witness.archived', entityType: 'witness', entityId: '$id');
+        await AuditTrailService.append(txn, eventType: 'witness.archived', entityType: 'witness', entityId: '$id',
+            details: {'case_id': rows.first['case_id'] as int});
       }
       return deleted;
+    });
+  }
+
+  /// Restore the existing row, including its ID, observations and reminder settings.
+  Future<int> restoreWitness(int caseId, int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      final changed = await txn.update(tableWitnesses, {'archived_at_utc': null},
+          where: 'id = ? AND case_id = ? AND archived_at_utc IS NOT NULL',
+          whereArgs: [id, caseId]);
+      if (changed != 1) throw StateError('आर्काइव साक्षी उपलब्ध नहीं है।');
+      await AuditTrailService.append(txn, eventType: 'witness.restored',
+          entityType: 'witness', entityId: '$id', details: {'case_id': caseId});
+      return changed;
+    });
+  }
+
+  /// Explicit archived-only purge. The case, hearings, attachments and signed
+  /// audit trail remain intact; existing external backups are not altered.
+  Future<int> purgeWitness(int caseId, int id, {required String confirmationPhrase}) async {
+    if (confirmationPhrase != 'PERMANENTLY DELETE') {
+      throw ArgumentError('स्थायी हटाने की पुष्टि सही नहीं है।');
+    }
+    final db = await database;
+    return db.transaction((txn) async {
+      await _ensureCaseActive(txn, caseId);
+      final changed = await txn.delete(tableWitnesses,
+          where: 'id = ? AND case_id = ? AND archived_at_utc IS NOT NULL',
+          whereArgs: [id, caseId]);
+      if (changed != 1) throw StateError('आर्काइव साक्षी उपलब्ध नहीं है।');
+      await AuditTrailService.append(txn, eventType: 'witness.purged',
+          entityType: 'witness', entityId: '$id', details: {'case_id': caseId});
+      return changed;
     });
   }
 
