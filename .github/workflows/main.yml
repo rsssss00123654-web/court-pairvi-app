@@ -31,7 +31,7 @@ jobs:
       - name: Checkout trusted main source and full history
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Validate published tag against trusted main
@@ -456,7 +456,7 @@ jobs:
       - name: Checkout trusted main source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: main
+          ref: ${{ github.sha }}
 
       - name: Download signed APK artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -519,7 +519,7 @@ jobs:
           set -euo pipefail
           TAG="${RELEASE_TAG}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/court-pairvi-register.apk release-assets/latest.json --clobber
-          else
-            gh release create "$TAG" release-assets/court-pairvi-register.apk release-assets/latest.json --title "Court Pairvi Register $TAG" --generate-notes
+            echo "Release $TAG already exists; refusing to overwrite published assets. Bump the app version and create a new tag." >&2
+            exit 1
           fi
+          gh release create "$TAG" release-assets/court-pairvi-register.apk release-assets/latest.json --title "Court Pairvi Register $TAG" --generate-notes
