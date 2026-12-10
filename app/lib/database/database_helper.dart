@@ -6,6 +6,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
 import '../models/witness_edit_plan.dart';
+import '../models/witness_event.dart';
 import '../models/case_checklist_item.dart';
 import '../models/case_draft.dart';
 import '../models/pairvi_task.dart';
@@ -47,7 +48,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 15;
+  static const int _dbVersion = 16;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -341,7 +342,8 @@ class DatabaseHelper {
         phone TEXT DEFAULT '',
         summon_status TEXT DEFAULT 'लंबित',
         exam_status TEXT DEFAULT 'अपरीक्षित',
-        archived_at_utc TEXT
+        archived_at_utc TEXT,
+        event_history_json TEXT NOT NULL DEFAULT '[]'
       )
     ''');
 
@@ -411,7 +413,8 @@ class DatabaseHelper {
         phone TEXT DEFAULT '',
         summon_status TEXT DEFAULT 'लंबित',
         exam_status TEXT DEFAULT 'अपरीक्षित',
-        archived_at_utc TEXT
+        archived_at_utc TEXT,
+        event_history_json TEXT NOT NULL DEFAULT '[]'
       )
     ''');
     await db.execute('''
@@ -604,6 +607,7 @@ class DatabaseHelper {
       db, tableWitnesses, 'exam_status', "TEXT DEFAULT 'अपरीक्षित'",
     );
     await _ensureColumn(db, tableWitnesses, 'archived_at_utc', 'TEXT');
+    await _ensureColumn(db, tableWitnesses, 'event_history_json', "TEXT NOT NULL DEFAULT '[]'");
     await _ensureColumn(
       db, tableHistory, 'next_date', "TEXT DEFAULT ''",
     );
@@ -2200,6 +2204,65 @@ class DatabaseHelper {
     return rows.map(WitnessItem.fromMap).toList();
   }
 
+  /// Read structured evidence separately from the legacy witness summary.
+  Future<List<WitnessEvent>> getWitnessEvents(int witnessId) async {
+    final db = await database;
+    final rows = await db.query(tableWitnesses, columns: ['event_history_json'],
+        where: 'id = ?', whereArgs: [witnessId], limit: 1);
+    if (rows.isEmpty) throw StateError('साक्षी उपलब्ध नहीं है।');
+    return WitnessEvent.decode(rows.single['event_history_json']);
+  }
+
+  Future<void> appendWitnessEvent(int witnessId, WitnessEvent event) async {
+    event.validate();
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses,
+          columns: ['case_id', 'event_history_json'],
+          where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [witnessId], limit: 1);
+      if (rows.isEmpty) throw StateError('साक्षी सक्रिय नहीं है।');
+      final caseId = rows.single['case_id'] as int;
+      await _ensureCaseActive(txn, caseId);
+      if (event.hearingId != null) {
+        final hearings = await txn.query(tableHistory, columns: ['hearing_date'],
+            where: 'id = ? AND case_id = ?', whereArgs: [event.hearingId, caseId], limit: 1);
+        if (hearings.isEmpty || hearings.single['hearing_date'] != event.date) {
+          throw StateError('सुनवाई और तारीख का लिंक अमान्य है।');
+        }
+      }
+      if (event.documentId != null) {
+        final docs = await txn.query(tableAttachments, columns: ['id'],
+            where: 'id = ? AND case_id = ?', whereArgs: [event.documentId, caseId], limit: 1);
+        if (docs.isEmpty) throw StateError('दस्तावेज़ का मुकदमा लिंक अमान्य है।');
+      }
+      final history = WitnessEvent.decode(rows.single['event_history_json']);
+      final previous = WitnessEvent.latest(history, 'summons')?.status;
+      if (event.kind == 'summons' && previous == null && event.status != 'issued') {
+        throw StateError('पहले समन जारी होने का रिकॉर्ड दर्ज करें।');
+      }
+      if (event.kind == 'summons' && previous != null) {
+        const transitions = <String, List<String>>{
+          'issued': ['service_pending', 'served', 'failed', 'returned'],
+          'service_pending': ['served', 'failed', 'returned'],
+          'served': ['returned', 'issued'],
+          'failed': ['returned', 'issued'],
+          'returned': ['issued'],
+        };
+        if (!(transitions[previous]?.contains(event.status) ?? false)) {
+          throw StateError('समन स्थिति का परिवर्तन अमान्य है।');
+        }
+      }
+      final changed = await txn.update(tableWitnesses,
+          {'event_history_json': WitnessEvent.encode([...history, event])},
+          where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
+          whereArgs: [witnessId, caseId]);
+      if (changed != 1) throw StateError('साक्षी रिकॉर्ड बदल गया।');
+      await AuditTrailService.append(txn, eventType: 'witness.observation_recorded',
+          entityType: 'witness', entityId: '$witnessId',
+          details: {'case_id': caseId, 'kind': event.kind});
+    });
+  }
+
   // Attachment CRUD
   Future<int> addAttachment(AttachmentItem item) async {
     final db = await database;
@@ -2230,6 +2293,14 @@ class DatabaseHelper {
       );
       if (rows.isEmpty) return 0;
       await _ensureCaseActive(txn, rows.first['case_id'] as int);
+      final linkedWitnesses = await txn.query(tableWitnesses,
+          columns: ['event_history_json'], where: 'case_id = ?',
+          whereArgs: [rows.first['case_id']]);
+      for (final witness in linkedWitnesses) {
+        if (WitnessEvent.decode(witness['event_history_json']).any((event) => event.documentId == id)) {
+          throw StateError('यह दस्तावेज़ साक्षी इतिहास से जुड़ा है।');
+        }
+      }
       await _queueAttachmentFileDeletions(txn, rows);
       final deleted = await txn.delete(tableAttachments, where: 'id = ?', whereArgs: [id]);
       if (deleted > 0) {

@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
+import 'witness_history_screen.dart';
 import '../models/case_audit_timeline_item.dart';
 import '../models/case_checklist_item.dart';
 import '../services/attachment_vault_service.dart';
@@ -75,7 +76,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     final db = DatabaseHelper.instance;
     final res = await Future.wait([
       db.getHearingHistory(id),
-      db.getWitnesses(id),
+      db.getWitnesses(id, includeArchived: true),
       db.getAttachments(id),
       db.getRelatedCases(id),
     ]);
@@ -1053,11 +1054,18 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         children: [
           if (!_isReadOnly) FilledButton.icon(onPressed: _addWitness, icon: const Icon(Icons.person_add), label: const Text('गवाह / समन जोड़ें')),
           const SizedBox(height: 10),
+          const Text('गवाह पर टैप करके सुनवाईवार उपस्थिति, परीक्षा, समन व इतिहास देखें।'),
           if (_witnesses.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('कोई गवाह दर्ज नहीं है।'))),
           ..._witnesses.map((w) => Card(
                 child: ListTile(
                   title: Text('${w.name} (${w.role})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text('स्थिति: ${w.summonStatus}${w.phone.isNotEmpty ? ' | फ़ोन: ${w.phone}' : ''}'),
+                  subtitle: Text('${w.isArchived ? 'आर्काइव | ' : ''}पुरानी स्थिति: ${w.summonStatus}${w.phone.isNotEmpty ? ' | फ़ोन: ${w.phone}' : ''}'),
+                  onTap: () async {
+                    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+                        WitnessHistoryScreen(witness: w, hearings: _history,
+                            attachments: _attachments, readOnly: _isReadOnly || w.isArchived)));
+                    if (mounted) await _loadAll();
+                  },
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1071,7 +1079,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                           icon: const Icon(Icons.chat, color: Colors.green),
                           onPressed: () => _openWhatsApp(w),
                         ),
-                      if (!_isReadOnly) IconButton(
+                      if (!_isReadOnly && !w.isArchived) IconButton(
                         icon: const Icon(Icons.sync),
                         tooltip: 'स्थिति बदलें',
                         onPressed: () async {

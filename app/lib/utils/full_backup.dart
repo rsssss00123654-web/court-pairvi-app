@@ -6,6 +6,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../database/database_helper.dart';
+import '../models/witness_event.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/document_vault_storage.dart';
 import '../services/audit_trail_service.dart';
@@ -526,6 +527,18 @@ class FullBackup {
           throw FormatException('बैकअप में $table का केस लिंक अमान्य है।');
         }
       }
+    }
+    final witnessHearings = <int, int>{
+      for (final row in rowsByTable['hearing_history']!)
+        row['id'] as int: row['case_id'] as int,
+    };
+    final witnessDocuments = <int, int>{
+      for (final row in rowsByTable['case_attachments']!)
+        row['id'] as int: row['case_id'] as int,
+    };
+    for (final row in rowsByTable['witnesses']!) {
+      WitnessEvent.validateLinks(WitnessEvent.decode(row['event_history_json']),
+          row['case_id'] as int, witnessHearings, witnessDocuments);
     }
     for (final row in rowsByTable['case_related_cases']!) {
       final firstId = row['case_id'];
