@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/services/backup_restore_file_service.dart';
+import 'package:court_pairvi_register/utils/portable_backup_service.dart';
 
 void main() {
   late Directory temporaryDirectory;
@@ -131,4 +132,24 @@ void main() {
     );
     expect(await temporaryDirectory.list().isEmpty, isTrue);
   });
+  test('startup cleanup removes interrupted staged restore files immediately', () async {
+    final supportDirectory = Directory('${temporaryDirectory.path}/support');
+    final cacheDirectory = Directory('${temporaryDirectory.path}/cache');
+    await supportDirectory.create(recursive: true);
+    await cacheDirectory.create(recursive: true);
+    final interrupted = File('${cacheDirectory.path}/pairvi_restore_interrupted.pairvi');
+    await interrupted.writeAsBytes([1, 2, 3], flush: true);
+    final unrelated = File('${cacheDirectory.path}/user-document.bin');
+    await unrelated.writeAsBytes([4, 5, 6], flush: true);
+
+    final service = PortableBackupService(
+      supportDirectory: supportDirectory,
+      temporaryDirectory: cacheDirectory,
+    );
+    await service.cleanupTemporaryFiles();
+
+    expect(await interrupted.exists(), isFalse);
+    expect(await unrelated.exists(), isTrue);
+  });
+
 }
