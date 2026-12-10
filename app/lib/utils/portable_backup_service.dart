@@ -344,6 +344,15 @@ class PortableBackupService {
         continue;
       }
       if (entity is! File) continue;
+      // A staged Android document-picker file is encrypted input, not a
+      // retained backup. cleanupTemporaryFiles runs during startup recovery,
+      // so remove these leftovers immediately after an interrupted restore.
+      final ownedStagedRestore = name.startsWith('pairvi_restore_') &&
+          name.endsWith('.pairvi');
+      if (ownedStagedRestore) {
+        await _deleteQuietly(entity);
+        continue;
+      }
       final ownedPlaintext = name.startsWith('restore_') &&
           (name.endsWith('.plain') || name.endsWith('.pairvi'));
       final ownedLegacyExport = name.startsWith('court-pairvi-') &&
