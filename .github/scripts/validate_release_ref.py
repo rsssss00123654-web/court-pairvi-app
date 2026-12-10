@@ -56,13 +56,12 @@ def main() -> int:
     if not tag or not _TAG_PATTERN.fullmatch(tag):
         raise SystemExit("RELEASE_TAG must use the vX.Y.Z format.")
     try:
-        _git(".", "fetch", "origin", "main", "--no-tags")
         _git(".", "fetch", "origin", f"refs/tags/{tag}:refs/tags/{tag}", "--no-tags")
         commit = _git(".", "rev-parse", f"refs/tags/{tag}^{{commit}}")
         validate_release_ref(
             tag=tag, commit=commit,
             pubspec_text=Path("app/pubspec.yaml").read_text(encoding="utf-8"),
-            main_ref="origin/main",
+            main_ref="HEAD",
         )
     except (OSError, ValueError, RuntimeError) as error:
         raise SystemExit(f"Release validation failed: {error}") from error
