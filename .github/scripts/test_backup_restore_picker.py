@@ -32,12 +32,15 @@ if "await for (final chunk in source.openRead())" not in service:
     raise SystemExit("Filesystem fallback must also use a bounded stream")
 if "delete()" not in service:
     raise SystemExit("Partial staged files are not cleaned up on failure")
+if "ownedStagedRestore" not in portable or "if (ownedStagedRestore)" not in portable:
+    raise SystemExit("Startup cleanup does not recognize interrupted picker restore files")
 for case in (
     "oversized file before opening its stream",
     "enforces the limit while streaming",
     "uses a filesystem path",
     "rejects truncated streams",
     "rejects empty backup files",
+    "startup cleanup removes interrupted staged restore files immediately",
 ):
     if case not in tests:
         raise SystemExit(f"Missing restore staging regression case: {case}")
