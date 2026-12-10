@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../models/witness_edit_plan.dart';
 import '../models/case_checklist_item.dart';
 import '../models/case_draft.dart';
 import '../models/pairvi_task.dart';
@@ -46,7 +47,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 14;
+  static const int _dbVersion = 15;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -339,7 +340,8 @@ class DatabaseHelper {
         role TEXT NOT NULL,
         phone TEXT DEFAULT '',
         summon_status TEXT DEFAULT 'लंबित',
-        exam_status TEXT DEFAULT 'अपरीक्षित'
+        exam_status TEXT DEFAULT 'अपरीक्षित',
+        archived_at_utc TEXT
       )
     ''');
 
@@ -408,7 +410,8 @@ class DatabaseHelper {
         role TEXT NOT NULL DEFAULT '',
         phone TEXT DEFAULT '',
         summon_status TEXT DEFAULT 'लंबित',
-        exam_status TEXT DEFAULT 'अपरीक्षित'
+        exam_status TEXT DEFAULT 'अपरीक्षित',
+        archived_at_utc TEXT
       )
     ''');
     await db.execute('''
@@ -600,6 +603,7 @@ class DatabaseHelper {
     await _ensureColumn(
       db, tableWitnesses, 'exam_status', "TEXT DEFAULT 'अपरीक्षित'",
     );
+    await _ensureColumn(db, tableWitnesses, 'archived_at_utc', 'TEXT');
     await _ensureColumn(
       db, tableHistory, 'next_date', "TEXT DEFAULT ''",
     );
@@ -1030,6 +1034,7 @@ class DatabaseHelper {
     required CaseModel item,
     required List<AccusedItem> accused,
     required List<WitnessItem> witnesses,
+    Set<int>? expectedWitnessIds,
     required List<AttachmentItem> attachments,
     int? sourceDraftId,
   }) async {
@@ -1094,12 +1099,8 @@ class DatabaseHelper {
         values['case_id'] = caseId;
         await txn.insert(tableAccused, values);
       }
-      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
-      for (final witness in witnesses) {
-        final values = witness.toMap()..remove('id');
-        values['case_id'] = caseId;
-        await txn.insert(tableWitnesses, values);
-      }
+      await _saveWitnessEdits(txn, caseId, witnesses,
+          expectedIds: expectedWitnessIds);
       for (final attachment in attachments) {
         final values = attachment.toMap()..remove('id');
         values['case_id'] = caseId;
@@ -2091,7 +2092,7 @@ class DatabaseHelper {
   Future<int> updateWitnessExamStatus(int id, String examStatus) async {
     final db = await database;
     return db.transaction((txn) async {
-      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id], limit: 1);
       if (rows.isEmpty) return 0;
       await _ensureCaseActive(txn, rows.first['case_id'] as int);
       final changed = await txn.update(tableWitnesses, {'exam_status': examStatus}, where: 'id = ?', whereArgs: [id]);
@@ -2103,14 +2104,47 @@ class DatabaseHelper {
     });
   }
 
+  /// Update existing witnesses by explicit ID, never by name or phone.
+  /// Omitted active rows are archived rather than destroyed.
+  Future<void> _saveWitnessEdits(
+    DatabaseExecutor txn,
+    int caseId,
+    List<WitnessItem> list, {
+    Set<int>? expectedIds,
+  }) async {
+    final rows = await txn.query(tableWitnesses, columns: ['id'],
+        where: 'case_id = ? AND archived_at_utc IS NULL', whereArgs: [caseId]);
+    final active = rows.map((row) => row['id'] as int).toSet();
+    final archived = witnessIdsToArchive(
+      activeIds: active,
+      submittedIds: list.map((w) => w.id),
+      expectedIds: expectedIds,
+    );
+    for (final witness in list) {
+      final values = witness.toMap()..remove('id')..remove('archived_at_utc');
+      values['case_id'] = caseId;
+      if (witness.id == null) {
+        await txn.insert(tableWitnesses, values, conflictAlgorithm: ConflictAlgorithm.abort);
+      } else {
+        final changed = await txn.update(tableWitnesses, values,
+            where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
+            whereArgs: [witness.id, caseId]);
+        if (changed != 1) throw StateError('Witness changed during save.');
+      }
+    }
+    final now = DateTime.now().toUtc().toIso8601String();
+    for (final id in archived) {
+      await txn.update(tableWitnesses, {'archived_at_utc': now},
+          where: 'id = ? AND case_id = ? AND archived_at_utc IS NULL',
+          whereArgs: [id, caseId]);
+    }
+  }
+
   Future<void> replaceWitnessesForCase(int caseId, List<WitnessItem> list) async {
     final db = await database;
     await db.transaction((txn) async {
       await _ensureCaseActive(txn, caseId);
-      await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId]);
-      for (final w in list) {
-        await txn.insert(tableWitnesses, w.toMap()..remove('id'));
-      }
+      await _saveWitnessEdits(txn, caseId, list);
       await AuditTrailService.append(txn, eventType: 'witnesses.replaced', entityType: 'witness_group',
         entityId: '$caseId', details: {'count': list.length});
     });
@@ -2130,7 +2164,7 @@ class DatabaseHelper {
   Future<int> updateWitnessStatus(int id, String status) async {
     final db = await database;
     return db.transaction((txn) async {
-      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id], limit: 1);
       if (rows.isEmpty) return 0;
       await _ensureCaseActive(txn, rows.first['case_id'] as int);
       final changed = await txn.update(tableWitnesses, {'summon_status': status}, where: 'id = ?', whereArgs: [id]);
@@ -2145,20 +2179,24 @@ class DatabaseHelper {
   Future<int> deleteWitness(int id) async {
     final db = await database;
     return db.transaction((txn) async {
-      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      final rows = await txn.query(tableWitnesses, columns: ['case_id'], where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id], limit: 1);
       if (rows.isEmpty) return 0;
       await _ensureCaseActive(txn, rows.first['case_id'] as int);
-      final deleted = await txn.delete(tableWitnesses, where: 'id = ?', whereArgs: [id]);
+      final deleted = await txn.update(tableWitnesses,
+          {'archived_at_utc': DateTime.now().toUtc().toIso8601String()},
+          where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id]);
       if (deleted > 0) {
-        await AuditTrailService.append(txn, eventType: 'witness.deleted', entityType: 'witness', entityId: '$id');
+        await AuditTrailService.append(txn, eventType: 'witness.archived', entityType: 'witness', entityId: '$id');
       }
       return deleted;
     });
   }
 
-  Future<List<WitnessItem>> getWitnesses(int caseId) async {
+  Future<List<WitnessItem>> getWitnesses(int caseId, {bool includeArchived = false}) async {
     final db = await database;
-    final rows = await db.query(tableWitnesses, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id ASC');
+    final rows = await db.query(tableWitnesses,
+        where: includeArchived ? 'case_id = ?' : 'case_id = ? AND archived_at_utc IS NULL',
+        whereArgs: [caseId], orderBy: 'id ASC');
     return rows.map(WitnessItem.fromMap).toList();
   }
 
@@ -2245,7 +2283,7 @@ class DatabaseHelper {
     final args = <Object?>[];
     if (query != null && query.trim().isNotEmpty) {
       final like = '%${query.trim()}%';
-      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      clauses.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND w.name LIKE ?))');
       args.addAll([like, like, like, like, like, like, like, like]);
     }
     final rows = await db.query(tableCases, where: clauses.join(' AND '),
@@ -2306,7 +2344,7 @@ class DatabaseHelper {
     if (year != null) { where.add('year = ?'); args.add(year); }
     if (query != null && query.trim().isNotEmpty) {
       final like = '%${query.trim()}%';
-      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.name LIKE ?))');
+      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND w.name LIKE ?))');
       args.addAll([like, like, like, like, like, like, like, like]);
     }
 
