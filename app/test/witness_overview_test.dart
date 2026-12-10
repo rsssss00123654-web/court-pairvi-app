@@ -63,7 +63,7 @@ void main() {
     expect(report, contains('तामील'));
     expect(report, contains('2026-12-01'));
     expect(report, contains('2026-12-05'));
-    expect(report, contains('\\r\\n'));
+    expect(report, contains('\r\n'));
     expect(report, isNot(contains('not_started')));
     expect(report, isNot(contains('pending')));
   });

@@ -113,6 +113,23 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
     }
   }
 
+  Future<void> _cleanupStaleWitnessReports(Directory directory) async {
+    final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+    await for (final entity in directory.list(followLinks: false)) {
+      if (entity is! File ||
+          !p.basename(entity.path).startsWith('court-pairvi-witness-report-')) {
+        continue;
+      }
+      try {
+        if ((await entity.lastModified()).isBefore(cutoff)) {
+          await entity.delete();
+        }
+      } catch (_) {
+        // Cache cleanup is best-effort and must not block report sharing.
+      }
+    }
+  }
+
   Future<void> _export(List<WitnessOverview> rows) async {
     final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: const Text('गोपनीय साक्षी रिपोर्ट'),
@@ -127,6 +144,9 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
     try {
       final csv = '\uFEFF${WitnessOverview.report(rows)}';
       final directory = await getTemporaryDirectory();
+      // Keep the current share file available to the receiving app. Older
+      // app-private cache copies are removed on the next export.
+      await _cleanupStaleWitnessReports(directory);
       reportFile = File(p.join(
         directory.path,
         'court-pairvi-witness-report-${DateTime.now().microsecondsSinceEpoch}.csv',
@@ -139,15 +159,6 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('रिपोर्ट साझा नहीं हुई।')));
-      }
-    } finally {
-      final file = reportFile;
-      if (file != null) {
-        try {
-          if (await file.exists()) await file.delete();
-        } catch (_) {
-          // A leftover temp copy is private to the app sandbox; never block UI.
-        }
       }
     }
   }
