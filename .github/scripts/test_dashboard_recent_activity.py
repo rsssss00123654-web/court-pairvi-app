@@ -23,7 +23,7 @@ if "getAuditEvents(" in home:
 # Hiding the dashboard panel must not delete or disable the durable audit history.
 if "getAuditEvents({int limit = 100})" not in database:
     raise SystemExit("The existing audit-event read API was removed")
-if "recordEvent" not in audit or "verify" not in audit:
+if "append(" not in audit or "verifyDatabase" not in audit:
     raise SystemExit("Audit recording or verification capability is missing")
 
 print("Dashboard recent-activity removal checks passed; audit history remains available.")
