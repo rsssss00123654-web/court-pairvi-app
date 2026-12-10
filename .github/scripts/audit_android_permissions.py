@@ -11,6 +11,9 @@ ALLOWED_PERMISSIONS = {
     "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.USE_BIOMETRIC",
     "android.permission.CAMERA",
+    "android.permission.INTERNET",
+    # Required for the user-initiated, SHA-256-verified GitHub APK update flow.
+    "android.permission.REQUEST_INSTALL_PACKAGES",
 }
 FORBIDDEN_SDK_PATTERNS = (
     # Analytics, crash reporting and telemetry SDKs.
