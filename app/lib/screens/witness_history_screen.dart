@@ -51,6 +51,10 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
         context: context,
         builder: (ctx) => StatefulBuilder(builder: (ctx, setDlg) {
           final requiresHearing = WitnessEvent.requiresHearing(kind);
+          final requiresReason = const ['absent', 'exempted', 'failed', 'returned', 'cancelled'].contains(status);
+          final hasHearings = widget.hearings.any((h) => h.id != null);
+          final canSave = (!requiresHearing || hearingId != null) &&
+              (!requiresReason || reason.text.trim().isNotEmpty);
           return AlertDialog(
             title: Text('${WitnessEvent.kindLabels[kind]} दर्ज करें'),
             content: SingleChildScrollView(child: Column(
@@ -63,13 +67,21 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                       DropdownMenuItem(value: v, child: Text(WitnessEvent.statusLabels[v]!))).toList(),
                   onChanged: (v) => setDlg(() => status = v!),
                 ),
-                if (requiresHearing)
+                if (requiresHearing && hasHearings)
                   DropdownButtonFormField<int>(
                     value: hearingId, isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'दर्ज सुनवाई चुनें'),
+                    decoration: const InputDecoration(labelText: 'दर्ज सुनवाई चुनें *'),
                     items: widget.hearings.where((h) => h.id != null).map((h) =>
                         DropdownMenuItem(value: h.id, child: Text('${h.hearingDate} (#${h.id})'))).toList(),
                     onChanged: (v) => setDlg(() => hearingId = v),
+                  )
+                else if (requiresHearing)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8, bottom: 8),
+                    child: Text(
+                      'इस विवरण को सुरक्षित करने से पहले मुकदमे के “सुनवाई / कार्यवाही इतिहास” में कम-से-कम एक सुनवाई दर्ज करें। फिर यहाँ वह सुनवाई चुनें।',
+                      style: TextStyle(color: Colors.red),
+                    ),
                   )
                 else
                   TextButton(onPressed: () async {
@@ -86,13 +98,20 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                             overflow: TextOverflow.ellipsis))).toList(),
                     onChanged: (v) => setDlg(() => documentId = v),
                   ),
-                TextField(controller: reason, maxLength: 2000,
-                    decoration: const InputDecoration(labelText: 'कारण / टिप्पणी')),
+                TextField(
+                  controller: reason,
+                  maxLength: 2000,
+                  onChanged: (_) => setDlg(() {}),
+                  decoration: InputDecoration(
+                    labelText: requiresReason ? 'कारण / टिप्पणी *' : 'कारण / टिप्पणी',
+                    helperText: requiresReason ? 'इस स्थिति के लिए कारण लिखना अनिवार्य है।' : null,
+                  ),
+                ),
               ],
             )),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द करें')),
-              FilledButton(onPressed: requiresHearing && hearingId == null ? null : () {
+              FilledButton(onPressed: canSave ? () {
                 final eventDate = requiresHearing
                     ? widget.hearings.firstWhere((h) => h.id == hearingId).hearingDate
                     : AppConstants.toYmd(date);
@@ -105,7 +124,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                   ScaffoldMessenger.of(ctx).showSnackBar(
                       const SnackBar(content: Text('आवश्यक कारण या तारीख दर्ज करें।')));
                 }
-              }, child: const Text('सुरक्षित करें')),
+              } : null, child: const Text('सुरक्षित करें')),
             ],
           );
         }),

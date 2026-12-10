@@ -21,3 +21,20 @@ for label in ("उपस्थिति", "मुख्य परीक्षा
         raise SystemExit(f"Missing direct witness detail action: {label}")
 
 print("Direct witness detail entry checks passed.")
+
+# Save-button guidance: hearing-linked records need an existing hearing; absence
+# and other exceptional states require a reason before saving.
+for required in (
+    "final hasHearings = widget.hearings.any((h) => h.id != null);",
+    "if (requiresHearing && hasHearings)",
+    "इस विवरण को सुरक्षित करने से पहले मुकदमे के",
+    "final requiresReason = const ['absent', 'exempted', 'failed', 'returned', 'cancelled'].contains(status);",
+    "कारण / टिप्पणी *",
+    "इस स्थिति के लिए कारण लिखना अनिवार्य है।",
+    "onPressed: canSave ? ()",
+    "onChanged: (_) => setDlg(() {}),",
+):
+    if required not in screen:
+        raise SystemExit(f"Missing witness save validation guidance: {required}")
+
+print("Witness save validation guidance checks passed.")
