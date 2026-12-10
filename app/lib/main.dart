@@ -1,11 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'models/case_model.dart';
 import 'database/database_helper.dart';
-import 'screens/app_lock_screen.dart';
 import 'screens/backup_screen.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/case_form_screen.dart';
@@ -14,7 +12,6 @@ import 'screens/home_screen.dart';
 import 'screens/officer_report_screen.dart';
 import 'screens/register_screen.dart';
 import 'screens/stats_screen.dart';
-import 'services/device_authentication_service.dart';
 import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/diagnostics_service.dart';
@@ -118,145 +115,19 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
   );
 }
 
-class CourtPairviApp extends StatefulWidget {
+class CourtPairviApp extends StatelessWidget {
   const CourtPairviApp({super.key});
-
   @override
-  State<CourtPairviApp> createState() => _CourtPairviAppState();
-}
-
-class _CourtPairviAppState extends State<CourtPairviApp>
-    with WidgetsBindingObserver {
-  bool _isLocked = true;
-  bool _authenticationInProgress = false;
-  bool _authenticateOnResume = false;
-  String? _authenticationMessage;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _authenticate();
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused) {
-      _authenticateOnResume = true;
-      if (!_isLocked && mounted) {
-        setState(() => _isLocked = true);
-      }
-      return;
-    }
-
-    if (state == AppLifecycleState.resumed &&
-        _isLocked &&
-        _authenticateOnResume &&
-        !_authenticationInProgress) {
-      _authenticateOnResume = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _isLocked) _authenticate();
-      });
-    }
-  }
-
-  Future<void> _authenticate() async {
-    if (!mounted || !_isLocked || _authenticationInProgress) return;
-
-    setState(() {
-      _authenticationInProgress = true;
-      _authenticationMessage = null;
-    });
-
-    var authenticated = false;
-    String? failureMessage;
-    try {
-      authenticated =
-          await DeviceAuthenticationService.instance.authenticateToUnlock();
-    } on PlatformException catch (error) {
-      failureMessage = _authenticationFailureMessage(error.code);
-    } catch (_) {
-      failureMessage =
-          'डिवाइस प्रमाणीकरण उपलब्ध नहीं हुआ। ऐप सुरक्षित रूप से लॉक रहेगा।';
-    }
-
-    if (!mounted) return;
-    setState(() {
-      _authenticationInProgress = false;
-      _authenticateOnResume = false;
-      _isLocked = !authenticated;
-      _authenticationMessage = authenticated
-          ? null
-          : failureMessage ??
-              'प्रमाणीकरण रद्द हुआ। रजिस्टर खोलने के लिए दोबारा पुष्टि करें।';
-    });
-  }
-
-  String _authenticationFailureMessage(String code) {
-    switch (code.toLowerCase()) {
-      case 'notavailable':
-      case 'notenrolled':
-      case 'passcodenotset':
-        return 'इस डिवाइस में PIN, Pattern, Password या biometric lock सेट करें।';
-      case 'lockedout':
-        return 'कई असफल प्रयास हुए हैं। डिवाइस के निर्देशानुसार कुछ समय बाद फिर प्रयास करें।';
-      case 'permanentlylockedout':
-        return 'Biometric अस्थायी रूप से बंद है। डिवाइस PIN, Pattern या Password से पुष्टि करें।';
-      default:
-        return 'डिवाइस प्रमाणीकरण पूरा नहीं हुआ। ऐप सुरक्षित रूप से लॉक रहेगा।';
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'कोर्ट पैरवी रजिस्टर Pro',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: AppConstants.accentColor),
-        scaffoldBackgroundColor: AppConstants.bgColor,
-      ),
-      home: const MainShell(),
-      builder: (context, child) {
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Offstage(
-              offstage: _isLocked,
-              child: TickerMode(
-                enabled: !_isLocked,
-                child: ExcludeFocus(
-                  excluding: _isLocked,
-                  child: ExcludeSemantics(
-                    child: child ?? const SizedBox.shrink(),
-                  ),
-                ),
-              ),
-            ),
-            if (_isLocked)
-              Positioned.fill(
-                child: AppLockScreen(
-                  isAuthenticating: _authenticationInProgress,
-                  message: _authenticationMessage,
-                  onUnlock: _authenticate,
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'कोर्ट पैरवी रजिस्टर Pro',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: AppConstants.accentColor),
+      scaffoldBackgroundColor: AppConstants.bgColor,
+    ),
+    home: const MainShell(),
+  );
 }
 
 class MainShell extends StatefulWidget {
