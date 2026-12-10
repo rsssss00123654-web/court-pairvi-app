@@ -43,7 +43,7 @@ void main() {
       caseDate: '2026-12-20',
       activeCase: true,
       archived: false,
-      events: const [
+      events: [
         WitnessEvent(kind: 'category', status: 'government', date: '2026-12-01'),
         WitnessEvent(kind: 'attendance', status: 'present', date: '2026-12-10', hearingId: 11),
         WitnessEvent(kind: 'chief', status: 'partial', date: '2026-12-10', hearingId: 11),
@@ -52,7 +52,7 @@ void main() {
         WitnessEvent(kind: 'summons', status: 'issued', date: '2026-12-01'),
         WitnessEvent(kind: 'summons', status: 'served', date: '2026-12-05'),
       ],
-      offsets: const [7, 3, 1],
+      offsets: [7, 3, 1],
       testimonyDate: '2026-12-20',
     );
     final report = WitnessOverview.report([row]);
