@@ -432,7 +432,7 @@ jobs:
           from pathlib import Path
 
           version_text = Path("app/pubspec.yaml").read_text(encoding="utf-8")
-          match = re.search(r"^version:\\s*([0-9]+(?:\\.[0-9]+){1,3})\\+([0-9]+)\\s*$", version_text, re.MULTILINE)
+          match = re.search(r"^version:\s*([0-9]+(?:\.[0-9]+){1,3})\\+([0-9]+)\s*$", version_text, re.MULTILINE)
           if match is None:
               raise SystemExit("pubspec.yaml must use version: x.y.z+build")
           version, build_number = match.groups()
@@ -444,7 +444,11 @@ jobs:
               raise SystemExit("Signed release APK is missing")
           apk = Path("release-assets/court-pairvi-register.apk")
           source_apk.replace(apk)
-          digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+          hasher = hashlib.sha256()
+          with apk.open("rb") as stream:
+              for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                  hasher.update(chunk)
+          digest = hasher.hexdigest()
           manifest = {
               "version": version,
               "buildNumber": int(build_number),
@@ -454,7 +458,7 @@ jobs:
               "releaseNotes": "कोर्ट पैरवी रजिस्टर का नया संस्करण। इस रिलीज़ के विवरण GitHub Releases में देखें।"
           }
           Path("release-assets/latest.json").write_text(
-              json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n",
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
               encoding="utf-8",
           )
           print(f"Prepared {tag} update manifest for build {build_number}")
