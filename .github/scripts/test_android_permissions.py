@@ -39,8 +39,10 @@ with tempfile.TemporaryDirectory() as temp:
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.USE_BIOMETRIC",
+        "android.permission.INTERNET",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
     ])
-    assert len(audit(manifest, pubspec)) == 3
+    assert len(audit(manifest, pubspec)) == 5
 
     # Broad media/storage and unrelated sensitive permissions must be rejected.
     write_manifest(manifest, ["android.permission.READ_EXTERNAL_STORAGE"])
