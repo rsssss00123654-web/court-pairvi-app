@@ -1,0 +1,80 @@
+/// Explicit legal aliases supplied by the owner. Person-local metadata must
+/// never be promoted to case-level police station/district automatically.
+class LegalPersonIdentity {
+  final String name;
+  final String? relationship, relativeName, residence, policeStation, district;
+  const LegalPersonIdentity({required this.name, this.relationship,
+    this.relativeName, this.residence, this.policeStation, this.district});
+
+  String get reviewText => [
+    if (relationship != null) 'संबंध: $relationship',
+    if (relativeName != null) 'संबंधित व्यक्ति: $relativeName',
+    if (residence != null) 'निवास: $residence',
+    if (policeStation != null) 'थाना: $policeStation',
+    if (district != null) 'जनपद: $district',
+  ].join('\n');
+}
+
+class LegalAliasParser {
+  static final _markers = RegExp(
+    r'(?:^|\s)(पुत्री|पुत्र|पत्नी|निवासी|नि[०0.]|थाना|जनपद|district|[swd]\/o|r\/o|p\/s|ps)(?=\s|[:：])',
+    caseSensitive: false,
+  );
+
+  static String _clean(String text) => text.trim().replaceFirst(RegExp(r'^[:：]\s*'), '').trim();
+
+  static bool _name(String value) => value.isNotEmpty && value.length <= 120 &&
+      RegExp(r'^[A-Za-z\u0900-\u0963\u0970-\u097F .]+$').hasMatch(value) &&
+      !RegExp(r'(?:पुत्र|पुत्री|पत्नी|निवासी|पता|मोबाइल|थाना|जनपद|विवेचक|धारा|दिनांक)').hasMatch(value);
+
+  static String? districtName(String text) {
+    final value = text.trim();
+    if (value.toUpperCase() == 'BBK' || value == 'बाराबंकी') return 'बाराबंकी';
+    return null;
+  }
+
+  static LegalPersonIdentity? parse(String text) {
+    final input = text.trim();
+    if (input.length > 500 || input.contains('\n') || input.contains('|') || input.contains('\t')) return null;
+    final matches = _markers.allMatches(input).toList();
+    if (matches.isEmpty) return null;
+    final name = input.substring(0, matches.first.start).trim();
+    if (!_name(name)) return null;
+    String? relationship, relativeName, residence, station, district;
+    for (var i = 0; i < matches.length; i++) {
+      final marker = matches[i].group(1)!.toLowerCase();
+      var value = _clean(input.substring(matches[i].end,
+          i + 1 < matches.length ? matches[i + 1].start : input.length));
+      if (value.isEmpty) return null;
+      if (const ['पुत्र', 'पुत्री', 'पत्नी', 's/o', 'w/o', 'd/o'].contains(marker)) {
+        if (relationship != null || !_name(value)) return null;
+        relationship = const {'s/o': 'पुत्र', 'w/o': 'पत्नी', 'd/o': 'पुत्री'}[marker] ?? marker;
+        relativeName = value;
+      } else if (marker == 'जनपद' || marker == 'district') {
+        if (district != null) return null;
+        district = districtName(value) ?? value;
+      } else {
+        // A standalone, explicitly supplied district alias is allowed as a
+        // suffix only after a station/address marker, never inside a name.
+        if (i == matches.length - 1) {
+          final suffix = RegExp(r'\s+(BBK|बाराबंकी)$', caseSensitive: false).firstMatch(value);
+          if (suffix != null) {
+            if (district != null) return null;
+            district = districtName(suffix.group(1)!);
+            value = value.substring(0, suffix.start).trim();
+            if (value.isEmpty) return null;
+          }
+        }
+        if (marker == 'थाना' || marker == 'ps' || marker == 'p/s') {
+          if (station != null) return null;
+          station = value;
+        } else {
+          if (residence != null) return null;
+          residence = value;
+        }
+      }
+    }
+    return LegalPersonIdentity(name: name, relationship: relationship,
+        relativeName: relativeName, residence: residence, policeStation: station, district: district);
+  }
+}

@@ -37,7 +37,7 @@ void main() {
   });
   test('invalid dates, CNR and ambiguous rows not filled', () {
     final result = PrintedOcrParser.parse('अग्रिम तिथि: 30/02/2026\nCNR: incomplete\n'
-      'साक्षीगण:\n1. राम पुत्र मोहन निवासी गाँव\n2. पता नहीं');
+      'साक्षीगण:\n1. राम पुत्र मोहन निवासी\n2. पता नहीं');
     expect(result.candidates, isEmpty);
     expect(result.rawText, contains('राम पुत्र मोहन'));
   });
