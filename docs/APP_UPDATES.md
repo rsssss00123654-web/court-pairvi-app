@@ -8,7 +8,9 @@ Court Pairvi Register checks its public GitHub Releases manifest from the **рд░р
 2. Merge the release-ready source into `main`.
 3. Create and push the matching version tag, for example:
    `git tag v2.2.0 && git push origin v2.2.0`.
-4. The tagged workflow builds the signed release APK, checks that the tag matches the pubspec version, calculates SHA-256, and publishes `court-pairvi-register.apk` plus `latest.json` as GitHub Release assets.
+4. Before any signing secret is made available, a secret-free validation job confirms that the tagged commit is already reachable from `main` and that the tag exactly matches the version in `app/pubspec.yaml`. Only then does the release build receive the Android keystore and publish `court-pairvi-register.apk` plus `latest.json` as GitHub Release assets.
+
+Restrict creation of `v*` tags to trusted maintainers with a GitHub tag ruleset. Manual signing builds are also limited to the `main` branch.
 
 Do not reuse a published version tag. Increase the semantic version and Android build number for each release.
 
