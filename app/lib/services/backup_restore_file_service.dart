@@ -35,21 +35,22 @@ class BackupRestoreFileService {
     var sinkClosed = false;
     var receivedBytes = 0;
 
-    void writeChunk(List<int> chunk) {
+    void writeChunk(List<int> chunk, IOSink output) {
       if (chunk.isEmpty) return;
       if (chunk.length > maxBytes - receivedBytes) {
         throw const FormatException('बैकअप फ़ाइल 128 MiB सीमा से बड़ी है।');
       }
       receivedBytes += chunk.length;
-      sink!.add(chunk);
+      output.add(chunk);
     }
 
     try {
-      sink = target.openWrite(mode: FileMode.write);
+      final output = target.openWrite(mode: FileMode.write);
+      sink = output;
       final stream = picked.readStream;
       if (stream != null) {
         await for (final chunk in stream) {
-          writeChunk(chunk);
+          writeChunk(chunk, output);
         }
       } else {
         final sourcePath = picked.path;
@@ -67,12 +68,12 @@ class BackupRestoreFileService {
           throw const FormatException('बैकअप फ़ाइल 128 MiB सीमा से बड़ी है।');
         }
         await for (final chunk in source.openRead()) {
-          writeChunk(chunk);
+          writeChunk(chunk, output);
         }
       }
 
-      await sink.flush();
-      await sink.close();
+      await output.flush();
+      await output.close();
       sinkClosed = true;
 
       if (receivedBytes == 0) {
