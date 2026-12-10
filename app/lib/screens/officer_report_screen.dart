@@ -2,15 +2,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:csv/csv.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:pdf_text_shaper/pdf_text_shaper.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../utils/constants.dart';
+import '../utils/pdf_typography.dart';
 
 class OfficerReportScreen extends StatefulWidget {
   const OfficerReportScreen({super.key});
@@ -112,43 +113,74 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
   Future<void> _exportLandscapePdf() async {
     final list = _selectedCases;
     if (list.isEmpty) return;
-    final regularFont = pw.Font.ttf(await rootBundle.load('assets/fonts/Hind-Regular.ttf'));
-    final boldFont = pw.Font.ttf(await rootBundle.load('assets/fonts/Hind-SemiBold.ttf'));
-    final doc = pw.Document();
-    doc.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4.landscape,
-        margin: const pw.EdgeInsets.all(14),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
-        build: (_) => [
-          pw.Text('अधिकारी सूचना प्रारूप (${AppConstants.formatDisplayDate(AppConstants.todayYmd())})', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 8),
-          pw.TableHelper.fromTextArray(
-            headerStyle: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold),
-            cellStyle: const pw.TextStyle(fontSize: 7),
-            headers: ['क्र.सं.', 'थाना', 'मु.अ.सं.', 'धाराएँ', 'आरोप पत्र दिनांक', 'न्यायालय में संज्ञान दिनांक', 'आरोप तय दिनांक', 'मुख्य परीक्षा', 'प्रति परीक्षा', 'पुनः परीक्षा', 'शेष गवाह', 'अग्रिम कार्यवाही', 'अग्रिम तिथि'],
-            data: List.generate(list.length, (i) {
-              final c = list[i];
-              return [
-                '${i + 1}', c.thana, c.crimeNo, c.sections,
-                AppConstants.formatDisplayDate(c.chargesheetDate),
-                AppConstants.formatDisplayDate(c.cognizanceDate),
-                AppConstants.formatDisplayDate(c.chargeFrameDate),
-                c.chiefExam, c.crossExam, c.reExam, c.remainingWitnesses,
-                c.nextAction.isNotEmpty ? c.nextAction : c.caseStage,
-                AppConstants.formatDisplayDate(c.nextDate),
-              ];
-            }),
-          ),
-        ],
-      ),
-    );
-    await DatabaseHelper.instance.recordAuditEvent(
-      eventType: 'report.exported',
-      entityType: 'report',
-      details: {'format': 'pdf', 'case_count': list.length},
-    );
-    await Printing.sharePdf(bytes: await doc.save(), filename: 'adhikari_suchna_${AppConstants.todayYmd()}.pdf');
+
+    final typography = await PdfTypography.load();
+    try {
+      final doc = pw.Document();
+      final headers = [
+        'क्र.सं.', 'थाना', 'मु.अ.सं.', 'धाराएँ', 'आरोप पत्र दिनांक',
+        'न्यायालय में संज्ञान दिनांक', 'आरोप तय दिनांक', 'मुख्य परीक्षा',
+        'प्रति परीक्षा', 'पुनः परीक्षा', 'शेष गवाह', 'अग्रिम कार्यवाही', 'अग्रिम तिथि',
+      ];
+      final rows = List.generate(list.length, (i) {
+        final c = list[i];
+        return [
+          '${i + 1}', c.thana, c.crimeNo, c.sections,
+          AppConstants.formatDisplayDate(c.chargesheetDate),
+          AppConstants.formatDisplayDate(c.cognizanceDate),
+          AppConstants.formatDisplayDate(c.chargeFrameDate),
+          c.chiefExam, c.crossExam, c.reExam, c.remainingWitnesses,
+          c.nextAction.isNotEmpty ? c.nextAction : c.caseStage,
+          AppConstants.formatDisplayDate(c.nextDate),
+        ];
+      });
+
+      doc.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4.landscape,
+          margin: const pw.EdgeInsets.all(14),
+          build: (_) => [
+            typography.text(
+              'अधिकारी सूचना प्रारूप (${AppConstants.formatDisplayDate(AppConstants.todayYmd())})',
+              fontSize: 14,
+              bold: true,
+              lineHeight: 1.25,
+            ),
+            pw.SizedBox(height: 8),
+            typography.table(
+              headers: headers,
+              rows: rows,
+              columnFlex: [
+                0.45, 0.95, 0.78, 0.80, 1.15, 1.45, 1.10,
+                0.95, 0.95, 0.95, 0.78, 1.55, 0.92,
+              ],
+              fontSize: 7,
+              headerFontSize: 7,
+              horizontalPadding: 2,
+              verticalPadding: 4,
+              headerBackground: PdfColors.white,
+              borderColor: PdfColors.black,
+              borderWidth: 0.6,
+              headerAlign: ShapedTextAlign.center,
+              cellAlign: ShapedTextAlign.center,
+            ),
+          ],
+        ),
+      );
+
+      final bytes = await doc.save();
+      await DatabaseHelper.instance.recordAuditEvent(
+        eventType: 'report.exported',
+        entityType: 'report',
+        details: {'format': 'pdf', 'case_count': list.length},
+      );
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'adhikari_suchna_${AppConstants.todayYmd()}.pdf',
+      );
+    } finally {
+      typography.dispose();
+    }
   }
 
   @override
