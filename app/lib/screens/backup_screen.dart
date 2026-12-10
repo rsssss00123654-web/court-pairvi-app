@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 import '../utils/portable_backup_service.dart';
+import '../services/backup_restore_file_service.dart';
 import '../utils/full_backup.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
@@ -207,9 +208,10 @@ class _BackupScreenState extends State<BackupScreen> {
           picked = await FilePicker.platform.pickFiles(
             type: FileType.any,
             allowMultiple: false,
-            // Android document providers may return content:// URIs.
-            // Read bytes so the selected backup can be staged locally.
-            withData: true,
+            // Stream the document to app-private storage. Never materialize a
+            // potentially large backup as one in-memory byte array.
+            withData: false,
+            withReadStream: true,
           );
         } catch (error) {
           if (mounted) {
@@ -220,28 +222,12 @@ class _BackupScreenState extends State<BackupScreen> {
         if (!mounted || picked == null || picked.files.isEmpty) return;
 
         final selected = picked.files.single;
-        // Do not trust provider-reported filenames/extensions. Android cloud
-        // providers may omit or rewrite extensions; inspect() authenticates
-        // the actual encrypted backup format before any restore is applied.
-        File selectedFile;
-        final selectedBytes = selected.bytes;
-        if (selectedBytes != null && selectedBytes.isNotEmpty) {
-          final tempDirectory = await getTemporaryDirectory();
-          stagedRestoreFile = File(tempDirectory.path + '/pairvi_restore_' + DateTime.now().microsecondsSinceEpoch.toString() + '.pairvi');
-          await stagedRestoreFile!.writeAsBytes(selectedBytes, flush: true);
-          selectedFile = stagedRestoreFile!;
-        } else {
-          final selectedPath = selected.path;
-          if (selectedPath == null || selectedPath.isEmpty) {
-            _snack('फ़ाइल चुनी गई, लेकिन Android से उसका डेटा नहीं मिल सका। फ़ाइल को Downloads में सेव करके दोबारा चुनें।');
-            return;
-          }
-          selectedFile = File(selectedPath);
-          if (!await selectedFile.exists()) {
-            _snack('चुनी गई backup फ़ाइल पढ़ी नहीं जा सकी। उसे Downloads में सेव करके फिर चुनें।');
-            return;
-          }
-        }
+        // Android may return a content:// document with no filesystem path.
+        // Stage it through a bounded stream, without loading all bytes in RAM.
+        stagedRestoreFile = await BackupRestoreFileService(
+          maxBytes: PortableBackupService.maxContainerBytes,
+        ).stage(selected);
+        final selectedFile = stagedRestoreFile!;
         final destinationEmpty = await FullBackup.isRegisterEmpty();
         if (!destinationEmpty) {
           _snack('इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।');
