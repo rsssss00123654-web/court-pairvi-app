@@ -11,7 +11,7 @@ detail = (ROOT / "app/lib/screens/case_detail_screen.dart").read_text(encoding="
 backup = (ROOT / "app/lib/utils/full_backup.dart").read_text(encoding="utf-8")
 timeline = (ROOT / "app/lib/models/case_audit_timeline_item.dart").read_text(encoding="utf-8")
 
-assert "_dbVersion = 17" in db_code
+assert "_dbVersion = 18" in db_code
 assert "'archived_at_utc': 'TEXT'" in db_code and "'deleted_at_utc': 'TEXT'" in db_code
 assert "idx_cases_archive_delete" in db_code
 for method in ("archiveCase(", "unarchiveCase(", "restoreCase(", "purgeCase("):
