@@ -88,7 +88,9 @@ class AppUpdateRelease {
     for (var index = 0; index < length; index++) {
       final next = index < candidate.length ? candidate[index] : 0;
       final current = index < installed.length ? installed[index]! : 0;
-      if (next != current) return next > current;
+      if (next != current) {
+        return next > current && buildNumber > currentBuildNumber;
+      }
     }
     return buildNumber > currentBuildNumber;
   }
