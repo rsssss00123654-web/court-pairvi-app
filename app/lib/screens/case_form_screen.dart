@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../services/attachment_vault_service.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
+import '../models/person_details.dart';
 import '../models/case_register_tools.dart';
 import '../models/case_draft.dart';
 import '../utils/constants.dart';
@@ -18,7 +19,8 @@ import '../utils/printed_ocr_parser.dart';
 class _AccusedDraft {
   final TextEditingController nameCtrl;
   String custody;
-  _AccusedDraft({String name = '', this.custody = 'ज़मानत पर'})
+  PersonDetails details;
+  _AccusedDraft({String name = '', this.custody = 'ज़मानत पर', this.details = const PersonDetails()})
       : nameCtrl = TextEditingController(text: name);
 }
 
@@ -29,8 +31,10 @@ class _WitnessDraft {
   final TextEditingController phoneCtrl;
   String examStatus;
   String summonStatus;
+  PersonDetails details;
   _WitnessDraft({
     this.id,
+    this.details = const PersonDetails(),
     String name = '',
     String role = 'PW',
     String phone = '',
@@ -222,6 +226,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         final rawCustody = (row['custody'] ?? AppConstants.custodyOptions.first).toString();
         _accusedDrafts.add(_AccusedDraft(
           name: (row['name'] ?? '').toString(),
+          details: PersonDetails.fromMap(row),
           custody: AppConstants.custodyOptions.contains(rawCustody)
               ? rawCustody
               : AppConstants.custodyOptions.first,
@@ -240,6 +245,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         final summonValue = (row['summonStatus'] ?? 'लंबित').toString();
         _witnessDrafts.add(_WitnessDraft(
           name: (row['name'] ?? '').toString(),
+          details: PersonDetails.fromMap(row),
           role: (row['role'] ?? 'PW').toString(),
           phone: (row['phone'] ?? '').toString(),
           examStatus: AppConstants.examStatuses.contains(exam) ? exam : 'अपरीक्षित',
@@ -290,13 +296,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           'nextDate': _nextDate == null ? '' : AppConstants.toYmd(_nextDate!),
         },
         'accused': _accusedDrafts
-            .map((a) => {'name': a.nameCtrl.text, 'custody': a.custody})
+            .map((a) => {'name': a.nameCtrl.text, 'custody': a.custody, ...a.details.toMap()})
             .toList(),
         'witnesses': _witnessDrafts
             .map((w) => {
                   'name': w.nameCtrl.text,
                   'role': w.roleCtrl.text,
                   'phone': w.phoneCtrl.text,
+                  ...w.details.toMap(),
                   'examStatus': w.examStatus,
                   'summonStatus': w.summonStatus,
                 })
@@ -491,7 +498,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         _accusedDrafts.add(_AccusedDraft());
       } else {
         for (final a in acc) {
-          _accusedDrafts.add(_AccusedDraft(name: a.name, custody: a.custodyStatus));
+          _accusedDrafts.add(_AccusedDraft(name: a.name, custody: a.custodyStatus, details: a.details));
         }
       }
       _savedAttachments = attachments;
@@ -504,6 +511,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           _witnessDrafts.add(_WitnessDraft(
             id: w.id,
             name: w.name,
+            details: w.details,
             role: w.role,
             phone: w.phone,
             examStatus: AppConstants.examStatuses.contains(w.examStatus) ? w.examStatus : 'अपरीक्षित',
@@ -590,6 +598,48 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     return c.isPerson || _ocrTextFields.containsKey(c.key);
   }
 
+  PersonDetails _ocrPersonDetails(OcrCandidate c) => PersonDetails(
+    relationship: c.identity?.relationship ?? '',
+    relativeName: c.identity?.relativeName ?? '',
+    residence: c.identity?.residence ?? '',
+    policeStation: c.identity?.policeStation ?? '',
+    district: c.identity?.district ?? '',
+  );
+
+  Future<void> _editPersonDetails(PersonDetails current, ValueChanged<PersonDetails> apply) async {
+    final fields = current.toMap();
+    final result = await showDialog<PersonDetails>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('व्यक्ति का संबंध एवं पता'),
+        content: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final entry in PersonDetails.labels.entries)
+              TextFormField(
+                initialValue: fields[entry.key],
+                maxLength: entry.key == 'residence' ? 500 : 120,
+                decoration: InputDecoration(labelText: entry.value),
+                onChanged: (value) => fields[entry.key] = value,
+              ),
+          ],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, PersonDetails.fromMap(fields)), child: const Text('लागू करें')),
+        ],
+      ),
+    );
+    if (mounted && result != null) setState(() => apply(result));
+  }
+
+  Widget _personDetailsButton(PersonDetails details, ValueChanged<PersonDetails> apply) =>
+      TextButton.icon(
+        icon: const Icon(Icons.person_pin_circle_outlined, size: 18),
+        label: Text(details.isEmpty ? 'संबंध / पता जोड़ें' : 'संबंध / पता संपादित करें'),
+        onPressed: () => _editPersonDetails(details, apply),
+      );
+
   void _applyOcrCandidate(OcrCandidate c) {
     final controller = _ocrTextFields[c.key];
     if (controller != null) {
@@ -609,9 +659,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       case 'file_category': _fileCategory = c.value; break;
       case 'next_date': _nextDate = DateTime.parse(c.value); break;
       case 'witness':
-        _witnessDrafts.add(_WitnessDraft(name: c.value, role: c.role ?? '', phone: c.phone ?? ''));
+        _witnessDrafts.add(_WitnessDraft(name: c.value, role: c.role ?? '', phone: c.phone ?? '', details: _ocrPersonDetails(c)));
         break;
-      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value)); break;
+      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value, details: _ocrPersonDetails(c))); break;
     }
   }
 
@@ -656,7 +706,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 subtitle: Text('पृष्ठ ${c.page}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
-                    '${c.identity != null ? "\n${c.identity!.reviewText}\nकेवल नाम मौजूदा फॉर्म में भरेगा; संबंध/निवास/थाना/जनपद के अलग संग्रह फ़ील्ड अभी उपलब्ध नहीं हैं।" : ""}'
+                    '${c.identity != null ? "\n${c.identity!.reviewText}\nचयन पर संबंध और पता इसी व्यक्ति के संपादन योग्य फ़ील्ड में भरेंगे।" : ""}'
                     '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
                     '${current.isNotEmpty ? "\nवर्तमान: $current" : ""}'
                     '${!allowed ? "\nयह मान मैन्युअल जाँच के लिए है" : ""}'),
@@ -1131,7 +1181,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         item: model,
         sourceDraftId: _currentDraftId,
         accused: validAccused.map((a) => AccusedItem(
-          caseId: model.id ?? 0, name: a.nameCtrl.text.trim(), custodyStatus: a.custody,
+          caseId: model.id ?? 0, name: a.nameCtrl.text.trim(), custodyStatus: a.custody, details: a.details,
         )).toList(),
         expectedWitnessIds: _loadedWitnessIds,
         witnesses: validWitnesses.map((w) => WitnessItem(
@@ -1139,6 +1189,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           caseId: model.id ?? 0, name: w.nameCtrl.text.trim(),
           role: w.roleCtrl.text.trim().isEmpty ? 'साक्षी' : w.roleCtrl.text.trim(),
           phone: w.phoneCtrl.text.trim(),
+          details: w.details,
           summonStatus: w.summonStatus,
           examStatus: w.examStatus,
         )).toList(),
@@ -1265,7 +1316,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                       final a = _accusedDrafts[i];
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(
                           children: [
                             Expanded(
                               flex: 3,
@@ -1291,6 +1343,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                             ),
                           ],
                         ),
+                        if (!a.details.isEmpty) Text(a.details.summary),
+                        _personDetailsButton(a.details, (value) => a.details = value),
+                        ]),
                       );
                     }),
                   ],
@@ -1345,6 +1400,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                 ),
                               ],
                             ),
+                            if (!w.details.isEmpty) Text(w.details.summary),
+                            _personDetailsButton(w.details, (value) => w.details = value),
                             const SizedBox(height: 6),
                             Row(
                               children: [

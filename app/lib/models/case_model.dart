@@ -1,3 +1,5 @@
+import 'person_details.dart';
+
 class CaseModel {
   final int? id;
   final String thana;
@@ -258,9 +260,10 @@ class AccusedItem {
   final int caseId;
   final String name;
   final String custodyStatus;
-  const AccusedItem({this.id, required this.caseId, required this.name, this.custodyStatus = 'ज़मानत पर'});
-  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'custody_status': custodyStatus};
-  factory AccusedItem.fromMap(Map<String, dynamic> m) => AccusedItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', custodyStatus: '${m['custody_status'] ?? 'ज़मानत पर'}');
+  final PersonDetails details;
+  const AccusedItem({this.id, required this.caseId, required this.name, this.custodyStatus = 'ज़मानत पर', this.details = const PersonDetails()});
+  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'custody_status': custodyStatus, ...details.toMap()};
+  factory AccusedItem.fromMap(Map<String, dynamic> m) => AccusedItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', custodyStatus: '${m['custody_status'] ?? 'ज़मानत पर'}', details: PersonDetails.fromMap(m));
 }
 
 class WitnessItem {
@@ -272,10 +275,11 @@ class WitnessItem {
   final String summonStatus;
   final String examStatus;
   final String? archivedAtUtc;
+  final PersonDetails details;
   bool get isArchived => archivedAtUtc != null;
-  const WitnessItem({this.id, required this.caseId, required this.name, required this.role, this.phone = '', this.summonStatus = 'लंबित', this.examStatus = 'अपरीक्षित', this.archivedAtUtc});
-  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'role': role, 'phone': phone, 'summon_status': summonStatus, 'exam_status': examStatus, 'archived_at_utc': archivedAtUtc};
-  factory WitnessItem.fromMap(Map<String, dynamic> m) => WitnessItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', role: '${m['role'] ?? ''}', phone: '${m['phone'] ?? ''}', summonStatus: '${m['summon_status'] ?? 'लंबित'}', examStatus: '${m['exam_status'] ?? 'अपरीक्षित'}', archivedAtUtc: m['archived_at_utc'] as String?);
+  const WitnessItem({this.id, required this.caseId, required this.name, required this.role, this.phone = '', this.summonStatus = 'लंबित', this.examStatus = 'अपरीक्षित', this.archivedAtUtc, this.details = const PersonDetails()});
+  Map<String, dynamic> toMap() => {if (id != null) 'id': id, 'case_id': caseId, 'name': name, 'role': role, 'phone': phone, 'summon_status': summonStatus, 'exam_status': examStatus, 'archived_at_utc': archivedAtUtc, ...details.toMap()};
+  factory WitnessItem.fromMap(Map<String, dynamic> m) => WitnessItem(id: m['id'] as int?, caseId: m['case_id'] as int, name: '${m['name'] ?? ''}', role: '${m['role'] ?? ''}', phone: '${m['phone'] ?? ''}', summonStatus: '${m['summon_status'] ?? 'लंबित'}', examStatus: '${m['exam_status'] ?? 'अपरीक्षित'}', archivedAtUtc: m['archived_at_utc'] as String?, details: PersonDetails.fromMap(m));
 }
 
 class AttachmentItem {
