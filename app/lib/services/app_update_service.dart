@@ -34,7 +34,7 @@ class AppUpdateRelease {
     final notes = json['releaseNotes'];
 
     if (version is! String ||
-        !RegExp(r'^\\d+(?:\\.\\d+){1,3}$').hasMatch(version) ||
+        !RegExp(r'^\d+(?:\.\d+){1,3}$').hasMatch(version) ||
         buildNumber is! int ||
         buildNumber < 1 ||
         tag != 'v$version' ||
