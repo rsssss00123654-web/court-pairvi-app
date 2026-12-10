@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:convert/convert.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
@@ -178,6 +179,11 @@ class AppUpdateService {
     final outputFile = File(
       p.join(temporaryDirectory.path, 'court-pairvi-update-$safeVersion.apk'),
     );
+
+    // Keep the current verified APK for an installer retry, but reclaim old
+    // versioned APKs and interrupted partial downloads before starting a new one.
+    await _cleanupStaleUpdateApks(temporaryDirectory, keep: outputFile);
+
     final partialFile = File('${outputFile.path}.part');
 
     try {
@@ -248,6 +254,26 @@ class AppUpdateService {
       rethrow;
     } finally {
       if (_httpClient == null) client.close(force: true);
+    }
+  }
+
+  Future<void> _cleanupStaleUpdateApks(
+    Directory directory, {
+    required File keep,
+  }) async {
+    await for (final entity in directory.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      if (!name.startsWith('court-pairvi-update-') ||
+          (!name.endsWith('.apk') && !name.endsWith('.apk.part')) ||
+          p.equals(entity.path, keep.path)) {
+        continue;
+      }
+      try {
+        await entity.delete();
+      } on FileSystemException {
+        // A stale cache file must not prevent checking or downloading updates.
+      }
     }
   }
 
