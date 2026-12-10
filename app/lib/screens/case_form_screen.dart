@@ -614,11 +614,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
-  Future<void> _runOcr(ImageSource source) async {
+  Future<void> _runOcr(ImageSource source) => _runOcrJob(() => OcrHelper.scanImage(source));
+
+  Future<void> _runOcrJob(Future<OcrDraft?> Function() scan) async {
     if (!mounted || _scanning || _saving) return;
     setState(() => _scanning = true);
     try {
-      final result = await OcrHelper.scanImage(source);
+      final result = await scan();
       if (!mounted || result == null) return;
       final selected = <int>{};
       final candidates = result.candidates;
@@ -627,7 +629,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         title: const Text('OCR — जानकारी की पुष्टि'),
         content: SizedBox(width: 520, height: 420, child: Column(children: [
           const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल फोटो से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
-          Text('चयनित: ${selected.length} / ${candidates.length}'),
+          Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
           TextButton(onPressed: () => setDlg(() {
             for (var i = 0; i < candidates.length; i++) {
               final c = candidates[i];
@@ -650,7 +652,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               return CheckboxListTile(
                 value: selected.contains(index),
                 title: Text('${PrintedOcrParser.labels[c.key]}: ${c.value}'),
-                subtitle: Text('पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
+                subtitle: Text('पृष्ठ ${c.page}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
                     '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
@@ -690,7 +692,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('OCR सफल नहीं हुआ। दोबारा स्कैन करें या मैन्युअल जानकारी भरें।')),
+          const SnackBar(content: Text('OCR सफल नहीं हुआ। अधिकतम 20 पृष्ठ / 20 MB प्रति फाइल। दोबारा स्कैन करें या मैन्युअल जानकारी भरें।')),
         );
       }
     } finally {
@@ -1209,7 +1211,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   children: [
                     ElevatedButton.icon(onPressed: _scanning ? null : () => _runOcr(ImageSource.camera), icon: const Icon(Icons.camera_alt, size: 18), label: const Text('OCR स्कैन')),
                     const SizedBox(width: 8),
-                    OutlinedButton.icon(onPressed: _scanning ? null : () => _runOcr(ImageSource.gallery), icon: const Icon(Icons.photo_library, size: 18), label: const Text('गैलरी')),
+                    OutlinedButton.icon(onPressed: _scanning ? null : () => _runOcrJob(OcrHelper.scanPhotos), icon: const Icon(Icons.photo_library, size: 18), label: const Text('फोटो')),
+                    PopupMenuButton<String>(
+                      enabled: !_scanning && !_saving,
+                      tooltip: 'OCR दस्तावेज़',
+                      onSelected: (value) {
+                        if (value == 'pdf') { unawaited(_runOcrJob(OcrHelper.scanPdf)); }
+                      },
+                      itemBuilder: (_) => const [PopupMenuItem(value: 'pdf', child: Text('PDF OCR (20 पृष्ठ / 20 MB तक)'))],
+                    ),
                   ],
                 ),
               ),
