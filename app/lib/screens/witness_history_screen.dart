@@ -124,7 +124,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                   ScaffoldMessenger.of(ctx).showSnackBar(
                       const SnackBar(content: Text('आवश्यक कारण या तारीख दर्ज करें।')));
                 }
-              }, child: const Text('सुरक्षित करें')),
+              } : null, child: const Text('सुरक्षित करें')),
             ],
           );
         }),
