@@ -6,11 +6,11 @@ Court Pairvi Register checks its public GitHub Releases manifest from the **र�
 
 1. Set a new semantic version and monotonically increasing Android build number in `app/pubspec.yaml`, for example `version: 2.2.0+4`.
 2. Merge the release-ready source into `main`.
-3. Create and push the matching version tag, for example:
-   `git tag v2.2.0 && git push origin v2.2.0`.
-4. Before any signing secret is made available, a secret-free validation job confirms that the tagged commit is already reachable from `main` and that the tag exactly matches the version in `app/pubspec.yaml`. Only then does the release build receive the Android keystore and publish `court-pairvi-register.apk` plus `latest.json` as GitHub Release assets.
+3. Create and push the matching version tag, for example: `git tag v2.2.0 && git push origin v2.2.0`. The tag push itself does not run a signing workflow.
+4. Open GitHub **Actions → Build Pairvi APK → Run workflow**, select the `main` branch, and enter the exact tag (for example `v2.2.0`) in `release_tag`. Leave it blank for an ordinary build.
+5. A secret-free validation job checks that the tag exists, matches the version in trusted `main`, and points to a commit already reachable from `main`. Only then does the main-branch workflow build and publish the signed APK plus `latest.json`.
 
-Restrict creation of `v*` tags to trusted maintainers with a GitHub tag ruleset. Manual signing builds are also limited to the `main` branch.
+The release workflow is deliberately dispatched from trusted `main`, not triggered by tag pushes. This prevents an unmerged tag commit from supplying its own workflow or validation script to a job that has Android signing secrets. Restrict creation, updates and deletion of `v*` tags to repository administrators using the GitHub tag ruleset.
 
 Do not reuse a published version tag. Increase the semantic version and Android build number for each release.
 
