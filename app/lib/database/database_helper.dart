@@ -2221,6 +2221,18 @@ class DatabaseHelper {
     });
   }
 
+  /// Counts attachment records still using the pre-vault private-file storage.
+  /// This is a read-only inventory; it does not inspect or modify any file.
+  Future<int> getLegacyAttachmentCount() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      "SELECT COUNT(*) AS count FROM $tableAttachments "
+      "WHERE COALESCE(storage_kind, 'legacy') = ?",
+      ['legacy'],
+    );
+    return Sqflite.firstIntValue(rows) ?? 0;
+  }
+
   Future<List<AttachmentItem>> getAttachments(int caseId) async {
     final db = await database;
     final rows = await db.query(tableAttachments, where: 'case_id = ?', whereArgs: [caseId], orderBy: 'id DESC');
