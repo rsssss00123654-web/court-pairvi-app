@@ -58,7 +58,7 @@ void main() {
 
     test('recognizes a newer semantic version', () {
       expect(
-        release.isNewerThan(currentVersion: '2.1.9', currentBuildNumber: 99),
+        release.isNewerThan(currentVersion: '2.1.9', currentBuildNumber: 3),
         isTrue,
       );
     });
@@ -70,6 +70,13 @@ void main() {
       expect(
         build.isNewerThan(currentVersion: '2.2.0', currentBuildNumber: 4),
         isTrue,
+      );
+    });
+
+    test('does not offer a newer name with a lower Android build number', () {
+      expect(
+        release.isNewerThan(currentVersion: '2.1.0', currentBuildNumber: 5),
+        isFalse,
       );
     });
 
