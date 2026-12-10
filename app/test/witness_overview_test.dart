@@ -16,7 +16,7 @@ void main() {
         DateTime.utc(2026,12,20,3,30));
   });
   test('report exports Hindi statuses and the full dated summons history', () {
-    final row = WitnessOverview(
+    const row = WitnessOverview(
       id: 5,
       caseId: 9,
       name: 'राम कुमार',
