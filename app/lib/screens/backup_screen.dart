@@ -227,7 +227,7 @@ class _BackupScreenState extends State<BackupScreen> {
         stagedRestoreFile = await BackupRestoreFileService(
           maxBytes: PortableBackupService.maxContainerBytes,
         ).stage(selected);
-        final selectedFile = stagedRestoreFile!;
+        final selectedFile = stagedRestoreFile;
         final destinationEmpty = await FullBackup.isRegisterEmpty();
         if (!destinationEmpty) {
           _snack('इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।');
