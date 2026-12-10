@@ -1,7 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
-import '../models/case_model.dart';
 import 'witness_history_screen.dart';
 import '../models/witness_overview.dart';
 import '../services/witness_reminder_service.dart';
@@ -120,7 +124,17 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
     ));
     if (confirmed != true || !mounted) return;
     try {
-      await Share.share(WitnessOverview.report(rows), subject: 'गोपनीय साक्षी CSV रिपोर्ट');
+      final csv = '\uFEFF${WitnessOverview.report(rows)}';
+      final directory = await getTemporaryDirectory();
+      final file = File(p.join(
+        directory.path,
+        'court-pairvi-witness-report-${DateTime.now().microsecondsSinceEpoch}.csv',
+      ));
+      await file.writeAsString(csv, encoding: utf8, flush: true);
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'text/csv')],
+        subject: 'गोपनीय साक्षी CSV रिपोर्ट',
+      );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('रिपोर्ट साझा नहीं हुई।')));
