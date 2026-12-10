@@ -48,6 +48,20 @@ class WitnessEvent {
   static bool requiresHearing(String kind) =>
       const ['attendance', 'chief', 'cross', 'reexam'].contains(kind);
 
+  static const Map<String, List<String>> summonsTransitions = {
+    'issued': ['service_pending', 'served', 'failed', 'returned'],
+    'service_pending': ['served', 'failed', 'returned'],
+    'served': ['returned', 'issued'],
+    'failed': ['returned', 'issued'],
+    'returned': ['issued'],
+  };
+
+  static bool canTransitionSummons(String? previous, String next) {
+    if (!(options['summons']?.contains(next) ?? false)) return false;
+    if (previous == null) return next == 'issued';
+    return summonsTransitions[previous]?.contains(next) ?? false;
+  }
+
   static bool validDate(String value) {
     if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
     final parsed = DateTime.tryParse(value);

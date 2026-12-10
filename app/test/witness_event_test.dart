@@ -36,7 +36,23 @@ void main() {
     expect(() => WitnessEvent.validateLinks(events, 7, {5: 8}, {}),
         throwsFormatException);
   });
+  test('summons status transitions follow the W04 lifecycle', () {
+    expect(WitnessEvent.canTransitionSummons(null, 'issued'), isTrue);
+    expect(WitnessEvent.canTransitionSummons(null, 'served'), isFalse);
+    expect(WitnessEvent.canTransitionSummons('issued', 'service_pending'), isTrue);
+    expect(WitnessEvent.canTransitionSummons('issued', 'served'), isTrue);
+    expect(WitnessEvent.canTransitionSummons('service_pending', 'failed'), isTrue);
+    expect(WitnessEvent.canTransitionSummons('served', 'returned'), isTrue);
+    expect(WitnessEvent.canTransitionSummons('failed', 'issued'), isTrue);
+    expect(WitnessEvent.canTransitionSummons('returned', 'issued'), isTrue);
+    expect(WitnessEvent.canTransitionSummons('served', 'failed'), isFalse);
+    expect(WitnessEvent.canTransitionSummons('returned', 'served'), isFalse);
+    expect(WitnessEvent.canTransitionSummons('issued', 'invalid'), isFalse);
+  });
+
   test('legacy history is unknown, not zero or complete', () {
+    expect(WitnessEvent.pendingState(WitnessEvent.decode(null)), 'unknown');
+  });  test('legacy history is unknown, not zero or complete', () {
     expect(WitnessEvent.pendingState(WitnessEvent.decode(null)), 'unknown');
   });
 }

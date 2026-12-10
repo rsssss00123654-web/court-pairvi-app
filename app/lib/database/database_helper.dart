@@ -2308,20 +2308,11 @@ class DatabaseHelper {
       }
       final history = WitnessEvent.decode(rows.single['event_history_json']);
       final previous = WitnessEvent.latest(history, 'summons')?.status;
-      if (event.kind == 'summons' && previous == null && event.status != 'issued') {
-        throw StateError('पहले समन जारी होने का रिकॉर्ड दर्ज करें।');
-      }
-      if (event.kind == 'summons' && previous != null) {
-        const transitions = <String, List<String>>{
-          'issued': ['service_pending', 'served', 'failed', 'returned'],
-          'service_pending': ['served', 'failed', 'returned'],
-          'served': ['returned', 'issued'],
-          'failed': ['returned', 'issued'],
-          'returned': ['issued'],
-        };
-        if (!(transitions[previous]?.contains(event.status) ?? false)) {
-          throw StateError('समन स्थिति का परिवर्तन अमान्य है।');
-        }
+      if (event.kind == 'summons' &&
+          !WitnessEvent.canTransitionSummons(previous, event.status)) {
+        throw StateError(previous == null
+            ? 'पहले समन जारी होने का रिकॉर्ड दर्ज करें।'
+            : 'समन स्थिति का परिवर्तन अमान्य है।');
       }
       final changed = await txn.update(tableWitnesses,
           {'event_history_json': WitnessEvent.encode([...history, event])},
