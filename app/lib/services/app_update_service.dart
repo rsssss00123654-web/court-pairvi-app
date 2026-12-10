@@ -1,0 +1,275 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+class AppUpdateRelease {
+  const AppUpdateRelease({
+    required this.version,
+    required this.buildNumber,
+    required this.tag,
+    required this.apkUrl,
+    required this.sha256,
+    required this.releaseNotes,
+  });
+
+  final String version;
+  final int buildNumber;
+  final String tag;
+  final Uri apkUrl;
+  final String sha256;
+  final String releaseNotes;
+
+  factory AppUpdateRelease.fromJson(Map<String, dynamic> json) {
+    final version = json['version'];
+    final buildNumber = json['buildNumber'];
+    final tag = json['tag'];
+    final apkUrlRaw = json['apkUrl'];
+    final digest = json['sha256'];
+    final notes = json['releaseNotes'];
+
+    if (version is! String ||
+        !RegExp(r'^\\d+(?:\\.\\d+){1,3}$').hasMatch(version) ||
+        buildNumber is! int ||
+        buildNumber < 1 ||
+        tag != 'v$version' ||
+        apkUrlRaw is! String ||
+        digest is! String ||
+        !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(digest) ||
+        notes is! String) {
+      throw const FormatException('अपडेट manifest का प्रारूप अमान्य है।');
+    }
+
+    final apkUrl = Uri.tryParse(apkUrlRaw);
+    final expectedPrefix =
+        'https://github.com/rsssss00123654-web/court-pairvi-app/releases/download/$tag/';
+    if (apkUrl == null ||
+        apkUrl.scheme != 'https' ||
+        apkUrl.host != 'github.com' ||
+        !apkUrl.toString().startsWith(expectedPrefix) ||
+        !apkUrl.path.endsWith('/court-pairvi-register.apk') ||
+        apkUrl.hasQuery ||
+        apkUrl.hasFragment) {
+      throw const FormatException('अपडेट APK का डाउनलोड पता मान्य नहीं है।');
+    }
+
+    if (notes.length > 12000) {
+      throw const FormatException('अपडेट विवरण बहुत बड़ा है।');
+    }
+
+    return AppUpdateRelease(
+      version: version,
+      buildNumber: buildNumber,
+      tag: tag,
+      apkUrl: apkUrl,
+      sha256: digest.toLowerCase(),
+      releaseNotes: notes,
+    );
+  }
+
+  bool isNewerThan({
+    required String currentVersion,
+    required int currentBuildNumber,
+  }) {
+    final candidate = version.split('.').map(int.parse).toList();
+    final installed = currentVersion.split('.').map(int.tryParse).toList();
+    if (installed.any((part) => part == null)) {
+      throw const FormatException('इंस्टॉल किए गए ऐप का version अमान्य है।');
+    }
+
+    final length = candidate.length > installed.length
+        ? candidate.length
+        : installed.length;
+    for (var index = 0; index < length; index++) {
+      final next = index < candidate.length ? candidate[index] : 0;
+      final current = index < installed.length ? installed[index]! : 0;
+      if (next != current) return next > current;
+    }
+    return buildNumber > currentBuildNumber;
+  }
+}
+
+class AppUpdateDownloadProgress {
+  const AppUpdateDownloadProgress({
+    required this.receivedBytes,
+    required this.totalBytes,
+  });
+
+  final int receivedBytes;
+  final int totalBytes;
+
+  double? get fraction =>
+      totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : null;
+}
+
+enum AppUpdateInstallResult { installerOpened, permissionRequired }
+
+class AppUpdateService {
+  AppUpdateService({HttpClient? httpClient}) : _httpClient = httpClient;
+
+  static const String _manifestUrl =
+      'https://github.com/rsssss00123654-web/court-pairvi-app/releases/latest/download/latest.json';
+  static const MethodChannel _installerChannel =
+      MethodChannel('com.pairvi.register/app_update_installer');
+  static const int _maxManifestBytes = 256 * 1024;
+  static const int _maxApkBytes = 150 * 1024 * 1024;
+
+  final HttpClient? _httpClient;
+
+  Future<AppUpdateRelease?> checkForUpdate() async {
+    final client = _httpClient ?? HttpClient();
+    client.connectionTimeout = const Duration(seconds: 20);
+    try {
+      final request = await client.getUrl(Uri.parse(_manifestUrl)).timeout(
+            const Duration(seconds: 25),
+          );
+      request.headers.set(HttpHeaders.userAgentHeader, 'CourtPairviRegister');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      final response =
+          await request.close().timeout(const Duration(seconds: 30));
+      if (response.statusCode != HttpStatus.ok) {
+        await response.drain<void>();
+        throw HttpException(
+          'अपडेट सर्वर ने HTTP ${response.statusCode} लौटाया।',
+          uri: Uri.parse(_manifestUrl),
+        );
+      }
+
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        if (bytes.length + chunk.length > _maxManifestBytes) {
+          throw const FormatException('अपडेट manifest निर्धारित सीमा से बड़ा है।');
+        }
+        bytes.addAll(chunk);
+      }
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('अपडेट manifest पढ़ा नहीं जा सका।');
+      }
+
+      final release = AppUpdateRelease.fromJson(decoded);
+      final installed = await PackageInfo.fromPlatform();
+      final currentBuild = int.tryParse(installed.buildNumber) ?? 0;
+      return release.isNewerThan(
+        currentVersion: installed.version,
+        currentBuildNumber: currentBuild,
+      )
+          ? release
+          : null;
+    } finally {
+      if (_httpClient == null) client.close(force: true);
+    }
+  }
+
+  Future<File> downloadAndVerify(
+    AppUpdateRelease release, {
+    void Function(AppUpdateDownloadProgress progress)? onProgress,
+  }) async {
+    final client = _httpClient ?? HttpClient();
+    client.connectionTimeout = const Duration(seconds: 20);
+    final temporaryDirectory = await getTemporaryDirectory();
+    final safeVersion = release.version.replaceAll('.', '_');
+    final outputFile = File(
+      p.join(temporaryDirectory.path, 'court-pairvi-update-$safeVersion.apk'),
+    );
+    final partialFile = File('${outputFile.path}.part');
+
+    try {
+      if (await partialFile.exists()) await partialFile.delete();
+      final request = await client.getUrl(release.apkUrl).timeout(
+            const Duration(seconds: 25),
+          );
+      request.headers.set(HttpHeaders.userAgentHeader, 'CourtPairviRegister');
+      final response =
+          await request.close().timeout(const Duration(seconds: 30));
+      if (response.statusCode != HttpStatus.ok) {
+        await response.drain<void>();
+        throw HttpException('APK डाउनलोड नहीं हो सका (HTTP ${response.statusCode})।');
+      }
+      if (response.contentLength > _maxApkBytes) {
+        await response.drain<void>();
+        throw const FormatException('APK फ़ाइल निर्धारित आकार सीमा से बड़ी है।');
+      }
+
+      final digestSink = AccumulatorSink<Digest>();
+      final digestInput = sha256.startChunkedConversion(digestSink);
+      final output = await partialFile.open(mode: FileMode.write);
+      var received = 0;
+      var outputClosed = false;
+      try {
+        await for (final chunk in response) {
+          received += chunk.length;
+          if (received > _maxApkBytes) {
+            throw const FormatException('APK डाउनलोड आकार सीमा से अधिक है।');
+          }
+          digestInput.add(chunk);
+          await output.writeFrom(chunk);
+          onProgress?.call(
+            AppUpdateDownloadProgress(
+              receivedBytes: received,
+              totalBytes: response.contentLength,
+            ),
+          );
+        }
+        await output.flush();
+        await output.close();
+        outputClosed = true;
+      } finally {
+        if (!outputClosed) {
+          try {
+            await output.close();
+          } catch (_) {
+            // Preserve the original download/write failure.
+          }
+        }
+      }
+      digestInput.close();
+
+      if (received == 0 || digestSink.events.single.toString() != release.sha256) {
+        throw const FormatException(
+          'डाउनलोड की गई APK का SHA-256 मेल नहीं खाता। सुरक्षा के लिए इंस्टॉलेशन रोका गया।',
+        );
+      }
+
+      if (await outputFile.exists()) await outputFile.delete();
+      return await partialFile.rename(outputFile.path);
+    } catch (_) {
+      if (await partialFile.exists()) {
+        try {
+          await partialFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      if (_httpClient == null) client.close(force: true);
+    }
+  }
+
+  Future<AppUpdateInstallResult> launchInstaller(File apk) async {
+    if (!await apk.exists() ||
+        !apk.path.toLowerCase().endsWith('.apk') ||
+        await apk.length() == 0) {
+      throw const FileSystemException('सत्यापित APK फ़ाइल उपलब्ध नहीं है।');
+    }
+
+    final allowed = await _installerChannel.invokeMethod<bool>(
+          'canRequestPackageInstalls',
+        ) ??
+        false;
+    if (!allowed) {
+      await _installerChannel.invokeMethod<void>('openInstallPermissionSettings');
+      return AppUpdateInstallResult.permissionRequired;
+    }
+
+    await _installerChannel.invokeMethod<void>(
+      'installApk',
+      {'path': apk.path},
+    );
+    return AppUpdateInstallResult.installerOpened;
+  }
+}
