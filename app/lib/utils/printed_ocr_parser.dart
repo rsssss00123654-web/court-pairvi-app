@@ -3,7 +3,8 @@ class OcrCandidate {
   final String key, value, rawLine;
   final int line;
   final String? phone, role;
-  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role});
+  final int page;
+  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.page = 1});
   bool get isPerson => key == 'witness' || key == 'accused';
   String get confidence => 'UNKNOWN';
 }
@@ -11,7 +12,8 @@ class OcrCandidate {
 class OcrDraft {
   final List<OcrCandidate> candidates;
   final String rawText;
-  const OcrDraft(this.candidates, this.rawText);
+  final int pageCount;
+  const OcrDraft(this.candidates, this.rawText, {this.pageCount = 1});
   bool hasConflict(String key) => candidates.where((c) => c.key == key)
       .map((c) => c.value).toSet().length > 1;
 }
@@ -55,6 +57,31 @@ class PrintedOcrParser {
   static bool _nameOnly(String value) => value.length <= 120 &&
       RegExp(r'^[A-Za-z\u0900-\u0963\u0970-\u097F .]+$').hasMatch(value) &&
       !RegExp(r'(?:पुत्र|पुत्री|पत्नी|निवासी|पता|मोबाइल|थाना|जनपद|विवेचक|धारा|दिनांक|\b(?:address|phone|father|son|wife|district)\b)', caseSensitive: false).hasMatch(value);
+
+  static const maxPages = 20;
+  static const maxTextChars = 200000;
+
+  static OcrDraft parsePages(List<String> pages) {
+    if (pages.isEmpty || pages.length > maxPages) {
+      throw ArgumentError('OCR page count out of bounds');
+    }
+    if (pages.fold<int>(0, (sum, text) => sum + text.length) > maxTextChars) {
+      throw ArgumentError('OCR text size out of bounds');
+    }
+    final all = <OcrCandidate>[];
+    final raw = <String>[];
+    for (var i = 0; i < pages.length; i++) {
+      final page = i + 1;
+      // Parse independently; do not infer a person's role across page boundaries.
+      final draft = parse(pages[i]);
+      raw.add('--- पृष्ठ $page ---\n${draft.rawText}');
+      for (final c in draft.candidates) {
+        all.add(OcrCandidate(c.key, c.value, c.rawLine, c.line,
+            phone: c.phone, role: c.role, page: page));
+      }
+    }
+    return OcrDraft(List.unmodifiable(all), raw.join('\n\n'), pageCount: pages.length);
+  }
 
   static OcrDraft parse(String text) {
     final candidates = <OcrCandidate>[];
