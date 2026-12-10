@@ -559,6 +559,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     'parties': _partiesCtrl, 'officer': _officerCtrl,
     'chargesheet_date': _csDateCtrl, 'cognizance_date': _cogDateCtrl,
     'charge_date': _chargeDateCtrl,
+    'chief_exam': _chiefExamCtrl, 'cross_exam': _crossExamCtrl,
+    're_exam': _reExamCtrl, 'remaining_witnesses': _remWitCtrl,
+    'next_action': _nextActionCtrl, 'remarks': _remarksCtrl,
+    'disposal_note': _disposalNoteCtrl,
   };
 
   String _ocrCurrent(OcrCandidate c) {
@@ -603,7 +607,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       case 'stage': _caseStage = c.value; break;
       case 'file_category': _fileCategory = c.value; break;
       case 'next_date': _nextDate = DateTime.parse(c.value); break;
-      case 'witness': _witnessDrafts.add(_WitnessDraft(name: c.value)); break;
+      case 'witness':
+        _witnessDrafts.add(_WitnessDraft(name: c.value, role: c.role ?? '', phone: c.phone ?? ''));
+        break;
       case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value)); break;
     }
   }
@@ -622,6 +628,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         content: SizedBox(width: 520, height: 420, child: Column(children: [
           const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल फोटो से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
           Text('चयनित: ${selected.length} / ${candidates.length}'),
+          TextButton(onPressed: () => setDlg(() {
+            for (var i = 0; i < candidates.length; i++) {
+              final c = candidates[i];
+              if (c.isPerson && _ocrCanApply(c) && _ocrCurrent(c).isEmpty) {
+                selected.add(i);
+              }
+            }
+          }), child: const Text('सभी नए साक्षी / अभियुक्त चुनें')),
           Expanded(child: ListView.builder(
             itemCount: candidates.length + 1,
             itemBuilder: (_, index) {
@@ -637,6 +651,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 value: selected.contains(index),
                 title: Text('${PrintedOcrParser.labels[c.key]}: ${c.value}'),
                 subtitle: Text('पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
+                    '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
+                    '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
                     '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
                     '${current.isNotEmpty ? "\nवर्तमान: $current" : ""}'
                     '${!allowed ? "\nयह मान मैन्युअल जाँच के लिए है" : ""}'),
