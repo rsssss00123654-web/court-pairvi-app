@@ -204,7 +204,7 @@ class _BackupScreenState extends State<BackupScreen> {
         try {
           // Android document providers do not consistently expose custom
           // extensions as a selectable MIME type. Open the system picker for
-          // any document, then enforce the .pairvi extension ourselves.
+          // any document; authenticated content inspection validates the file.
           picked = await FilePicker.platform.pickFiles(
             type: FileType.any,
             allowMultiple: false,
