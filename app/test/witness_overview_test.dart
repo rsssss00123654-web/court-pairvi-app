@@ -15,6 +15,25 @@ void main() {
     expect(WitnessOverview.reminderTimes('2026-12-21', [1]).single,
         DateTime.utc(2026,12,20,3,30));
   });
+  test('Hindi search matches witness name and case number', () {
+    const row = WitnessOverview(
+      id: 8,
+      caseId: 3,
+      name: 'सीमा देवी',
+      caseNumber: '142/2026',
+      caseDate: '2026-12-20',
+      activeCase: true,
+      archived: false,
+      events: [],
+      offsets: [],
+      testimonyDate: '',
+    );
+    expect(row.matchesQuery('सीमा'), isTrue);
+    expect(row.matchesQuery('142/2026'), isTrue);
+    expect(row.matchesQuery('अज्ञात'), isFalse);
+    expect(row.matchesQuery('   '), isTrue);
+  });
+
   test('report exports Hindi statuses and the full dated summons history', () {
     const row = WitnessOverview(
       id: 5,

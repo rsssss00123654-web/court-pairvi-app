@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
+import '../models/case_model.dart';
+import 'witness_history_screen.dart';
 import '../models/witness_overview.dart';
 import '../services/witness_reminder_service.dart';
 import '../utils/constants.dart';
@@ -31,6 +33,32 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
       if (mounted) setState(() { _rows = rows; _failed = false; });
     } catch (_) {
       if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  Future<void> _openWitnessHistory(WitnessOverview row) async {
+    try {
+      final db = DatabaseHelper.instance;
+      final witnesses = await db.getWitnesses(row.caseId);
+      final witness = witnesses.firstWhere((item) => item.id == row.id);
+      final hearings = await db.getHearingHistory(row.caseId);
+      final attachments = await db.getAttachments(row.caseId);
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+        builder: (_) => WitnessHistoryScreen(
+          witness: witness,
+          hearings: hearings,
+          attachments: attachments,
+          readOnly: false,
+        ),
+      ));
+      await _load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('साक्षी का इतिहास नहीं खुल सका।'),
+        ));
+      }
     }
   }
 
@@ -105,7 +133,7 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
     final rows = _rows;
     final visible = (rows ?? <WitnessOverview>[]).where((row) =>
         (row.state == 'pending' || row.state == 'unknown') &&
-        '${row.name} ${row.caseNumber}'.toLowerCase().contains(_query.toLowerCase())).toList();
+        row.matchesQuery(_query)).toList();
     return Scaffold(appBar: AppBar(title: const Text('संयुक्त साक्षी सूची'),
       actions: [IconButton(tooltip: 'गोपनीय रिपोर्ट साझा करें', icon: const Icon(Icons.share),
           onPressed: rows == null || _failed ? null : () => _export(rows))]),
@@ -119,6 +147,7 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
               ...visible.map((row) => Card(child: ListTile(
                 title: Text(row.name),
                 subtitle: Text('${row.caseNumber} | ${row.state == 'pending' ? 'लंबित' : 'अज्ञात'}\nगवाही: ${row.testimonyDate.isEmpty ? 'निर्धारित नहीं' : row.testimonyDate}'),
+                onTap: () => _openWitnessHistory(row),
                 trailing: IconButton(tooltip: 'रिमाइंडर', icon: const Icon(Icons.notifications_outlined),
                     onPressed: _busy ? null : () => _editReminder(row)),
               ))),

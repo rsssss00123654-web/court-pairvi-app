@@ -20,6 +20,12 @@ class WitnessOverview {
   String get state => WitnessEvent.pendingState(events,
       archived: archived || !activeCase);
 
+  bool matchesQuery(String query) {
+    final normalized = query.trim().toLowerCase();
+    return normalized.isEmpty ||
+        '$name $caseNumber'.toLowerCase().contains(normalized);
+  }
+
   factory WitnessOverview.fromMap(Map<String, Object?> row) {
     return WitnessOverview(id: row['id'] as int, caseId: row['case_id'] as int,
         name: row['name'] as String, caseNumber: row['mukadma_no'] as String,
