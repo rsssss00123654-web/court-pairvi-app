@@ -196,6 +196,108 @@ void main() {
     );
   });
 
+  test('legacy backup inspection validates attachments before verified preview', () async {
+    const password = 'synthetic-legacy-backup-password';
+    final salt = List<int>.filled(16, 5);
+    final wrappingKey = await Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: 600000,
+      bits: 256,
+    ).deriveKey(
+      secretKey: SecretKey(utf8.encode(password)),
+      nonce: salt,
+    );
+    final support = await Directory.systemTemp.createTemp('pairvi-legacy-support-');
+    final temporary = await Directory.systemTemp.createTemp('pairvi-legacy-cache-');
+    final outside = await Directory.systemTemp.createTemp('pairvi-legacy-input-');
+    try {
+      Future<File> createLegacyBackup({
+        required String fileName,
+        required String encodedContent,
+        required int nonceSeed,
+      }) async {
+        final tables = <String, dynamic>{
+          for (final table in BackupManifest.tableNames)
+            table: table == 'case_attachments'
+                ? <Map<String, dynamic>>[
+                    {
+                      'id': 1,
+                      'case_id': 1,
+                      'file_name': 'synthetic.jpg',
+                      'file_type': 'image',
+                      'content': encodedContent,
+                    },
+                  ]
+                : <Map<String, dynamic>>[],
+        };
+        final payload = <String, dynamic>{
+          'format': 'court-pairvi-encrypted-backup',
+          'version': 2,
+          'createdAt': '2026-12-09T00:00:00.000Z',
+          'auditKey': 'synthetic-legacy-audit-key',
+          'tables': tables,
+        };
+        final box = await AesGcm.with256bits().encrypt(
+          utf8.encode(jsonEncode(payload)),
+          secretKey: wrappingKey,
+          nonce: List<int>.generate(12, (index) => nonceSeed + index),
+        );
+        final file = File(p.join(outside.path, fileName));
+        await file.writeAsString(jsonEncode({
+          'format': 'court-pairvi-encrypted-backup',
+          'version': 1,
+          'kdf': 'PBKDF2-HMAC-SHA256',
+          'iterations': 600000,
+          'cipher': 'AES-256-GCM',
+          'salt': base64Encode(salt),
+          'nonce': base64Encode(box.nonce),
+          'mac': base64Encode(box.mac.bytes),
+          'data': base64Encode(box.cipherText),
+        }));
+        return file;
+      }
+
+      final service = PortableBackupService(
+        crypto: _CopyOnlyStreamingCrypto(),
+        supportDirectory: support,
+        temporaryDirectory: temporary,
+      );
+
+      final validBackup = await createLegacyBackup(
+        fileName: 'legacy-valid.pairvi',
+        encodedContent: base64Encode([1, 2, 3]),
+        nonceSeed: 1,
+      );
+      final validInspection = await service.inspect(validBackup, password);
+      expect(validInspection.formatVersion, 2);
+      expect(validInspection.attachmentCount, 1);
+
+      final emptyAttachmentBackup = await createLegacyBackup(
+        fileName: 'legacy-empty-attachment.pairvi',
+        encodedContent: '',
+        nonceSeed: 20,
+      );
+      await expectLater(
+        service.inspect(emptyAttachmentBackup, password),
+        throwsA(isA<FormatException>()),
+      );
+
+      final malformedAttachmentBackup = await createLegacyBackup(
+        fileName: 'legacy-malformed-attachment.pairvi',
+        encodedContent: 'not-base64!',
+        nonceSeed: 40,
+      );
+      await expectLater(
+        service.inspect(malformedAttachmentBackup, password),
+        throwsA(isA<FormatException>()),
+      );
+    } finally {
+      await support.delete(recursive: true);
+      await temporary.delete(recursive: true);
+      await outside.delete(recursive: true);
+    }
+  });
+
   test('streamed container inspection authenticates wrapped key and manifest', () async {
     const password = 'synthetic-backup-password-123';
     final support = await Directory.systemTemp.createTemp('pairvi-support-test-');
