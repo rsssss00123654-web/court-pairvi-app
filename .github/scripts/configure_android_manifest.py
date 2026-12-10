@@ -117,10 +117,10 @@ def configure_manifest(manifest_path: Path) -> None:
     xml_directory.mkdir(parents=True, exist_ok=True)
     paths_file = xml_directory / "app_update_file_paths.xml"
     paths_file.write_text(
-        '<?xml version="1.0" encoding="utf-8"?>\\n'
-        '<paths xmlns:android="http://schemas.android.com/apk/res/android">\\n'
-        '    <cache-path name="verified_update_apk" path="." />\\n'
-        '</paths>\\n',
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<paths xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <cache-path name="verified_update_apk" path="." />\n'
+        '</paths>\n',
         encoding="utf-8",
     )
 
