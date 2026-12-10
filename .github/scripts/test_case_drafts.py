@@ -142,7 +142,8 @@ for required_text in (
     "_pendingAttachments.isNotEmpty",
     "_recoveringCameraData",
     "if (_recoveringCameraData)",
-    "_recoveringCameraData ? null : _save",
+    "onPressed: _saving || _draftRestoreError || _recoveringCameraData || (widget.existingCase != null && _loadedWitnessIds == null) ? null : _save,",
+    "if (widget.existingCase != null && _loadedWitnessIds == null) return;",
     "ड्राफ्ट सक्रिय मुकदमा/डैशबोर्ड की गिनती में शामिल नहीं होगा",
 ):
     if required_text not in form:
