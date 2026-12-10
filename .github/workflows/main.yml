@@ -16,7 +16,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A tag must point to a commit already merged into main, and its version
+  # must match pubspec.yaml. This job has no signing secrets.
+  validate_release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout tagged source and full history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Validate trusted release commit before signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main --no-tags
+          python3 .github/scripts/validate_release_ref.py
+
   build:
+    needs: validate_release
+    # validate_release is intentionally skipped for PRs, main pushes and manual
+    # main builds. A failed tag validation must prevent the build entirely.
+    if: always() && (needs.validate_release.result == 'success' || needs.validate_release.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -202,9 +226,13 @@ jobs:
           python3 .github/scripts/audit_android_permissions.py app/android/app/src/main/AndroidManifest.xml app/pubspec.yaml
           python3 .github/scripts/test_android_permissions.py
 
-      # Secrets are injected only into this non-PR step; PR workflows never receive them.
+      # The keystore is available only to trusted main builds or a tag
+      # which passed the secret-free validate_release job.
       - name: Prepare Android release signing
-        if: github.event_name != 'pull_request'
+        if: |
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.validate_release.result == 'success')
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -383,6 +411,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/test_app_update_contract.py
+
+      - name: Test release signing trust guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_release_signing_guard.py
 
       - name: Analyze, test and build APK
         shell: bash
