@@ -56,6 +56,8 @@ def configure_manifest(manifest_path: Path) -> None:
     ensure_permission("android.permission.POST_NOTIFICATIONS")
     ensure_permission("android.permission.RECEIVE_BOOT_COMPLETED")
     ensure_permission("android.permission.USE_BIOMETRIC")
+    ensure_permission("android.permission.INTERNET")
+    ensure_permission("android.permission.REQUEST_INSTALL_PACKAGES")
 
     # Make the v2 embedding marker explicit instead of depending on whatever
     # flutter create happened to leave in a pre-existing/partially generated app.
@@ -83,6 +85,45 @@ def configure_manifest(manifest_path: Path) -> None:
         ),
     )
 
+    # A private cache-only provider lets Android's package installer read the
+    # verified APK without exposing the app's database or attachment vault.
+    update_authority = "${applicationId}.updatefileprovider"
+    update_providers = [
+        node for node in app.findall("provider")
+        if node.get(ANDROID + "authorities") == update_authority
+    ]
+    update_provider = update_providers[0] if update_providers else ET.SubElement(
+        app, "provider"
+    )
+    update_provider.set(ANDROID + "name", "androidx.core.content.FileProvider")
+    update_provider.set(ANDROID + "authorities", update_authority)
+    update_provider.set(ANDROID + "exported", "false")
+    update_provider.set(ANDROID + "grantUriPermissions", "true")
+    for duplicate in update_providers[1:]:
+        app.remove(duplicate)
+    paths_meta = [
+        node for node in update_provider.findall("meta-data")
+        if node.get(ANDROID + "name") == "android.support.FILE_PROVIDER_PATHS"
+    ]
+    paths_node = paths_meta[0] if paths_meta else ET.SubElement(
+        update_provider, "meta-data"
+    )
+    paths_node.set(ANDROID + "name", "android.support.FILE_PROVIDER_PATHS")
+    paths_node.set(ANDROID + "resource", "@xml/app_update_file_paths")
+    for duplicate in paths_meta[1:]:
+        update_provider.remove(duplicate)
+
+    xml_directory = manifest_path.parent / "res" / "xml"
+    xml_directory.mkdir(parents=True, exist_ok=True)
+    paths_file = xml_directory / "app_update_file_paths.xml"
+    paths_file.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<paths xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <cache-path name="verified_update_apk" path="." />\n'
+        '</paths>\n',
+        encoding="utf-8",
+    )
+
     tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
 
     # Fail closed if a future edit accidentally stops producing the required
@@ -103,6 +144,8 @@ def configure_manifest(manifest_path: Path) -> None:
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.USE_BIOMETRIC",
+        "android.permission.INTERNET",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
     ):
         if not any(item.get(ANDROID + "name") == permission
                    for item in verified.findall("uses-permission")):
@@ -129,6 +172,18 @@ def configure_manifest(manifest_path: Path) -> None:
         "android.intent.action.MY_PACKAGE_REPLACED",
     }.issubset(boot_actions):
         raise SystemExit("Scheduled reminder boot actions are incomplete")
+
+    provider = next(
+        (
+            item for item in verified_app.findall("provider")
+            if item.get(ANDROID + "authorities") == "${applicationId}.updatefileprovider"
+        ),
+        None,
+    )
+    if provider is None or provider.get(ANDROID + "exported") != "false":
+        raise SystemExit("Verified APK FileProvider is missing or exported")
+    if not (manifest_path.parent / "res" / "xml" / "app_update_file_paths.xml").is_file():
+        raise SystemExit("Verified APK FileProvider paths resource is missing")
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

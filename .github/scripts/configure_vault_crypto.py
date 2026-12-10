@@ -29,6 +29,7 @@ replacement = """class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         DocumentVaultChannel.register(this, flutterEngine)
         HealthCheckChannel.register(this, flutterEngine)
+        AppUpdateInstallerChannel.register(this, flutterEngine)
     }
 }"""
 source, count = activity_class.subn(replacement, source, count=1)
@@ -324,3 +325,95 @@ health_channel_source = health_channel_source.replace("__PACKAGE__", package_nam
 (activity_path.parent / "HealthCheckChannel.kt").write_text(
     health_channel_source, encoding="utf-8"
 )
+
+
+app_update_channel_source = r'''package __PACKAGE__
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+
+internal object AppUpdateInstallerChannel {
+    private const val CHANNEL = "com.pairvi.register/app_update_installer"
+    private const val APK_MIME = "application/vnd.android.package-archive"
+    private const val MAX_APK_BYTES = 150L * 1024L * 1024L
+
+    fun register(activity: FlutterFragmentActivity, engine: FlutterEngine) {
+        MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "canRequestPackageInstalls" -> {
+                        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                            activity.packageManager.canRequestPackageInstalls()
+                        result.success(allowed)
+                    }
+                    "openInstallPermissionSettings" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:${activity.packageName}")
+                                )
+                                activity.startActivity(intent)
+                            }
+                            result.success(null)
+                        } catch (error: Exception) {
+                            result.error(
+                                "UPDATE_PERMISSION_SETTINGS_FAILED",
+                                "Could not open Android install permission settings.",
+                                null
+                            )
+                        }
+                    }
+                    "installApk" -> {
+                        try {
+                            val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                            val suppliedPath = args["path"] as? String
+                                ?: error("Missing APK path")
+                            val apk = File(suppliedPath).canonicalFile
+                            val cacheRoot = activity.cacheDir.canonicalFile
+                            require(apk.isFile && apk.parentFile == cacheRoot)
+                            require(apk.name.endsWith(".apk", ignoreCase = true))
+                            require(apk.length() in 1L..MAX_APK_BYTES)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                !activity.packageManager.canRequestPackageInstalls()
+                            ) {
+                                error("Allow this app to install unknown apps in Android settings.")
+                            }
+
+                            val uri = FileProvider.getUriForFile(
+                                activity,
+                                "${activity.packageName}.updatefileprovider",
+                                apk
+                            )
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, APK_MIME)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            activity.startActivity(intent)
+                            result.success(null)
+                        } catch (error: Exception) {
+                            result.error(
+                                "UPDATE_INSTALLER_FAILED",
+                                error.message ?: "Android package installer could not be opened.",
+                                null
+                            )
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+}
+'''
+app_update_channel_source = app_update_channel_source.replace("__PACKAGE__", package_name)
+(activity_path.parent / "AppUpdateInstallerChannel.kt").write_text(
+    app_update_channel_source, encoding="utf-8"
+)
+print("Configured Android verified APK installer bridge.")
