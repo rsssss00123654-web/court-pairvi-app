@@ -10,6 +10,7 @@ import '../services/attachment_vault_service.dart';
 import '../services/document_vault_storage.dart';
 import '../services/audit_trail_service.dart';
 import 'secure_settings.dart';
+import 'backup_manifest.dart';
 
 /// Password-protected, authenticated backup. Restore is intentionally limited
 /// to an empty register so an accidental import cannot overwrite live records.
@@ -27,7 +28,7 @@ class FullBackup {
     AuditTrailService.tableName,
   ];
   static const _maxPayloadBytes = 64 * 1024 * 1024;
-  static const _maxAttachmentBytes = 40 * 1024 * 1024;
+  static const _maxAttachmentBytes = BackupManifest.maxAttachmentBytes;
   static const _iterations = 600000;
 
   static Future<SecretKey> _deriveKey(String password, List<int> salt) {
