@@ -196,6 +196,7 @@ class _BackupScreenState extends State<BackupScreen> {
     }
 
     setState(() => _busy = true);
+    File? stagedRestoreFile;
     try {
       if (restore) {
         FilePickerResult? picked;
@@ -206,7 +207,9 @@ class _BackupScreenState extends State<BackupScreen> {
           picked = await FilePicker.platform.pickFiles(
             type: FileType.any,
             allowMultiple: false,
-            withData: false,
+            // Android document providers may return content:// URIs.
+            // Read bytes so the selected backup can be staged locally.
+            withData: true,
           );
         } catch (error) {
           if (mounted) {
@@ -217,19 +220,28 @@ class _BackupScreenState extends State<BackupScreen> {
         if (!mounted || picked == null || picked.files.isEmpty) return;
 
         final selected = picked.files.single;
-        final selectedPath = selected.path;
-        if (selectedPath == null || selectedPath.isEmpty) {
-          _snack('चुनी गई फ़ाइल का स्थानीय पथ नहीं मिला। फ़ाइल को पहले फ़ोन में डाउनलोड करें और फिर चुनें।');
-          return;
-        }
         if (!selected.name.toLowerCase().endsWith('.pairvi')) {
           _snack('कृपया .pairvi encrypted backup फ़ाइल चुनें।');
           return;
         }
-        final selectedFile = File(selectedPath);
-        if (!await selectedFile.exists()) {
-          _snack('चुनी गई backup फ़ाइल इस स्थान पर उपलब्ध नहीं है। उसे Downloads में सेव करके फिर चुनें।');
-          return;
+        File selectedFile;
+        final selectedBytes = selected.bytes;
+        if (selectedBytes != null && selectedBytes.isNotEmpty) {
+          final tempDirectory = await getTemporaryDirectory();
+          stagedRestoreFile = File(tempDirectory.path + '/pairvi_restore_' + DateTime.now().microsecondsSinceEpoch.toString() + '.pairvi');
+          await stagedRestoreFile!.writeAsBytes(selectedBytes, flush: true);
+          selectedFile = stagedRestoreFile!;
+        } else {
+          final selectedPath = selected.path;
+          if (selectedPath == null || selectedPath.isEmpty) {
+            _snack('फ़ाइल चुनी गई, लेकिन Android से उसका डेटा नहीं मिल सका। फ़ाइल को Downloads में सेव करके दोबारा चुनें।');
+            return;
+          }
+          selectedFile = File(selectedPath);
+          if (!await selectedFile.exists()) {
+            _snack('चुनी गई backup फ़ाइल पढ़ी नहीं जा सकी। उसे Downloads में सेव करके फिर चुनें।');
+            return;
+          }
         }
         final destinationEmpty = await FullBackup.isRegisterEmpty();
         if (!destinationEmpty) {
@@ -313,6 +325,14 @@ class _BackupScreenState extends State<BackupScreen> {
     } catch (error) {
       _snack('बैकअप / Restore असफल: $error');
     } finally {
+      final staged = stagedRestoreFile;
+      if (staged != null) {
+        try {
+          if (await staged.exists()) await staged.delete();
+        } catch (_) {
+          // Startup cleanup retries stale restore work files.
+        }
+      }
       if (mounted) setState(() => _busy = false);
     }
   }
