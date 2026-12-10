@@ -31,7 +31,7 @@ class PortableBackupService {
 
   static const int _iterations = 600000;
   static const int _maxPayloadBytes = 64 * 1024 * 1024;
-  static const int _maxAttachmentBytes = 40 * 1024 * 1024;
+  static const int _maxAttachmentBytes = BackupManifest.maxAttachmentBytes;
   static const int _maxContainerBytes = 128 * 1024 * 1024;
   static const int _maxHeaderBytes = 32 * 1024;
   static const String _format = 'court-pairvi-encrypted-backup';
