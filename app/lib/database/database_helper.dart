@@ -8,6 +8,7 @@ import '../models/case_model.dart';
 import '../models/witness_edit_plan.dart';
 import '../models/witness_event.dart';
 import '../models/witness_overview.dart';
+import '../models/pending_summons_row.dart';
 import '../models/case_checklist_item.dart';
 import '../models/case_draft.dart';
 import '../models/pairvi_task.dart';
@@ -2328,6 +2329,28 @@ class DatabaseHelper {
           entityType: 'witness', entityId: '$witnessId',
           details: {'case_id': caseId, 'kind': event.kind});
     });
+  }
+
+  /// Exact hearing date; excludes disposed/archived/deleted cases and witnesses.
+  Future<List<PendingSummonsRow>> getPendingSummons(String hearingDate) async {
+    if (!WitnessEvent.validDate(hearingDate)) {
+      throw const FormatException('अग्रिम तिथि अमान्य है।');
+    }
+    final db = await database;
+    final rows = await db.rawQuery(
+        'SELECT w.id AS witness_id, w.case_id, w.name AS witness_name, '
+        'w.summon_status, w.exam_status, w.event_history_json, '
+        'c.thana, c.crime_no, c.sections, c.parties, c.court_name, '
+        'c.file_category, c.next_date '
+        'FROM $tableWitnesses w JOIN $tableCases c ON c.id = w.case_id '
+        'WHERE c.next_date = ? AND c.disposal_status = ? '
+        'AND c.archived_at_utc IS NULL AND c.deleted_at_utc IS NULL '
+        'AND w.archived_at_utc IS NULL '
+        'ORDER BY c.thana, c.court_name, c.crime_no, c.id, w.id',
+        [hearingDate, 'लंबित']);
+    final today = PendingSummonsRow.istDate(DateTime.now());
+    return rows.map((row) => PendingSummonsRow.fromMap(row, today))
+        .whereType<PendingSummonsRow>().toList(growable: false);
   }
 
   Future<List<WitnessOverview>> getWitnessOverview() async {

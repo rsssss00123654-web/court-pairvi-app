@@ -26,6 +26,7 @@ for token in (
 for path, source in (
     ("officer_report_screen.dart", officer),
     ("pdf_report_helper.dart", report),
+    ("pending_summons_pdf.dart", (root / "app/lib/utils/pending_summons_pdf.dart").read_text(encoding="utf-8")),
 ):
     if "PdfTypography.load()" not in source or "typography.table(" not in source:
         raise SystemExit(f"{path} is not using the shared shaped-text PDF renderer")
