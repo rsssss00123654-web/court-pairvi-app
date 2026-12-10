@@ -35,6 +35,7 @@ class HealthCheckService {
     CountProbe? missingVaultFileProbe,
     BackupTimestampProbe? backupTimestampProbe,
     FreeSpaceProbe? freeSpaceProbe,
+    CountProbe? legacyAttachmentCountProbe,
   })  : _integrityProbe = integrityProbe ?? _readIntegrity,
         _foreignKeyViolationProbe =
             foreignKeyViolationProbe ?? _countForeignKeyViolations,
@@ -42,7 +43,9 @@ class HealthCheckService {
             missingVaultFileProbe ?? _countMissingVaultFiles,
         _backupTimestampProbe =
             backupTimestampProbe ?? _readLastBackupTimestamp,
-        _freeSpaceProbe = freeSpaceProbe ?? _readAvailableStorageBytes;
+        _freeSpaceProbe = freeSpaceProbe ?? _readAvailableStorageBytes,
+        _legacyAttachmentCountProbe =
+            legacyAttachmentCountProbe ?? _countLegacyAttachments;
 
   static final HealthCheckService instance = HealthCheckService();
 
@@ -57,6 +60,7 @@ class HealthCheckService {
   final CountProbe _missingVaultFileProbe;
   final BackupTimestampProbe _backupTimestampProbe;
   final FreeSpaceProbe _freeSpaceProbe;
+  final CountProbe _legacyAttachmentCountProbe;
 
   Future<List<HealthCheckItem>> runChecks({DateTime? now}) async {
     final checkedAt = (now ?? DateTime.now()).toUtc();
@@ -70,6 +74,11 @@ class HealthCheckService {
         () => _checkBackupAge(checkedAt),
       ),
       await _safelyRun('storage', 'डिवाइस में खाली जगह', _checkFreeSpace),
+      await _safelyRun(
+        'legacyAttachments',
+        'पुराने Attachments की स्थिति',
+        _checkLegacyAttachments,
+      ),
     ];
   }
 
@@ -87,6 +96,7 @@ class HealthCheckService {
         'vault' => DiagnosticComponent.healthVault,
         'backup' => DiagnosticComponent.healthBackup,
         'storage' => DiagnosticComponent.healthStorage,
+        'legacyAttachments' => DiagnosticComponent.healthVault,
         _ => DiagnosticComponent.healthService,
       };
       DiagnosticsService.instance.record(
@@ -149,6 +159,24 @@ class HealthCheckService {
       action: healthy
           ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।'
           : 'फ़ाइलें दोबारा import या verified backup से restore करने से पहले मूल फ़ाइलें/बैकअप जाँचें।',
+    );
+  }
+
+  Future<HealthCheckItem> _checkLegacyAttachments() async {
+    final count = await _legacyAttachmentCountProbe();
+    final hasLegacyAttachments = count > 0;
+    return HealthCheckItem(
+      id: 'legacyAttachments',
+      title: 'पुराने Attachments की स्थिति',
+      status: hasLegacyAttachments
+          ? HealthCheckStatus.warning
+          : HealthCheckStatus.healthy,
+      detail: hasLegacyAttachments
+          ? '$count पुराने attachments अभी encrypted vault में migrate नहीं हुए हैं।'
+          : 'कोई legacy attachment शेष नहीं है।',
+      action: hasLegacyAttachments
+          ? 'पहले पूर्ण encrypted backup बनाएँ और उसे डिवाइस से अलग सुरक्षित रखें। यह जाँच केवल गिनती करती है; migration या deletion स्वतः नहीं होगा।'
+          : 'अभी किसी कार्रवाई की आवश्यकता नहीं है।',
     );
   }
 
@@ -271,6 +299,9 @@ class HealthCheckService {
     }
     return missing;
   }
+
+  static Future<int> _countLegacyAttachments() =>
+      DatabaseHelper.instance.getLegacyAttachmentCount();
 
   static Future<String?> _readLastBackupTimestamp() =>
       SecureSettings.read(lastBackupStorageKey);
