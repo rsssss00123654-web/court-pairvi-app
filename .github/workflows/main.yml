@@ -378,6 +378,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_pairvi_tasks.py
 
+      - name: Test in-app update and Android installer contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_app_update_contract.py
+
       - name: Analyze, test and build APK
         shell: bash
         run: |
