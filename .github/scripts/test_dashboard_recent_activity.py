@@ -46,7 +46,7 @@ for event_type in (
 
 if "getAuditEvents({int limit = 100})" not in database:
     raise SystemExit("D06 changed or removed the existing bounded audit-event API")
-if "Offstage(" not in lock or "offstage: _isLocked" not in lock:
-    raise SystemExit("The app lock no longer gates the dashboard view")
+if "AppLockScreen" in lock or "DeviceAuthenticationService" in lock or "_isLocked" in lock:
+    raise SystemExit("The removed mandatory app lock is still wired into the app")
 
 print("D06 recent activity regression checks passed.")
