@@ -29,7 +29,7 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
   }
 
   Future<void> _checkForUpdates({bool silent = false}) async {
-    if (_checking || _downloading) return;
+    if (!mounted || _checking || _downloading) return;
     setState(() {
       _checking = true;
       _message = silent ? null : 'नए संस्करण की जाँच हो रही है...';
