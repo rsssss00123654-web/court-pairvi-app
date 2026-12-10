@@ -351,6 +351,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_dashboard_recent_activity.py
 
+      - name: Test direct witness detail entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_witness_entry_quick_actions.py
+
       - name: Test bounded Android backup restore picker
         shell: bash
         run: |

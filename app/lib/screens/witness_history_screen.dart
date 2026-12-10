@@ -38,11 +38,10 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
     }
   }
 
-  Future<void> _add() async {
+  Future<void> _add(String kind) async {
     if (_busy || widget.readOnly || _failed) return;
     setState(() => _busy = true);
     final reason = TextEditingController();
-    String kind = 'attendance';
     String status = WitnessEvent.options[kind]!.first;
     int? hearingId;
     int? documentId;
@@ -53,22 +52,10 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
         builder: (ctx) => StatefulBuilder(builder: (ctx, setDlg) {
           final requiresHearing = WitnessEvent.requiresHearing(kind);
           return AlertDialog(
-            title: const Text('साक्षी विवरण दर्ज करें'),
+            title: Text('${WitnessEvent.kindLabels[kind]} दर्ज करें'),
             content: SingleChildScrollView(child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DropdownButtonFormField<String>(
-                  value: kind, isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'विवरण का प्रकार'),
-                  items: WitnessEvent.kindLabels.entries.map((entry) =>
-                      DropdownMenuItem(value: entry.key, child: Text(entry.value))).toList(),
-                  onChanged: (v) => setDlg(() {
-                    kind = v!;
-                    status = WitnessEvent.options[kind]!.first;
-                    hearingId = null;
-                    documentId = null;
-                  }),
-                ),
                 DropdownButtonFormField<String>(
                   key: ValueKey(kind), value: status, isExpanded: true,
                   decoration: const InputDecoration(labelText: 'स्थिति'),
@@ -159,8 +146,18 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
         Text('पुरानी परीक्षा स्थिति: ${widget.witness.examStatus} (सुनवाईवार प्रमाण नहीं)'),
         Text('लंबित स्थिति: ${const {'pending': 'लंबित', 'unknown': 'अज्ञात', 'complete': 'पूर्ण', 'excluded': 'गणना से बाहर'}[WitnessEvent.pendingState(events, archived: widget.witness.isArchived)]}'),
         Text('उपस्थिति रिकॉर्ड: ${events.where((e) => e.kind == 'attendance' && e.status == 'present').length} | अनुपस्थिति: ${events.where((e) => e.kind == 'attendance' && e.status == 'absent').length}'),
-        if (!widget.readOnly) FilledButton.icon(onPressed: _busy ? null : _add,
-            icon: const Icon(Icons.add), label: const Text('विवरण दर्ज करें')),
+        if (!widget.readOnly) ...[
+          const Text('नया विवरण — सीधे चुनें', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: WitnessEvent.kindLabels.entries.map((entry) => ActionChip(
+              label: Text(entry.value),
+              onPressed: _busy ? null : () => _add(entry.key),
+            )).toList(),
+          ),
+        ],
         if (events.isEmpty) const Text('सुनवाईवार विवरण अभी दर्ज नहीं है।'),
         ...events.reversed.map((event) => Card(child: ListTile(
           title: Text('${WitnessEvent.kindLabels[event.kind]} — ${WitnessEvent.statusLabels[event.status]}'),
