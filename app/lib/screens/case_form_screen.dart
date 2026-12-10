@@ -634,7 +634,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           TextButton(onPressed: () => setDlg(() {
             for (var i = 0; i < candidates.length; i++) {
               final c = candidates[i];
-              if (c.isPerson && _ocrCanApply(c) && _ocrCurrent(c).isEmpty) {
+              if (c.isPerson && c.identity == null && _ocrCanApply(c) && _ocrCurrent(c).isEmpty) {
                 selected.add(i);
               }
             }
@@ -656,6 +656,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 subtitle: Text('पृष्ठ ${c.page}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
+                    '${c.identity != null ? "\n${c.identity!.reviewText}\nकेवल नाम मौजूदा फॉर्म में भरेगा; संबंध/निवास/थाना/जनपद के अलग संग्रह फ़ील्ड अभी उपलब्ध नहीं हैं।" : ""}'
                     '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
                     '${current.isNotEmpty ? "\nवर्तमान: $current" : ""}'
                     '${!allowed ? "\nयह मान मैन्युअल जाँच के लिए है" : ""}'),

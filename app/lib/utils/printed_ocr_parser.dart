@@ -1,10 +1,13 @@
+import 'legal_alias_parser.dart';
+
 /// Local printed-text extraction. No inferred facts or database writes.
 class OcrCandidate {
   final String key, value, rawLine;
   final int line;
   final String? phone, role;
   final int page;
-  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.page = 1});
+  final LegalPersonIdentity? identity;
+  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.page = 1, this.identity});
   bool get isPerson => key == 'witness' || key == 'accused';
   String get confidence => 'UNKNOWN';
 }
@@ -77,7 +80,7 @@ class PrintedOcrParser {
       raw.add('--- पृष्ठ $page ---\n${draft.rawText}');
       for (final c in draft.candidates) {
         all.add(OcrCandidate(c.key, c.value, c.rawLine, c.line,
-            phone: c.phone, role: c.role, page: page));
+            phone: c.phone, role: c.role, page: page, identity: c.identity));
       }
     }
     return OcrDraft(List.unmodifiable(all), raw.join('\n\n'), pageCount: pages.length);
@@ -101,12 +104,24 @@ class PrintedOcrParser {
       final clean = value.trim();
       if (clean.isNotEmpty) candidates.add(OcrCandidate(key, clean, raw, line));
     }
+    bool addPerson(String key, String value, String raw, int line) {
+      final identity = LegalAliasParser.parse(value);
+      if (identity != null) {
+        candidates.add(OcrCandidate(key, identity.name, raw, line, identity: identity));
+        return true;
+      }
+      if (_nameOnly(value)) {
+        add(key, value, raw, line);
+        return true;
+      }
+      return false;
+    }
     final fields = <String, String>{
       'case_no': r'मुकदमा\s*(?:संख्या|सं\.?)|वाद\s*(?:संख्या|सं\.?)|case\s*(?:no\.?|number)',
       'crime_no': r'अपराध\s*(?:संख्या|सं\.?)|मु\s*\.?\s*अ\s*\.?\s*सं\s*\.?|crime\s*(?:no\.?|number)|fir\s*(?:no\.?|number)',
       'year': r'अपराध\s*वर्ष|वर्ष|(?:fir\s*)?year',
       'cnr': r'cnr(?:\s*(?:no\.?|number))?',
-      'thana': r'थाना|police\s*station',
+      'thana': r'थाना|police\s*station|p/s|ps',
       'sections': r'धारा(?:एँ|एं|यें)?|धाराएँ|u/s|sections?',
       'parties': r'पक्षकार|parties',
       'court': r'न्यायालय|court(?:\s*name)?',
@@ -180,8 +195,7 @@ class PrintedOcrParser {
           continue;
         }
         final row = RegExp(r'^\s*\d{1,3}[.)।]\s+(.+)$').firstMatch(line);
-        if (columns == null && row != null && _nameOnly(row.group(1)!.trim())) {
-          add(group, row.group(1)!, raw, i + 1);
+        if (columns == null && row != null && addPerson(group, raw.replaceFirst(RegExp(r'^[0-9०-९]{1,3}[.)।]\s+'), '').trim(), raw, i + 1)) {
           continue;
         }
         group = null;
@@ -210,9 +224,10 @@ class PrintedOcrParser {
           final parsed = date(value);
           if (parsed != null) add(key, parsed, raw, i + 1);
         } else if (key == 'witness' || key == 'accused') {
-          if (_nameOnly(value)) add(key, value, raw, i + 1);
+          addPerson(key, raw.substring(raw.indexOf(RegExp(r'[:：]')) + 1).trim(), raw, i + 1);
         } else if (value.length <= 500) {
-          add(key, raw.substring(raw.indexOf(RegExp(r'[:：]')) + 1), raw, i + 1);
+          final original = raw.substring(raw.indexOf(RegExp(r'[:：]')) + 1).trim();
+          add(key, key == 'district' ? LegalAliasParser.districtName(original) ?? original : original, raw, i + 1);
         }
         break;
       }
