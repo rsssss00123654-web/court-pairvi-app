@@ -148,3 +148,65 @@ with sqlite3.connect(":memory:") as witness_db:
     assert witness_db.execute("DELETE FROM witnesses WHERE " + guard, (3,8)).rowcount == 1
     assert witness_db.execute("SELECT id FROM witnesses ORDER BY id").fetchall() == [(1,), (2,)]
 print("Witness archive restore/purge regression checks passed.")
+
+# V2.5 witness schema migration is additive and must preserve populated v16 rows.
+upgrade = db_code.split("Future<void> _onUpgrade(Database db", 1)[1].split(
+    "/// Returns all existing records", 1
+)[0]
+witness_columns = {
+    "archived_at_utc": "TEXT",
+    "event_history_json": "TEXT NOT NULL DEFAULT '[]'",
+    "testimony_date": "TEXT NOT NULL DEFAULT ''",
+    "reminder_offsets": "TEXT NOT NULL DEFAULT ''",
+}
+for column in witness_columns:
+    assert f"tableWitnesses, '{column}'" in upgrade, (
+        f"schema upgrade is missing witness column {column}"
+    )
+create_witness_table = db_code.split("CREATE TABLE \$tableWitnesses", 1)[1].split(
+    "''');", 1
+)[0]
+for column in witness_columns:
+    assert column in create_witness_table, (
+        f"fresh witness schema is missing {column}"
+    )
+
+with sqlite3.connect(":memory:") as migration_db:
+    migration_db.execute("""
+        CREATE TABLE witnesses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            case_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL,
+            phone TEXT DEFAULT '',
+            summon_status TEXT DEFAULT 'लंबित',
+            exam_status TEXT DEFAULT 'अपरीक्षित'
+        )
+    """)
+    migration_db.execute(
+        "INSERT INTO witnesses (id, case_id, name, role, phone) VALUES (41, 7, 'राम', 'PW', '9999999999')"
+    )
+
+    def ensure_column(name, definition):
+        columns = {row[1] for row in migration_db.execute("PRAGMA table_info(witnesses)")}
+        if name not in columns:
+            migration_db.execute(
+                f"ALTER TABLE witnesses ADD COLUMN {name} {definition}"
+            )
+
+    for column, definition in witness_columns.items():
+        ensure_column(column, definition)
+    # Re-running the same migration must be idempotent.
+    for column, definition in witness_columns.items():
+        ensure_column(column, definition)
+
+    migrated = migration_db.execute(
+        "SELECT id, case_id, name, role, phone, archived_at_utc, "
+        "event_history_json, testimony_date, reminder_offsets FROM witnesses WHERE id=41"
+    ).fetchone()
+    assert migrated == (
+        41, 7, "राम", "PW", "9999999999", None, "[]", "", ""
+    )
+    assert len(migration_db.execute("PRAGMA table_info(witnesses)").fetchall()) == 11
+
+print("Witness v16-to-v17 additive migration regression checks passed.")
