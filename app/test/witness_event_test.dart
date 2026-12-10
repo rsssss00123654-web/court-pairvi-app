@@ -26,6 +26,10 @@ void main() {
   test('rejects missing reason, invalid date and foreign case links', () {
     expect(() => const WitnessEvent(kind: 'attendance', status: 'absent',
         date: '2026-12-10', hearingId: 5).validate(), throwsFormatException);
+    expect(() => const WitnessEvent(kind: 'summons', status: 'returned',
+        date: '2026-12-10').validate(), throwsFormatException);
+    expect(() => const WitnessEvent(kind: 'summons', status: 'returned',
+        date: '2026-12-10', reason: 'तामील नहीं हो सका').validate(), returnsNormally);
     expect(WitnessEvent.validDate('2026-02-30'), isFalse);
     const events = [WitnessEvent(kind: 'cross', status: 'complete',
         date: '2026-12-10', hearingId: 5)];

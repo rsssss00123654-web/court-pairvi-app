@@ -123,21 +123,31 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
       ],
     ));
     if (confirmed != true || !mounted) return;
+    File? reportFile;
     try {
       final csv = '\uFEFF${WitnessOverview.report(rows)}';
       final directory = await getTemporaryDirectory();
-      final file = File(p.join(
+      reportFile = File(p.join(
         directory.path,
         'court-pairvi-witness-report-${DateTime.now().microsecondsSinceEpoch}.csv',
       ));
-      await file.writeAsString(csv, encoding: utf8, flush: true);
+      await reportFile.writeAsString(csv, encoding: utf8, flush: true);
       await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'text/csv')],
+        [XFile(reportFile.path, mimeType: 'text/csv')],
         subject: 'गोपनीय साक्षी CSV रिपोर्ट',
       );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('रिपोर्ट साझा नहीं हुई।')));
+      }
+    } finally {
+      final file = reportFile;
+      if (file != null) {
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {
+          // A leftover temp copy is private to the app sandbox; never block UI.
+        }
       }
     }
   }

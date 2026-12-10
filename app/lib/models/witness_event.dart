@@ -62,7 +62,7 @@ class WitnessEvent {
         (requiresHearing(kind) != (hearingId != null)) ||
         (documentId != null && kind != 'summons') ||
         ((status == 'absent' || status == 'exempted' ||
-            status == 'failed' || status == 'cancelled') &&
+            status == 'failed' || status == 'returned' || status == 'cancelled') &&
             reason.trim().isEmpty)) {
       throw const FormatException('अमान्य साक्षी विवरण या कारण अनुपलब्ध।');
     }
