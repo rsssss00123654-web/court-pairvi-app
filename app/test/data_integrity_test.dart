@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/models/case_model.dart';
-import 'package:court_pairvi_register/utils/ocr_helper.dart';
+import 'package:court_pairvi_register/utils/printed_ocr_parser.dart';
 import 'package:court_pairvi_register/screens/register_screen.dart';
 
 void main() {
@@ -92,29 +92,32 @@ void main() {
 
   group('OCR text parsing', () {
     test('normalizes Devanagari digits before extracting case details', () {
-      final result = OcrHelper.parseText(
+      final result = PrintedOcrParser.parse(
         'मुकदमा संख्या: १२/२०२६\n'
         'अपराध संख्या: ३४/२०२६\n'
         'वर्ष: २०२६\n'
         'धारा: १०३ बीएनएस',
       );
 
-      expect(result.mukadmaNo, '12/2026');
-      expect(result.crimeNo, '34/2026');
-      expect(result.year, 2026);
-      expect(result.sections, '103 बीएनएस');
+      final values = {for (final c in result.candidates) c.key: c.value};
+      expect(values['case_no'], '12/2026');
+      expect(values['crime_no'], '34/2026');
+      expect(values['year'], '2026');
+      expect(values['sections'], '१०३ बीएनएस');
+      expect(PrintedOcrParser.digits(values['sections']!), '103 बीएनएस');
       expect(result.rawText, contains('१२/२०२६'));
     });
 
     test('extracts case number, crime number and year', () {
-      final result = OcrHelper.parseText(
+      final result = PrintedOcrParser.parse(
         'Case No: 12/2026\nCrime No: 34/2026\nSections: 103 BNS',
       );
 
-      expect(result.mukadmaNo, '12/2026');
-      expect(result.crimeNo, '34/2026');
-      expect(result.year, 2026);
-      expect(result.sections, contains('103 BNS'));
+      final values = {for (final c in result.candidates) c.key: c.value};
+      expect(values['case_no'], '12/2026');
+      expect(values['crime_no'], '34/2026');
+      expect(values['year'], '2026');
+      expect(values['sections'], contains('103 BNS'));
     });
   });
 }

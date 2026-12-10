@@ -12,6 +12,7 @@ import '../models/case_register_tools.dart';
 import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
+import '../utils/printed_ocr_parser.dart';
 
 class _AccusedDraft {
   final TextEditingController nameCtrl;
@@ -550,27 +551,130 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     if (await file.exists()) await file.delete();
   }
 
+  String _ocrDateText(DateTime? date) => date == null ? '' : AppConstants.toYmd(date);
+
+  Map<String, TextEditingController> get _ocrTextFields => {
+    'case_no': _mukadmaCtrl, 'crime_no': _crimeCtrl, 'year': _yearCtrl,
+    'cnr': _cnrCtrl, 'thana': _thanaCtrl, 'sections': _sectionsCtrl,
+    'parties': _partiesCtrl, 'officer': _officerCtrl,
+    'chargesheet_date': _csDateCtrl, 'cognizance_date': _cogDateCtrl,
+    'charge_date': _chargeDateCtrl,
+  };
+
+  String _ocrCurrent(OcrCandidate c) {
+    if (_ocrTextFields.containsKey(c.key)) return _ocrTextFields[c.key]!.text;
+    switch (c.key) {
+      case 'court': return _courtName == 'अन्य (मैन्युअल लिखें)' ? _customCourtCtrl.text : _courtName;
+      case 'stage': return _caseStage;
+      case 'file_category': return _fileCategory;
+      case 'next_date': return _ocrDateText(_nextDate);
+      case 'witness': return _witnessDrafts.any((w) => w.nameCtrl.text.trim() == c.value) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
+      case 'accused': return _accusedDrafts.any((a) => a.nameCtrl.text.trim() == c.value) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
+      default: return '';
+    }
+  }
+
+  bool _ocrCanApply(OcrCandidate c) {
+    if (c.key == 'court') return widget.existingCase == null && c.value.length <= 120 && c.value != 'अन्य (मैन्युअल लिखें)';
+    if (c.key == 'stage') return AppConstants.stages.contains(c.value);
+    if (c.key == 'file_category') return AppConstants.fileCategories.contains(c.value);
+    if (c.key == 'next_date') {
+      final date = DateTime.tryParse(c.value);
+      return date != null && !date.isBefore(DateTime(2000)) && !date.isAfter(DateTime(2040));
+    }
+    return c.isPerson || _ocrTextFields.containsKey(c.key);
+  }
+
+  void _applyOcrCandidate(OcrCandidate c) {
+    final controller = _ocrTextFields[c.key];
+    if (controller != null) {
+      controller.text = c.value;
+      return;
+    }
+    switch (c.key) {
+      case 'court':
+        if (AppConstants.courts.contains(c.value)) {
+          _courtName = c.value;
+        } else {
+          _courtName = 'अन्य (मैन्युअल लिखें)';
+          _customCourtCtrl.text = c.value;
+        }
+        break;
+      case 'stage': _caseStage = c.value; break;
+      case 'file_category': _fileCategory = c.value; break;
+      case 'next_date': _nextDate = DateTime.parse(c.value); break;
+      case 'witness': _witnessDrafts.add(_WitnessDraft(name: c.value)); break;
+      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value)); break;
+    }
+  }
+
   Future<void> _runOcr(ImageSource source) async {
-    if (!mounted || _scanning) return;
+    if (!mounted || _scanning || _saving) return;
     setState(() => _scanning = true);
     try {
       final result = await OcrHelper.scanImage(source);
       if (!mounted || result == null) return;
+      final selected = <int>{};
+      final candidates = result.candidates;
+      final confirmed = await showDialog<bool>(context: context, builder: (ctx) =>
+          StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
+        title: const Text('OCR — जानकारी की पुष्टि'),
+        content: SizedBox(width: 520, height: 420, child: Column(children: [
+          const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल फोटो से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
+          Text('चयनित: ${selected.length} / ${candidates.length}'),
+          Expanded(child: ListView.builder(
+            itemCount: candidates.length + 1,
+            itemBuilder: (_, index) {
+              if (index == candidates.length) {
+                return ExpansionTile(title: const Text('पहचाना गया पूरा मूल पाठ'),
+                    children: [SelectableText(result.rawText.isEmpty ? 'पाठ नहीं मिला।' : result.rawText)]);
+              }
+              final c = candidates[index];
+              final current = _ocrCurrent(c);
+              final conflict = !c.isPerson && result.hasConflict(c.key);
+              final allowed = _ocrCanApply(c);
+              return CheckboxListTile(
+                value: selected.contains(index),
+                title: Text('${PrintedOcrParser.labels[c.key]}: ${c.value}'),
+                subtitle: Text('पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
+                    '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
+                    '${current.isNotEmpty ? "\nवर्तमान: $current" : ""}'
+                    '${!allowed ? "\nयह मान मैन्युअल जाँच के लिए है" : ""}'),
+                onChanged: !allowed ? null : (checked) => setDlg(() {
+                  if (checked != true) {
+                    selected.remove(index);
+                  } else {
+                    if (!c.isPerson) {
+                      selected.removeWhere((i) => candidates[i].key == c.key);
+                    }
+                    selected.add(index);
+                  }
+                }),
+              );
+            },
+          )),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+          FilledButton(onPressed: selected.isEmpty ? null : () => Navigator.pop(ctx, true),
+              child: const Text('चुनी जानकारी भरें')),
+        ],
+      )));
+      if (!mounted || confirmed != true) return;
       setState(() {
-        if (result.mukadmaNo != null) _mukadmaCtrl.text = result.mukadmaNo!;
-        if (result.crimeNo != null) _crimeCtrl.text = result.crimeNo!;
-        if (result.year != null) _yearCtrl.text = '${result.year}';
-        if (result.sections != null) _sectionsCtrl.text = result.sections!;
-        if (result.parties != null) _partiesCtrl.text = result.parties!;
-        if (result.courtName != null) _courtName = result.courtName!;
+        for (var i = 0; i < candidates.length; i++) {
+          if (selected.contains(i) && _ocrCanApply(candidates[i])) {
+            _applyOcrCandidate(candidates[i]);
+          }
+        }
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('OCR स्कैन पूरा हुआ')),
+        const SnackBar(content: Text('OCR जानकारी फॉर्म में भरी गई। जाँचकर ही सुरक्षित करें।')),
       );
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('OCR में समस्या: $e')),
+          const SnackBar(content: Text('OCR सफल नहीं हुआ। दोबारा स्कैन करें या मैन्युअल जानकारी भरें।')),
         );
       }
     } finally {
@@ -918,6 +1022,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_scanning || _saving) return;
     if (widget.existingCase != null && _loadedWitnessIds == null) return;
     if (_recoveringCameraData) {
       ScaffoldMessenger.of(context).showSnackBar(
