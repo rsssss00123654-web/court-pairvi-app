@@ -197,15 +197,39 @@ class _BackupScreenState extends State<BackupScreen> {
     setState(() => _busy = true);
     try {
       if (restore) {
-        final picked = await FilePicker.platform.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: ['pairvi'],
-        );
-        if (!mounted || picked == null || picked.files.isEmpty ||
-            picked.files.single.path == null) {
+        FilePickerResult? picked;
+        try {
+          // Android document providers do not consistently expose custom
+          // extensions as a selectable MIME type. Open the system picker for
+          // any document, then enforce the .pairvi extension ourselves.
+          picked = await FilePicker.platform.pickFiles(
+            type: FileType.any,
+            allowMultiple: false,
+            withData: false,
+          );
+        } catch (error) {
+          if (mounted) {
+            _snack('Android फ़ाइल चयन नहीं खुल सका: $error');
+          }
           return;
         }
-        final selectedFile = File(picked.files.single.path!);
+        if (!mounted || picked == null || picked.files.isEmpty) return;
+
+        final selected = picked.files.single;
+        final selectedPath = selected.path;
+        if (selectedPath == null || selectedPath.isEmpty) {
+          _snack('चुनी गई फ़ाइल का स्थानीय पथ नहीं मिला। फ़ाइल को पहले फ़ोन में डाउनलोड करें और फिर चुनें।');
+          return;
+        }
+        if (!selected.name.toLowerCase().endsWith('.pairvi')) {
+          _snack('कृपया .pairvi encrypted backup फ़ाइल चुनें।');
+          return;
+        }
+        final selectedFile = File(selectedPath);
+        if (!await selectedFile.exists()) {
+          _snack('चुनी गई backup फ़ाइल इस स्थान पर उपलब्ध नहीं है। उसे Downloads में सेव करके फिर चुनें।');
+          return;
+        }
         final destinationEmpty = await FullBackup.isRegisterEmpty();
         if (!destinationEmpty) {
           _snack('इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।');
@@ -285,8 +309,8 @@ class _BackupScreenState extends State<BackupScreen> {
         );
         await _loadBackupPreferences();
       }
-    } catch (_) {
-      _snack('बैकअप / Restore असफल: पासवर्ड, फ़ाइल और रजिस्टर की स्थिति जाँचें।');
+    } catch (error) {
+      _snack('बैकअप / Restore असफल: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
