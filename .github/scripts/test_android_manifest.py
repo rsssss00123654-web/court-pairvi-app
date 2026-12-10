@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory() as temp:
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.USE_BIOMETRIC",
+        "android.permission.INTERNET",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
     ):
         check(permissions.count(permission) == 1,
               f"permission must exist exactly once: {permission}")
