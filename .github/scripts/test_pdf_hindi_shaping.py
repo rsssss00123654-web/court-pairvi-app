@@ -16,7 +16,8 @@ for token in (
     "ShapedText(",
     "ShapedTextStyle(",
     "preserveUnicodeText: true",
-    "font.dispose()",
+    "regularFont.dispose()",
+    "boldFont.dispose()",
     "pw.Table(",
 ):
     if token not in typography:
