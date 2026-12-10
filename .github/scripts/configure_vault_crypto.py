@@ -380,7 +380,7 @@ internal object AppUpdateInstallerChannel {
                             val cacheRoot = activity.cacheDir.canonicalFile
                             require(apk.isFile && apk.parentFile == cacheRoot)
                             require(apk.name.endsWith(".apk", ignoreCase = true))
-                            require(apk.length() in 1..MAX_APK_BYTES)
+                            require(apk.length() in 1L..MAX_APK_BYTES)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                                 !activity.packageManager.canRequestPackageInstalls()
                             ) {
