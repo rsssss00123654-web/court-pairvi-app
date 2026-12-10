@@ -11,6 +11,7 @@ void main() {
       int missingVaultFiles = 0,
       String? backupTimestamp = '2026-12-01T00:00:00.000Z',
       int? freeBytes = 200 * 1024 * 1024,
+      int legacyAttachments = 0,
     }) {
       return HealthCheckService(
         integrityProbe: () async => integrity,
@@ -18,6 +19,7 @@ void main() {
         missingVaultFileProbe: () async => missingVaultFiles,
         backupTimestampProbe: () async => backupTimestamp,
         freeSpaceProbe: () async => freeBytes,
+        legacyAttachmentCountProbe: () async => legacyAttachments,
       );
     }
 
@@ -26,7 +28,18 @@ void main() {
       expect(results.map((item) => item.status), everyElement(HealthCheckStatus.healthy));
       expect(results.map((item) => item.id), [
         'database', 'relations', 'vault', 'backup', 'storage',
+        'legacyAttachments',
       ]);
+    });
+
+    test('warns when legacy attachments remain without changing their files', () async {
+      final result = (await service(legacyAttachments: 3).runChecks(now: checkedAt))
+          .singleWhere((item) => item.id == 'legacyAttachments');
+
+      expect(result.status, HealthCheckStatus.warning);
+      expect(result.detail, contains('3'));
+      expect(result.action, contains('backup'));
+      expect(result.action, contains('स्वतः नहीं होगा'));
     });
 
     test('reports database integrity failures without exposing raw diagnostics', () async {
@@ -62,6 +75,23 @@ void main() {
       final unknown = await service(freeBytes: null).runChecks(now: checkedAt);
       expect(low[4].status, HealthCheckStatus.warning);
       expect(unknown[4].status, HealthCheckStatus.warning);
+    });
+
+    test('does not expose details when legacy attachment inventory fails', () async {
+      final failing = HealthCheckService(
+        integrityProbe: () async => ['ok'],
+        foreignKeyViolationProbe: () async => 0,
+        missingVaultFileProbe: () async => 0,
+        backupTimestampProbe: () async => '2026-12-01T00:00:00Z',
+        freeSpaceProbe: () async => 300 * 1024 * 1024,
+        legacyAttachmentCountProbe: () async =>
+            throw StateError('PRIVATE_DOCUMENT_PATH'),
+      );
+      final result = (await failing.runChecks(now: checkedAt))
+          .singleWhere((item) => item.id == 'legacyAttachments');
+
+      expect(result.status, HealthCheckStatus.problem);
+      expect(result.detail, isNot(contains('PRIVATE_DOCUMENT_PATH')));
     });
 
     test('converts failed probes into a safe actionable problem result', () async {
