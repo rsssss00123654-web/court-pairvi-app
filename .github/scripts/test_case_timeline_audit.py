@@ -30,7 +30,13 @@ for event_type in ("witness.created", "witness.updated", "witness.archived",
         raise SystemExit(f"Witness audit query is missing {event_type}")
 if "whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseDetails]" not in database:
     raise SystemExit("C01 case query arguments must match the scoped predicates")
-if "SELECT entity_id FROM audit_events WHERE details_json = ? AND event_type = 'witness.purged'" not in database:
+# Dart builds this SQL predicate from adjacent quoted string fragments.
+# Join the literals inside the production query before checking its semantics.
+query_source_for_purge = database.split("Future<List<Map<String, Object?>>> getCaseAuditEvents(", 1)[1].split(
+    "Future<Database> _openEncrypted", 1
+)[0]
+query_sql_for_purge = "".join(re.findall(r'"([^"]*)"', query_source_for_purge))
+if "SELECT entity_id FROM audit_events WHERE details_json = ? AND event_type = 'witness.purged'" not in query_sql_for_purge:
     raise SystemExit("Purged witness history must remain linked through its case-scoped purge event")
 
 # Execute the production predicate to verify that the additional argument
