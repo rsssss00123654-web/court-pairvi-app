@@ -163,7 +163,7 @@ for column in witness_columns:
     assert f"tableWitnesses, '{column}'" in upgrade, (
         f"schema upgrade is missing witness column {column}"
     )
-create_witness_table = db_code.split("CREATE TABLE \$tableWitnesses", 1)[1].split(
+create_witness_table = db_code.split("CREATE TABLE $tableWitnesses", 1)[1].split(
     "''');", 1
 )[0]
 for column in witness_columns:
