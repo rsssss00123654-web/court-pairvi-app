@@ -45,7 +45,9 @@ class PendingSummonsRow {
   static PendingSummonsRow? fromMap(Map<String, Object?> row, String today) {
     final events = WitnessEvent.decode(row['event_history_json']);
     if (!isPending(events, (row['summon_status'] ?? '').toString(),
-        (row['exam_status'] ?? '').toString(), today)) return null;
+        (row['exam_status'] ?? '').toString(), today)) {
+      return null;
+    }
     String text(String key) => (row[key] ?? '').toString().trim();
     return PendingSummonsRow(witnessId: row['witness_id'] as int,
         caseId: row['case_id'] as int, thana: text('thana'), crimeNo: text('crime_no'),
