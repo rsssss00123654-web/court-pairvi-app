@@ -434,6 +434,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_release_signing_guard.py
 
+      - name: Test Hindi PDF text shaping integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_pdf_hindi_shaping.py
+
       - name: Analyze, test and build APK
         shell: bash
         run: |
