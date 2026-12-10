@@ -513,6 +513,7 @@ jobs:
       - name: Publish signed APK and update manifest
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
