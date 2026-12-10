@@ -12,6 +12,10 @@ Court Pairvi Register checks its public GitHub Releases manifest from the **рд░р
 
 Do not reuse a published version tag. Increase the semantic version and Android build number for each release.
 
+## Initial installation of the updater
+
+The currently installed 2.1.0 build does not contain this updater. After this change is merged and the first `v2.2.0` release is published, install that APK once using the normal GitHub download/install process. Later releases can be checked, downloaded and handed to Android Installer from inside the app.
+
 ## Device update flow
 
 - The update card checks `https://github.com/rsssss00123654-web/court-pairvi-app/releases/latest/download/latest.json`.
