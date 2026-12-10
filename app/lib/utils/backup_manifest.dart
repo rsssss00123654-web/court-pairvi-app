@@ -40,6 +40,7 @@ class BackupInspection {
 class BackupManifest {
   BackupManifest._();
 
+  static const int maxAttachmentBytes = 40 * 1024 * 1024;
   static const String format = 'court-pairvi-entry-manifest';
   static const List<String> tableNames = [
     'cases',
@@ -96,6 +97,7 @@ class BackupManifest {
     required Map<String, dynamic> payload,
     required String expectedBackupId,
     required int maximumSchemaVersion,
+    int maximumAttachmentBytes = maxAttachmentBytes,
   }) async {
     if (payload['format'] != 'court-pairvi-encrypted-backup' ||
         payload['version'] != 3 ||
@@ -133,6 +135,14 @@ class BackupManifest {
     if (attachmentRows is! List) {
       throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
     }
+    if (maximumAttachmentBytes < 0) {
+      throw ArgumentError.value(
+        maximumAttachmentBytes,
+        'maximumAttachmentBytes',
+        'अटैचमेंट आकार सीमा ऋणात्मक नहीं हो सकती।',
+      );
+    }
+    var totalAttachmentBytes = 0;
     for (final attachment in attachmentRows) {
       if (attachment is! Map || attachment['content'] is! String) {
         throw const FormatException('बैकअप में अटैचमेंट डेटा अमान्य है।');
@@ -145,6 +155,12 @@ class BackupManifest {
       }
       if (attachmentBytes.isEmpty) {
         throw const FormatException('बैकअप में खाली अटैचमेंट डेटा मिला।');
+      }
+      totalAttachmentBytes += attachmentBytes.length;
+      if (totalAttachmentBytes > maximumAttachmentBytes) {
+        throw const FormatException(
+          'बैकअप में अटैचमेंट का कुल आकार 40 MB से अधिक है।',
+        );
       }
     }
 
