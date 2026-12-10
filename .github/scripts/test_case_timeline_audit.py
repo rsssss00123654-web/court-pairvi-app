@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression checks for Blueprint V2.4 C01 case timeline audit integration."""
 from pathlib import Path
+import re
+import sqlite3
 
 root = Path(__file__).resolve().parents[2]
 database = (root / "app/lib/database/database_helper.dart").read_text(encoding="utf-8")
@@ -19,8 +21,27 @@ if "event_type = 'accused.replaced'" not in database or "event_type = 'witnesses
     raise SystemExit("C01 group records must be restricted to their matching event types")
 if "details_json = ? AND event_type IN ('witness.created', 'attachment.created')" not in database:
     raise SystemExit("C01 case_id matching must exclude hearing and unrelated audit events")
-if "whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails]" not in database:
+if "whereArgs: [caseIdText, caseIdText, caseIdText, caseDetails, caseDetails]" not in database:
     raise SystemExit("C01 case query arguments must match the isolated predicates")
+if "details_json = ? AND event_type IN ('witness.archived', 'witness.restored', 'witness.purged')" not in database:
+    raise SystemExit("Witness lifecycle audit events must be case-scoped")
+
+# Execute the production predicate to verify that the additional argument
+# does not expose lifecycle events from other cases or unrelated hearings.
+query = database.split("Future<List<Map<String, Object?>>> getCaseAuditEvents(", 1)[1]
+predicate_source = query.split("where:", 1)[1].split("whereArgs:", 1)[0]
+predicate = "".join(re.findall(r'"([^"]*)"', predicate_source))
+with sqlite3.connect(":memory:") as conn:
+    conn.execute("CREATE TABLE audit(id INTEGER, entity_type TEXT, entity_id TEXT, event_type TEXT, details_json TEXT)")
+    conn.executemany("INSERT INTO audit VALUES (?, ?, ?, ?, ?)", [
+        (1, "witness", "11", "witness.restored", '{"case_id":7}'),
+        (2, "witness", "12", "witness.purged", '{"case_id":8}'),
+        (3, "hearing", "13", "hearing.created", '{"case_id":7}'),
+        (4, "witness", "14", "witness.archived", '{"case_id":7}'),
+        (5, "case", "7", "case.created", "{}"),
+    ])
+    assert conn.execute("SELECT id FROM audit WHERE " + predicate + " ORDER BY id",
+        ("7", "7", "7", '{"case_id":7}', '{"case_id":7}')).fetchall() == [(1,), (4,), (5,)]
 if "_auditTimelineUnavailable" not in screen:
     raise SystemExit("C01 audit timeline failure state is missing")
 if "सुनवाई / कार्यवाही इतिहास" not in screen or "रिकॉर्ड बदलाव" not in screen:
