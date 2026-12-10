@@ -68,6 +68,58 @@ void main() {
     expect(report, isNot(contains('pending')));
   });
 
+  test('reminder eligibility follows examination and disposition history', () {
+    const pending = WitnessOverview(
+      id: 21,
+      caseId: 3,
+      name: 'साक्षी',
+      caseNumber: '55/2026',
+      caseDate: '2026-12-20',
+      activeCase: true,
+      archived: false,
+      events: [
+        WitnessEvent(kind: 'chief', status: 'partial', date: '2026-12-10', hearingId: 7),
+        WitnessEvent(kind: 'cross', status: 'not_started', date: '2026-12-10', hearingId: 7),
+        WitnessEvent(kind: 'reexam', status: 'not_started', date: '2026-12-10', hearingId: 7),
+      ],
+      offsets: [7, 3, 1],
+      testimonyDate: '2026-12-20',
+    );
+    const completed = WitnessOverview(
+      id: 21,
+      caseId: 3,
+      name: 'साक्षी',
+      caseNumber: '55/2026',
+      caseDate: '2026-12-20',
+      activeCase: true,
+      archived: false,
+      events: [
+        WitnessEvent(kind: 'chief', status: 'complete', date: '2026-12-10', hearingId: 7),
+        WitnessEvent(kind: 'cross', status: 'complete', date: '2026-12-10', hearingId: 7),
+        WitnessEvent(kind: 'reexam', status: 'not_applicable', date: '2026-12-10', hearingId: 7),
+      ],
+      offsets: [7, 3, 1],
+      testimonyDate: '2026-12-20',
+    );
+    const excluded = WitnessOverview(
+      id: 21,
+      caseId: 3,
+      name: 'साक्षी',
+      caseNumber: '55/2026',
+      caseDate: '2026-12-20',
+      activeCase: true,
+      archived: false,
+      events: [
+        WitnessEvent(kind: 'disposition', status: 'exempted', date: '2026-12-10', reason: 'न्यायालय से छूट'),
+      ],
+      offsets: [7, 3, 1],
+      testimonyDate: '2026-12-20',
+    );
+    expect(pending.reminderEligible, isTrue);
+    expect(completed.reminderEligible, isFalse);
+    expect(excluded.reminderEligible, isFalse);
+  });
+
   test('CSV escapes formula injection and quotes', () {
     expect(WitnessOverview.csvCell('=1+1'), '"\'=1+1"');
     expect(WitnessOverview.csvCell('राम,"कुमार"'), '"राम,""कुमार"""');

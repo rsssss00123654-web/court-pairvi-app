@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../models/witness_event.dart';
+import '../services/witness_reminder_service.dart';
 import '../utils/constants.dart';
 
 class WitnessHistoryScreen extends StatefulWidget {
@@ -125,6 +126,15 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
       if (event != null) {
         await DatabaseHelper.instance.appendWitnessEvent(widget.witness.id!, event);
         await _load();
+        try {
+          await WitnessReminderService.reconcile();
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('साक्षी विवरण सुरक्षित हुआ, लेकिन रिमाइंडर ताज़ा नहीं हो सके।'),
+            ));
+          }
+        }
       }
     } catch (_) {
       if (mounted) {
