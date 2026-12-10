@@ -42,7 +42,17 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
     if (_busy || widget.readOnly || _failed) return;
     setState(() => _busy = true);
     final reason = TextEditingController();
-    String status = WitnessEvent.options[kind]!.first;
+    final previous = WitnessEvent.latest(_events ?? [], 'summons')?.status;
+    final choices = kind == 'summons'
+        ? WitnessEvent.options[kind]!.where((s) =>
+            WitnessEvent.canTransitionSummons(previous, s)).toList()
+        : WitnessEvent.options[kind]!;
+    if (choices.isEmpty) {
+      reason.dispose();
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    String status = choices.first;
     int? hearingId;
     int? documentId;
     DateTime date = DateTime.now();
@@ -59,7 +69,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                 DropdownButtonFormField<String>(
                   key: ValueKey(kind), value: status, isExpanded: true,
                   decoration: const InputDecoration(labelText: 'स्थिति'),
-                  items: WitnessEvent.options[kind]!.map((v) =>
+                  items: choices.map((v) =>
                       DropdownMenuItem(value: v, child: Text(WitnessEvent.statusLabels[v]!))).toList(),
                   onChanged: (v) => setDlg(() => status = v!),
                 ),
@@ -153,7 +163,9 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
             spacing: 8,
             runSpacing: 4,
             children: WitnessEvent.kindLabels.entries.map((entry) => ActionChip(
-              label: Text(entry.value),
+              label: Text(entry.key == 'summons'
+                  ? (WitnessEvent.latest(events, 'summons') == null ? 'समन जारी करें' : 'समन / तामील स्थिति')
+                  : entry.value),
               onPressed: _busy ? null : () => _add(entry.key),
             )).toList(),
           ),

@@ -13,6 +13,7 @@ import 'screens/officer_report_screen.dart';
 import 'screens/register_screen.dart';
 import 'screens/stats_screen.dart';
 import 'screens/witness_overview_screen.dart';
+import 'screens/pending_summons_screen.dart';
 import 'services/witness_reminder_service.dart';
 import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
@@ -258,6 +259,8 @@ class _MainShellState extends State<MainShell> {
         onAddHearingEntry: () => _openCaseQuickAction(CaseDetailQuickAction.addHearingEntry),
         onSearch: _openSearch,
         onOpenReports: _openReports,
+        onOpenPendingSummons: () => Navigator.push<void>(context, MaterialPageRoute(
+            builder: (_) => const PendingSummonsScreen())),
         onOpenBackup: _openBackup,
       ),
       1 => RegisterScreen(key: ValueKey('r_$_refreshToken'), initialFilter: _registerFilter, onDataChanged: _triggerRefresh),

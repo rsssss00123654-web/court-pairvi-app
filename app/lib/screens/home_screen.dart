@@ -18,6 +18,7 @@ class HomeScreen extends StatefulWidget {
   final VoidCallback onAddHearingEntry;
   final VoidCallback onSearch;
   final VoidCallback onOpenReports;
+  final VoidCallback onOpenPendingSummons;
   final VoidCallback onOpenBackup;
 
   const HomeScreen({
@@ -30,6 +31,7 @@ class HomeScreen extends StatefulWidget {
     required this.onAddHearingEntry,
     required this.onSearch,
     required this.onOpenReports,
+    required this.onOpenPendingSummons,
     required this.onOpenBackup,
   });
 
@@ -272,6 +274,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   onPressed: widget.onSearch,
                   icon: const Icon(Icons.search, size: 18),
                   label: const Text('खोजें'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: widget.onOpenPendingSummons,
+                  icon: const Icon(Icons.assignment_late_outlined, size: 18),
+                  label: const Text('लंबित समन PDF'),
                 ),
                 OutlinedButton.icon(
                   onPressed: widget.onOpenReports,
