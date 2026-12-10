@@ -31,6 +31,7 @@ class PortableBackupService {
 
   static const int _iterations = 600000;
   static const int _maxPayloadBytes = 64 * 1024 * 1024;
+  static const int _maxAttachmentBytes = 40 * 1024 * 1024;
   static const int _maxContainerBytes = 128 * 1024 * 1024;
   static const int _maxHeaderBytes = 32 * 1024;
   static const String _format = 'court-pairvi-encrypted-backup';
@@ -515,7 +516,9 @@ class PortableBackupService {
 
   BackupInspection _legacyInspection(Map<String, dynamic> payload) {
     final tables = payload['tables'] as Map;
-    List rows(String table) => tables[table] is List ? tables[table] as List : const [];
+    List rows(String table) =>
+        tables[table] is List ? tables[table] as List : const [];
+    final attachmentCount = _validateLegacyAttachments(payload);
     final created = payload['createdAt'];
     return BackupInspection(
       backupId: 'legacy',
@@ -526,10 +529,40 @@ class PortableBackupService {
       hearingCount: rows('hearing_history').length,
       witnessCount: rows('witnesses').length,
       accusedCount: rows('accused').length,
-      attachmentCount: rows('case_attachments').length,
+      attachmentCount: attachmentCount,
       taskCount: rows('pairvi_tasks').length,
       auditEventCount: rows('audit_trail').length,
     );
+  }
+
+  /// Validate legacy attachment bytes before presenting a backup as verified.
+  /// Restore uses the same non-empty/base64 requirements before vault staging.
+  int _validateLegacyAttachments(Map<String, dynamic> payload) {
+    final tables = payload['tables'];
+    if (tables is! Map || tables['case_attachments'] is! List) {
+      throw const FormatException('पुराने backup में attachment सूची उपलब्ध नहीं है।');
+    }
+    final attachments = tables['case_attachments'] as List;
+    var totalBytes = 0;
+    for (final attachment in attachments) {
+      if (attachment is! Map || attachment['content'] is! String) {
+        throw const FormatException('पुराने backup में attachment डेटा अमान्य है।');
+      }
+      late final List<int> content;
+      try {
+        content = base64Decode(attachment['content'] as String);
+      } on FormatException {
+        throw const FormatException('पुराने backup में attachment encoding अमान्य है।');
+      }
+      if (content.isEmpty) {
+        throw const FormatException('पुराने backup में खाली attachment डेटा मिला।');
+      }
+      totalBytes += content.length;
+      if (totalBytes > _maxAttachmentBytes) {
+        throw const FormatException('पुराने backup में attachment का कुल आकार 40 MB से अधिक है।');
+      }
+    }
+    return attachments.length;
   }
 
   Future<void> _rotateBackups() async {
