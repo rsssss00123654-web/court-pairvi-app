@@ -1,0 +1,28 @@
+# In-App APK Updates
+
+Court Pairvi Register checks its public GitHub Releases manifest from the **रिपोर्ट व बैकअप** screen. The check is online-only; the register itself remains usable offline.
+
+## How an update is published
+
+1. Set a new semantic version and monotonically increasing Android build number in `app/pubspec.yaml`, for example `version: 2.2.0+4`.
+2. Merge the release-ready source into `main`.
+3. Create and push the matching version tag, for example:
+   `git tag v2.2.0 && git push origin v2.2.0`.
+4. The tagged workflow builds the signed release APK, checks that the tag matches the pubspec version, calculates SHA-256, and publishes `court-pairvi-register.apk` plus `latest.json` as GitHub Release assets.
+
+Do not reuse a published version tag. Increase the semantic version and Android build number for each release.
+
+## Device update flow
+
+- The update card checks `https://github.com/rsssss00123654-web/court-pairvi-app/releases/latest/download/latest.json`.
+- The app only accepts the APK URL under this repository's GitHub Releases download path.
+- The APK is streamed to the app cache with a 150 MiB cap and its SHA-256 must exactly match the release manifest before it can be passed to Android.
+- The Android installer receives the file through a private cache-only FileProvider. It does not receive access to the database, attachment vault, or other app files.
+- Android may ask the user to allow installs from this app. The user must explicitly allow it and confirm the Android install prompt.
+- Android enforces package identity and signing-certificate compatibility when installing over an existing copy. A different signing key or package identity will be rejected by Android; never uninstall the existing app as a workaround because that could delete its private data.
+
+## Distribution notes
+
+This updater downloads a **complete APK**, not a binary delta. Android's own package installer applies the update while preserving the app's private data only when Android accepts it as an update to the same package signed with the same certificate.
+
+The `REQUEST_INSTALL_PACKAGES` permission is used for direct GitHub/sideload distribution. Google Play policy restricts this permission; before publishing through Google Play, replace this distribution flow with Play's supported update mechanism and remove the permission.
