@@ -18,6 +18,7 @@ import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
 import '../utils/pdf_report_helper.dart';
+import '../widgets/app_update_card.dart';
 
 class BackupScreen extends StatefulWidget {
   final VoidCallback onDataChanged;
@@ -529,6 +530,8 @@ class _BackupScreenState extends State<BackupScreen> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        const AppUpdateCard(),
+        const SizedBox(height: 10),
         _buildHealthCheckCard(),
         const SizedBox(height: 10),
         Card(
