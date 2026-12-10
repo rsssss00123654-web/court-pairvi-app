@@ -30,8 +30,8 @@ for event_type in ("witness.created", "witness.updated", "witness.archived",
         raise SystemExit(f"Witness audit query is missing {event_type}")
 if "whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseDetails]" not in database:
     raise SystemExit("C01 case query arguments must match the scoped predicates")
-if "details_json = ? AND event_type = 'witness.purged'" not in database:
-    raise SystemExit("Purged witness audit events must survive removal of their witness row")
+if "SELECT entity_id FROM audit_events WHERE details_json = ? AND event_type = 'witness.purged'" not in database:
+    raise SystemExit("Purged witness history must remain linked through its case-scoped purge event")
 
 # Execute the production predicate to verify that the additional argument
 # does not expose lifecycle events from other cases or unrelated hearings.
@@ -39,21 +39,26 @@ query = database.split("Future<List<Map<String, Object?>>> getCaseAuditEvents(",
 predicate_source = query.split("where:", 1)[1].split("whereArgs:", 1)[0]
 predicate = "".join(re.findall(r'"([^"]*)"', predicate_source))
 with sqlite3.connect(":memory:") as conn:
-    conn.execute("CREATE TABLE audit(id INTEGER, entity_type TEXT, entity_id TEXT, event_type TEXT, details_json TEXT)")
+    conn.execute("CREATE TABLE audit_events(id INTEGER, entity_type TEXT, entity_id TEXT, event_type TEXT, details_json TEXT)")
     conn.execute("CREATE TABLE witnesses(id INTEGER, case_id INTEGER)")
     conn.executemany("INSERT INTO witnesses VALUES (?, ?)", [(11, 7), (12, 8), (14, 7), (15, 7)])
-    conn.executemany("INSERT INTO audit VALUES (?, ?, ?, ?, ?)", [
+    conn.executemany("INSERT INTO audit_events VALUES (?, ?, ?, ?, ?)", [
         (1, "witness", "11", "witness.observation_recorded", '{"case_id":7,"kind":"attendance"}'),
         (2, "witness", "12", "witness.purged", '{"case_id":8}'),
         (3, "hearing", "13", "hearing.created", '{"case_id":7}'),
         (4, "witness", "14", "witness.archived", '{"case_id":7}'),
         (5, "case", "7", "case.created", "{}"),
         (6, "witness", "15", "witness.reminder_updated", '{"case_id":7}'),
-        (7, "witness", "16", "witness.purged", '{"case_id":7}'),
+        (7, "witness", "16", "witness.created", '{"case_id":7}'),
+        (8, "witness", "16", "witness.purged", '{"case_id":7}'),
+        (9, "witness", "16", "witness.observation_recorded", '{"case_id":7,"kind":"cross"}'),
+        (10, "witness", "17", "witness.purged", '{"case_id":8}'),
     ])
     predicate = predicate.replace("$tableWitnesses", "witnesses")
-    assert conn.execute("SELECT id FROM audit WHERE " + predicate + " ORDER BY id",
-        ("7", "7", "7", "7", '{"case_id":7}', '{"case_id":7}')).fetchall() == [(1,), (4,), (5,), (6,), (7,)]
+    assert conn.execute("SELECT id FROM audit_events WHERE " + predicate + " ORDER BY id",
+        ("7", "7", "7", "7", '{"case_id":7}', '{"case_id":7}')).fetchall() == [
+            (1,), (4,), (5,), (6,), (7,), (8,), (9,)
+        ]
 if "_auditTimelineUnavailable" not in screen:
     raise SystemExit("C01 audit timeline failure state is missing")
 if "सुनवाई / कार्यवाही इतिहास" not in screen or "रिकॉर्ड बदलाव" not in screen:
