@@ -127,8 +127,10 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
         await _load();
       }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('साक्षी विवरण सुरक्षित नहीं हुआ।')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('साक्षी विवरण सुरक्षित नहीं हुआ।')));
+      }
     } finally {
       reason.dispose();
       if (mounted) setState(() => _busy = false);
