@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'printed_ocr_parser.dart';
+import 'handwriting_evaluation.dart';
 
 class OcrHelper {
   static final ImagePicker _picker = ImagePicker();
@@ -16,6 +17,32 @@ class OcrHelper {
         maxWidth: 2400, maxHeight: 3200);
     if (picked == null) return null;
     return _scanPicked([picked]);
+  }
+
+  /// Experimental image transcription only. No field mapping, no claim of
+  /// handwriting accuracy, and no network fallback.
+  static Future<HandwritingSample?> scanHandwriting(ImageSource source) async {
+    final picked = await _picker.pickImage(source: source, imageQuality: 90,
+        maxWidth: 2400, maxHeight: 3200);
+    if (picked == null) return null;
+    TextRecognizer? recognizer;
+    try {
+      if (await File(picked.path).length() > _maxFileBytes) {
+        throw ArgumentError('Image too large');
+      }
+      recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
+      final watch = Stopwatch()..start();
+      final result = await recognizer.processImage(InputImage.fromFilePath(picked.path));
+      watch.stop();
+      if (result.text.length > 4000) throw ArgumentError('Sample too long');
+      return HandwritingSample(result.text, watch.elapsedMilliseconds);
+    } finally {
+      try {
+        await recognizer?.close();
+      } finally {
+        await _cleanup(picked.path);
+      }
+    }
   }
 
   static Future<OcrDraft?> scanPhotos() async {
