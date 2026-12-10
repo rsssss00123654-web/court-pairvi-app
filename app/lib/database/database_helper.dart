@@ -7,6 +7,7 @@ import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
 import '../models/witness_edit_plan.dart';
 import '../models/witness_event.dart';
+import '../models/witness_overview.dart';
 import '../models/case_checklist_item.dart';
 import '../models/case_draft.dart';
 import '../models/pairvi_task.dart';
@@ -48,7 +49,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 16;
+  static const int _dbVersion = 17;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -343,7 +344,9 @@ class DatabaseHelper {
         summon_status TEXT DEFAULT 'लंबित',
         exam_status TEXT DEFAULT 'अपरीक्षित',
         archived_at_utc TEXT,
-        event_history_json TEXT NOT NULL DEFAULT '[]'
+        event_history_json TEXT NOT NULL DEFAULT '[]',
+        testimony_date TEXT NOT NULL DEFAULT '',
+        reminder_offsets TEXT NOT NULL DEFAULT ''
       )
     ''');
 
@@ -414,7 +417,9 @@ class DatabaseHelper {
         summon_status TEXT DEFAULT 'लंबित',
         exam_status TEXT DEFAULT 'अपरीक्षित',
         archived_at_utc TEXT,
-        event_history_json TEXT NOT NULL DEFAULT '[]'
+        event_history_json TEXT NOT NULL DEFAULT '[]',
+        testimony_date TEXT NOT NULL DEFAULT '',
+        reminder_offsets TEXT NOT NULL DEFAULT ''
       )
     ''');
     await db.execute('''
@@ -608,6 +613,8 @@ class DatabaseHelper {
     );
     await _ensureColumn(db, tableWitnesses, 'archived_at_utc', 'TEXT');
     await _ensureColumn(db, tableWitnesses, 'event_history_json', "TEXT NOT NULL DEFAULT '[]'");
+    await _ensureColumn(db, tableWitnesses, 'testimony_date', "TEXT NOT NULL DEFAULT ''");
+    await _ensureColumn(db, tableWitnesses, 'reminder_offsets', "TEXT NOT NULL DEFAULT ''");
     await _ensureColumn(
       db, tableHistory, 'next_date', "TEXT DEFAULT ''",
     );
@@ -2260,6 +2267,38 @@ class DatabaseHelper {
       await AuditTrailService.append(txn, eventType: 'witness.observation_recorded',
           entityType: 'witness', entityId: '$witnessId',
           details: {'case_id': caseId, 'kind': event.kind});
+    });
+  }
+
+  Future<List<WitnessOverview>> getWitnessOverview() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+        'SELECT w.*, c.mukadma_no, c.next_date, c.disposal_status, '
+        'c.archived_at_utc AS case_archived, c.deleted_at_utc AS case_deleted '
+        'FROM $tableWitnesses w JOIN $tableCases c ON c.id = w.case_id '
+        'ORDER BY c.next_date, w.id');
+    return rows.map(WitnessOverview.fromMap).toList();
+  }
+
+  Future<void> saveWitnessReminder(int id, String date, List<int> offsets) async {
+    final normalized = WitnessOverview.parseOffsets(offsets.join(','));
+    if ((date.isNotEmpty && !WitnessEvent.validDate(date)) ||
+        (normalized.isNotEmpty && date.isEmpty)) {
+      throw const FormatException('गवाही की वैध तारीख आवश्यक है।');
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(tableWitnesses,
+          where: 'id = ? AND archived_at_utc IS NULL', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) throw StateError('साक्षी सक्रिय नहीं है।');
+      final caseId = rows.single['case_id'] as int;
+      await _ensureCaseActive(txn, caseId);
+      await txn.update(tableWitnesses, {
+        'testimony_date': date,
+        'reminder_offsets': normalized.join(','),
+      }, where: 'id = ?', whereArgs: [id]);
+      await AuditTrailService.append(txn, eventType: 'witness.reminder_updated',
+          entityType: 'witness', entityId: '$id', details: {'case_id': caseId});
     });
   }
 

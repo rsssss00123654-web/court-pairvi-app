@@ -109,6 +109,41 @@ class NotificationHelper {
     await _plugin.cancel(_taskNotificationId(taskId));
   }
 
+  /// Reserved namespace below task notifications; fixed IDs permit replacement.
+  static int witnessReminderId(int witnessId, int slot) {
+    if (witnessId <= 0 || witnessId > 200000000 || slot < 0 || slot > 2) {
+      throw RangeError('Invalid witness reminder ID');
+    }
+    return 10000 + witnessId * 3 + slot;
+  }
+
+  static Future<bool> witnessNotificationsEnabled() async {
+    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    return await android?.areNotificationsEnabled() ?? false;
+  }
+
+  static Future<void> reconcileWitnessReminders(Map<int, DateTime> desired) async {
+    final pending = await _plugin.pendingNotificationRequests();
+    for (final request in pending) {
+      if (request.payload == 'witness-reminder-v1') {
+        await _plugin.cancel(request.id);
+      }
+    }
+    if (!await witnessNotificationsEnabled()) return;
+    const details = NotificationDetails(android: AndroidNotificationDetails(
+        'pairvi_witness_channel', 'साक्षी रिमाइंडर',
+        importance: Importance.high, priority: Priority.high));
+    for (final entry in desired.entries) {
+      final scheduled = tz.TZDateTime.from(entry.value, tz.local);
+      if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) continue;
+      await _plugin.zonedSchedule(entry.key, 'कोर्ट पैरवी रिमाइंडर',
+          'निर्धारित साक्षी कार्य देखने के लिए ऐप खोलें।', scheduled, details,
+          payload: 'witness-reminder-v1',
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime);
+    }
+  }
+
   static Future<void> showInstantTestAlert(int todayCount) async {
     const details = NotificationDetails(
       android: AndroidNotificationDetails(

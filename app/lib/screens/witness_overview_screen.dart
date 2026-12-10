@@ -1,0 +1,127 @@
+import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
+import '../database/database_helper.dart';
+import '../models/witness_overview.dart';
+import '../services/witness_reminder_service.dart';
+import '../utils/constants.dart';
+import '../utils/notification_helper.dart';
+
+class WitnessOverviewScreen extends StatefulWidget {
+  const WitnessOverviewScreen({super.key});
+
+  @override
+  State<WitnessOverviewScreen> createState() => _WitnessOverviewScreenState();
+}
+
+class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
+  List<WitnessOverview>? _rows;
+  bool _failed = false;
+  bool _busy = false;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await DatabaseHelper.instance.getWitnessOverview();
+      if (mounted) setState(() { _rows = rows; _failed = false; });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  Future<void> _editReminder(WitnessOverview row) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    var date = DateTime.tryParse(row.testimonyDate) ?? DateTime.now();
+    final offsets = TextEditingController(text: row.offsets.isEmpty ? '7,3,1' : row.offsets.join(','));
+    try {
+      final result = await showDialog<bool>(context: context,
+          builder: (ctx) => StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
+            title: const Text('गवाही रिमाइंडर'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('गवाही की वास्तविक नियत तारीख चुनें; यह मुकदमे की सामान्य तारीख से अलग हो सकती है।'),
+              TextButton(onPressed: () async {
+                final picked = await showDatePicker(context: ctx, initialDate: date,
+                    firstDate: DateTime(1900), lastDate: DateTime(2100));
+                if (picked != null && ctx.mounted) setDlg(() => date = picked);
+              }, child: Text(AppConstants.toYmd(date))),
+              TextField(controller: offsets, keyboardType: TextInputType.text,
+                  decoration: const InputDecoration(labelText: 'दिन पहले (जैसे 7,3,1)')),
+              const Text('अधिकतम 3 रिमाइंडर, 0–365 दिन, सुबह 9 बजे IST।'),
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('बंद करें')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('सुरक्षित करें')),
+            ],
+          )));
+      if (result == null) return;
+      final parsed = result ? WitnessOverview.parseOffsets(offsets.text.replaceAll(' ', '')) : <int>[];
+      if (result && parsed.isEmpty) throw const FormatException('Reminder offset required');
+      await DatabaseHelper.instance.saveWitnessReminder(row.id, AppConstants.toYmd(date), parsed);
+      final permitted = !result || await NotificationHelper.requestNotificationPermission();
+      await WitnessReminderService.reconcile();
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(permitted
+            ? 'रिमाइंडर सेटिंग सुरक्षित हुई।' : 'सेटिंग सुरक्षित है; नोटिफिकेशन अनुमति नहीं मिली।')));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('रिमाइंडर अपडेट नहीं हुआ।')));
+      }
+    } finally {
+      offsets.dispose();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _export(List<WitnessOverview> rows) async {
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('गोपनीय साक्षी रिपोर्ट'),
+      content: const Text('इस CSV में साक्षियों के नाम और मुकदमे की जानकारी है। केवल अधिकृत प्राप्तकर्ता से साझा करें। बाहरी ऐप में कॉपी सुरक्षित नहीं हो सकती।'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('अधिकृत साझा करें')),
+      ],
+    ));
+    if (confirmed != true || !mounted) return;
+    try {
+      await Share.share(WitnessOverview.report(rows), subject: 'गोपनीय साक्षी CSV रिपोर्ट');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('रिपोर्ट साझा नहीं हुई।')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _rows;
+    final visible = (rows ?? <WitnessOverview>[]).where((row) =>
+        (row.state == 'pending' || row.state == 'unknown') &&
+        '${row.name} ${row.caseNumber}'.toLowerCase().contains(_query.toLowerCase())).toList();
+    return Scaffold(appBar: AppBar(title: const Text('संयुक्त साक्षी सूची'),
+      actions: [IconButton(tooltip: 'गोपनीय रिपोर्ट साझा करें', icon: const Icon(Icons.share),
+          onPressed: rows == null || _failed ? null : () => _export(rows))]),
+      body: _failed ? Center(child: TextButton(onPressed: _load, child: const Text('फिर प्रयास करें')))
+          : rows == null ? const Center(child: CircularProgressIndicator())
+          : ListView(padding: const EdgeInsets.all(12), children: [
+              Text('लंबित: ${rows.where((r) => r.state == 'pending').length} | अज्ञात: ${rows.where((r) => r.state == 'unknown').length}'),
+              TextField(onChanged: (value) => setState(() => _query = value),
+                  decoration: const InputDecoration(labelText: 'साक्षी / मुकदमा खोजें')),
+              if (visible.isEmpty) const Text('कोई मेल खाता लंबित या अज्ञात साक्षी नहीं।'),
+              ...visible.map((row) => Card(child: ListTile(
+                title: Text(row.name),
+                subtitle: Text('${row.caseNumber} | ${row.state == 'pending' ? 'लंबित' : 'अज्ञात'}\nगवाही: ${row.testimonyDate.isEmpty ? 'निर्धारित नहीं' : row.testimonyDate}'),
+                trailing: IconButton(tooltip: 'रिमाइंडर', icon: const Icon(Icons.notifications_outlined),
+                    onPressed: _busy ? null : () => _editReminder(row)),
+              ))),
+            ]));
+  }
+}

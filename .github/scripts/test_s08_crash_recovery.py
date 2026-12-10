@@ -15,7 +15,7 @@ detail = read("app/lib/screens/case_detail_screen.dart")
 backup = read("app/lib/utils/full_backup.dart")
 tests = read("app/test/document_vault_storage_test.dart")
 
-assert "static const int _dbVersion = 16;" in db
+assert "static const int _dbVersion = 17;" in db
 assert "CREATE TABLE IF NOT EXISTS $tableAttachmentWriteJournal" in db
 assert db.count("await _createAttachmentWriteJournal(db);") >= 2
 
