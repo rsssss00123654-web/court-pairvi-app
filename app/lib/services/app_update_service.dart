@@ -104,7 +104,7 @@ class AppUpdateDownloadProgress {
   final int totalBytes;
 
   double? get fraction =>
-      totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : null;
+      totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0).toDouble() : null;
 }
 
 enum AppUpdateInstallResult { installerOpened, permissionRequired }
