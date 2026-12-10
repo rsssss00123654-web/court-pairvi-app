@@ -24,6 +24,8 @@ checks = {
     "empty attachments rejected during export": "fileLength == 0" in full_backup and "previewLength == 0" in full_backup,
     "empty attachment bytes rejected during restore": "if (content.isEmpty)" in full_backup,
     "manifest rejects empty or malformed attachments": "attachmentRows" in manifest and "attachmentBytes.isEmpty" in manifest and "base64Decode(attachment['content'] as String)" in manifest,
+    "manifest enforces cumulative attachment limit during preview": "totalAttachmentBytes += attachmentBytes.length" in manifest and "totalAttachmentBytes > maximumAttachmentBytes" in manifest,
+    "all backup paths share the 40 MiB attachment limit": "static const int maxAttachmentBytes = 40 * 1024 * 1024" in manifest and "BackupManifest.maxAttachmentBytes" in full_backup and "BackupManifest.maxAttachmentBytes" in portable,
     "export ciphertext sink closes after I/O failure": "var outputClosed = false" in portable and "if (!outputClosed)" in portable,
     "import ciphertext sink closes after I/O failure": "var sinkClosed = false" in portable and "if (sink != null && !sinkClosed)" in portable,
     "streaming SHA-256": "newHashSink()" in full_backup and "newHashSink()" in manifest,
