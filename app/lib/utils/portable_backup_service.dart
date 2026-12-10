@@ -32,7 +32,7 @@ class PortableBackupService {
   static const int _iterations = 600000;
   static const int _maxPayloadBytes = 64 * 1024 * 1024;
   static const int _maxAttachmentBytes = BackupManifest.maxAttachmentBytes;
-  static const int _maxContainerBytes = 128 * 1024 * 1024;
+  static const int maxContainerBytes = 128 * 1024 * 1024;
   static const int _maxHeaderBytes = 32 * 1024;
   static const String _format = 'court-pairvi-encrypted-backup';
   static const String _kdf = 'PBKDF2-HMAC-SHA256';
@@ -143,7 +143,7 @@ class PortableBackupService {
         associatedData: _streamAssociatedData(backupId),
       );
       final encryptedLength = await ciphertextFile.length();
-      if (encryptedLength == 0 || encryptedLength > _maxContainerBytes) {
+      if (encryptedLength == 0 || encryptedLength > maxContainerBytes) {
         throw StateError('एन्क्रिप्टेड बैकअप का आकार अमान्य है।');
       }
 
@@ -235,7 +235,7 @@ class PortableBackupService {
       throw const FormatException('बैकअप फ़ाइल उपलब्ध नहीं है।');
     }
     final length = await file.length();
-    if (length == 0 || length > _maxContainerBytes) {
+    if (length == 0 || length > maxContainerBytes) {
       throw const FormatException('बैकअप फ़ाइल का आकार अमान्य है।');
     }
 
@@ -344,6 +344,15 @@ class PortableBackupService {
         continue;
       }
       if (entity is! File) continue;
+      // A staged Android document-picker file is encrypted input, not a
+      // retained backup. cleanupTemporaryFiles runs during startup recovery,
+      // so remove these leftovers immediately after an interrupted restore.
+      final ownedStagedRestore = name.startsWith('pairvi_restore_') &&
+          name.endsWith('.pairvi');
+      if (ownedStagedRestore) {
+        await _deleteQuietly(entity);
+        continue;
+      }
       final ownedPlaintext = name.startsWith('restore_') &&
           (name.endsWith('.plain') || name.endsWith('.pairvi'));
       final ownedLegacyExport = name.startsWith('court-pairvi-') &&
@@ -360,7 +369,7 @@ class PortableBackupService {
 
   Future<_OpenedPayload> _decryptV2Payload(File input, String password) async {
     final inputLength = await input.length();
-    if (inputLength < _magic.length + 4 || inputLength > _maxContainerBytes) {
+    if (inputLength < _magic.length + 4 || inputLength > maxContainerBytes) {
       throw const FormatException('बैकअप container का आकार अमान्य है।');
     }
 
@@ -478,7 +487,7 @@ class PortableBackupService {
     String password,
   ) async {
     final length = await file.length();
-    if (length == 0 || length > _maxContainerBytes) {
+    if (length == 0 || length > maxContainerBytes) {
       throw const FormatException('पुरानी backup फ़ाइल का आकार अमान्य है।');
     }
     final envelope = jsonDecode(await file.readAsString());

@@ -350,6 +350,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/test_dashboard_recent_activity.py
+
+      - name: Test bounded Android backup restore picker
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_backup_restore_picker.py
       - name: Test case timeline audit integration
         shell: bash
         run: |
