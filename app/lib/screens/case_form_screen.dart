@@ -12,6 +12,7 @@ import '../models/case_register_tools.dart';
 import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
+import 'handwriting_evaluation_screen.dart';
 import '../utils/printed_ocr_parser.dart';
 
 class _AccusedDraft {
@@ -1217,8 +1218,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                       tooltip: 'OCR दस्तावेज़',
                       onSelected: (value) {
                         if (value == 'pdf') { unawaited(_runOcrJob(OcrHelper.scanPdf)); }
+                        if (value == 'handwriting') {
+                          unawaited(Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const HandwritingEvaluationScreen())));
+                        }
                       },
-                      itemBuilder: (_) => const [PopupMenuItem(value: 'pdf', child: Text('PDF OCR (20 पृष्ठ / 20 MB तक)'))],
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'pdf', child: Text('PDF OCR (20 पृष्ठ / 20 MB तक)')),
+                        PopupMenuItem(value: 'handwriting', child: Text('हस्तलेखन OCR — प्रयोगात्मक परीक्षण')),
+                      ],
                     ),
                   ],
                 ),
