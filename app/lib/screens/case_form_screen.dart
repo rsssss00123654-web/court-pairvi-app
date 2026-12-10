@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../services/attachment_vault_service.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
+import '../models/case_register_tools.dart';
 import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
@@ -80,7 +81,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   String _priority = 'normal';
   String _priorityReason = '';
   DateTime? _pendingSinceDate;
-  DateTime _nextDate = DateTime.now();
+  DateTime? _nextDate;
 
   final List<_AccusedDraft> _accusedDrafts = [];
   final List<_WitnessDraft> _witnessDrafts = [];
@@ -132,13 +133,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _summonStatus = AppConstants.caseSummonStatuses.contains(c.summonStatus) ? c.summonStatus : AppConstants.caseSummonStatuses.first;
       _custodyStatus = AppConstants.custodyOptions.contains(c.custodyStatus) ? c.custodyStatus : AppConstants.custodyOptions.first;
       _disposalStatus = AppConstants.disposalOptions.contains(c.disposalStatus) ? c.disposalStatus : AppConstants.disposalOptions.first;
-      _nextDate = DateTime.tryParse(c.nextDate) ?? DateTime.now();
+      _nextDate = CaseRegisterTools.validDate(c.nextDate) ? DateTime.parse(c.nextDate) : null;
       _loadRelated(c.id!);
     } else if (widget.initialDraft != null) {
       _currentDraftId = widget.initialDraft!.id;
       _restoreDraft(widget.initialDraft!);
     } else {
-      _yearCtrl.text = '${DateTime.now().year}';
+      _yearCtrl.text = '';
       _accusedDrafts.add(_AccusedDraft());
       _witnessDrafts.add(_WitnessDraft(role: 'PW-1 (वादी)'));
     }
@@ -207,7 +208,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     _priority = CaseModel.priorityLabels.containsKey(priority) ? priority : 'normal';
     _priorityReason = value('priorityReason');
     _pendingSinceDate = _parsePendingSinceDate(value('pendingSinceDate'));
-    _nextDate = DateTime.tryParse(value('nextDate')) ?? DateTime.now();
+    final draftDate = value('nextDate');
+    _nextDate = CaseRegisterTools.validDate(draftDate) ? DateTime.parse(draftDate) : null;
 
     _accusedDrafts.clear();
     final rawAccused = payload['accused'];
@@ -283,7 +285,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           'pendingSinceDate': _pendingSinceDate == null
               ? ''
               : AppConstants.toYmd(_pendingSinceDate!),
-          'nextDate': AppConstants.toYmd(_nextDate),
+          'nextDate': _nextDate == null ? '' : AppConstants.toYmd(_nextDate!),
         },
         'accused': _accusedDrafts
             .map((a) => {'name': a.nameCtrl.text, 'custody': a.custody})
@@ -923,7 +925,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       );
       return;
     }
-    if (!_formKey.currentState!.validate()) return;
+    if (_saving || !_formKey.currentState!.validate()) return;
+    final year = int.tryParse(_yearCtrl.text.trim());
+    if (!CaseRegisterTools.validYear(year)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('वैध अपराध वर्ष लिखें; अज्ञात हो तो ड्राफ्ट में रखें।')));
+      return;
+    }
     setState(() => _saving = true);
 
     final validAccused = _accusedDrafts.where((a) => a.nameCtrl.text.trim().isNotEmpty).toList();
@@ -938,12 +945,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       thana: _thanaCtrl.text.trim(),
       mukadmaNo: _mukadmaCtrl.text.trim(),
       crimeNo: _crimeCtrl.text.trim(),
-      year: int.tryParse(_yearCtrl.text.trim()) ?? DateTime.now().year,
+      year: year!,
       sections: _sectionsCtrl.text.trim(),
       parties: partiesText,
       courtName: (_courtName == 'अन्य (मैन्युअल लिखें)' && _customCourtCtrl.text.trim().isNotEmpty) ? _customCourtCtrl.text.trim() : _courtName,
       caseStage: _caseStage,
-      nextDate: AppConstants.toYmd(_nextDate),
+      nextDate: _nextDate == null ? '' : AppConstants.toYmd(_nextDate!),
       prosecutionOfficer: _officerCtrl.text.trim(),
       fileCategory: _fileCategory,
       summonStatus: _summonStatus,
@@ -977,6 +984,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       vaultId: att['vaultId'],
     )).toList();
     try {
+      final missing = CaseRegisterTools.missingFields(model);
+      if (missing.isNotEmpty) {
+        final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('अधूरी जानकारी की पुष्टि'),
+          content: Text('इन फ़ील्ड की जानकारी दर्ज नहीं है: ${missing.join(', ')}।\nरिकॉर्ड में अनुमानित जानकारी नहीं जोड़ी जाएगी। बाद में इन्हें पूरा करें।'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('वापस संपादित करें')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('अधूरी जानकारी सहित सुरक्षित करें')),
+          ],
+        ));
+        if (confirmed != true || !mounted) return;
+      }
       final duplicates =
           await DatabaseHelper.instance.findDuplicateCases(model);
       if (duplicates.isNotEmpty) {
@@ -1243,14 +1262,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             _drop('केस स्टेज *', _caseStage, AppConstants.stages, (v) => setState(() => _caseStage = v)),
             ListTile(
               shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(6)),
-              title: const Text('अगली नियत तारीख़ (अग्रिम तिथि) *'),
-              subtitle: Text(AppConstants.formatDisplayDate(AppConstants.toYmd(_nextDate))),
+              title: const Text('अगली नियत तारीख़ (अग्रिम तिथि)'),
+              subtitle: Text(_nextDate == null ? 'अज्ञात / निर्धारित नहीं' : AppConstants.formatDisplayDate(AppConstants.toYmd(_nextDate!))),
               trailing: const Icon(Icons.calendar_month),
               onTap: () async {
-                final picked = await showDatePicker(context: context, initialDate: _nextDate, firstDate: DateTime(2000), lastDate: DateTime(2040));
-                if (picked != null) setState(() => _nextDate = picked);
+                final picked = await showDatePicker(context: context, initialDate: _nextDate ?? DateTime.now(), firstDate: DateTime(1900), lastDate: DateTime(2100));
+                if (picked != null && mounted) setState(() => _nextDate = picked);
               },
             ),
+            if (_nextDate != null) TextButton(onPressed: () => setState(() => _nextDate = null), child: const Text('अग्रिम तिथि अज्ञात रखें')),
             const SizedBox(height: 12),
             _drop('फ़ाइल श्रेणी *', _fileCategory, AppConstants.fileCategories, (v) => setState(() => _fileCategory = v)),
             _drop('समन स्टेटस', _summonStatus, AppConstants.caseSummonStatuses, (v) => setState(() => _summonStatus = v)),

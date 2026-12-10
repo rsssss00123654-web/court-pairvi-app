@@ -119,7 +119,7 @@ class CaseModel {
         thana: (map['thana'] ?? '').toString(),
         mukadmaNo: (map['mukadma_no'] ?? '').toString(),
         crimeNo: (map['crime_no'] ?? '').toString(),
-        year: map['year'] is int ? map['year'] as int : int.tryParse('${map['year']}') ?? DateTime.now().year,
+        year: map['year'] is int ? map['year'] as int : int.tryParse('${map['year']}') ?? 0,
         sections: (map['sections'] ?? '').toString(),
         parties: (map['parties'] ?? '').toString(),
         courtName: (map['court_name'] ?? 'अन्य').toString(),

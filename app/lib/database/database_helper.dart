@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../models/case_register_tools.dart';
 import '../models/witness_edit_plan.dart';
 import '../models/witness_event.dart';
 import '../models/witness_overview.dart';
@@ -2505,6 +2506,7 @@ class DatabaseHelper {
 
   Future<List<CaseModel>> getFilteredCases({
     String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
+    String? thana,
     String? courtName, String? caseStage, String? fileCategory,
     String? custodyStatus, String? disposalStatus, String? summonStatus,
     int? year, bool ascending = true,
@@ -2525,6 +2527,9 @@ class DatabaseHelper {
       if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
       if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
     }
+    if (thana != null && thana.trim().isNotEmpty) {
+      where.add('TRIM(thana) = ?'); args.add(thana.trim());
+    }
     if (courtName != null && courtName.isNotEmpty) { where.add('court_name = ?'); args.add(courtName); }
     if (caseStage != null && caseStage.isNotEmpty) { where.add('case_stage = ?'); args.add(caseStage); }
     if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
@@ -2537,8 +2542,8 @@ class DatabaseHelper {
     if (year != null) { where.add('year = ?'); args.add(year); }
     if (query != null && query.trim().isNotEmpty) {
       final like = '%${query.trim()}%';
-      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND w.name LIKE ?))');
-      args.addAll([like, like, like, like, like, like, like, like]);
+      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR cnr_no LIKE ? OR thana LIKE ? OR court_name LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND w.name LIKE ?))');
+      args.addAll(List.filled(11, like));
     }
 
     final rows = await db.query(
@@ -2548,6 +2553,46 @@ class DatabaseHelper {
       orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
     );
     return rows.map(CaseModel.fromMap).toList();
+  }
+
+  /// Bulk metadata changes must match the previewed values in one transaction.
+  Future<int> bulkEditCaseMetadata({
+    required String field, required String value,
+    required Map<int, String> expectedValues,
+  }) async {
+    final clean = value.trim();
+    final valid = field == 'file_category'
+        ? AppConstants.fileCategories.contains(clean)
+        : field == 'suchna_tag' && (clean.isEmpty || AppConstants.suchnaTypes.contains(clean));
+    if (!valid || expectedValues.isEmpty ||
+        expectedValues.length > CaseRegisterTools.maxBulk ||
+        expectedValues.keys.any((id) => id <= 0)) {
+      throw ArgumentError('समूह बदलाव अमान्य है।');
+    }
+    final expected = Map<int, String>.of(expectedValues);
+    final db = await database;
+    return db.transaction((txn) async {
+      var count = 0;
+      for (final entry in expected.entries) {
+        await _ensureCaseActive(txn, entry.key);
+        final rows = await txn.query(tableCases, columns: [field],
+            where: 'id = ?', whereArgs: [entry.key], limit: 1);
+        if (rows.length != 1 || (rows.single[field] ?? '').toString() != entry.value) {
+          throw StateError('मुकदमा बदल गया है। नया पूर्वावलोकन करें।');
+        }
+        if (entry.value == clean) continue;
+        final changed = await txn.update(tableCases, {field: clean},
+            where: 'id = ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL',
+            whereArgs: [entry.key]);
+        if (changed != 1) throw StateError('समूह बदलाव पूरा नहीं हुआ।');
+        await AuditTrailService.append(txn, eventType: 'case.updated', entityType: 'case',
+            entityId: '${entry.key}', details: {
+              'source': 'bulk_edit', 'field': field, 'previous': entry.value, 'value': clean,
+            });
+        count++;
+      }
+      return count;
+    });
   }
 
   Future<int> addPairviTask({
