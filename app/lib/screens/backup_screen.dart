@@ -220,10 +220,9 @@ class _BackupScreenState extends State<BackupScreen> {
         if (!mounted || picked == null || picked.files.isEmpty) return;
 
         final selected = picked.files.single;
-        if (!selected.name.toLowerCase().endsWith('.pairvi')) {
-          _snack('कृपया .pairvi encrypted backup फ़ाइल चुनें।');
-          return;
-        }
+        // Do not trust provider-reported filenames/extensions. Android cloud
+        // providers may omit or rewrite extensions; inspect() authenticates
+        // the actual encrypted backup format before any restore is applied.
         File selectedFile;
         final selectedBytes = selected.bytes;
         if (selectedBytes != null && selectedBytes.isNotEmpty) {
