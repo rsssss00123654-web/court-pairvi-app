@@ -73,11 +73,17 @@ def main() -> None:
     workflow = (ROOT / ".github" / "workflows" / "main.yml").read_text(
         encoding="utf-8"
     )
-    assert "tags: ['v*']" in workflow
+    assert "tags: ['v*']" not in workflow
+    assert "workflow_dispatch:" in workflow and "release_tag:" in workflow
+    assert "validate_release:" in workflow
+    assert "github.ref == 'refs/heads/main'" in workflow
+    assert "needs: [validate_release, build]" in workflow
     assert "publish_release:" in workflow
     assert "permissions:" in workflow and "contents: write" in workflow
     assert "court-pairvi-register.apk" in workflow
     assert "latest.json" in workflow
+    assert "ref: ${{ github.sha }}" in workflow
+    assert "--clobber" not in workflow
 
     print("In-app update manifest, SHA-256, installer and release workflow contracts passed.")
 
