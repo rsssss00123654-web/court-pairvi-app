@@ -2,9 +2,13 @@ name: Build Pairvi APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Published version tag, for example v2.2.0 (leave blank for a normal build)"
+        required: false
+        type: string
   push:
     branches: [main, master]
-    tags: ['v*']
   pull_request:
     branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery']
 
@@ -16,31 +20,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A tag must point to a commit already merged into main, and its version
-  # must match pubspec.yaml. This job has no signing secrets.
+  # This job only runs when a release is manually dispatched from trusted main.
+  # The tag itself never selects the workflow code or gets signing secrets.
   validate_release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - name: Checkout tagged source and full history
+      - name: Checkout trusted main source and full history
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: main
           fetch-depth: 0
 
-      - name: Validate trusted release commit before signing
+      - name: Validate published tag against trusted main
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
-          git fetch origin main --no-tags
           python3 .github/scripts/validate_release_ref.py
 
   build:
     needs: validate_release
-    # validate_release is intentionally skipped for PRs, main pushes and manual
-    # main builds. A failed tag validation must prevent the build entirely.
-    if: always() && (needs.validate_release.result == 'success' || needs.validate_release.result == 'skipped')
+    # A supplied release tag must pass validation. Ordinary builds can skip it.
+    if: always() && (needs.validate_release.result == 'success' || (needs.validate_release.result == 'skipped' && (github.event_name != 'workflow_dispatch' || inputs.release_tag == '')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -226,13 +231,12 @@ jobs:
           python3 .github/scripts/audit_android_permissions.py app/android/app/src/main/AndroidManifest.xml app/pubspec.yaml
           python3 .github/scripts/test_android_permissions.py
 
-      # The keystore is available only to trusted main builds or a tag
-      # which passed the secret-free validate_release job.
+      # Signing secrets are exposed only to builds running trusted main code.
+      # PRs, tag refs, and manual runs from other branches never receive them.
       - name: Prepare Android release signing
         if: |
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.validate_release.result == 'success')
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -443,16 +447,16 @@ jobs:
           retention-days: 7
   
   publish_release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
+    needs: [validate_release, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Checkout tagged source
+      - name: Checkout trusted main source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.ref }}
+          ref: main
 
       - name: Download signed APK artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -461,6 +465,8 @@ jobs:
           path: release-assets
 
       - name: Create and validate update manifest
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -476,7 +482,7 @@ jobs:
           if match is None:
               raise SystemExit("pubspec.yaml must use version: x.y.z+build")
           version, build_number = match.groups()
-          tag = os.environ["GITHUB_REF_NAME"]
+          tag = os.environ["RELEASE_TAG"]
           if tag != f"v{version}":
               raise SystemExit(f"Release tag {tag} does not match pubspec version v{version}")
           source_apk = Path("release-assets/app-release.apk")
@@ -510,7 +516,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${RELEASE_TAG}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/court-pairvi-register.apk release-assets/latest.json --clobber
           else
