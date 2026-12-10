@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/models/witness_overview.dart';
+import 'package:court_pairvi_register/models/witness_event.dart';
 
 void main() {
   test('reminder offsets are bounded, unique and sorted', () {
@@ -14,6 +15,39 @@ void main() {
     expect(WitnessOverview.reminderTimes('2026-12-21', [1]).single,
         DateTime.utc(2026,12,20,3,30));
   });
+  test('report exports Hindi statuses and the full dated summons history', () {
+    final row = WitnessOverview(
+      id: 5,
+      caseId: 9,
+      name: 'राम कुमार',
+      caseNumber: '142/2026',
+      caseDate: '2026-12-20',
+      activeCase: true,
+      archived: false,
+      events: const [
+        WitnessEvent(kind: 'category', status: 'government', date: '2026-12-01'),
+        WitnessEvent(kind: 'attendance', status: 'present', date: '2026-12-10', hearingId: 11),
+        WitnessEvent(kind: 'chief', status: 'partial', date: '2026-12-10', hearingId: 11),
+        WitnessEvent(kind: 'cross', status: 'not_started', date: '2026-12-10', hearingId: 11),
+        WitnessEvent(kind: 'reexam', status: 'not_started', date: '2026-12-10', hearingId: 11),
+        WitnessEvent(kind: 'summons', status: 'issued', date: '2026-12-01'),
+        WitnessEvent(kind: 'summons', status: 'served', date: '2026-12-05'),
+      ],
+      offsets: const [7, 3, 1],
+      testimonyDate: '2026-12-20',
+    );
+    final report = WitnessOverview.report([row]);
+    expect(report, contains('समन का पूरा इतिहास'));
+    expect(report, contains('सरकारी'));
+    expect(report, contains('आंशिक'));
+    expect(report, contains('जारी'));
+    expect(report, contains('तामील'));
+    expect(report, contains('2026-12-01'));
+    expect(report, contains('2026-12-05'));
+    expect(report, isNot(contains('not_started')));
+    expect(report, isNot(contains('pending')));
+  });
+
   test('CSV escapes formula injection and quotes', () {
     expect(WitnessOverview.csvCell('=1+1'), '"\'=1+1"');
     expect(WitnessOverview.csvCell('राम,"कुमार"'), '"राम,""कुमार"""');

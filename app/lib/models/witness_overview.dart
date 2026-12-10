@@ -70,20 +70,54 @@ class WitnessOverview {
     return '"${text.replaceAll('"', '""')}"';
   }
 
+  static String _reportState(String value) => const {
+    'pending': 'लंबित',
+    'unknown': 'अज्ञात',
+    'complete': 'पूर्ण',
+    'excluded': 'गणना से बाहर',
+  }[value] ?? 'अज्ञात';
+
+  static String _reportStatus(String kind, String? value) {
+    if (value == null) return 'दर्ज नहीं';
+    if (kind == 'category' && value == 'unknown') return 'अज्ञात';
+    return WitnessEvent.statusLabels[value] ?? 'अज्ञात';
+  }
+
+  static String _summonsHistory(List<WitnessEvent> events) {
+    final entries = events.where((event) => event.kind == 'summons');
+    if (entries.isEmpty) return 'दर्ज नहीं';
+    return entries.map((event) {
+      final status = _reportStatus('summons', event.status);
+      final reason = event.reason.trim();
+      return '${event.date}: $status${reason.isEmpty ? '' : ' - $reason'}';
+    }).join(' | ');
+  }
+
   static String report(List<WitnessOverview> rows) {
     final lines = <List<Object?>>[
-      ['मुकदमा', 'साक्षी ID', 'साक्षी', 'स्थिति', 'उपस्थित', 'अनुपस्थित',
-        'मुख्य परीक्षा', 'जिरह', 'पुनः परीक्षा', 'समन', 'गवाही तारीख'],
+      ['मुकदमा', 'साक्षी ID', 'साक्षी', 'श्रेणी', 'समग्र स्थिति',
+        'उपस्थित सुनवाई', 'अनुपस्थित सुनवाई', 'छूट वाली सुनवाई',
+        'उपस्थिति दर्ज नहीं', 'मुख्य परीक्षा', 'जिरह', 'पुनः परीक्षा',
+        'समन की वर्तमान स्थिति', 'समन का पूरा इतिहास', 'गवाही तारीख'],
       for (final row in rows)
-        [row.caseNumber, row.id, row.name, row.state,
-          row.attendanceByHearing.values.where((e) => e.status == 'present').length,
-          row.attendanceByHearing.values.where((e) => e.status == 'absent').length,
-          WitnessEvent.latest(row.events, 'chief')?.status ?? 'unknown',
-          WitnessEvent.latest(row.events, 'cross')?.status ?? 'unknown',
-          WitnessEvent.latest(row.events, 'reexam')?.status ?? 'unknown',
-          WitnessEvent.latest(row.events, 'summons')?.status ?? 'unknown',
-          row.testimonyDate],
+        [
+          row.caseNumber,
+          row.id,
+          row.name,
+          _reportStatus('category', latest(row.events, 'category')?.status),
+          _reportState(row.state),
+          row.attendanceByHearing.values.where((event) => event.status == 'present').length,
+          row.attendanceByHearing.values.where((event) => event.status == 'absent').length,
+          row.attendanceByHearing.values.where((event) => event.status == 'exempted').length,
+          row.attendanceByHearing.values.where((event) => event.status == 'not_recorded').length,
+          _reportStatus('chief', latest(row.events, 'chief')?.status),
+          _reportStatus('cross', latest(row.events, 'cross')?.status),
+          _reportStatus('reexam', latest(row.events, 'reexam')?.status),
+          _reportStatus('summons', latest(row.events, 'summons')?.status),
+          _summonsHistory(row.events),
+          row.testimonyDate,
+        ],
     ];
-    return lines.map((line) => line.map(csvCell).join(',')).join('\r\n');
+    return lines.map((line) => line.map(csvCell).join(',')).join('\\r\\n');
   }
 }

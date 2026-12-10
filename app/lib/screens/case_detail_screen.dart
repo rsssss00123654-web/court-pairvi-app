@@ -1054,7 +1054,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
 
   Future<void> _changeWitnessLifecycle(WitnessItem witness, String action) async {
     if (_isReadOnly || _witnessLifecycleBusy || witness.id == null ||
-        (action == 'archive' ? witness.isArchived : !witness.isArchived)) return;
+        (action == 'archive' ? witness.isArchived : !witness.isArchived)) {
+      return;
+    }
     setState(() => _witnessLifecycleBusy = true);
     try {
       final purge = action == 'purge';
