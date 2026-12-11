@@ -25,6 +25,7 @@ class PdfOcrDocument {
     File file, {
     required Future<String> Function(PdfPage page) recognizePage,
     OcrPageProgress? onProgress,
+    Future<void> Function(PdfPage page, PdfPageRawText text)? onTextPage,
   }) async {
     final size = await file.length();
     if (size < 5 || size > maxFileBytes) {
@@ -63,12 +64,13 @@ class PdfOcrDocument {
       var totalChars = 0;
       onProgress?.call(0, pages.length);
       for (final page in pages) {
-        final embedded = (await page.loadText())?.fullText ?? '';
-        final text =
+        final rawText = await page.loadText();
+        final embedded = rawText?.fullText ?? '';
+        final usable =
             _letterOrNumber.hasMatch(embedded) &&
-                !_unmappedGlyph.hasMatch(embedded)
-            ? embedded
-            : await recognizePage(page);
+            !_unmappedGlyph.hasMatch(embedded);
+        if (usable && rawText != null) await onTextPage?.call(page, rawText);
+        final text = usable ? embedded : await recognizePage(page);
         totalChars += text.length;
         if (totalChars > PrintedOcrParser.maxTextChars) {
           throw const PdfOcrException('PDF का पाठ OCR की सीमा से अधिक है।');
@@ -82,7 +84,10 @@ class PdfOcrDocument {
     }
   }
 
-  static Future<Uint8List> renderPage(PdfPage page) async {
+  static Future<Uint8List> renderPage(
+    PdfPage page, {
+    int maxSide = 2400,
+  }) async {
     final longestSide = math.max(page.width, page.height);
     if (!longestSide.isFinite || page.width <= 0 || page.height <= 0) {
       throw PdfOcrException(
@@ -91,7 +96,7 @@ class PdfOcrDocument {
     }
 
     // Aim for 180 DPI unless that would exceed the existing photo size range.
-    final scale = math.min(180 / 72, 2400 / longestSide);
+    final scale = math.min(180 / 72, maxSide / longestSide);
     final width = math.max(1, (page.width * scale).round());
     final height = math.max(1, (page.height * scale).round());
     final raster = await page.render(
