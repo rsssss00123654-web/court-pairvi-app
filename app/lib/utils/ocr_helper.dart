@@ -12,6 +12,7 @@ import 'pdf_ocr_document.dart';
 import 'ocr_image_tools.dart';
 import 'printed_ocr_parser.dart';
 import 'handwriting_evaluation.dart';
+import 'handwriting_htr_service.dart';
 
 class OcrHelper {
   static final ImagePicker _picker = ImagePicker();
@@ -39,24 +40,45 @@ class OcrHelper {
         throw ArgumentError('Image too large');
       }
       final image = InputImage.fromFilePath(picked.path);
-      return {
+      final samples = <HandwritingBaseline, HandwritingSample?>{
         HandwritingBaseline.devanagari:
             await _measureHandwriting(image, TextRecognitionScript.devanagiri),
         HandwritingBaseline.latin:
             await _measureHandwriting(image, TextRecognitionScript.latin),
       };
+      for (final entry in [
+        (HtrScript.devanagari, HandwritingBaseline.htrDevanagari),
+        (HtrScript.latin, HandwritingBaseline.htrLatin),
+      ]) {
+        if (!await HandwritingHtrService.isInstalled(entry.$1)) continue;
+        try {
+          final watch = Stopwatch()..start();
+          final text = await HandwritingHtrService.recognizeFile(
+            picked.path,
+            entry.$1,
+          );
+          watch.stop();
+          samples[entry.$2] = text.length <= HandwritingMetrics.maxCodeUnits
+              ? HandwritingSample(text, watch.elapsedMilliseconds)
+              : null;
+        } catch (_) {
+          samples[entry.$2] = null;
+        }
+      }
+      return samples;
     } finally {
       await _cleanup(picked.path);
     }
   }
 
-  /// Experimental handwritten-photo route into the normal source-backed OCR
-  /// review. ML Kit is an on-device baseline, not a handwriting-specific HTR
-  /// model; its output is only a draft and must be reviewed before applying.
+  /// Handwritten-photo route into the source-backed OCR review. It uses the
+  /// optional dedicated local HTR model when installed, otherwise the ML Kit
+  /// on-device baseline. In either case the result is only a draft.
   static Future<OcrDraft?> scanHandwritingDraft(
     ImageSource source, {
     required TextRecognitionScript script,
     Future<Uint8List?> Function(Uint8List bytes)? review,
+    OcrPageProgress? onProgress,
   }) async {
     final picked = await _picker.pickImage(
       source: source,
@@ -85,15 +107,32 @@ class OcrHelper {
         await input.writeAsBytes(selected, flush: true);
       }
 
-      recognizer = TextRecognizer(script: script);
-      final result = await recognizer.processImage(
-        InputImage.fromFilePath(input.path),
-      );
-      if (result.text.length > PrintedOcrParser.maxTextChars) {
+      final htrScript = script == TextRecognitionScript.devanagiri
+          ? HtrScript.devanagari
+          : HtrScript.latin;
+      late final String rawText;
+      late final OcrPagePreview preview;
+      if (await HandwritingHtrService.isInstalled(htrScript)) {
+        rawText = await HandwritingHtrService.recognizeFile(
+          input.path,
+          htrScript,
+          onProgress: onProgress == null
+              ? null
+              : (completed, total) => onProgress(completed, total),
+        );
+        preview = await _wholePagePreview(input);
+      } else {
+        recognizer = TextRecognizer(script: script);
+        final result = await recognizer.processImage(
+          InputImage.fromFilePath(input.path),
+        );
+        rawText = _layoutText(result);
+        preview = await _preview(input, result);
+      }
+      if (rawText.length > PrintedOcrParser.maxTextChars) {
         throw ArgumentError('OCR text too large');
       }
-      final preview = await _preview(input, result);
-      final draft = PrintedOcrParser.parsePages([_layoutText(result)]);
+      final draft = PrintedOcrParser.parsePages([rawText]);
       return draft.withSourceDocuments(
         [document],
         fromPhotos: true,
@@ -109,6 +148,20 @@ class OcrHelper {
           await _cleanup(picked.path);
         }
       }
+    }
+  }
+
+  static Future<OcrPagePreview> _wholePagePreview(File file) async {
+    final image = await OcrImageTools.decode(await file.readAsBytes());
+    try {
+      final bytes = await OcrImageTools.crop(
+        image,
+        ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        maxSide: 850,
+      );
+      return OcrPagePreview(bytes);
+    } finally {
+      image.dispose();
     }
   }
 

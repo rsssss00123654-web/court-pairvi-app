@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../utils/handwriting_evaluation.dart';
+import '../utils/handwriting_htr_service.dart';
 import '../utils/ocr_helper.dart';
 
 /// The transcriptions and reference are used only for this evaluation screen.
@@ -23,7 +24,51 @@ class _HandwritingEvaluationScreenState
   bool _includeCandidate = false;
   bool _busy = false;
   bool _failed = false;
+  String? _modelError;
+  final Map<HtrScript, bool> _installed = {};
+  final Map<HtrScript, int> _downloadProgress = {};
   String _language = 'hi';
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshModels();
+  }
+
+  Future<void> _refreshModels() async {
+    final result = <HtrScript, bool>{};
+    for (final script in HtrScript.values) {
+      result[script] = await HandwritingHtrService.isInstalled(script);
+    }
+    if (mounted) setState(() => _installed.addAll(result));
+  }
+
+  Future<void> _downloadModel(HtrScript script) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _modelError = null;
+      _downloadProgress[script] = 0;
+    });
+    try {
+      await HandwritingHtrService.download(
+        script,
+        onProgress: (done, total) {
+          if (mounted) setState(() => _downloadProgress[script] = done * 100 ~/ total);
+        },
+      );
+      await _refreshModels();
+    } catch (_) {
+      if (mounted) setState(() => _modelError = 'मॉडल डाउनलोड/जाँच विफल। नेटवर्क देखकर फिर कोशिश करें।');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _downloadProgress.remove(script);
+        });
+      }
+    }
+  }
 
   Future<void> _scan(ImageSource source) async {
     if (_busy) return;
@@ -95,9 +140,12 @@ class _HandwritingEvaluationScreenState
         padding: const EdgeInsets.all(16),
         children: [
           const Text(
-            'केवल कृत्रिम या पहचान हटाए गए नमूने इस्तेमाल करें। '
-            'एक ही फोटो पर दोनों ML Kit इंजन चलेंगे।',
+            'पहले वैकल्पिक HTR model डाउनलोड करें, फिर उसी फोटो पर उपलब्ध '
+            'local HTR और ML Kit engines की तुलना करें। पहचान केवल draft है।',
           ),
+          _htrModelTile(HtrScript.devanagari, 'हिंदी HTR', 'लगभग 13 MB'),
+          _htrModelTile(HtrScript.latin, 'English HTR', 'लगभग 78 MB'),
+          if (_modelError != null) Text(_modelError!),
           DropdownButton<String>(
             value: _language,
             items: const [
@@ -187,6 +235,46 @@ class _HandwritingEvaluationScreenState
           ],
         ],
       ),
+    );
+  }
+
+  Widget _htrModelTile(HtrScript script, String label, String size) {
+    final installed = _installed[script] == true;
+    final progress = _downloadProgress[script];
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(label),
+      subtitle: Text(installed ? 'इस डिवाइस पर उपलब्ध · ऑफलाइन' : 'वैकल्पिक डाउनलोड · $size'),
+      trailing: installed
+          ? IconButton(
+              tooltip: 'इस डिवाइस से मॉडल हटाएँ',
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      setState(() => _busy = true);
+                      try {
+                        await HandwritingHtrService.remove(script);
+                        await _refreshModels();
+                      } catch (_) {
+                        if (mounted) {
+                          setState(() => _modelError = 'मॉडल हटाया नहीं जा सका।');
+                        }
+                      } finally {
+                        if (mounted) setState(() => _busy = false);
+                      }
+                    },
+              icon: const Icon(Icons.delete_outline),
+            )
+          : progress != null
+              ? SizedBox(
+                  width: 48,
+                  child: Text('$progress%'),
+                )
+              : IconButton(
+                  tooltip: 'HTR मॉडल डाउनलोड करें',
+                  onPressed: _busy ? null : () => _downloadModel(script),
+                  icon: const Icon(Icons.download),
+                ),
     );
   }
 }

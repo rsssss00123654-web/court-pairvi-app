@@ -1,6 +1,8 @@
 enum HandwritingBaseline {
   devanagari('ML Kit Devanagari'),
-  latin('ML Kit Latin');
+  latin('ML Kit Latin'),
+  htrDevanagari('स्थानीय Hindi HTR'),
+  htrLatin('स्थानीय English HTR');
 
   const HandwritingBaseline(this.label);
   final String label;
