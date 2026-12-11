@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression checks that every case-report PDF uses HarfBuzz-shaped Hindi."""
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
@@ -35,7 +36,8 @@ for path, source in (
 
 if "pdf_text_shaper: ^1.1.1" not in pubspec or "pdf: ^3.13.1" not in pubspec:
     raise SystemExit("HarfBuzz PDF dependencies are missing")
-if "sdk: '>=3.13.0 <4.0.0'" not in pubspec:
+sdk_range = re.search(r"(?m)^  sdk: '>=([0-9]+\.[0-9]+\.[0-9]+) <4\.0\.0'$", pubspec)
+if not sdk_range or not (3, 13, 0) <= tuple(map(int, sdk_range[1].split("."))) < (4, 0, 0):
     raise SystemExit("Dart SDK constraint does not satisfy pdf_text_shaper")
 if "flutter-version: '3.50.2'" not in workflow:
     raise SystemExit("CI Flutter SDK does not include the required Dart SDK")
