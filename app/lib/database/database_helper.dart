@@ -152,6 +152,33 @@ class DatabaseHelper {
     );
   }
 
+  /// Matches person imports from this case's authenticated audit events.
+  Future<Set<String>> findOcrPersonDocuments(
+    int caseId, Set<String> documents,
+  ) async {
+    if (documents.isEmpty) return {};
+    final db = await database;
+    final matches = documents.map((_) => 'instr(details_json, ?) > 0').join(' OR ');
+    final rows = await db.query(
+      AuditTrailService.tableName,
+      columns: ['details_json'],
+      where: "entity_type = 'case' AND entity_id = ? "
+          "AND event_type = 'case.ocr_confirmed' AND ($matches)",
+      whereArgs: ['$caseId', for (final document in documents) jsonEncode(document)],
+    );
+    final found = <String>{};
+    for (final row in rows) {
+      final payload = jsonDecode(row['details_json'] as String);
+      if (payload is! Map || payload['fields'] is! List) continue;
+      for (final field in (payload['fields'] as List).whereType<Map>()) {
+        if (field['field'] != 'witness' && field['field'] != 'accused') continue;
+        final document = field['document'];
+        if (document is String && documents.contains(document)) found.add(document);
+      }
+    }
+    return found;
+  }
+
   Future<Database> _openEncrypted(String path, String password) => openDatabase(
     path,
     password: password,
