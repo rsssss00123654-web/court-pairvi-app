@@ -4,12 +4,53 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../utils/ocr_document_crop.dart';
 import '../utils/ocr_image_tools.dart';
+
+Future<OcrDocumentCrop?> _suggestDocumentCrop(ui.Image image) async {
+  const side = 160;
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawImageRect(
+    image,
+    ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+    const ui.Rect.fromLTWH(0, 0, 160, 160),
+    ui.Paint()..filterQuality = ui.FilterQuality.low,
+  );
+  final picture = recorder.endRecording();
+  try {
+    final sample = await picture.toImage(side, side);
+    try {
+      final data = await sample.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null) return null;
+      final pixels = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
+      return OcrDocumentCrop.suggest(
+        width: side,
+        height: side,
+        luminance: List.generate(
+          side * side,
+          (i) =>
+              (pixels[i * 4] * 77 +
+                  pixels[i * 4 + 1] * 150 +
+                  pixels[i * 4 + 2] * 29) >>
+              8,
+        ),
+      );
+    } finally {
+      sample.dispose();
+    }
+  } finally {
+    picture.dispose();
+  }
+}
 
 Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
   final image = await OcrImageTools.decode(bytes);
   try {
     final quality = await OcrImageTools.assess(image);
+    final suggestion = await _suggestDocumentCrop(image);
     if (!context.mounted) return null;
     var horizontal = const RangeValues(0, 1);
     var vertical = const RangeValues(0, 1);
@@ -35,6 +76,10 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    const Text(
+                      'पीले घेरे में पूरा कागज़ रखें। फोन की घड़ी, मेनू और Share जैसे बटन काट दें। नाम, पिता का नाम और पता वाले सभी कॉलम रखें।',
+                    ),
+                    const SizedBox(height: 8),
                     AspectRatio(
                       aspectRatio: image.width / image.height,
                       child: Stack(
@@ -71,6 +116,21 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
                         ],
                       ),
                     ),
+                    if (suggestion != null)
+                      TextButton.icon(
+                        icon: const Icon(Icons.crop),
+                        label: const Text('कागज़ का सुझाया हिस्सा चुनें'),
+                        onPressed: () => update(() {
+                          horizontal = RangeValues(
+                            suggestion.left,
+                            suggestion.right,
+                          );
+                          vertical = RangeValues(
+                            suggestion.top,
+                            suggestion.bottom,
+                          );
+                        }),
+                      ),
                     const Text('बाएँ–दाएँ काटें'),
                     RangeSlider(
                       values: horizontal,
@@ -81,10 +141,33 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
                       values: vertical,
                       onChanged: (v) => update(() => vertical = v),
                     ),
-                    TextButton.icon(
-                      icon: const Icon(Icons.rotate_right),
-                      label: Text('घुमाव: ${turns * 90}°'),
-                      onPressed: () => update(() => turns = (turns + 1) % 4),
+                    Text('घुमाव: ${turns * 90}°'),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton.icon(
+                          icon: const Icon(Icons.rotate_left),
+                          label: const Text('बाएँ 90°'),
+                          onPressed: () =>
+                              update(() => turns = (turns + 3) % 4),
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.rotate_right),
+                          label: const Text('दाएँ 90°'),
+                          onPressed: () =>
+                              update(() => turns = (turns + 1) % 4),
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.restart_alt),
+                          label: const Text('पूरा फोटो वापस लें'),
+                          onPressed: () => update(() {
+                            horizontal = const RangeValues(0, 1);
+                            vertical = const RangeValues(0, 1);
+                            turns = 0;
+                            fine = 0;
+                          }),
+                        ),
+                      ],
                     ),
                     if (quality.skew.abs() >= 2)
                       TextButton(
