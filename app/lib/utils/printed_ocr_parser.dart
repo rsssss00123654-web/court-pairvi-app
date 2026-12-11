@@ -12,11 +12,12 @@ class OcrScanCancelled implements Exception {
 class OcrCandidate {
   final String key, value, rawLine;
   final int line;
-  final String? phone, role;
+  final String? phone, role, pno;
+  final bool alternative;
   final int page;
   final int? continuedPage, continuedLine;
   final LegalPersonIdentity? identity;
-  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.page = 1, this.identity, this.continuedPage, this.continuedLine});
+  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.pno, this.alternative = false, this.page = 1, this.identity, this.continuedPage, this.continuedLine});
   bool get isPerson => key == 'witness' || key == 'accused';
   String get confidence => 'UNKNOWN';
 }
@@ -164,7 +165,7 @@ class PrintedOcrParser {
               if (identity != null && identity.name == last.value) {
                 all[all.length - 1] = OcrCandidate(
                   last.key, last.value, last.rawLine, last.line,
-                  page: last.page, identity: identity, role: last.role, phone: last.phone,
+                  page: last.page, identity: identity, role: last.role, phone: last.phone, pno: last.pno,
                   continuedPage: i + 1, continuedLine: next + 1,
                 );
                 lines[next] = '';
@@ -180,11 +181,42 @@ class PrintedOcrParser {
       raw.add('--- पृष्ठ $page ---\n$input');
       for (final c in parsed.draft.candidates) {
         all.add(OcrCandidate(c.key, c.value, c.rawLine, c.line,
-            phone: c.phone, role: c.role, page: page, identity: c.identity));
+            phone: c.phone, role: c.role, pno: c.pno, page: page, identity: c.identity));
       }
     }
     return OcrDraft(List.unmodifiable(all), raw.join('\n\n'),
         pageCount: pages.length, unresolvedPersonRows: unresolved);
+  }
+
+  // Parse each engine independently, preserving same-engine person rows.
+  static OcrDraft parseAlternatives(List<List<String>> pages) {
+    final primary = parsePages(pages.map((p) => p.first).toList());
+    final candidates = primary.candidates.toList();
+    final raw = <String>[];
+    String key(OcrCandidate c) => [c.page, c.key, OcrPagePreview.lineKey(c.value),
+      c.phone, c.pno, c.role, c.identity?.reviewText].join('|');
+    final seen = candidates.map(key).toSet();
+    var unresolved = primary.unresolvedPersonRows;
+    for (var page = 0; page < pages.length; page++) {
+      var offset = 0;
+      for (var engine = 0; engine < pages[page].length; engine++) {
+        final text = pages[page][engine];
+        raw.add('--- पृष्ठ ' + (page + 1).toString() + ', OCR ' + engine.toString() + ' ---\n' + text);
+        if (engine != 0) {
+          final draft = parse(text);
+          unresolved += draft.unresolvedPersonRows;
+          for (final c in draft.candidates) {
+            final item = OcrCandidate(c.key, c.value, c.rawLine, offset + c.line,
+              page: page + 1, phone: c.phone, role: c.role, pno: c.pno,
+              identity: c.identity, alternative: true);
+            if (seen.add(key(item))) candidates.add(item);
+          }
+        }
+        offset += text.split('\n').length;
+      }
+    }
+    return OcrDraft(List.unmodifiable(candidates), raw.join('\n\n'),
+      pageCount: pages.length, unresolvedPersonRows: unresolved);
   }
 
   static OcrDraft parse(String text) => _parse(text).draft;
@@ -238,14 +270,15 @@ class PrintedOcrParser {
       final clean = value.trim();
       if (clean.isNotEmpty) candidates.add(OcrCandidate(key, clean, raw, line));
     }
-    bool addPerson(String key, String value, String raw, int line) {
+    final contact = RegExp(r'^(?:मोबाइल(?:\s*(?:नंबर|नं[०0.]?))?|मो[०0.]?|mobile(?:\s*no\.?)?|mob\.?|m[o0]\.?|phone)\s*[:：.\-–]?\s*(?:\+91[\s-]?)?([6-9]\d{9})$', caseSensitive: false);
+    bool addPerson(String key, String value, String raw, int line, {String? phone, String? pno}) {
       final identity = LegalAliasParser.parse(value);
       if (identity != null) {
-        candidates.add(OcrCandidate(key, identity.name, raw, line, identity: identity));
+        candidates.add(OcrCandidate(key, identity.name, raw, line, identity: identity, phone: phone, pno: pno));
         return true;
       }
       if (_nameOnly(value)) {
-        add(key, value, raw, line);
+        candidates.add(OcrCandidate(key, value, raw, line, phone: phone, pno: pno));
         return true;
       }
       return false;
@@ -378,7 +411,28 @@ class PrintedOcrParser {
             evidence = '$evidence\n$detail';
             i++;
           }
-          if (addPerson(group, personText, evidence, firstLine)) {
+          String? phone;
+          String? pno;
+          if (group == 'witness') {
+            pno = LegalAliasParser.pno(personText);
+            if (pno != null) personText = LegalAliasParser.withoutPno(personText);
+            while (i + 1 < lines.length) {
+              final next = lines[i + 1].trim();
+              final nextPno = LegalAliasParser.pno(next);
+              final isPnoOnly = nextPno != null && LegalAliasParser.withoutPno(next).isEmpty;
+              final nextPhone = contact.firstMatch(digits(next))?.group(1);
+              if (isPnoOnly && pno == null) {
+                pno = nextPno;
+              } else if (nextPhone != null && phone == null) {
+                phone = nextPhone;
+              } else {
+                break;
+              }
+              evidence = evidence + '\n' + next;
+              i++;
+            }
+          }
+          if (addPerson(group, personText, evidence, firstLine, phone: phone, pno: pno)) {
             serialAtPageEnd = int.parse(digits(row.group(1)!));
           } else {
             unresolved++;
@@ -445,8 +499,8 @@ class PrintedOcrParser {
           final parsed = date(value);
           if (parsed != null) add(key, parsed, raw, i + 1);
         } else if (key == 'witness' || key == 'accused') {
-          if (!addPerson(key,
-              original, raw, i + 1)) {
+          final pno = key == 'witness' ? LegalAliasParser.pno(original) : null;
+          if (!addPerson(key, pno == null ? original : LegalAliasParser.withoutPno(original), raw, i + 1, pno: pno)) {
             unresolved++;
           }
         } else if (key == 'sections' && bailDocument) {
