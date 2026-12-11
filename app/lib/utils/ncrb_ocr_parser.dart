@@ -226,7 +226,7 @@ class _NcrbParser {
 
   static ({int serial, OcrCandidate candidate})? _flatPerson(
     String raw, String group, String kind, int page, int line,
-    {required bool uncertain},
+    {required bool uncertain}
   ) {
     final row = _flatSerial.firstMatch(raw);
     if (row == null) return null;
