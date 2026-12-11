@@ -127,6 +127,14 @@ jobs:
           -keep class ai.onnxruntime.** { *; }
           -keep class net.sqlcipher.** { *; }
           -keep class com.google.mlkit.** { *; }
+          # The Flutter plugin references optional scripts not bundled by this app.
+          # OcrHelper permits only Latin and Devanagari before native invocation.
+          -dontwarn com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+          -dontwarn com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions$Builder
+          -dontwarn com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+          -dontwarn com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions$Builder
+          -dontwarn com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+          -dontwarn com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions$Builder
           -keep class com.dexterous.flutterlocalnotifications.** { *; }
           -keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
           -keepclasseswithmembernames,includedescriptorclasses class * {
