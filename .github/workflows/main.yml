@@ -10,7 +10,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery', 'feat/ocr-bulk-person-import']
+    branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery']
 
 permissions:
   contents: read
@@ -455,7 +455,7 @@ jobs:
           sha256sum "$APK" > "$APK.sha256"
 
       - name: Upload APK
-        if: github.event_name != 'pull_request' || github.base_ref == 'feat/ocr-bulk-person-import'
+        if: github.event_name != 'pull_request' || github.head_ref == 'feat/ocr-complete'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: court-pairvi-register-apk

@@ -130,7 +130,7 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
       ),
     );
     if (selected == null) return null;
-    return OcrImageTools.crop(image, selected.$1, turns: selected.$2);
+    return await OcrImageTools.crop(image, selected.$1, turns: selected.$2);
   } finally {
     image.dispose();
   }
