@@ -270,7 +270,7 @@ class OcrHelper {
         throw ArgumentError('Too many OCR pages');
       }
       recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
-      final pages = <String>[];
+      final pages = <List<String>>[];
       final documents = <String>[];
       final previews = <int, OcrPagePreview>{};
       var totalChars = 0;
@@ -311,10 +311,10 @@ class OcrHelper {
             // Printed OCR remains available if an optional model fails.
           }
         }
-        pages.add(alternatives.join('\n'));
+        pages.add(alternatives);
         onProgress?.call(pages.length, photos.length);
       }
-      return PrintedOcrParser.parsePages(pages).withSourceDocuments(documents, fromPhotos: true, previews: previews);
+      return PrintedOcrParser.parseAlternatives(pages).withSourceDocuments(documents, fromPhotos: true, previews: previews);
     } finally {
       try {
         await recognizer?.close();
