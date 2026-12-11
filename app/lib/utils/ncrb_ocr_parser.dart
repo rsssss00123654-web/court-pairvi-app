@@ -94,7 +94,7 @@ class _NcrbParser {
       if (n != null) { number = n.group(1); add('crime_no', number!, raw, i + 1); if (n.group(2) != null) { year = n.group(2); add('year', year!, raw, i + 1); } }
       if (y != null) { year = y.group(1) ?? y.group(2); add('year', year!, raw, i + 1); }
       final ps = _station.firstMatch(raw), district = _district.firstMatch(raw), court = _court.firstMatch(raw);
-      if (ps != null) { station = norm(ps.group(1)!.split(RegExp(r'\s{2,}')).first); add('thana', station!, raw, i + 1); }
+      if (ps != null) { station = norm(ps.group(1)!.split(RegExp(r'\s{2,}')).first); add('thana', station, raw, i + 1); }
       if (district != null) add('district', district.group(1)!.split(RegExp(r'\s{2,}')).first, raw, i + 1);
       if (court != null) add('court', court.group(1)!.replaceFirst(RegExp(r'\s*\(के न्यायालय में\)\s*$'), ''), raw, i + 1);
       if (n != null || y != null || ps != null || district != null || court != null) continue;
