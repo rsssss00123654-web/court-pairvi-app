@@ -28,6 +28,17 @@ class PersonDetails {
     'person_district': district.trim(),
   };
 
+  /// A single editable identity, retaining legacy structured data.
+  String combined(String name) => [
+    name.trim(),
+    if (relativeName.trim().isNotEmpty)
+      '${relationship.trim().isEmpty ? 'संबंधित व्यक्ति' : relationship.trim()} ${relativeName.trim()}',
+    if (relativeName.trim().isEmpty && relationship.trim().isNotEmpty) relationship.trim(),
+    if (residence.trim().isNotEmpty) 'निवासी ${residence.trim()}',
+    if (policeStation.trim().isNotEmpty) 'थाना ${policeStation.trim()}',
+    if (district.trim().isNotEmpty) 'जनपद ${district.trim()}',
+  ].where((part) => part.isNotEmpty).join(' ');
+
   bool get isEmpty => toMap().values.every((v) => v.isEmpty);
   String get summary => toMap().entries.where((e) => e.value.isNotEmpty)
       .map((e) => '${labels[e.key]}: ${e.value}').join('\n');
