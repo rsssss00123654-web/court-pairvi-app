@@ -295,7 +295,23 @@ class OcrHelper {
         if (totalChars > PrintedOcrParser.maxTextChars) {
           throw ArgumentError('OCR text too large');
         }
-        pages.add(layout);
+        // Keep each engine's evidence as separate alternatives on the same page.
+        // Do not splice uncertain characters into legal identifiers.
+        final alternatives = <String>[layout];
+        for (final script in [HtrScript.devanagari, HtrScript.latin]) {
+          if (!await HandwritingHtrService.isInstalled(script)) continue;
+          try {
+            final text = await HandwritingHtrService.recognizeFile(input.path, script);
+            if (text.trim().isNotEmpty &&
+                totalChars + text.length + 1 <= PrintedOcrParser.maxTextChars) {
+              alternatives.add(text);
+              totalChars += text.length + 1;
+            }
+          } catch (_) {
+            // Printed OCR remains available if an optional model fails.
+          }
+        }
+        pages.add(alternatives.join('\n'));
         onProgress?.call(pages.length, photos.length);
       }
       return PrintedOcrParser.parsePages(pages).withSourceDocuments(documents, fromPhotos: true, previews: previews);
