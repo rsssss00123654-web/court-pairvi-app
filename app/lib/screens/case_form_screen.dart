@@ -636,10 +636,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     return c.isPerson || _ocrTextFields.containsKey(c.key);
   }
 
-  String _personName(String text) => LegalAliasParser.parse(text.trim())?.name ?? text.trim();
+  String _personName(String text) {
+    final clean = LegalAliasParser.withoutPno(text);
+    final identity = LegalAliasParser.parse(clean);
+    if (identity == null) return text.trim();
+    return LegalAliasParser.withPno(identity.name, LegalAliasParser.pno(text));
+  }
 
   PersonDetails _personDetails(String text) {
-    final identity = LegalAliasParser.parse(text.trim());
+    final identity = LegalAliasParser.parse(LegalAliasParser.withoutPno(text));
     return PersonDetails(relationship: identity?.relationship ?? '', relativeName: identity?.relativeName ?? '', residence: identity?.residence ?? '', policeStation: identity?.policeStation ?? '', district: identity?.district ?? '');
   }
 
@@ -651,7 +656,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     district: c.identity?.district ?? '',
   );
 
-  void _applyOcrCandidate(OcrCandidate c, OcrDraft draft, DateTime confirmedAt) {
+  void _applyOcrCandidate(OcrCandidate c, OcrDraft draft, DateTime confirmedAt, {bool manual = false}) {
     final details = _ocrPersonDetails(c);
     final source = OcrSourceSelection(
       document: draft.sourceDocuments[c.page - 1],
@@ -664,14 +669,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         'line': c.continuedLine!,
       },
       accepted: {
-        'value': c.value.trim(),
+        'value': LegalAliasParser.withPno(c.value.trim(), c.pno),
         if (c.role?.trim().isNotEmpty == true) 'role': c.role!.trim(),
         if (c.phone?.trim().isNotEmpty == true) 'phone': c.phone!.trim(),
         ...Map.fromEntries(details.toMap().entries.where((e) => e.value.isNotEmpty)),
       },
       previous: c.isPerson ? '' : _ocrSources[c.key]?.previous ?? _ocrCurrent(c).trim(),
     );
-    if (!c.isPerson) _ocrSources[c.key] = source;
+    if (!c.isPerson) { if (manual) { _ocrSources.remove(c.key); } else { _ocrSources[c.key] = source; } }
     final controller = _ocrTextFields[c.key];
     if (controller != null) {
       controller.text = c.value;
@@ -690,9 +695,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       case 'file_category': _fileCategory = c.value; break;
       case 'next_date': _nextDate = DateTime.parse(c.value); break;
       case 'witness':
-        _witnessDrafts.add(_WitnessDraft(name: c.value, role: c.role ?? '', phone: c.phone ?? '', details: details, ocrSource: source));
+        _witnessDrafts.add(_WitnessDraft(name: LegalAliasParser.withPno(c.value, c.pno), role: c.role ?? '', phone: c.phone ?? '', details: details, ocrSource: manual ? null : source));
         break;
-      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value, details: details, ocrSource: source)); break;
+      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value, details: details, ocrSource: manual ? null : source)); break;
     }
   }
 
@@ -752,7 +757,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (!mounted || result == null || _cancelOcr) return;
       if (_ocrProgress != null) setState(() => _ocrProgress = null);
       final selected = <int>{};
-      final candidates = result.candidates;
+      final candidates = result.candidates.toList();
+      final manual = <int>{};
       final personDocuments = {
         for (final candidate in candidates)
           if (candidate.isPerson) result.sourceDocuments[candidate.page - 1],
@@ -784,7 +790,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       final safeBulk = <int>{
         for (var i = 0; i < candidates.length; i++)
-          if (candidates[i].isPerson &&
+          if (candidates[i].isPerson && !candidates[i].alternative &&
               _ocrCanApply(candidates[i]) &&
               _ocrCurrent(candidates[i]).isEmpty &&
               !duplicateSource(candidates[i]) &&
@@ -793,6 +799,67 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       };
       final witnessCount = candidates.where((row) => row.key == 'witness').length;
       final accusedCount = candidates.where((row) => row.key == 'accused').length;
+      Future<void> editCandidate(BuildContext dialogContext, StateSetter refresh, {int? index}) async {
+        final original = index == null ? null : candidates[index];
+        final keys = <String>{..._ocrTextFields.keys, 'court', 'next_date', 'witness', 'accused'};
+        var key = original?.key ?? 'crime_no';
+        var value = original == null ? '' : _ocrPersonDetails(original).combined(LegalAliasParser.withPno(original.value, original.pno));
+        var phone = original?.phone ?? '';
+        var page = original?.page ?? 1;
+        String? error;
+        final edited = await showDialog<OcrCandidate>(context: dialogContext, builder: (editContext) =>
+          StatefulBuilder(builder: (editContext, redraw) => AlertDialog(
+            title: Text(index == null ? 'छूटी जानकारी भरें' : 'OCR जानकारी सुधारें'),
+            content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (index == null) DropdownButtonFormField<String>(
+                value: key, items: keys.map((k) => DropdownMenuItem(value: k, child: Text(PrintedOcrParser.labels[k] ?? k))).toList(),
+                onChanged: (v) { if (v != null) redraw(() => key = v); }),
+              if (index == null && result.pageCount > 1) DropdownButtonFormField<int>(
+                value: page, decoration: const InputDecoration(labelText: 'स्रोत पृष्ठ'),
+                items: List.generate(result.pageCount, (i) => DropdownMenuItem(value: i + 1, child: Text('पृष्ठ ' + (i + 1).toString()))),
+                onChanged: (v) { if (v != null) redraw(() => page = v); }),
+              if (result.previews[page] case final preview?)
+                SizedBox(height: 160, child: InteractiveViewer(child: Image.memory(preview.bytes))),
+              if (original != null) SelectableText(original.rawLine),
+              TextFormField(initialValue: value, maxLines: 4, minLines: 1,
+                decoration: InputDecoration(labelText: PrintedOcrParser.labels[key] ?? key),
+                onChanged: (v) => value = v),
+              if (key == 'witness') TextFormField(initialValue: phone, keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'मोबाइल नंबर (अलग)'),
+                onChanged: (v) => phone = v),
+              if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
+            ])),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(editContext), child: const Text('रद्द')),
+              FilledButton(onPressed: () {
+                var clean = value.trim();
+                final number = key == 'witness' ? LegalAliasParser.pno(clean) : null;
+                final person = key == 'witness' || key == 'accused';
+                final identity = person ? LegalAliasParser.parse(LegalAliasParser.withoutPno(clean)) : null;
+                if (person && number != null) clean = LegalAliasParser.withoutPno(clean);
+                if (key.endsWith('_date')) clean = PrintedOcrParser.date(clean) ?? '';
+                final mobile = PrintedOcrParser.digits(phone.trim());
+                final item = OcrCandidate(key, identity?.name ?? clean, original?.rawLine ?? 'मैन्युअल प्रविष्टि', original?.line ?? 1,
+                  page: page, identity: identity, pno: number, role: original?.role,
+                  phone: key == 'witness' && mobile.isNotEmpty ? mobile : null,
+                  alternative: original?.alternative ?? false,
+                  continuedPage: original?.continuedPage, continuedLine: original?.continuedLine);
+                if (clean.isEmpty || !_ocrCanApply(item) || (key == 'witness' && mobile.isNotEmpty &&
+                    !RegExp(r'^[6-9][0-9]{9}$').hasMatch(mobile))) {
+                  redraw(() => error = 'मान या मोबाइल नंबर जाँचें।'); return;
+                }
+                Navigator.pop(editContext, item);
+              }, child: const Text('लागू करें')),
+            ],
+          )));
+        if (edited == null || !dialogContext.mounted) return;
+        refresh(() {
+          final i = index ?? candidates.length;
+          if (index == null) { candidates.add(edited); manual.add(i); } else { candidates[i] = edited; }
+          if (!edited.isPerson) selected.removeWhere((j) => candidates[j].key == edited.key);
+          selected.add(i);
+        });
+      }
       final confirmed = await showDialog<String>(context: context, builder: (ctx) =>
           StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
         title: const Text('OCR — जानकारी की पुष्टि'),
@@ -817,6 +884,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 ),
               ],
             ),
+          TextButton.icon(onPressed: () => unawaited(editCandidate(ctx, setDlg)), icon: const Icon(Icons.add), label: const Text('छूटी जानकारी भरें')),
           Expanded(child: ListView.builder(
             itemCount: candidates.length + 1,
             itemBuilder: (_, index) {
@@ -829,7 +897,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               final conflict = !c.isPerson && result.hasConflict(c.key);
               final allowed = _ocrCanApply(c);
               final preview = result.previews[c.page];
-              return CheckboxListTile(
+              return Column(mainAxisSize: MainAxisSize.min, children: [CheckboxListTile(
                 secondary: preview == null ? null : IconButton(
                   tooltip: 'मूल स्रोत देखें',
                   icon: const Icon(Icons.image_search),
@@ -839,8 +907,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 ),
                 controlAffinity: ListTileControlAffinity.trailing,
                 value: selected.contains(index),
-                title: Text('${PrintedOcrParser.labels[c.key]}: ${c.value}'),
+                title: Text('${PrintedOcrParser.labels[c.key]}: ${LegalAliasParser.withPno(c.value, c.pno)}'),
                 subtitle: Text('पृष्ठ ${c.page}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
+                    '${c.alternative ? "\\nवैकल्पिक OCR — मूल से मिलाएँ" : ""}'
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
                     '${c.identity != null ? "\n${c.identity!.reviewText}\nचयन पर नाम, संबंध और पता एक ही संपादन योग्य कॉलम में भरेंगे।" : ""}'
@@ -861,7 +930,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                     selected.add(index);
                   }
                 }),
-              );
+              ), TextButton.icon(onPressed: () => unawaited(editCandidate(ctx, setDlg, index: index)), icon: const Icon(Icons.edit), label: const Text('सुधारें'))]);
             },
           )),
         ])),
@@ -878,7 +947,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       setState(() {
         for (var i = 0; i < candidates.length; i++) {
           if (selected.contains(i) && _ocrCanApply(candidates[i])) {
-            _applyOcrCandidate(candidates[i], result, confirmedAt);
+            _applyOcrCandidate(candidates[i], result, confirmedAt, manual: manual.contains(i));
           }
         }
       });
