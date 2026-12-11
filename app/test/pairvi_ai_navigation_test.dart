@@ -16,6 +16,7 @@ Future<void> pumpUntil(
   // Loading indicators can legitimately animate behind navigation. Wait for
   // the state being asserted, not for every animation in the app to stop.
   await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
   for (var frame = 0; frame < 40 && !ready(); frame++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
@@ -23,6 +24,10 @@ Future<void> pumpUntil(
 }
 
 Future<void> scrollToAiControl(WidgetTester tester, Finder target) async {
+  // Finish a possible route transition before finding its final viewport.
+  // A closed review dialog can stop painting before its barrier is removed.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
   if (target.evaluate().isEmpty) {
     await tester.scrollUntilVisible(
       target,
@@ -35,9 +40,10 @@ Future<void> scrollToAiControl(WidgetTester tester, Finder target) async {
           .first,
       maxScrolls: 20,
     );
-  } else {
-    await tester.ensureVisible(target);
   }
+  // Re-center after layout changes (for example a busy indicator disappearing).
+  // The default edge alignment can leave the tile under the app bar.
+  await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
   await pumpUntil(
     tester,
     () => target.hitTestable().evaluate().isNotEmpty,
@@ -61,11 +67,11 @@ Future<void> proposeLocalCommand(WidgetTester tester, String command) async {
   final local = find.byKey(const ValueKey('pairvi-ai-local-submit'));
   await scrollToAiControl(tester, local);
   await tester.tap(local);
-  await pumpUntil(
-    tester,
-    () => find.text('प्रस्तावित कार्य की पुष्टि करें।').evaluate().isNotEmpty,
-    reason: 'Local navigation proposal did not appear',
-  );
+  await tester.pump();
+  // Proposal controls are built lazily below the expanded voice choices.
+  final confirm = find.byKey(const ValueKey('pairvi-ai-confirm-action'));
+  await scrollToAiControl(tester, confirm);
+  expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
 }
 
 Future<void> confirmAction(WidgetTester tester, String label) async {

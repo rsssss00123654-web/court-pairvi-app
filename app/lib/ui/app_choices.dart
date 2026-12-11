@@ -228,6 +228,7 @@ class _ChoiceSheetState<T> extends State<_ChoiceSheet<T>> {
           child: Padding(
             padding: EdgeInsets.only(bottom: keyboardInset),
             child: ListView(
+              key: ValueKey('${widget.id}.list'),
               padding: const EdgeInsets.all(16),
               children: [
                 Row(

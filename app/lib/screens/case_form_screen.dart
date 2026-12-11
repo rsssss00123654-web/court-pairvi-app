@@ -1248,49 +1248,44 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   Future<String?> _askAttachmentName(String currentName) async {
     final extension = p.extension(currentName);
-    final controller = TextEditingController(
-      text: p.basenameWithoutExtension(currentName),
-    );
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('फ़ाइल का नाम बदलें'),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              labelText: 'नया नाम',
-              suffixText: extension.isEmpty ? null : extension,
-              border: const OutlineInputBorder(),
-            ),
+    var enteredName = p.basenameWithoutExtension(currentName);
+    return await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('फ़ाइल का नाम बदलें'),
+        content: TextFormField(
+          initialValue: enteredName,
+          onChanged: (value) => enteredName = value,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(
+            labelText: 'नया नाम',
+            suffixText: extension.isEmpty ? null : extension,
+            border: const OutlineInputBorder(),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('रद्द करें'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final value = controller.text.trim();
-                if (value.isEmpty ||
-                    value.contains('/') ||
-                    value.contains(String.fromCharCode(92)) ||
-                    value == '.' ||
-                    value == '..') {
-                  return;
-                }
-                Navigator.pop(ctx, '$value$extension');
-              },
-              child: const Text('सुरक्षित करें'),
-            ),
-          ],
         ),
-      );
-    } finally {
-      controller.dispose();
-    }
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = enteredName.trim();
+              if (value.isEmpty ||
+                  value.contains('/') ||
+                  value.contains(String.fromCharCode(92)) ||
+                  value == '.' ||
+                  value == '..') {
+                return;
+              }
+              Navigator.pop(ctx, '$value$extension');
+            },
+            child: const Text('सुरक्षित करें'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _renamePendingAttachment(Map<String, String> attachment) async {

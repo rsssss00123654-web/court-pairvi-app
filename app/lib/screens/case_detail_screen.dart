@@ -152,8 +152,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Future<void> _transferCase() async {
     final caseId = widget.caseItem.id;
     if (_isReadOnly || caseId == null) return;
-    final customCourtCtrl = TextEditingController();
-    final reasonCtrl = TextEditingController();
+    var customCourt = '';
+    var transferReason = '';
     final manualCourt = AppConstants.courts.last;
     var selectedCourt = AppConstants.courts.firstWhere(
       (court) => court != widget.caseItem.courtName && court != manualCourt,
@@ -191,8 +191,10 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 ),
                 if (selectedCourt == manualCourt) ...[
                   const SizedBox(height: 10),
-                  TextField(
-                    controller: customCourtCtrl,
+                  TextFormField(
+                    key: const ValueKey('case.transfer.custom_court'),
+                    initialValue: customCourt,
+                    onChanged: (value) => customCourt = value,
                     maxLength: 120,
                     decoration: const InputDecoration(
                       labelText: 'नए न्यायालय का नाम',
@@ -217,15 +219,19 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   },
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: reasonCtrl,
+                TextFormField(
+                  key: const ValueKey('case.transfer.reason'),
+                  initialValue: transferReason,
                   maxLength: 1000,
                   maxLines: 3,
                   decoration: const InputDecoration(
                     labelText: 'स्थानांतरण का कारण *',
                     border: OutlineInputBorder(),
                   ),
-                  onChanged: (_) => setDlg(() => validationError = ''),
+                  onChanged: (value) => setDlg(() {
+                    transferReason = value;
+                    validationError = '';
+                  }),
                 ),
                 if (validationError.isNotEmpty)
                   Padding(
@@ -246,7 +252,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
             FilledButton(
               onPressed: () {
                 final targetCourt = selectedCourt == manualCourt
-                    ? customCourtCtrl.text.trim()
+                    ? customCourt.trim()
                     : selectedCourt;
                 if (targetCourt.isEmpty || targetCourt.length > 120) {
                   setDlg(
@@ -261,7 +267,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   );
                   return;
                 }
-                if (reasonCtrl.text.trim().isEmpty) {
+                if (transferReason.trim().isEmpty) {
                   setDlg(
                     () => validationError = 'स्थानांतरण का कारण आवश्यक है।',
                   );
@@ -270,7 +276,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 Navigator.pop(ctx, {
                   'court': targetCourt,
                   'date': AppConstants.toYmd(transferDate),
-                  'reason': reasonCtrl.text.trim(),
+                  'reason': transferReason.trim(),
                 });
               },
               child: const Text('स्थानांतरण सुरक्षित करें'),
@@ -279,8 +285,6 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         ),
       ),
     );
-    customCourtCtrl.dispose();
-    reasonCtrl.dispose();
     if (result == null || !mounted || _isReadOnly) return;
 
     try {
@@ -311,7 +315,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         widget.caseItem.disposalStatus == 'लंबित') {
       return;
     }
-    final reasonCtrl = TextEditingController();
+    var reopenReason = '';
     final reason = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -330,8 +334,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 style: TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 10),
-              TextField(
-                controller: reasonCtrl,
+              TextFormField(
+                initialValue: reopenReason,
+                onChanged: (value) => reopenReason = value,
                 maxLength: 1000,
                 maxLines: 3,
                 decoration: const InputDecoration(
@@ -349,7 +354,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
           ),
           FilledButton(
             onPressed: () {
-              final clean = reasonCtrl.text.trim();
+              final clean = reopenReason.trim();
               if (clean.isNotEmpty && clean.length <= 1000) {
                 Navigator.pop(ctx, clean);
               }
@@ -359,7 +364,6 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         ],
       ),
     );
-    reasonCtrl.dispose();
     if (reason == null || !mounted || _isReadOnly) return;
 
     try {
@@ -737,13 +741,14 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Future<void> _addCaseChecklistItem() async {
     final caseId = widget.caseItem.id;
     if (caseId == null || _checklistUnavailable) return;
-    final controller = TextEditingController();
+    var enteredTitle = '';
     final title = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('तैयारी का कार्य जोड़ें'),
-        content: TextField(
-          controller: controller,
+        content: TextFormField(
+          initialValue: enteredTitle,
+          onChanged: (value) => enteredTitle = value,
           autofocus: true,
           maxLength: 120,
           textCapitalization: TextCapitalization.sentences,
@@ -751,7 +756,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
             labelText: 'कार्य का नाम',
             hintText: 'जैसे: आदेश की प्रति सत्यापित करें',
           ),
-          onSubmitted: (value) {
+          onFieldSubmitted: (value) {
             final clean = value.trim();
             if (clean.isNotEmpty && clean.length <= 120) {
               Navigator.pop(ctx, clean);
@@ -765,7 +770,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
           ),
           FilledButton(
             onPressed: () {
-              final clean = controller.text.trim();
+              final clean = enteredTitle.trim();
               if (clean.isNotEmpty && clean.length <= 120) {
                 Navigator.pop(ctx, clean);
               }
@@ -775,7 +780,6 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         ],
       ),
     );
-    controller.dispose();
     if (title == null || !mounted) return;
     try {
       await DatabaseHelper.instance.addCaseChecklistItem(caseId, title);
@@ -853,12 +857,12 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         );
         return;
       }
-      final searchController = TextEditingController();
+      var searchText = '';
       final selected = await showDialog<CaseModel>(
         context: context,
         builder: (dialogContext) => StatefulBuilder(
           builder: (dialogContext, setDialogState) {
-            final query = searchController.text.trim().toLowerCase();
+            final query = searchText.trim().toLowerCase();
             final filtered = candidates
                 .where((item) {
                   final searchable = [
@@ -880,9 +884,10 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 height: 440,
                 child: Column(
                   children: [
-                    TextField(
-                      controller: searchController,
-                      onChanged: (_) => setDialogState(() {}),
+                    TextFormField(
+                      initialValue: searchText,
+                      onChanged: (value) =>
+                          setDialogState(() => searchText = value),
                       decoration: const InputDecoration(
                         labelText: 'मुकदमा / FIR / CNR / पक्षकार खोजें',
                         prefixIcon: Icon(Icons.search),
@@ -932,7 +937,6 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
           },
         ),
       );
-      searchController.dispose();
       if (selected == null || !mounted) return;
       await DatabaseHelper.instance.linkRelatedCases(caseId, selected.id!);
       widget.onUpdated();
@@ -1233,33 +1237,30 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       if (confirmed != true || !mounted) return;
       String? phrase;
       if (purge) {
-        final controller = TextEditingController();
-        try {
-          phrase = await showDialog<String>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: const Text('अंतिम पुष्टि'),
-              content: TextField(
-                controller: controller,
-                decoration: const InputDecoration(
-                  labelText: 'PERMANENTLY DELETE लिखें',
-                ),
+        var enteredPhrase = '';
+        phrase = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('अंतिम पुष्टि'),
+            content: TextFormField(
+              initialValue: enteredPhrase,
+              onChanged: (value) => enteredPhrase = value,
+              decoration: const InputDecoration(
+                labelText: 'PERMANENTLY DELETE लिखें',
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('रद्द'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx, controller.text),
-                  child: const Text('स्थायी रूप से हटाएँ'),
-                ),
-              ],
             ),
-          );
-        } finally {
-          controller.dispose();
-        }
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('रद्द'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, enteredPhrase),
+                child: const Text('स्थायी रूप से हटाएँ'),
+              ),
+            ],
+          ),
+        );
         if (phrase != 'PERMANENTLY DELETE' || !mounted) return;
       }
       final db = DatabaseHelper.instance;

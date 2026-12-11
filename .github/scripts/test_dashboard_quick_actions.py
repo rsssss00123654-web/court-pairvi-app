@@ -33,7 +33,7 @@ for callback in (
     if re.sub(r"\s+", "", callback) not in compact_main:
         raise SystemExit(f"D05 action callback is not wired: {callback}")
 
-if "RegisterFilter(search: selection.query.trim())" not in main or "_AppSearchSelection.cases(controller.text.trim())" not in main:
+if "RegisterFilter(search: selection.query.trim())" not in main or "_AppSearchSelection.cases(_controller.text.trim())" not in main:
     raise SystemExit("Quick search does not open the register with the entered query")
 if "DatabaseHelper.instance.getAllCases()" not in main:
     raise SystemExit("Witness/hearing quick actions do not load existing cases")

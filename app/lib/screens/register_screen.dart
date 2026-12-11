@@ -581,134 +581,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
       : _cases;
 
   Future<void> _advancedFilters() async {
-    final thana = TextEditingController(text: _filter.thana ?? '');
-    final court = TextEditingController(text: _filter.courtName ?? '');
-    String? stage = _filter.caseStage?.isNotEmpty == true
-        ? _filter.caseStage
-        : null;
-    final year = TextEditingController(text: _filter.year?.toString() ?? '');
-    final from = TextEditingController(text: _filter.dateFrom ?? '');
-    final to = TextEditingController(text: _filter.dateTo ?? '');
-    final key = GlobalKey<FormState>();
-    try {
-      final result = await showDialog<RegisterFilter>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, update) => AlertDialog(
-            title: const Text('मुकदमे छाँटें'),
-            content: SingleChildScrollView(
-              child: Form(
-                key: key,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextFormField(
-                      controller: thana,
-                      decoration: const InputDecoration(
-                        labelText: 'थाना (पूरा नाम)',
-                      ),
-                    ),
-                    TextFormField(
-                      controller: court,
-                      decoration: const InputDecoration(
-                        labelText: 'न्यायालय (पूरा नाम)',
-                      ),
-                    ),
-                    AppChoiceGroup<String>(
-                      id: 'register-stage',
-                      label: AppFieldRegistry.label('stage'),
-                      value: stage,
-                      allowClear: true,
-                      options: AppConstants.stages
-                          .map(
-                            (value) => AppChoiceOption(
-                              value: value,
-                              label: AppFieldRegistry.optionLabel(
-                                'stage',
-                                value,
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) => update(() => stage = value),
-                    ),
-                    TextFormField(
-                      controller: year,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'वर्ष'),
-                      validator: (v) =>
-                          v == null ||
-                              v.trim().isEmpty ||
-                              CaseRegisterTools.validYear(
-                                int.tryParse(v.trim()),
-                              )
-                          ? null
-                          : 'वैध वर्ष लिखें',
-                    ),
-                    for (final entry in {
-                      'तिथि से (YYYY-MM-DD)': from,
-                      'तिथि तक (YYYY-MM-DD)': to,
-                    }.entries)
-                      TextFormField(
-                        controller: entry.value,
-                        decoration: InputDecoration(labelText: entry.key),
-                        validator: (v) {
-                          if (v != null &&
-                              v.trim().isNotEmpty &&
-                              !CaseRegisterTools.validDate(v.trim()))
-                            return 'वैध तारीख लिखें';
-                          if (from.text.trim().isNotEmpty &&
-                              to.text.trim().isNotEmpty &&
-                              from.text.trim().compareTo(to.text.trim()) > 0)
-                            return 'तिथि क्रम गलत है';
-                          return null;
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('रद्द'),
-              ),
-              FilledButton(
-                key: const ValueKey('register-apply-filters'),
-                onPressed: () {
-                  if (!key.currentState!.validate()) return;
-                  Navigator.pop(
-                    ctx,
-                    RegisterFilter(
-                      search: _filter.search,
-                      thana: thana.text.trim(),
-                      courtName: court.text.trim(),
-                      caseStage: stage,
-                      year: int.tryParse(year.text.trim()),
-                      dateFrom: from.text.trim(),
-                      dateTo: to.text.trim(),
-                      ascending: _filter.ascending,
-                      fileCategory: _filter.fileCategory,
-                      custodyStatus: _filter.custodyStatus,
-                      disposalStatus: _filter.disposalStatus,
-                      summonStatus: _filter.summonStatus,
-                    ),
-                  );
-                },
-                child: const Text('लागू करें'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (result != null && mounted) {
-        setState(() => _filter = result);
-        await _loadData();
-      }
-    } finally {
-      for (final c in [thana, court, year, from, to]) {
-        c.dispose();
-      }
+    final result = await showDialog<RegisterFilter>(
+      context: context,
+      builder: (_) => _RegisterFiltersDialog(initialFilter: _filter),
+    );
+    if (result != null && mounted) {
+      setState(() => _filter = result);
+      await _loadData();
     }
   }
 
@@ -1556,4 +1435,140 @@ class _RegisterScreenState extends State<RegisterScreen> {
       ),
     );
   }
+}
+
+class _RegisterFiltersDialog extends StatefulWidget {
+  const _RegisterFiltersDialog({required this.initialFilter});
+
+  final RegisterFilter initialFilter;
+
+  @override
+  State<_RegisterFiltersDialog> createState() => _RegisterFiltersDialogState();
+}
+
+class _RegisterFiltersDialogState extends State<_RegisterFiltersDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController thana, court, year, from, to;
+  String? stage;
+
+  @override
+  void initState() {
+    super.initState();
+    final filter = widget.initialFilter;
+    thana = TextEditingController(text: filter.thana ?? '');
+    court = TextEditingController(text: filter.courtName ?? '');
+    year = TextEditingController(text: filter.year?.toString() ?? '');
+    from = TextEditingController(text: filter.dateFrom ?? '');
+    to = TextEditingController(text: filter.dateTo ?? '');
+    stage = filter.caseStage?.isNotEmpty == true ? filter.caseStage : null;
+  }
+
+  @override
+  void dispose() {
+    // Dispose with the route's widget, after all closing frames complete.
+    for (final controller in [thana, court, year, from, to]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('मुकदमे छाँटें'),
+    content: SingleChildScrollView(
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: thana,
+              decoration: const InputDecoration(labelText: 'थाना (पूरा नाम)'),
+            ),
+            TextFormField(
+              controller: court,
+              decoration: const InputDecoration(
+                labelText: 'न्यायालय (पूरा नाम)',
+              ),
+            ),
+            AppChoiceGroup<String>(
+              id: 'register-stage',
+              label: AppFieldRegistry.label('stage'),
+              value: stage,
+              allowClear: true,
+              options: AppConstants.stages
+                  .map(
+                    (value) => AppChoiceOption(
+                      value: value,
+                      label: AppFieldRegistry.optionLabel('stage', value),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) => setState(() => stage = value),
+            ),
+            TextFormField(
+              controller: year,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'वर्ष'),
+              validator: (v) =>
+                  v == null ||
+                      v.trim().isEmpty ||
+                      CaseRegisterTools.validYear(int.tryParse(v.trim()))
+                  ? null
+                  : 'वैध वर्ष लिखें',
+            ),
+            for (final entry in {
+              'तिथि से (YYYY-MM-DD)': from,
+              'तिथि तक (YYYY-MM-DD)': to,
+            }.entries)
+              TextFormField(
+                controller: entry.value,
+                decoration: InputDecoration(labelText: entry.key),
+                validator: (v) {
+                  if (v != null &&
+                      v.trim().isNotEmpty &&
+                      !CaseRegisterTools.validDate(v.trim()))
+                    return 'वैध तारीख लिखें';
+                  if (from.text.trim().isNotEmpty &&
+                      to.text.trim().isNotEmpty &&
+                      from.text.trim().compareTo(to.text.trim()) > 0)
+                    return 'तिथि क्रम गलत है';
+                  return null;
+                },
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('रद्द'),
+      ),
+      FilledButton(
+        key: const ValueKey('register-apply-filters'),
+        onPressed: () {
+          if (!_formKey.currentState!.validate()) return;
+          Navigator.pop(
+            context,
+            RegisterFilter(
+              search: widget.initialFilter.search,
+              thana: thana.text.trim(),
+              courtName: court.text.trim(),
+              caseStage: stage,
+              year: int.tryParse(year.text.trim()),
+              dateFrom: from.text.trim(),
+              dateTo: to.text.trim(),
+              ascending: widget.initialFilter.ascending,
+              fileCategory: widget.initialFilter.fileCategory,
+              custodyStatus: widget.initialFilter.custodyStatus,
+              disposalStatus: widget.initialFilter.disposalStatus,
+              summonStatus: widget.initialFilter.summonStatus,
+            ),
+          );
+        },
+        child: const Text('लागू करें'),
+      ),
+    ],
+  );
 }

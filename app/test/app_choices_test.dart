@@ -93,6 +93,8 @@ void main() {
       await tester.pump();
       expect(optional, isNull);
       await tester.tap(choice('independent', 'present'));
+      await tester.pump();
+      expect(selected, {'present'});
       await tester.tap(choice('independent', 'absent'));
       await tester.pump();
       expect(selected, {'present', 'absent'});
@@ -180,6 +182,7 @@ void main() {
   testWidgets('Long choice search remains scrollable above a tall keyboard', (
     tester,
   ) async {
+    int? value;
     tester.view.physicalSize = const Size(640, 360);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -198,7 +201,7 @@ void main() {
                   for (var i = 0; i < 8; i++)
                     AppChoiceOption(value: i, label: 'न्यायालय $i'),
                 ],
-                onChanged: (_) {},
+                onChanged: (next) => value = next,
               ),
             ],
           ),
@@ -207,15 +210,30 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('keyboard.open')));
     await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('keyboard.search')),
+      'न्यायालय 7',
+    );
+    await tester.pump();
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
     final sheetScroll = find
-        .ancestor(
-          of: find.byKey(const ValueKey('keyboard.search')),
+        .descendant(
+          of: find.byKey(const ValueKey('keyboard.list')),
           matching: find.byType(Scrollable),
         )
         .first;
     expect(tester.getSize(sheetScroll).height, greaterThan(0));
+    // The small viewport can lazily unmount the search field. Scroll through
+    // the actual sheet instead of requiring every off-screen child to exist.
+    await tester.scrollUntilVisible(
+      choice('keyboard', '7'),
+      48,
+      scrollable: sheetScroll,
+    );
+    await tester.tap(choice('keyboard', '7'));
+    await tester.pumpAndSettle();
+    expect(value, 7);
     expect(tester.takeException(), isNull);
   });
 

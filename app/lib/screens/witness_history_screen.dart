@@ -163,7 +163,8 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
   Future<void> _add(String kind) async {
     if (_busy || !_canEdit || _failed) return;
     setState(() => _busy = true);
-    final reason = TextEditingController();
+    var reason = '';
+    final reasonFieldKey = GlobalKey<FormFieldState<String>>();
     final previous = WitnessEvent.latest(_events ?? [], 'summons')?.status;
     final choices = kind == 'summons'
         ? WitnessEvent.options[kind]!
@@ -171,7 +172,6 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
               .toList()
         : WitnessEvent.options[kind]!;
     if (choices.isEmpty) {
-      reason.dispose();
       if (mounted) setState(() => _busy = false);
       return;
     }
@@ -199,7 +199,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                 _canEdit &&
                 status != null &&
                 (!requiresHearing || hearingId != null) &&
-                (!requiresReason || reason.text.trim().isNotEmpty);
+                (!requiresReason || reason.trim().isNotEmpty);
             return AlertDialog(
               title: Text('${WitnessEvent.kindLabels[kind]} दर्ज करें'),
               content: SizedBox(
@@ -223,7 +223,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                                         eventKind: kind,
                                         currentValues: {
                                           'event_status': status ?? '',
-                                          'event_reason': reason.text,
+                                          'event_reason': reason,
                                           if (!requiresHearing)
                                             'event_date': AppConstants.toYmd(
                                               date,
@@ -264,7 +264,10 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                                       status = nextStatus;
                                     if (nextReason.isNotEmpty &&
                                         nextReason.length <= 2000) {
-                                      reason.text = nextReason;
+                                      reason = nextReason;
+                                      reasonFieldKey.currentState?.didChange(
+                                        nextReason,
+                                      );
                                     }
                                     if (!requiresHearing &&
                                         WitnessEvent.validDate(nextDate)) {
@@ -381,19 +384,24 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                               ? null
                               : (v) => setDlg(() => documentId = v),
                         ),
-                      TextField(
+                      // Keep the input's controller owned by its form field
+                      // until the dialog has finished its reverse transition.
+                      KeyedSubtree(
                         key: ValueKey('witness.event.reason.$kind'),
-                        enabled: !aiBusy,
-                        controller: reason,
-                        maxLength: 2000,
-                        onChanged: (_) => setDlg(() {}),
-                        decoration: InputDecoration(
-                          labelText: requiresReason
-                              ? 'कारण / टिप्पणी *'
-                              : 'कारण / टिप्पणी',
-                          helperText: requiresReason
-                              ? 'इस स्थिति के लिए कारण लिखना अनिवार्य है।'
-                              : null,
+                        child: TextFormField(
+                          key: reasonFieldKey,
+                          enabled: !aiBusy,
+                          initialValue: reason,
+                          maxLength: 2000,
+                          onChanged: (value) => setDlg(() => reason = value),
+                          decoration: InputDecoration(
+                            labelText: requiresReason
+                                ? 'कारण / टिप्पणी *'
+                                : 'कारण / टिप्पणी',
+                            helperText: requiresReason
+                                ? 'इस स्थिति के लिए कारण लिखना अनिवार्य है।'
+                                : null,
+                          ),
                         ),
                       ),
                     ],
@@ -421,7 +429,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                             date: eventDate,
                             hearingId: hearingId,
                             documentId: documentId,
-                            reason: reason.text.trim(),
+                            reason: reason.trim(),
                           );
                           try {
                             event.validate();
@@ -471,7 +479,6 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
         );
       }
     } finally {
-      reason.dispose();
       if (mounted) setState(() => _busy = false);
     }
   }

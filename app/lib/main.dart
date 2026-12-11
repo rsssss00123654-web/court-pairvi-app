@@ -383,102 +383,17 @@ class _MainShellState extends State<MainShell> {
       'ai.open': _openPairviAi,
       'settings.open': _openAppearance,
     };
-    final controller = TextEditingController();
-    try {
-      final selection = await showDialog<_AppSearchSelection>(
-        context: context,
-        builder: (dialogContext) => StatefulBuilder(
-          builder: (ctx, update) {
-            final matches = AppActionRegistry.searchable(controller.text)
-                .where((action) => destinations.containsKey(action.id))
-                .toList();
-            return AlertDialog(
-              key: const ValueKey('global-search-dialog'),
-              title: const Text('मुकदमा या काम खोजें'),
-              scrollable: true,
-              content: SizedBox(
-                width: double.maxFinite,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      key: const ValueKey('global-search-input'),
-                      controller: controller,
-                      autofocus: true,
-                      maxLength: 120,
-                      textInputAction: TextInputAction.search,
-                      decoration: const InputDecoration(
-                        labelText: 'नाम, संख्या या काम लिखें',
-                        hintText: 'जैसे कैलेंडर, साक्षी या 123/2026',
-                        prefixIcon: Icon(Icons.search),
-                      ),
-                      onChanged: (_) => update(() {}),
-                      onSubmitted: (value) => Navigator.pop(
-                        dialogContext,
-                        _AppSearchSelection.cases(value.trim()),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'काम खोलें',
-                      style: Theme.of(ctx).textTheme.titleMedium,
-                    ),
-                    if (matches.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: Text(
-                          'इस नाम का काम नहीं मिला। नीचे मुकदमों में खोज सकते हैं।',
-                        ),
-                      ),
-                    for (final action in matches)
-                      Semantics(
-                        identifier: 'search.${action.id}',
-                        child: Card(
-                          child: ListTile(
-                            key: ValueKey('global-search-action-${action.id}'),
-                            minVerticalPadding: 14,
-                            title: Text(action.label),
-                            subtitle: Text(action.description),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => Navigator.pop(
-                              dialogContext,
-                              _AppSearchSelection.action(action.id),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('रद्द करें'),
-                ),
-                FilledButton.icon(
-                  key: const ValueKey('global-search-cases'),
-                  icon: const Icon(Icons.search),
-                  onPressed: () => Navigator.pop(
-                    dialogContext,
-                    _AppSearchSelection.cases(controller.text.trim()),
-                  ),
-                  label: const Text('मुकदमों में खोजें'),
-                ),
-              ],
-            );
-          },
-        ),
-      );
-      if (!mounted || selection == null) return;
-      final id = selection.actionId;
-      if (id != null) {
-        destinations[id]?.call();
-      } else {
-        _openRegisterWithFilter(RegisterFilter(search: selection.query.trim()));
-      }
-    } finally {
-      controller.dispose();
+    final selection = await showDialog<_AppSearchSelection>(
+      context: context,
+      builder: (_) =>
+          _AppSearchDialog(allowedActionIds: destinations.keys.toSet()),
+    );
+    if (!mounted || selection == null) return;
+    final id = selection.actionId;
+    if (id != null) {
+      destinations[id]?.call();
+    } else {
+      _openRegisterWithFilter(RegisterFilter(search: selection.query.trim()));
     }
   }
 
@@ -672,6 +587,106 @@ class _MainShellState extends State<MainShell> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AppSearchDialog extends StatefulWidget {
+  const _AppSearchDialog({required this.allowedActionIds});
+
+  final Set<String> allowedActionIds;
+
+  @override
+  State<_AppSearchDialog> createState() => _AppSearchDialogState();
+}
+
+class _AppSearchDialogState extends State<_AppSearchDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    // A popped route can still rebuild while its closing animation runs.
+    // Keep the field controller alive until the dialog leaves the tree.
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = AppActionRegistry.searchable(_controller.text)
+        .where((action) => widget.allowedActionIds.contains(action.id))
+        .toList();
+    return AlertDialog(
+      key: const ValueKey('global-search-dialog'),
+      title: const Text('मुकदमा या काम खोजें'),
+      scrollable: true,
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const ValueKey('global-search-input'),
+              controller: _controller,
+              autofocus: true,
+              maxLength: 120,
+              textInputAction: TextInputAction.search,
+              decoration: const InputDecoration(
+                labelText: 'नाम, संख्या या काम लिखें',
+                hintText: 'जैसे कैलेंडर, साक्षी या 123/2026',
+                prefixIcon: Icon(Icons.search),
+              ),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (value) => Navigator.pop(
+                context,
+                _AppSearchSelection.cases(value.trim()),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('काम खोलें', style: Theme.of(context).textTheme.titleMedium),
+            if (matches.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  'इस नाम का काम नहीं मिला। नीचे मुकदमों में खोज सकते हैं।',
+                ),
+              ),
+            for (final action in matches)
+              Semantics(
+                identifier: 'search.${action.id}',
+                child: Card(
+                  child: ListTile(
+                    key: ValueKey('global-search-action-${action.id}'),
+                    minVerticalPadding: 14,
+                    title: Text(action.label),
+                    subtitle: Text(action.description),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.pop(
+                      context,
+                      _AppSearchSelection.action(action.id),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('रद्द करें'),
+        ),
+        FilledButton.icon(
+          key: const ValueKey('global-search-cases'),
+          icon: const Icon(Icons.search),
+          onPressed: () => Navigator.pop(
+            context,
+            _AppSearchSelection.cases(_controller.text.trim()),
+          ),
+          label: const Text('मुकदमों में खोजें'),
+        ),
+      ],
     );
   }
 }

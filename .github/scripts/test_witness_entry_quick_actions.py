@@ -36,7 +36,7 @@ for required in (
     "इस विवरण को सुरक्षित करने से पहले मुकदमे के",
     "कारण / टिप्पणी *",
     "इस स्थिति के लिए कारण लिखना अनिवार्य है।",
-    "onChanged: (_) => setDlg(() {}),",
+    "onChanged: (value) => setDlg(() => reason = value),",
 ):
     if required not in screen:
         raise SystemExit(f"Missing witness save validation guidance: {required}")
