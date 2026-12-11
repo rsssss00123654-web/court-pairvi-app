@@ -231,6 +231,15 @@ void main() {
       48,
       scrollable: sheetScroll,
     );
+    // A zero-duration ensureVisible updates the scroll position before the
+    // render boxes get their next layout. Finish that frame before hit testing.
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(
+      tester.element(choice('keyboard', '7')),
+      alignment: .5,
+    );
+    await tester.pumpAndSettle();
+    expect(choice('keyboard', '7').hitTestable(), findsOneWidget);
     await tester.tap(choice('keyboard', '7'));
     await tester.pumpAndSettle();
     expect(value, 7);
