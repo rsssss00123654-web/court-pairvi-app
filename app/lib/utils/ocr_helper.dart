@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../services/cloud_vision_ocr.dart';
 import 'pdf_ocr_document.dart';
 import 'ocr_image_tools.dart';
 import 'ocr_page_layout.dart';
@@ -25,6 +26,7 @@ class OcrHelper {
     ImageSource source, {
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
+    CloudOcrSession? cloud,
   }) async {
     final picked = await _picker.pickImage(
       source: source,
@@ -33,7 +35,7 @@ class OcrHelper {
       maxHeight: 3200,
     );
     if (picked == null) return null;
-    return _scanPicked([picked], review: review, hint: hint);
+    return _scanPicked([picked], review: review, hint: hint, cloud: cloud);
   }
 
   /// Experimental image transcription only. No field mapping, no claim of
@@ -216,6 +218,7 @@ class OcrHelper {
     OcrPageProgress? onProgress,
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
+    CloudOcrSession? cloud,
   }) async {
     final photos = await _picker.pickMultiImage(
       imageQuality: 85,
@@ -228,6 +231,7 @@ class OcrHelper {
       onProgress: onProgress,
       review: review,
       hint: hint,
+      cloud: cloud,
     );
   }
 
@@ -447,11 +451,56 @@ class OcrHelper {
     }
   }
 
+  static Future<({List<String> texts, OcrPagePreview preview, String inputPath})> _readCloudPage(
+    File file, CloudOcrSession cloud, OcrDocumentHint hint,
+  ) async {
+    final image = await OcrImageTools.decode(await file.readAsBytes());
+    try {
+      final area = ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
+      // Re-encode selected pixels, removing original image metadata.
+      var bytes = await OcrImageTools.crop(image, area, maxSide: 3200);
+      for (final side in [2400, 1800, 1200]) {
+        if (bytes.length <= CloudVisionOcr.maxImageBytes) break;
+        bytes = await OcrImageTools.crop(image, area, maxSide: side);
+      }
+      final result = await cloud.recognize(bytes);
+      final texts = <String>[result.layout.text,
+        if (result.rawText != result.layout.text) result.rawText];
+      if (texts.length > 1 && _fieldScore(texts.last, hint) > _fieldScore(texts.first, hint)) {
+        texts.insert(0, texts.removeLast());
+      }
+      final regions = <String, OcrRegion>{};
+      if (result.width > 0 && result.height > 0) {
+        for (final entry in result.layout.lines.entries) {
+          final box = entry.value;
+          regions[entry.key] = (left: box.left / result.width, top: box.top / result.height,
+            right: box.right / result.width, bottom: box.bottom / result.height);
+        }
+      }
+      return (texts: texts, preview: OcrPagePreview(
+        await OcrImageTools.crop(image, area, maxSide: 850), regions), inputPath: file.path);
+    } finally { image.dispose(); }
+  }
+
+  static Future<({List<String> texts, OcrPagePreview preview, String inputPath})> _readPage(
+    File input, TextRecognizer? devanagari, TextRecognizer? latin,
+    Directory work, OcrDocumentHint hint, CloudOcrSession? cloud,
+  ) async {
+    if (cloud?.mode == CloudOcrMode.cloud) return _readCloudPage(input, cloud!, hint);
+    final local = await _readPrintedPage(input, devanagari!, latin!, work, hint);
+    if (cloud != null && local.texts.every((t) => _fieldScore(t, hint) == 0)) {
+      final remote = await _readCloudPage(input, cloud, hint);
+      if (remote.texts.any((t) => t.trim().isNotEmpty)) return remote;
+    }
+    return local;
+  }
+
   static Future<OcrDraft> _scanPicked(
     List<XFile> photos, {
     OcrPageProgress? onProgress,
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
+    CloudOcrSession? cloud,
   }) async {
     TextRecognizer? recognizer, latin;
     Directory? work;
@@ -459,8 +508,10 @@ class OcrHelper {
       if (photos.length > PrintedOcrParser.maxPages) {
         throw ArgumentError('Too many OCR pages');
       }
-      recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
-      latin = TextRecognizer(script: TextRecognitionScript.latin);
+      if (cloud?.mode != CloudOcrMode.cloud) {
+        recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
+        latin = TextRecognizer(script: TextRecognitionScript.latin);
+      }
       work = await (await getTemporaryDirectory()).createTemp(
         'court-ocr-review-',
       );
@@ -483,13 +534,7 @@ class OcrHelper {
           input = await File(p.join(work.path, 'review.png'))
               .writeAsBytes(selected);
         }
-        final page = await _readPrintedPage(
-          input,
-          recognizer,
-          latin,
-          work,
-          hint,
-        );
+        final page = await _readPage(input, recognizer, latin, work, hint, cloud);
         previews[pages.length + 1] = page.preview;
         final alternatives = <String>[];
         for (final text in page.texts) {
@@ -501,6 +546,7 @@ class OcrHelper {
           totalChars += text.length;
         }
         for (final script in [HtrScript.devanagari, HtrScript.latin]) {
+          if (cloud != null) break;
           if (!await HandwritingHtrService.isInstalled(script)) continue;
           try {
             final text = await HandwritingHtrService.recognizeFile(
@@ -592,6 +638,7 @@ class OcrHelper {
   static Future<OcrDraft?> scanPdf({
     OcrPageProgress? onProgress,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
+    CloudOcrSession? cloud,
   }) async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -612,6 +659,7 @@ class OcrHelper {
       final draft = await PdfOcrDocument.read(
         File(path),
         onProgress: onProgress,
+        forceRaster: cloud?.mode == CloudOcrMode.cloud,
         onTextPage: (page, text) async {
           final layout = _pdfLayout(page, text);
           final regions = _pdfRegions(page, text);
@@ -641,22 +689,14 @@ class OcrHelper {
         recognizePage: (page) async {
           final directory = work ??= await (await getTemporaryDirectory())
               .createTemp('court-ocr-');
-          final engine = recognizer ??= TextRecognizer(
-            script: TextRecognitionScript.devanagiri,
-          );
+          final engine = cloud?.mode == CloudOcrMode.cloud ? null :
+              (recognizer ??= TextRecognizer(script: TextRecognitionScript.devanagiri));
           final image = File(p.join(directory.path, 'page.png'));
           try {
             await image.writeAsBytes(await PdfOcrDocument.renderPage(page));
-            final second = latin ??= TextRecognizer(
-              script: TextRecognitionScript.latin,
-            );
-            final result = await _readPrintedPage(
-              image,
-              engine,
-              second,
-              directory,
-              hint,
-            );
+            final second = cloud?.mode == CloudOcrMode.cloud ? null :
+                (latin ??= TextRecognizer(script: TextRecognitionScript.latin));
+            final result = await _readPage(image, engine, second, directory, hint, cloud);
             previews[page.pageNumber] = result.preview;
             alternatives[page.pageNumber] = result.texts;
             return result.texts.first;
