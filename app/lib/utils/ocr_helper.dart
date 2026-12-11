@@ -4,7 +4,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:printing/printing.dart';
+import 'pdf_ocr_document.dart';
 import 'printed_ocr_parser.dart';
 import 'handwriting_evaluation.dart';
 
@@ -96,51 +96,50 @@ class OcrHelper {
     }
   }
 
-  /// Raster-only PDF OCR using the existing printing dependency.
   static Future<OcrDraft?> scanPdf() async {
-    final picked = await FilePicker.platform.pickFiles(type: FileType.custom,
-        allowedExtensions: ['pdf'], allowMultiple: false, withData: false);
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+      allowMultiple: false,
+      withData: false,
+    );
     if (picked == null) return null;
     final path = picked.files.single.path;
-    if (path == null) throw StateError('PDF unavailable');
+    if (path == null) {
+      throw const PdfOcrException('चुनी गई PDF उपलब्ध नहीं है।');
+    }
     Directory? work;
     TextRecognizer? recognizer;
     try {
-      final file = File(path);
-      final size = await file.length();
-      if (size < 5 || size > _maxFileBytes) throw ArgumentError('PDF size out of bounds');
-      final bytes = await file.readAsBytes();
-      if (String.fromCharCodes(bytes.take(5)) != '%PDF-') {
-        throw const FormatException('Not a PDF');
-      }
-      work = await (await getTemporaryDirectory()).createTemp('court-ocr-');
-      recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
-      final pages = <String>[];
-      var totalChars = 0;
-      await for (final raster in Printing.raster(bytes, dpi: 180)) {
-        if (pages.length >= PrintedOcrParser.maxPages) {
-          throw ArgumentError('Too many PDF pages');
-        }
-        final image = File(p.join(work.path, 'page.png'));
-        try {
-          await image.writeAsBytes(await raster.toPng(), flush: true);
-          final result = await recognizer.processImage(InputImage.fromFilePath(image.path));
-          totalChars += result.text.length;
-          if (totalChars > PrintedOcrParser.maxTextChars) {
-            throw ArgumentError('OCR text too large');
+      return await PdfOcrDocument.read(
+        File(path),
+        recognizePage: (page) async {
+          final directory = work ??= await (await getTemporaryDirectory())
+              .createTemp('court-ocr-');
+          final engine = recognizer ??= TextRecognizer(
+            script: TextRecognitionScript.devanagiri,
+          );
+          final image = File(p.join(directory.path, 'page.png'));
+          try {
+            await image.writeAsBytes(await PdfOcrDocument.renderPage(page));
+            final result = await engine.processImage(
+              InputImage.fromFilePath(image.path),
+            );
+            return result.text;
+          } finally {
+            if (await image.exists()) await image.delete();
           }
-          pages.add(result.text);
-        } finally {
-          if (await image.exists()) await image.delete();
-        }
-      }
-      return PrintedOcrParser.parsePages(pages);
+        },
+      );
     } finally {
       try {
         await recognizer?.close();
       } finally {
         try {
-          if (work != null && await work.exists()) await work.delete(recursive: true);
+          final directory = work;
+          if (directory != null && await directory.exists()) {
+            await directory.delete(recursive: true);
+          }
         } finally {
           await _cleanup(path);
         }

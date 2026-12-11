@@ -1,0 +1,124 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:pdfrx/pdfrx.dart';
+
+import 'printed_ocr_parser.dart';
+
+class PdfOcrException implements Exception {
+  const PdfOcrException(this.message);
+
+  final String message;
+}
+
+class PdfOcrDocument {
+  static const maxFileBytes = 20 * 1024 * 1024;
+  static final _letterOrNumber = RegExp(r'[\p{L}\p{N}]', unicode: true);
+  static final _unmappedGlyph = RegExp(
+    r'[\uFFFD\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]',
+    unicode: true,
+  );
+
+  static Future<OcrDraft> read(
+    File file, {
+    required Future<String> Function(PdfPage page) recognizePage,
+  }) async {
+    final size = await file.length();
+    if (size < 5 || size > maxFileBytes) {
+      throw const PdfOcrException('PDF का आकार 20 MB तक होना चाहिए।');
+    }
+    final stream = await file.open();
+    try {
+      final header = await stream.read(5);
+      if (String.fromCharCodes(header) != '%PDF-') {
+        throw const PdfOcrException('चुनी गई फ़ाइल PDF नहीं है।');
+      }
+    } finally {
+      await stream.close();
+    }
+
+    await pdfrxFlutterInitialize();
+    final PdfDocument document;
+    try {
+      document = await PdfDocument.openFile(file.path);
+    } on PdfPasswordException {
+      throw const PdfOcrException('पासवर्ड से सुरक्षित PDF नहीं पढ़ी जा सकती।');
+    } on PdfException {
+      throw const PdfOcrException('PDF नहीं खुली। फ़ाइल खराब हो सकती है।');
+    }
+
+    try {
+      if (document.isEncrypted) {
+        throw const PdfOcrException('एन्क्रिप्टेड PDF नहीं पढ़ी जा सकती।');
+      }
+      final pages = document.pages;
+      if (pages.isEmpty || pages.length > PrintedOcrParser.maxPages) {
+        throw const PdfOcrException('PDF में 1 से 20 पृष्ठ होने चाहिए।');
+      }
+
+      final texts = <String>[];
+      var totalChars = 0;
+      for (final page in pages) {
+        final embedded = (await page.loadText())?.fullText ?? '';
+        final text =
+            _letterOrNumber.hasMatch(embedded) &&
+                !_unmappedGlyph.hasMatch(embedded)
+            ? embedded
+            : await recognizePage(page);
+        totalChars += text.length;
+        if (totalChars > PrintedOcrParser.maxTextChars) {
+          throw const PdfOcrException('PDF का पाठ OCR की सीमा से अधिक है।');
+        }
+        texts.add(text);
+      }
+      return PrintedOcrParser.parsePages(texts);
+    } finally {
+      await document.dispose();
+    }
+  }
+
+  static Future<Uint8List> renderPage(PdfPage page) async {
+    final longestSide = math.max(page.width, page.height);
+    if (!longestSide.isFinite || page.width <= 0 || page.height <= 0) {
+      throw PdfOcrException(
+        'PDF का पृष्ठ ${page.pageNumber} पढ़ा नहीं जा सका।',
+      );
+    }
+
+    // Aim for 180 DPI unless that would exceed the existing photo size range.
+    final scale = math.min(180 / 72, 2400 / longestSide);
+    final width = math.max(1, (page.width * scale).round());
+    final height = math.max(1, (page.height * scale).round());
+    final raster = await page.render(
+      width: width,
+      height: height,
+      backgroundColor: 0xffffffff,
+    );
+    if (raster == null) {
+      throw PdfOcrException(
+        'PDF का पृष्ठ ${page.pageNumber} पढ़ा नहीं जा सका।',
+      );
+    }
+    try {
+      final image = await raster.createImage();
+      try {
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (bytes == null) {
+          throw PdfOcrException(
+            'PDF का पृष्ठ ${page.pageNumber} पढ़ा नहीं जा सका।',
+          );
+        }
+        return bytes.buffer.asUint8List(
+          bytes.offsetInBytes,
+          bytes.lengthInBytes,
+        );
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      raster.dispose();
+    }
+  }
+}
