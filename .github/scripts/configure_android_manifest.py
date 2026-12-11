@@ -57,6 +57,18 @@ def configure_manifest(manifest_path: Path) -> None:
     ensure_permission("android.permission.RECEIVE_BOOT_COMPLETED")
     ensure_permission("android.permission.USE_BIOMETRIC")
     ensure_permission("android.permission.INTERNET")
+    # Only user-initiated, on-device speech recognition.
+    ensure_permission("android.permission.RECORD_AUDIO")
+    queries = root.find("queries")
+    if queries is None:
+        queries = ET.Element("queries")
+        root.insert(list(root).index(app), queries)
+    speech_action = "android.speech.RecognitionService"
+    if not any(action.get(ANDROID + "name") == speech_action
+               for intent in queries.findall("intent")
+               for action in intent.findall("action")):
+        intent = ET.SubElement(queries, "intent")
+        ET.SubElement(intent, "action", {ANDROID + "name": speech_action})
     ensure_permission("android.permission.REQUEST_INSTALL_PACKAGES")
 
     # Make the v2 embedding marker explicit instead of depending on whatever
@@ -145,6 +157,7 @@ def configure_manifest(manifest_path: Path) -> None:
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.USE_BIOMETRIC",
         "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
         "android.permission.REQUEST_INSTALL_PACKAGES",
     ):
         if not any(item.get(ANDROID + "name") == permission
