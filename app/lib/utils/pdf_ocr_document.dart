@@ -25,6 +25,7 @@ class PdfOcrDocument {
     File file, {
     required Future<String> Function(PdfPage page) recognizePage,
     OcrPageProgress? onProgress,
+    bool forceRaster = false,
     Future<void> Function(PdfPage page, PdfPageRawText text)? onTextPage,
   }) async {
     final size = await file.length();
@@ -67,7 +68,7 @@ class PdfOcrDocument {
         final rawText = await page.loadText();
         final embedded = rawText?.fullText ?? '';
         final usable =
-            _letterOrNumber.hasMatch(embedded) &&
+            !forceRaster && _letterOrNumber.hasMatch(embedded) &&
             !_unmappedGlyph.hasMatch(embedded);
         if (usable && rawText != null) await onTextPage?.call(page, rawText);
         final text = usable ? embedded : await recognizePage(page);
