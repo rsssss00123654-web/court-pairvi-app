@@ -363,10 +363,9 @@ class PrintedOcrParser {
           }
           group = null;
           columns = null;
-          continue;
         }
         final row = _numberedRow.firstMatch(raw);
-        if (columns == null && row != null) {
+        if (group != null && columns == null && row != null) {
           final firstLine = i + 1;
           var personText = row.group(2)!;
           var evidence = raw;
