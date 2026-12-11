@@ -5,15 +5,20 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+
 import '../database/database_helper.dart';
 import 'witness_history_screen.dart';
 import '../models/witness_overview.dart';
 import '../services/witness_reminder_service.dart';
 import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
+import '../ui/app_choices.dart';
 
 class WitnessOverviewScreen extends StatefulWidget {
-  const WitnessOverviewScreen({super.key, this.initialMissingPhoneOnly = false});
+  const WitnessOverviewScreen({
+    super.key,
+    this.initialMissingPhoneOnly = false,
+  });
   final bool initialMissingPhoneOnly;
 
   @override
@@ -45,7 +50,11 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
   Future<void> _load() async {
     try {
       final rows = await DatabaseHelper.instance.getWitnessOverview();
-      if (mounted) setState(() { _rows = rows; _failed = false; });
+      if (mounted)
+        setState(() {
+          _rows = rows;
+          _failed = false;
+        });
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
@@ -59,20 +68,22 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
       final hearings = await db.getHearingHistory(row.caseId);
       final attachments = await db.getAttachments(row.caseId);
       if (!mounted) return;
-      await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-        builder: (_) => WitnessHistoryScreen(
-          witness: witness,
-          hearings: hearings,
-          attachments: attachments,
-          readOnly: false,
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => WitnessHistoryScreen(
+            witness: witness,
+            hearings: hearings,
+            attachments: attachments,
+            readOnly: false,
+          ),
         ),
-      ));
+      );
       await _load();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('साक्षी का इतिहास नहीं खुल सका।'),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('साक्षी का इतिहास नहीं खुल सका।')),
+        );
       }
     }
   }
@@ -81,42 +92,96 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     var date = DateTime.tryParse(row.testimonyDate) ?? DateTime.now();
-    final offsets = TextEditingController(text: row.offsets.isEmpty ? '7,3,1' : row.offsets.join(','));
+    final offsets = TextEditingController(
+      text: row.offsets.isEmpty ? '7,3,1' : row.offsets.join(','),
+    );
     try {
-      final result = await showDialog<bool>(context: context,
-          builder: (ctx) => StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
-            title: const Text('गवाही रिमाइंडर'),
-            content: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Text('गवाही की वास्तविक नियत तारीख चुनें; यह मुकदमे की सामान्य तारीख से अलग हो सकती है।'),
-              TextButton(onPressed: () async {
-                final picked = await showDatePicker(context: ctx, initialDate: date,
-                    firstDate: DateTime(1900), lastDate: DateTime(2100));
-                if (picked != null && ctx.mounted) setDlg(() => date = picked);
-              }, child: Text(AppConstants.toYmd(date))),
-              TextField(controller: offsets, keyboardType: TextInputType.text,
-                  decoration: const InputDecoration(labelText: 'दिन पहले (जैसे 7,3,1)')),
-              const Text('अधिकतम 3 रिमाइंडर, 0–365 दिन, सुबह 9 बजे IST।'),
-            ]),
+      final result = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: const Text('गवाही की याद दिलाएँ'),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'गवाही की वास्तविक नियत तारीख चुनें; यह मुकदमे की सामान्य तारीख से अलग हो सकती है।',
+                ),
+                TextButton(
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: date,
+                      firstDate: DateTime(1900),
+                      lastDate: DateTime(2100),
+                    );
+                    if (picked != null && ctx.mounted)
+                      setDlg(() => date = picked);
+                  },
+                  child: Text(
+                    'गवाही की तारीख: ${AppConstants.formatDisplayDate(AppConstants.toYmd(date))}',
+                  ),
+                ),
+                TextField(
+                  controller: offsets,
+                  keyboardType: TextInputType.text,
+                  decoration: const InputDecoration(
+                    labelText: 'कितने दिन पहले?',
+                    helperText: 'जैसे 7,3,1 — अधिकतम 3 दिन चुनें',
+                  ),
+                ),
+                const Text('अधिकतम 3 रिमाइंडर, 0–365 दिन, सुबह 9 बजे IST।'),
+              ],
+            ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('बंद करें')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('सुरक्षित करें')),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('रद्द'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('बंद करें'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('सुरक्षित करें'),
+              ),
             ],
-          )));
+          ),
+        ),
+      );
       if (result == null) return;
-      final parsed = result ? WitnessOverview.parseOffsets(offsets.text.replaceAll(' ', '')) : <int>[];
-      if (result && parsed.isEmpty) throw const FormatException('Reminder offset required');
-      await DatabaseHelper.instance.saveWitnessReminder(row.id, AppConstants.toYmd(date), parsed);
-      final permitted = !result || await NotificationHelper.requestNotificationPermission();
+      final parsed = result
+          ? WitnessOverview.parseOffsets(offsets.text.replaceAll(' ', ''))
+          : <int>[];
+      if (result && parsed.isEmpty)
+        throw const FormatException('Reminder offset required');
+      await DatabaseHelper.instance.saveWitnessReminder(
+        row.id,
+        AppConstants.toYmd(date),
+        parsed,
+      );
+      final permitted =
+          !result || await NotificationHelper.requestNotificationPermission();
       await WitnessReminderService.reconcile();
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(permitted
-            ? 'रिमाइंडर सेटिंग सुरक्षित हुई।' : 'सेटिंग सुरक्षित है; नोटिफिकेशन अनुमति नहीं मिली।')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              permitted
+                  ? 'रिमाइंडर सेटिंग सुरक्षित हुई।'
+                  : 'सेटिंग सुरक्षित है; नोटिफिकेशन अनुमति नहीं मिली।',
+            ),
+          ),
+        );
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('रिमाइंडर अपडेट नहीं हुआ।')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('रिमाइंडर अपडेट नहीं हुआ।')),
+        );
       }
     } finally {
       offsets.dispose();
@@ -142,14 +207,25 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
   }
 
   Future<void> _export(List<WitnessOverview> rows) async {
-    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('गोपनीय साक्षी रिपोर्ट'),
-      content: const Text('इस CSV में साक्षियों के नाम और मुकदमे की जानकारी है। केवल अधिकृत प्राप्तकर्ता से साझा करें। बाहरी ऐप में कॉपी सुरक्षित नहीं हो सकती।'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('अधिकृत साझा करें')),
-      ],
-    ));
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('गोपनीय साक्षी रिपोर्ट'),
+        content: const Text(
+          'इस CSV में साक्षियों के नाम और मुकदमे की जानकारी है। केवल अधिकृत प्राप्तकर्ता से साझा करें। बाहरी ऐप में कॉपी सुरक्षित नहीं हो सकती।',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('रद्द'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('अधिकृत साझा करें'),
+          ),
+        ],
+      ),
+    );
     if (confirmed != true || !mounted) return;
     File? reportFile;
     try {
@@ -158,18 +234,21 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
       // Keep the current share file available to the receiving app. Older
       // app-private cache copies are removed on the next export.
       await _cleanupStaleWitnessReports(directory);
-      reportFile = File(p.join(
-        directory.path,
-        'court-pairvi-witness-report-${DateTime.now().microsecondsSinceEpoch}.csv',
-      ));
-      await reportFile.writeAsString(csv, encoding: utf8, flush: true);
-      await Share.shareXFiles(
-        [XFile(reportFile.path, mimeType: 'text/csv')],
-        subject: 'गोपनीय साक्षी CSV रिपोर्ट',
+      reportFile = File(
+        p.join(
+          directory.path,
+          'court-pairvi-witness-report-${DateTime.now().microsecondsSinceEpoch}.csv',
+        ),
       );
+      await reportFile.writeAsString(csv, encoding: utf8, flush: true);
+      await Share.shareXFiles([
+        XFile(reportFile.path, mimeType: 'text/csv'),
+      ], subject: 'गोपनीय साक्षी CSV रिपोर्ट');
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('रिपोर्ट साझा नहीं हुई।')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('रिपोर्ट साझा नहीं हुई।')));
       }
     }
   }
@@ -219,16 +298,29 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
                       : 'लंबित: ${rows.where((r) => r.state == 'pending').length} | अज्ञात: ${rows.where((r) => r.state == 'unknown').length}',
                 ),
                 TextField(
+                  key: const ValueKey('witness-search'),
                   onChanged: (value) => setState(() => _query = value),
                   decoration: const InputDecoration(
                     labelText: 'साक्षी / मुकदमा खोजें',
                   ),
                 ),
-                FilterChip(
-                  label: const Text('बिना मोबाइल वाले साक्षी'),
-                  selected: _missingPhoneOnly,
-                  onSelected: (value) =>
-                      setState(() => _missingPhoneOnly = value),
+                const SizedBox(height: 12),
+                AppChoiceGroup<bool>(
+                  id: 'witness-list-filter',
+                  label: 'कौन-से साक्षी?',
+                  value: _missingPhoneOnly,
+                  options: const [
+                    AppChoiceOption(
+                      value: false,
+                      label: 'गवाही बाकी है',
+                      description: 'लंबित या अभी स्पष्ट नहीं',
+                    ),
+                    AppChoiceOption(value: true, label: 'मोबाइल दर्ज नहीं है'),
+                  ],
+                  onChanged: (value) {
+                    if (value != null)
+                      setState(() => _missingPhoneOnly = value);
+                  },
                 ),
                 if (_missingPhoneOnly)
                   const Text(
@@ -243,13 +335,15 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
                 ...visible.map(
                   (row) => Card(
                     child: ListTile(
+                      key: ValueKey('witness-${row.id}'),
+                      minVerticalPadding: 16,
                       title: Text(row.name),
                       subtitle: Text(
                         '${row.caseNumber} | ${const {'pending': 'लंबित', 'unknown': 'अज्ञात', 'complete': 'पूर्ण', 'excluded': 'गणना से बाहर'}[row.state] ?? 'अज्ञात'}\nगवाही: ${row.testimonyDate.isEmpty ? 'निर्धारित नहीं' : row.testimonyDate}',
                       ),
                       onTap: () => _openWitnessHistory(row),
                       trailing: IconButton(
-                        tooltip: 'रिमाइंडर',
+                        tooltip: 'गवाही की याद दिलाएँ',
                         icon: const Icon(Icons.notifications_outlined),
                         onPressed: _busy ? null : () => _editReminder(row),
                       ),

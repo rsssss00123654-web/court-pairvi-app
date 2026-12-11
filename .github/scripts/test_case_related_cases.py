@@ -110,16 +110,16 @@ conn.execute("DELETE FROM case_related_cases WHERE case_id=? OR related_case_id=
 assert conn.execute("SELECT COUNT(*) FROM case_related_cases").fetchone()[0] == 0
 conn.close()
 
-# Screen exposes an explicit, symmetric link-management tab and keeps records read-only
+# Screen keeps explicit symmetric link management in preparation and records read-only
 # when archived/recycled. Backup includes links and validates both endpoint IDs.
 assert "length: 5" in detail
-assert "Tab(text: 'संबंधित मुकदमे')" in detail
-assert "_buildRelatedCasesTab()" in detail
+assert "ValueKey('case.tab.preparation')" in detail
+assert "..._relatedCaseWidgets()," in detail and "List<Widget> _relatedCaseWidgets()" in detail
 assert "_addRelatedCase()" in detail and "_removeRelatedCase(" in detail
 assert "db.getRelatedCases(id)" in detail
 assert "_isReadOnly" in detail
 assert (
-    "trailing: _isReadOnly ||" in detail
+    "trailing:_isReadOnly||" in "".join(detail.split())
     and "related.archivedAtUtc != null" in detail
     and "related.deletedAtUtc != null" in detail
 ), "Unlink action must be hidden when the related case is archived or recycled"

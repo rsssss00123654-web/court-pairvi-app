@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../models/case_model.dart';
 import '../services/pairvi_ai.dart';
+import '../ui/app_choices.dart';
+import '../ui/app_fields.dart';
+import '../ui/app_actions.dart';
 import '../utils/constants.dart';
 import 'pairvi_ai_form.dart';
 
@@ -140,7 +143,7 @@ class _CaseHearingEditorDialogState extends State<CaseHearingEditorDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('नई कार्यवाही जोड़ें'),
+    title: Text(AppActionRegistry.label('hearing.add')),
     content: SizedBox(
       width: 520,
       child: SingleChildScrollView(
@@ -156,17 +159,25 @@ class _CaseHearingEditorDialogState extends State<CaseHearingEditorDialog> {
                 label: const Text('AI से भरें'),
               ),
               if (_aiBusy) const LinearProgressIndicator(),
-              DropdownButtonFormField<String>(
+              AppChoiceGroup<String>(
+                id: 'hearing.stage',
+                label: AppFieldRegistry.label('stage'),
                 value: _stage,
-                decoration: const InputDecoration(labelText: 'स्टेज'),
-                items: AppConstants.stages
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                options: AppConstants.stages
+                    .map(
+                      (s) => AppChoiceOption(
+                        value: s,
+                        label: AppFieldRegistry.optionLabel('stage', s),
+                      ),
+                    )
                     .toList(),
+                helperText: 'एक स्थिति चुनें। गवाही का विवरण नीचे लिखें।',
                 onChanged: _aiBusy || _readOnly
                     ? null
                     : (s) => setState(() => _stage = s ?? _stage),
               ),
               OutlinedButton.icon(
+                key: const ValueKey('hearing.date'),
                 onPressed: _aiBusy || _readOnly ? null : () => _pickDate(false),
                 icon: const Icon(Icons.event),
                 label: Text(
@@ -174,10 +185,11 @@ class _CaseHearingEditorDialogState extends State<CaseHearingEditorDialog> {
                 ),
               ),
               OutlinedButton.icon(
+                key: const ValueKey('hearing.next_date'),
                 onPressed: _aiBusy || _readOnly ? null : () => _pickDate(true),
                 icon: const Icon(Icons.calendar_today),
                 label: Text(
-                  'अगली तारीख़: ${AppConstants.formatDisplayDate(AppConstants.toYmd(_nextDate))}',
+                  'अगली पेशी: ${AppConstants.formatDisplayDate(AppConstants.toYmd(_nextDate))}',
                 ),
               ),
               TextFormField(
@@ -188,7 +200,8 @@ class _CaseHearingEditorDialogState extends State<CaseHearingEditorDialog> {
                 maxLines: 5,
                 maxLength: 2000,
                 decoration: const InputDecoration(
-                  labelText: 'कार्यवाही विवरण *',
+                  labelText: 'आज क्या हुआ? *',
+                  hintText: 'न्यायालय की कार्यवाही लिखें',
                 ),
                 validator: (value) => value == null || value.trim().isEmpty
                     ? 'कार्यवाही विवरण लिखें।'

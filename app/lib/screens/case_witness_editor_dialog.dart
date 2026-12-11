@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../models/case_model.dart';
 import '../models/person_details.dart';
 import '../services/pairvi_ai.dart';
+import '../ui/app_choices.dart';
+import '../ui/app_actions.dart';
 import '../utils/constants.dart';
 import '../utils/legal_alias_parser.dart';
 import '../utils/printed_ocr_parser.dart';
@@ -110,7 +112,7 @@ class _CaseWitnessEditorDialogState extends State<CaseWitnessEditorDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('नया गवाह / समन जोड़ें'),
+    title: Text(AppActionRegistry.label('witness.add')),
     content: SizedBox(
       width: 520,
       child: SingleChildScrollView(
@@ -156,20 +158,46 @@ class _CaseWitnessEditorDialogState extends State<CaseWitnessEditorDialog> {
                     : null,
               ),
               TextFormField(
+                key: const ValueKey('witness.role'),
                 controller: _role,
                 enabled: !_aiBusy && !_readOnly,
                 maxLength: 120,
                 decoration: const InputDecoration(
-                  labelText: 'साक्षी की भूमिका / क्रम (यदि उपलब्ध हो)',
+                  labelText: 'भूमिका / गवाह का क्रम (वैकल्पिक)',
+                  hintText: 'जैसे PW-2 या दस्तावेज़ में लिखी भूमिका',
                 ),
+                onChanged: (_) => setState(() {}),
               ),
-              DropdownButtonFormField<String>(
+              AppChoiceGroup<String>(
+                id: 'witness.order_shortcut',
+                label: 'गवाह का क्रम जल्दी चुनें',
+                value:
+                    const [
+                      'PW-1',
+                      'PW-2',
+                      'PW-3',
+                      'PW-4',
+                      'PW-5',
+                    ].contains(_role.text)
+                    ? _role.text
+                    : null,
+                options: [
+                  for (var number = 1; number <= 5; number++)
+                    AppChoiceOption(value: 'PW-$number', label: 'PW-$number'),
+                ],
+                onChanged: _aiBusy || _readOnly
+                    ? null
+                    : (value) {
+                        if (value != null) setState(() => _role.text = value);
+                      },
+                helperText: 'दस्तावेज़ में क्रम न हो तो खाली छोड़ें।',
+              ),
+              AppChoiceGroup<String>(
+                id: 'witness.summon_status',
+                label: 'समन / वारंट की स्थिति',
                 value: _status,
-                decoration: const InputDecoration(
-                  labelText: 'समन / वारंट स्थिति',
-                ),
-                items: AppConstants.summonStatuses
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                options: AppConstants.summonStatuses
+                    .map((s) => AppChoiceOption(value: s, label: s))
                     .toList(),
                 onChanged: _aiBusy || _readOnly
                     ? null

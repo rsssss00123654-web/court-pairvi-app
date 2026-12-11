@@ -2,6 +2,7 @@
 """Execute dashboard and linked-register SQL predicates against SQLite fixtures."""
 from pathlib import Path
 import sqlite3
+import re
 
 root = Path(__file__).resolve().parents[2]
 database_source = (root / "app/lib/database/database_helper.dart").read_text(encoding="utf-8")
@@ -39,7 +40,7 @@ expected_week_branch = (
     "from = AppConstants.addDaysYmd(1); "
     "to = AppConstants.addDaysYmd(7); }"
 )
-if expected_week_branch not in register_source:
+if re.sub(r"\s+", "", expected_week_branch) not in re.sub(r"\s+", "", register_source):
     raise SystemExit("Register week preset does not match tomorrow through day 7")
 
 db = sqlite3.connect(":memory:")

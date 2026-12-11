@@ -1,0 +1,115 @@
+import 'package:court_pairvi_register/services/pairvi_ai.dart';
+import 'package:court_pairvi_register/ui/app_actions.dart';
+import 'package:court_pairvi_register/ui/app_fields.dart';
+import 'package:court_pairvi_register/ui/app_theme.dart';
+import 'package:court_pairvi_register/utils/secure_settings.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _Preferences implements SecureValueStore {
+  String? value;
+  bool fail = false;
+  @override
+  Future<String?> read(String key) async {
+    if (fail) throw StateError('storage unavailable');
+    return value;
+  }
+
+  @override
+  Future<void> write(String key, String next) async {
+    if (fail) throw StateError('storage unavailable');
+    value = next;
+  }
+}
+
+void main() {
+  test(
+    'Human action labels and aliases resolve to the same reviewed AI action',
+    () {
+      expect(
+        AppActionRegistry.all.map((a) => a.id).toSet().length,
+        AppActionRegistry.all.length,
+      );
+      for (final action in AppActionRegistry.all.where(
+        (a) => a.aiActionName != null,
+      )) {
+        for (final phrase in [action.label, ...action.aliases]) {
+          expect(
+            PairviLocalCommands.interpret('$phrase।')?.action.name,
+            action.aiActionName,
+            reason: '${action.id}: $phrase',
+          );
+        }
+      }
+      expect(
+        PairviLocalCommands.interpret('खोजें राम कुमार')?.query,
+        'राम कुमार',
+      );
+      expect(
+        PairviLocalCommands.interpret('बैकअप वापस लाएँ'),
+        isNull,
+        reason: 'A discoverable action must not grant AI restore execution',
+      );
+      expect(PairviLocalCommands.interpret('backup.restore'), isNull);
+    },
+  );
+
+  test(
+    'Field display translations leave storage and form allowlists unchanged',
+    () {
+      expect(
+        AppFieldRegistry.all.map((field) => field.id).toSet().length,
+        AppFieldRegistry.all.length,
+      );
+      expect(AppFieldRegistry.optionLabel('stage', 'आरोप'), 'आरोप निर्धारण');
+      expect(PairviAiRegistry.normalize('stage', 'आरोप'), 'आरोप');
+      expect(PairviAiRegistry.normalize('stage', 'आरोप निर्धारण'), 'आरोप');
+      expect(PairviAiRegistry.normalize('stage', 'नई अज्ञात स्थिति'), isNull);
+      final fromVisibleLabels = PairviLocalCommands.interpret(
+        'कार्यवाही की स्थिति: आरोप निर्धारण\nकार्यवाही का विवरण: अगली तारीख पर सुनवाई',
+        caseOnly: true,
+        form: PairviAiForm.hearing,
+      );
+      expect(fromVisibleLabels?.cases.single.value('stage'), 'आरोप');
+      expect(PairviAiRegistry.fieldsFor(PairviAiForm.task).keys.toSet(), {
+        'task_title',
+        'task_priority',
+        'task_due_date',
+      });
+      for (final key in [
+        ...PairviAiRegistry.fields.keys,
+        ...PairviAiRegistry.extraFields.keys,
+      ]) {
+        expect(AppFieldRegistry.byId(key), isNotNull, reason: key);
+        expect(PairviAiRegistry.label(key), AppFieldRegistry.label(key));
+      }
+    },
+  );
+
+  test(
+    'Appearance persists choices; unknown values and read failures are safe',
+    () async {
+      final store = _Preferences();
+      final settings = AppAppearance(store: store);
+      await settings.setMode(ThemeMode.dark);
+      expect(store.value, 'dark');
+      final reopened = AppAppearance(store: store);
+      await reopened.load();
+      expect(reopened.mode.value, ThemeMode.dark);
+      store.value = 'obsolete';
+      await reopened.load();
+      expect(reopened.mode.value, ThemeMode.system);
+      store.fail = true;
+      await reopened.load();
+      expect(reopened.mode.value, ThemeMode.system);
+      await expectLater(reopened.setMode(ThemeMode.light), throwsStateError);
+      expect(
+        reopened.mode.value,
+        ThemeMode.system,
+        reason: 'Failed write is not shown as saved',
+      );
+      settings.mode.dispose();
+      reopened.mode.dispose();
+    },
+  );
+}

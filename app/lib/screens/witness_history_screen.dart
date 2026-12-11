@@ -5,6 +5,8 @@ import '../models/case_model.dart';
 import '../models/witness_event.dart';
 import '../services/pairvi_ai.dart';
 import '../services/witness_reminder_service.dart';
+import '../ui/app_choices.dart';
+import '../ui/app_actions.dart';
 import '../utils/constants.dart';
 import 'case_detail_screen.dart';
 import 'pairvi_ai_form.dart';
@@ -173,7 +175,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
       if (mounted) setState(() => _busy = false);
       return;
     }
-    String status = choices.first;
+    String? status;
     int? hearingId;
     int? documentId;
     DateTime date = DateTime.now();
@@ -195,198 +197,207 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
             final canSave =
                 !aiBusy &&
                 _canEdit &&
+                status != null &&
                 (!requiresHearing || hearingId != null) &&
                 (!requiresReason || reason.text.trim().isNotEmpty);
             return AlertDialog(
               title: Text('${WitnessEvent.kindLabels[kind]} दर्ज करें'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    OutlinedButton.icon(
-                      key: const ValueKey('witness-event-ai-fill'),
-                      onPressed: aiBusy || !_canEdit
-                          ? null
-                          : () async {
-                              setDlg(() => aiBusy = true);
-                              try {
-                                final parent = _parentCase!;
-                                final selection = await requestPairviFormDraft(
-                                  ctx,
-                                  form: PairviAiForm.witnessEvent,
-                                  eventKind: kind,
-                                  currentValues: {
-                                    'event_status': status,
-                                    'event_reason': reason.text,
-                                    if (!requiresHearing)
-                                      'event_date': AppConstants.toYmd(date),
-                                  },
-                                  caseIdentity: {
-                                    'case_no': parent.mukadmaNo,
-                                    'crime_no': parent.crimeNo,
-                                    if (parent.year > 0)
-                                      'year': parent.year.toString(),
-                                    'cnr': parent.cnrNo,
-                                    'thana': parent.thana,
-                                  },
-                                  witnessName: widget.witness.details.combined(
-                                    widget.witness.name,
-                                  ),
-                                  allowedFields: {
-                                    'event_status',
-                                    'event_reason',
-                                    if (!requiresHearing) 'event_date',
-                                  },
-                                  allowedEventStatuses: choices.toSet(),
-                                );
-                                if (!mounted ||
-                                    !ctx.mounted ||
-                                    !_canEdit ||
-                                    selection == null)
-                                  return;
-                                final values = selection.selected;
-                                final nextStatus = values.value('event_status');
-                                final nextReason = values.value('event_reason');
-                                final nextDate = values.value('event_date');
-                                setDlg(() {
-                                  if (choices.contains(nextStatus))
-                                    status = nextStatus;
-                                  if (nextReason.isNotEmpty &&
-                                      nextReason.length <= 2000) {
-                                    reason.text = nextReason;
-                                  }
-                                  if (!requiresHearing &&
-                                      WitnessEvent.validDate(nextDate)) {
-                                    final parsed = DateTime.parse(nextDate);
-                                    if (parsed.year >= 1900 &&
-                                        parsed.year <= 2100)
-                                      date = parsed;
-                                  }
-                                });
-                              } catch (_) {
-                                if (mounted && ctx.mounted) {
-                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'AI प्रस्ताव नहीं खुला। फिर प्रयास करें।',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              } finally {
-                                if (mounted && ctx.mounted)
-                                  setDlg(() => aiBusy = false);
-                              }
-                            },
-                      icon: const Icon(Icons.auto_awesome),
-                      label: const Text('AI से विवरण भरें'),
-                    ),
-                    if (requiresHearing)
-                      const Text(
-                        'दर्ज सुनवाई स्वयं चुनें। तारीख उसी सुनवाई से आएगी।',
-                      ),
-                    if (kind == 'summons')
-                      const Text('संबंधित दस्तावेज़ स्वयं चुनें।'),
-                    if (aiBusy) const LinearProgressIndicator(),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey(kind),
-                      value: status,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'स्थिति'),
-                      items: choices
-                          .map(
-                            (v) => DropdownMenuItem(
-                              value: v,
-                              child: Text(WitnessEvent.statusLabels[v]!),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: aiBusy
-                          ? null
-                          : (v) => setDlg(() => status = v!),
-                    ),
-                    if (requiresHearing && hasHearings)
-                      DropdownButtonFormField<int>(
-                        value: hearingId,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'दर्ज सुनवाई चुनें *',
-                        ),
-                        items: widget.hearings
-                            .where((h) => h.id != null)
-                            .map(
-                              (h) => DropdownMenuItem(
-                                value: h.id,
-                                child: Text('${h.hearingDate} (#${h.id})'),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: aiBusy
-                            ? null
-                            : (v) => setDlg(() => hearingId = v),
-                      )
-                    else if (requiresHearing)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 8, bottom: 8),
-                        child: Text(
-                          'इस विवरण को सुरक्षित करने से पहले मुकदमे के “सुनवाई / कार्यवाही इतिहास” में कम-से-कम एक सुनवाई दर्ज करें। फिर यहाँ वह सुनवाई चुनें।',
-                          style: TextStyle(color: Colors.red),
-                        ),
-                      )
-                    else
-                      TextButton(
-                        onPressed: aiBusy
+              content: SizedBox(
+                width: 560,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey('witness-event-ai-fill'),
+                        onPressed: aiBusy || !_canEdit
                             ? null
                             : () async {
-                                final picked = await showDatePicker(
-                                  context: ctx,
-                                  initialDate: date,
-                                  firstDate: DateTime(1900),
-                                  lastDate: DateTime(2100, 12, 31),
-                                );
-                                if (picked != null && ctx.mounted)
-                                  setDlg(() => date = picked);
+                                setDlg(() => aiBusy = true);
+                                try {
+                                  final parent = _parentCase!;
+                                  final selection =
+                                      await requestPairviFormDraft(
+                                        ctx,
+                                        form: PairviAiForm.witnessEvent,
+                                        eventKind: kind,
+                                        currentValues: {
+                                          'event_status': status ?? '',
+                                          'event_reason': reason.text,
+                                          if (!requiresHearing)
+                                            'event_date': AppConstants.toYmd(
+                                              date,
+                                            ),
+                                        },
+                                        caseIdentity: {
+                                          'case_no': parent.mukadmaNo,
+                                          'crime_no': parent.crimeNo,
+                                          if (parent.year > 0)
+                                            'year': parent.year.toString(),
+                                          'cnr': parent.cnrNo,
+                                          'thana': parent.thana,
+                                        },
+                                        witnessName: widget.witness.details
+                                            .combined(widget.witness.name),
+                                        allowedFields: {
+                                          'event_status',
+                                          'event_reason',
+                                          if (!requiresHearing) 'event_date',
+                                        },
+                                        allowedEventStatuses: choices.toSet(),
+                                      );
+                                  if (!mounted ||
+                                      !ctx.mounted ||
+                                      !_canEdit ||
+                                      selection == null)
+                                    return;
+                                  final values = selection.selected;
+                                  final nextStatus = values.value(
+                                    'event_status',
+                                  );
+                                  final nextReason = values.value(
+                                    'event_reason',
+                                  );
+                                  final nextDate = values.value('event_date');
+                                  setDlg(() {
+                                    if (choices.contains(nextStatus))
+                                      status = nextStatus;
+                                    if (nextReason.isNotEmpty &&
+                                        nextReason.length <= 2000) {
+                                      reason.text = nextReason;
+                                    }
+                                    if (!requiresHearing &&
+                                        WitnessEvent.validDate(nextDate)) {
+                                      final parsed = DateTime.parse(nextDate);
+                                      if (parsed.year >= 1900 &&
+                                          parsed.year <= 2100)
+                                        date = parsed;
+                                    }
+                                  });
+                                } catch (_) {
+                                  if (mounted && ctx.mounted) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'AI प्रस्ताव नहीं खुला। फिर प्रयास करें।',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } finally {
+                                  if (mounted && ctx.mounted)
+                                    setDlg(() => aiBusy = false);
+                                }
                               },
-                        child: Text('तारीख: ${AppConstants.toYmd(date)}'),
+                        icon: const Icon(Icons.auto_awesome),
+                        label: const Text('AI से विवरण भरें'),
                       ),
-                    if (kind == 'summons')
-                      DropdownButtonFormField<int>(
-                        value: documentId,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'संबंधित दस्तावेज़ (वैकल्पिक)',
+                      if (requiresHearing)
+                        const Text(
+                          'दर्ज सुनवाई स्वयं चुनें। तारीख उसी सुनवाई से आएगी।',
                         ),
-                        items: widget.attachments
-                            .where((a) => a.id != null)
-                            .map(
-                              (a) => DropdownMenuItem(
-                                value: a.id,
-                                child: Text(
-                                  a.fileName,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            )
-                            .toList(),
+                      if (kind == 'summons')
+                        const Text('संबंधित दस्तावेज़ स्वयं चुनें।'),
+                      if (aiBusy) const LinearProgressIndicator(),
+                      WitnessEventStatusChoices(
+                        kind: kind,
+                        choices: choices,
+                        value: status,
                         onChanged: aiBusy
                             ? null
-                            : (v) => setDlg(() => documentId = v),
+                            : (v) => setDlg(() => status = v),
                       ),
-                    TextField(
-                      enabled: !aiBusy,
-                      controller: reason,
-                      maxLength: 2000,
-                      onChanged: (_) => setDlg(() {}),
-                      decoration: InputDecoration(
-                        labelText: requiresReason
-                            ? 'कारण / टिप्पणी *'
-                            : 'कारण / टिप्पणी',
-                        helperText: requiresReason
-                            ? 'इस स्थिति के लिए कारण लिखना अनिवार्य है।'
-                            : null,
+                      if (requiresHearing && hasHearings)
+                        AppChoiceField<int>(
+                          id: 'witness.event.hearing.$kind',
+                          label: 'दर्ज सुनवाई चुनें *',
+                          value: hearingId,
+                          helperText: 'स्थिति इसी सुनवाई के साथ सुरक्षित होगी।',
+                          options: widget.hearings
+                              .where((h) => h.id != null)
+                              .map(
+                                (h) => AppChoiceOption<int>(
+                                  value: h.id!,
+                                  label:
+                                      '${AppConstants.formatDisplayDate(h.hearingDate)} · ${h.stage}',
+                                  description: h.orderNote.trim().isEmpty
+                                      ? 'अगली तारीख: ${AppConstants.formatDisplayDate(h.nextDate)}'
+                                      : h.orderNote,
+                                ),
+                              )
+                              .toList(),
+                          onChanged: aiBusy
+                              ? null
+                              : (v) => setDlg(() => hearingId = v),
+                        )
+                      else if (requiresHearing)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8, bottom: 8),
+                          child: Text(
+                            'इस विवरण को सुरक्षित करने से पहले मुकदमे के “सुनवाई / कार्यवाही इतिहास” में कम-से-कम एक सुनवाई दर्ज करें। फिर यहाँ वह सुनवाई चुनें।',
+                            style: TextStyle(color: Colors.red),
+                          ),
+                        )
+                      else
+                        OutlinedButton.icon(
+                          key: ValueKey('witness.event.date.$kind'),
+                          icon: const Icon(Icons.calendar_today),
+                          onPressed: aiBusy
+                              ? null
+                              : () async {
+                                  final picked = await showDatePicker(
+                                    context: ctx,
+                                    initialDate: date,
+                                    firstDate: DateTime(1900),
+                                    lastDate: DateTime(2100, 12, 31),
+                                  );
+                                  if (picked != null && ctx.mounted)
+                                    setDlg(() => date = picked);
+                                },
+                          label: Text(
+                            'विवरण की तारीख: ${AppConstants.formatDisplayDate(AppConstants.toYmd(date))}',
+                          ),
+                        ),
+                      if (kind == 'summons')
+                        AppChoiceField<int>(
+                          id: 'witness.event.document',
+                          label: 'संबंधित दस्तावेज़ (वैकल्पिक)',
+                          value: documentId,
+                          allowClear: true,
+                          helperText:
+                              widget.attachments.any((a) => a.id != null)
+                              ? 'इसी मुकदमे से जुड़ा दस्तावेज़ चुनें; खाली भी छोड़ सकते हैं।'
+                              : 'इस मुकदमे में कोई दस्तावेज़ नहीं जुड़ा है। बिना लिंक भी विवरण सुरक्षित कर सकते हैं।',
+                          options: widget.attachments
+                              .where((a) => a.id != null)
+                              .map(
+                                (a) => AppChoiceOption<int>(
+                                  value: a.id!,
+                                  label: a.fileName,
+                                ),
+                              )
+                              .toList(),
+                          onChanged: aiBusy
+                              ? null
+                              : (v) => setDlg(() => documentId = v),
+                        ),
+                      TextField(
+                        key: ValueKey('witness.event.reason.$kind'),
+                        enabled: !aiBusy,
+                        controller: reason,
+                        maxLength: 2000,
+                        onChanged: (_) => setDlg(() {}),
+                        decoration: InputDecoration(
+                          labelText: requiresReason
+                              ? 'कारण / टिप्पणी *'
+                              : 'कारण / टिप्पणी',
+                          helperText: requiresReason
+                              ? 'इस स्थिति के लिए कारण लिखना अनिवार्य है।'
+                              : null,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               actions: [
@@ -395,6 +406,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                   child: const Text('रद्द करें'),
                 ),
                 FilledButton(
+                  key: ValueKey('witness.event.save.$kind'),
                   onPressed: canSave
                       ? () {
                           if (aiBusy || !_canEdit) return;
@@ -405,7 +417,7 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                               : AppConstants.toYmd(date);
                           final event = WitnessEvent(
                             kind: kind,
-                            status: status,
+                            status: status!,
                             date: eventDate,
                             hearingId: hearingId,
                             documentId: documentId,
@@ -468,69 +480,397 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
   Widget build(BuildContext context) {
     final events = _events;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.witness.name)),
+      appBar: AppBar(title: const Text('साक्षी की उपस्थिति और गवाही')),
       body: _failed
-          ? const Center(child: Text('साक्षी इतिहास उपलब्ध नहीं है।'))
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('साक्षी इतिहास उपलब्ध नहीं है।'),
+                  OutlinedButton(
+                    onPressed: _busy ? null : _load,
+                    child: const Text('इतिहास फिर लोड करें'),
+                  ),
+                ],
+              ),
+            )
           : events == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(16),
               children: [
+                WitnessIdentityCard(witness: widget.witness, events: events),
                 _caseSummary(),
-                Text(
-                  'श्रेणी: ${WitnessEvent.statusLabels[WitnessEvent.latest(events, 'category')?.status] ?? 'अज्ञात'}',
-                ),
-                Text(
-                  'पुरानी परीक्षा स्थिति: ${widget.witness.examStatus} (सुनवाईवार प्रमाण नहीं)',
-                ),
-                Text(
-                  'लंबित स्थिति: ${const {'pending': 'लंबित', 'unknown': 'अज्ञात', 'complete': 'पूर्ण', 'excluded': 'गणना से बाहर'}[WitnessEvent.pendingState(events, archived: widget.witness.isArchived)]}',
-                ),
-                Text(
-                  'उपस्थिति रिकॉर्ड: ${events.where((e) => e.kind == 'attendance' && e.status == 'present').length} | अनुपस्थिति: ${events.where((e) => e.kind == 'attendance' && e.status == 'absent').length}',
-                ),
-                if (_canEdit) ...[
-                  const Text(
-                    'नया विवरण — सीधे चुनें',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: WitnessEvent.kindLabels.entries
-                        .map(
-                          (entry) => ActionChip(
-                            label: Text(
-                              entry.key == 'summons'
-                                  ? (WitnessEvent.latest(events, 'summons') ==
-                                            null
-                                        ? 'समन जारी करें'
-                                        : 'समन / तामील स्थिति')
-                                  : entry.value,
-                            ),
-                            onPressed: _busy ? null : () => _add(entry.key),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                ],
-                if (events.isEmpty)
-                  const Text('सुनवाईवार विवरण अभी दर्ज नहीं है।'),
-                ...events.reversed.map(
-                  (event) => Card(
-                    child: ListTile(
-                      title: Text(
-                        '${WitnessEvent.kindLabels[event.kind]} — ${WitnessEvent.statusLabels[event.status]}',
-                      ),
-                      subtitle: Text(
-                        '${event.date}${event.hearingId == null ? '' : ' | सुनवाई #${event.hearingId}'}${event.documentId == null ? '' : ' | दस्तावेज़ #${event.documentId}'}${event.reason.isEmpty ? '' : '\n${event.reason}'}',
-                      ),
+                if (!_canEdit && !_caseLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'यह साक्षी या मुकदमा अभी केवल पढ़ा जा सकता है। नया विवरण दर्ज नहीं होगा।',
                     ),
                   ),
+                const SizedBox(height: 12),
+                Text(
+                  'क्या दर्ज करना है?',
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
+                const Text(
+                  'विकल्प खोलें, सही स्थिति चुनें और जाँचकर सुरक्षित करें।',
+                ),
+                const SizedBox(height: 8),
+                WitnessHistoryActions(
+                  events: events,
+                  enabled: _canEdit && !_busy,
+                  onAdd: _add,
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'पिछला दर्ज विवरण',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const Text(
+                  'सबसे नया दर्ज विवरण पहले है। पुराने विवरण सुरक्षित रहते हैं।',
+                ),
+                const SizedBox(height: 8),
+                if (events.isEmpty)
+                  const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('सुनवाईवार विवरण अभी दर्ज नहीं है।'),
+                    ),
+                  ),
+                for (var i = events.length - 1; i >= 0; i--)
+                  WitnessHistoryEntryCard(
+                    key: ValueKey('witness.history.$i'),
+                    event: events[i],
+                    hearings: widget.hearings,
+                    attachments: widget.attachments,
+                  ),
               ],
             ),
+    );
+  }
+}
+
+/// Presentation only: a group opens an existing event form and never writes a
+/// status or infers that attendance or an examination has been completed.
+class WitnessHistoryActions extends StatelessWidget {
+  const WitnessHistoryActions({
+    super.key,
+    required this.events,
+    required this.enabled,
+    required this.onAdd,
+  });
+
+  final List<WitnessEvent> events;
+  final bool enabled;
+  final ValueChanged<String> onAdd;
+
+  String _latest(String kind) {
+    final event = WitnessEvent.latest(events, kind);
+    return event == null
+        ? 'दर्ज नहीं'
+        : WitnessEvent.statusLabels[event.status]!;
+  }
+
+  Widget _entry(BuildContext context, String kind, {String? actionId}) {
+    final id = actionId ?? 'witness.event.$kind';
+    final label = actionId == null
+        ? '${WitnessEvent.kindLabels[kind]} दर्ज करें'
+        : AppActionRegistry.label(actionId);
+    return Semantics(
+      identifier: id,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: OutlinedButton(
+          key: ValueKey(id),
+          onPressed: enabled ? () => onAdd(kind) : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                Text('अभी दर्ज: ${_latest(kind)}'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _direct(
+    BuildContext context, {
+    required String title,
+    required IconData icon,
+    required String help,
+    required String kind,
+    required String actionId,
+  }) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(help),
+          _entry(context, kind, actionId: actionId),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _direct(
+        context,
+        title: 'उपस्थिति',
+        icon: Icons.person_outline,
+        help: 'किस सुनवाई में उपस्थित, अनुपस्थित या छूट थी, दर्ज करें।',
+        kind: 'attendance',
+        actionId: 'witness.attendance',
+      ),
+      Card(
+        child: Semantics(
+          identifier: 'witness.testimony',
+          child: ExpansionTile(
+            key: const ValueKey('witness.testimony'),
+            leading: const Icon(Icons.record_voice_over_outlined),
+            title: const Text('गवाही'),
+            subtitle: const Text(
+              'मुख्य परीक्षा, जिरह और पुनः परीक्षा की अलग स्थिति',
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'जिस परीक्षा का विवरण है, वही चुनें। एक परीक्षा पूर्ण होने से बाकी पूर्ण नहीं होतीं।',
+              ),
+              for (final kind in const ['chief', 'cross', 'reexam'])
+                _entry(context, kind),
+            ],
+          ),
+        ),
+      ),
+      _direct(
+        context,
+        title: 'समन',
+        icon: Icons.mark_email_read_outlined,
+        help: 'समन जारी करना और उसके बाद की तामील स्थिति दर्ज करें।',
+        kind: 'summons',
+        actionId: 'witness.summons',
+      ),
+      Card(
+        child: Semantics(
+          identifier: 'witness.edit',
+          child: ExpansionTile(
+            key: const ValueKey('witness.edit'),
+            leading: const Icon(Icons.badge_outlined),
+            title: const Text('साक्षी विवरण'),
+            subtitle: Text(
+              'श्रेणी: ${_latest('category')} · स्थिति: ${_latest('disposition')}',
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'श्रेणी या साक्षी की स्थिति का नया विवरण दर्ज करें। पुराने विवरण नहीं मिटेंगे।',
+              ),
+              _entry(context, 'disposition'),
+              _entry(context, 'category'),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class WitnessEventStatusChoices extends StatelessWidget {
+  const WitnessEventStatusChoices({
+    super.key,
+    required this.kind,
+    required this.choices,
+    required this.value,
+    required this.onChanged,
+  });
+  final String kind;
+  final List<String> choices;
+  final String? value;
+  final ValueChanged<String?>? onChanged;
+
+  static String? description(String kind, String value) => switch (value) {
+    'present' => 'इस सुनवाई में साक्षी उपस्थित था।',
+    'absent' => 'इस सुनवाई में साक्षी नहीं आया। कारण लिखना आवश्यक है।',
+    'exempted' =>
+      kind == 'attendance'
+          ? 'इस सुनवाई में उपस्थिति से छूट थी। कारण लिखें।'
+          : 'साक्षी को छूट दी गई है। कारण लिखें।',
+    'not_recorded' => 'इस सुनवाई की उपस्थिति की जानकारी दर्ज नहीं है।',
+    'not_started' => 'यह परीक्षा अभी शुरू नहीं हुई।',
+    'partial' => 'इस परीक्षा का कुछ भाग हुआ है; बाकी है।',
+    'complete' => 'केवल चुनी गई परीक्षा पूरी हुई है।',
+    'not_applicable' => 'यह परीक्षा लागू नहीं होती।',
+    'issued' => 'समन जारी किया गया है।',
+    'service_pending' => 'तामील की स्थिति अभी लंबित है।',
+    'served' => 'समन की तामील हो गई है।',
+    'failed' => 'तामील नहीं हो सकी। कारण लिखें।',
+    'returned' => 'समन वापस आया है। कारण लिखें।',
+    'active' => 'साक्षी की स्थिति सक्रिय दर्ज करें।',
+    'cancelled' => 'साक्षी की स्थिति निरस्त दर्ज करें। कारण लिखें।',
+    'unknown' => 'श्रेणी की पुष्टि की गई जानकारी उपलब्ध नहीं है।',
+    _ => null,
+  };
+
+  @override
+  Widget build(BuildContext context) => AppChoiceGroup<String>(
+    id: 'witness.event.status.$kind',
+    label: '${WitnessEvent.kindLabels[kind]} की स्थिति *',
+    value: value,
+    options: [
+      for (final choice in choices)
+        AppChoiceOption<String>(
+          value: choice,
+          label: WitnessEvent.statusLabels[choice]!,
+          description: description(kind, choice),
+        ),
+    ],
+    onChanged: onChanged,
+    helperText: 'एक विकल्प पर टिक लगाएँ। दूसरा चुनने पर पहला चयन हट जाएगा।',
+  );
+}
+
+class WitnessIdentityCard extends StatelessWidget {
+  const WitnessIdentityCard({
+    super.key,
+    required this.witness,
+    required this.events,
+  });
+  final WitnessItem witness;
+  final List<WitnessEvent> events;
+
+  @override
+  Widget build(BuildContext context) {
+    final attendance = <int, WitnessEvent>{
+      for (final event in events)
+        if (event.kind == 'attendance' && event.hearingId != null)
+          event.hearingId!: event,
+    };
+    final state = const {
+      'pending': 'लंबित',
+      'unknown': 'अज्ञात',
+      'complete': 'पूर्ण',
+      'excluded': 'गणना से बाहर',
+    }[WitnessEvent.pendingState(events, archived: witness.isArchived)];
+    return Card(
+      key: const ValueKey('witness.identity'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'साक्षी की पहचान',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            SelectableText(
+              witness.details.combined(witness.name),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            if (witness.role.isNotEmpty) Text('भूमिका: ${witness.role}'),
+            Text(
+              witness.phone.isEmpty
+                  ? 'मोबाइल दर्ज नहीं है।'
+                  : 'मोबाइल: ${witness.phone}',
+            ),
+            if (witness.isArchived) const Text('साक्षी आर्काइव है।'),
+            const Divider(height: 24),
+            Text('दर्ज गवाही की समग्र स्थिति: $state'),
+            Text(
+              'अंतिम उपस्थिति: उपस्थित ${attendance.values.where((e) => e.status == 'present').length} सुनवाई · अनुपस्थित ${attendance.values.where((e) => e.status == 'absent').length} सुनवाई',
+            ),
+            const SizedBox(height: 8),
+            Text('पुराने रिकॉर्ड की परीक्षा स्थिति: ${witness.examStatus}'),
+            const Text(
+              'पुराने रिकॉर्ड का यह मान सुनवाईवार गवाही का प्रमाण नहीं है।',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class WitnessHistoryEntryCard extends StatelessWidget {
+  const WitnessHistoryEntryCard({
+    super.key,
+    required this.event,
+    required this.hearings,
+    required this.attachments,
+  });
+  final WitnessEvent event;
+  final List<HearingHistoryItem> hearings;
+  final List<AttachmentItem> attachments;
+
+  @override
+  Widget build(BuildContext context) {
+    final hearing = event.hearingId == null
+        ? null
+        : hearings.where((item) => item.id == event.hearingId).firstOrNull;
+    final document = event.documentId == null
+        ? null
+        : attachments.where((item) => item.id == event.documentId).firstOrNull;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${WitnessEvent.kindLabels[event.kind]} · ${WitnessEvent.statusLabels[event.status]}',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 6),
+            Text('तारीख: ${AppConstants.formatDisplayDate(event.date)}'),
+            if (event.hearingId != null)
+              Text(
+                hearing == null
+                    ? 'संबंधित सुनवाई #${event.hearingId} का विवरण उपलब्ध नहीं है।'
+                    : 'संबंधित सुनवाई: ${AppConstants.formatDisplayDate(hearing.hearingDate)} · ${hearing.stage}',
+              ),
+            if (hearing != null && hearing.orderNote.isNotEmpty)
+              Text('कार्यवाही: ${hearing.orderNote}'),
+            if (event.documentId != null)
+              Text(
+                document == null
+                    ? 'संबंधित दस्तावेज़ #${event.documentId} का विवरण उपलब्ध नहीं है।'
+                    : 'दस्तावेज़: ${document.fileName}',
+              ),
+            if (event.reason.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              SelectableText('कारण / टिप्पणी: ${event.reason}'),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

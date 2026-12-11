@@ -3,6 +3,7 @@ import 'package:court_pairvi_register/screens/case_hearing_editor_dialog.dart';
 import 'package:court_pairvi_register/screens/case_witness_editor_dialog.dart';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
+import 'package:court_pairvi_register/ui/app_choices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -260,8 +261,12 @@ void main() {
     );
     expect(
       tester
-          .state<FormFieldState<String>>(
-            find.byType(DropdownButtonFormField<String>),
+          .widget<AppChoiceGroup<String>>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is AppChoiceGroup<String> &&
+                  widget.id == 'hearing.stage',
+            ),
           )
           .value,
       'साक्ष्य',

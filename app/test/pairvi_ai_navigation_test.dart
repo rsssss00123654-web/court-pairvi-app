@@ -1,4 +1,5 @@
 import 'package:court_pairvi_register/main.dart';
+import 'package:court_pairvi_register/ui/app_actions.dart';
 import 'package:court_pairvi_register/models/witness_overview.dart';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
 import 'package:court_pairvi_register/screens/register_screen.dart';
@@ -57,7 +58,7 @@ Future<void> proposeLocalCommand(WidgetTester tester, String command) async {
   );
   expect(find.byType(PairviAiScreen), findsOneWidget);
   await tester.enterText(input, command);
-  final local = find.text('स्थानीय निर्देश समझें');
+  final local = find.byKey(const ValueKey('pairvi-ai-local-submit'));
   await scrollToAiControl(tester, local);
   await tester.tap(local);
   await pumpUntil(
@@ -68,11 +69,12 @@ Future<void> proposeLocalCommand(WidgetTester tester, String command) async {
 }
 
 Future<void> confirmAction(WidgetTester tester, String label) async {
-  final button = find.descendant(
-    of: find.byType(FilledButton),
-    matching: find.textContaining(label),
-  );
+  final button = find.byKey(const ValueKey('pairvi-ai-confirm-action'));
   await scrollToAiControl(tester, button);
+  expect(
+    find.descendant(of: button, matching: find.textContaining(label)),
+    findsOneWidget,
+  );
   await tester.tap(button);
   await pumpUntil(
     tester,
@@ -110,7 +112,7 @@ void main() {
 
       await proposeLocalCommand(tester, 'अधूरे रिकॉर्ड');
       expect(find.byType(RegisterScreen), findsNothing);
-      await confirmAction(tester, 'अधूरे रिकॉर्ड की जाँच');
+      await confirmAction(tester, AppActionRegistry.label('case.incomplete'));
       final incomplete = tester.widget<RegisterScreen>(
         find.byType(RegisterScreen),
       );
@@ -148,12 +150,23 @@ void main() {
     );
 
     await proposeLocalCommand(tester, 'खोजें: 123/2026');
-    await confirmAction(tester, 'रजिस्टर में खोजें');
+    await confirmAction(tester, AppActionRegistry.label('case.search'));
     final filter = tester
         .widget<RegisterScreen>(find.byType(RegisterScreen))
         .initialFilter;
     expect(filter.search, '123/2026');
     expect(filter.preset, 'all');
+
+    // The displayed search action opens a clean register even without a query.
+    await proposeLocalCommand(tester, AppActionRegistry.label('case.search'));
+    await confirmAction(tester, AppActionRegistry.label('case.search'));
+    expect(
+      tester
+          .widget<RegisterScreen>(find.byType(RegisterScreen))
+          .initialFilter
+          .search,
+      isEmpty,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -191,7 +204,7 @@ void main() {
       ),
     );
     await tester.enterText(find.byType(TextField), 'नया केस जोड़ें');
-    final local = find.text('स्थानीय निर्देश समझें');
+    final local = find.byKey(const ValueKey('pairvi-ai-local-submit'));
     await scrollToAiControl(tester, local);
     await tester.tap(local);
     await tester.pump();

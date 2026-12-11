@@ -98,7 +98,10 @@ require("स्थानांतरण का कारण *", detail, "require
 require("फिर खोलने का कारण *", detail, "required reopen reason UI")
 require("न्यायालय स्थानांतरण", detail, "transfer action in case detail")
 require("मुकदमा फिर खोलें", detail, "reopen action in case detail")
-require("if (event.detail.isNotEmpty) Text(event.detail)", detail, "show transfer/reopen detail in case history")
+audit_ui = section(detail, "Widget _buildAuditHistoryTab()", "Future<void> _createDefaultCaseChecklist()", "audit UI")
+require("if (event.detail.isNotEmpty)", audit_ui, "show nonempty transfer/reopen detail")
+require("SelectableText(event.detail)", audit_ui, "readable/copyable transfer/reopen detail")
+require("ValueKey('case.tab.history')", detail, "separate visible history tab")
 require("enabled: widget.existingCase == null", form, "existing case court cannot be changed through ordinary edit")
 require("_customCourtCtrl.text = c.courtName;", form, "legacy manual court value including अन्य is preserved in edit form")
 if "_customCourtCtrl.text = c.courtName == 'अन्य' ? ''" in form:

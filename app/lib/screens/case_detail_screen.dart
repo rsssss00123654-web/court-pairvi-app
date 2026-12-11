@@ -17,6 +17,8 @@ import '../models/case_checklist_item.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/witness_reminder_service.dart';
 import '../utils/constants.dart';
+import '../ui/app_actions.dart';
+import '../ui/app_choices.dart';
 
 enum CaseDetailQuickAction { addWitness, addHearingEntry }
 
@@ -48,7 +50,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   bool _loading = true;
 
   bool get _isReadOnly =>
-      widget.caseItem.archivedAtUtc != null || widget.caseItem.deletedAtUtc != null;
+      widget.caseItem.archivedAtUtc != null ||
+      widget.caseItem.deletedAtUtc != null;
 
   @override
   void initState() {
@@ -87,7 +90,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     var auditUnavailable = false;
     try {
       final rows = await db.getCaseAuditEvents(id);
-      auditEvents = rows.map(CaseAuditTimelineItem.fromAuditEvent).toList(growable: false);
+      auditEvents = rows
+          .map(CaseAuditTimelineItem.fromAuditEvent)
+          .toList(growable: false);
     } catch (_) {
       auditUnavailable = true;
     }
@@ -124,13 +129,21 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       );
       if (!mounted || entry == null || _isReadOnly) return;
       await DatabaseHelper.instance.addHearingEntryAndUpdateCase(
-        entry, nextDate: entry.nextDate, caseStage: entry.stage,
+        entry,
+        nextDate: entry.nextDate,
+        caseStage: entry.stage,
       );
       widget.onUpdated();
       if (mounted) await _loadAll();
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('कार्यवाही सुरक्षित नहीं हुई। मुकदमे की स्थिति जाँचकर फिर प्रयास करें।')));
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'कार्यवाही सुरक्षित नहीं हुई। मुकदमे की स्थिति जाँचकर फिर प्रयास करें।',
+            ),
+          ),
+        );
     } finally {
       _entryOpen = false;
     }
@@ -138,7 +151,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
 
   Future<void> _transferCase() async {
     final caseId = widget.caseItem.id;
-    if (caseId == null) return;
+    if (_isReadOnly || caseId == null) return;
     final customCourtCtrl = TextEditingController();
     final reasonCtrl = TextEditingController();
     final manualCourt = AppConstants.courts.last;
@@ -161,17 +174,15 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
               children: [
                 Text('वर्तमान न्यायालय: ${widget.caseItem.courtName}'),
                 const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
+                AppChoiceField<String>(
+                  id: 'case.transfer.court',
+                  label: 'नया न्यायालय',
                   value: selectedCourt,
-                  decoration: const InputDecoration(
-                    labelText: 'नया न्यायालय',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: AppConstants.courts
-                      .map((court) => DropdownMenuItem<String>(
-                            value: court,
-                            child: Text(court),
-                          ))
+                  options: AppConstants.courts
+                      .map(
+                        (court) =>
+                            AppChoiceOption<String>(value: court, label: court),
+                      )
                       .toList(),
                   onChanged: (value) => setDlg(() {
                     selectedCourt = value ?? selectedCourt;
@@ -238,15 +249,22 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                     ? customCourtCtrl.text.trim()
                     : selectedCourt;
                 if (targetCourt.isEmpty || targetCourt.length > 120) {
-                  setDlg(() => validationError = 'नए न्यायालय का सही नाम लिखें।');
+                  setDlg(
+                    () => validationError = 'नए न्यायालय का सही नाम लिखें।',
+                  );
                   return;
                 }
                 if (targetCourt == widget.caseItem.courtName.trim()) {
-                  setDlg(() => validationError = 'नया न्यायालय वर्तमान न्यायालय से अलग होना चाहिए।');
+                  setDlg(
+                    () => validationError =
+                        'नया न्यायालय वर्तमान न्यायालय से अलग होना चाहिए।',
+                  );
                   return;
                 }
                 if (reasonCtrl.text.trim().isEmpty) {
-                  setDlg(() => validationError = 'स्थानांतरण का कारण आवश्यक है।');
+                  setDlg(
+                    () => validationError = 'स्थानांतरण का कारण आवश्यक है।',
+                  );
                   return;
                 }
                 Navigator.pop(ctx, {
@@ -263,7 +281,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     );
     customCourtCtrl.dispose();
     reasonCtrl.dispose();
-    if (result == null || !mounted) return;
+    if (result == null || !mounted || _isReadOnly) return;
 
     try {
       await DatabaseHelper.instance.transferCase(
@@ -285,8 +303,11 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
 
   Future<void> _reopenCase() async {
     final caseId = widget.caseItem.id;
-    if (caseId == null ||
-        !AppConstants.disposalOptions.contains(widget.caseItem.disposalStatus) ||
+    if (_isReadOnly ||
+        caseId == null ||
+        !AppConstants.disposalOptions.contains(
+          widget.caseItem.disposalStatus,
+        ) ||
         widget.caseItem.disposalStatus == 'लंबित') {
       return;
     }
@@ -339,7 +360,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       ),
     );
     reasonCtrl.dispose();
-    if (reason == null || !mounted) return;
+    if (reason == null || !mounted || _isReadOnly) return;
 
     try {
       await DatabaseHelper.instance.reopenCase(caseId: caseId, reason: reason);
@@ -347,9 +368,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('मुकदमा फिर नहीं खुला: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('मुकदमा फिर नहीं खुला: $e')));
       }
     }
   }
@@ -367,8 +387,14 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       widget.onUpdated();
       if (mounted) await _loadAll();
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('साक्षी सुरक्षित नहीं हुआ। मुकदमे की स्थिति जाँचकर फिर प्रयास करें।')));
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'साक्षी सुरक्षित नहीं हुआ। मुकदमे की स्थिति जाँचकर फिर प्रयास करें।',
+            ),
+          ),
+        );
     } finally {
       _entryOpen = false;
     }
@@ -449,10 +475,15 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       final result = await OpenFilex.open(openPath);
       if (!mounted) return;
       if (result.type != ResultType.done) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('फ़ाइल नहीं खुली: ${result.message}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('फ़ाइल नहीं खुली: ${result.message}')),
+        );
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('फ़ाइल खोलने में समस्या: $e')));
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('फ़ाइल खोलने में समस्या: $e')));
     }
   }
 
@@ -462,7 +493,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     final msg = Uri.encodeComponent(
       'नमस्कार ${w.name} जी, न्यायालय ${widget.caseItem.courtName} में मुकदमा सं. ${widget.caseItem.mukadmaNo} में आपकी गवाही ${AppConstants.formatDisplayDate(widget.caseItem.nextDate)} को नियत है।',
     );
-    final uri = Uri.parse('https://wa.me/91${clean.substring(clean.length > 10 ? clean.length - 10 : 0)}?text=$msg');
+    final uri = Uri.parse(
+      'https://wa.me/91${clean.substring(clean.length > 10 ? clean.length - 10 : 0)}?text=$msg',
+    );
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
@@ -472,19 +505,62 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       length: 5,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.caseItem.parties),
+          title: Text(
+            widget.caseItem.parties.isEmpty
+                ? 'मुकदमा ${widget.caseItem.mukadmaNo}'
+                : widget.caseItem.parties,
+          ),
           backgroundColor: AppConstants.primaryColor,
           foregroundColor: Colors.white,
-          bottom: const TabBar(
+          actions: [
+            if (!_isReadOnly)
+              PopupMenuButton<String>(
+                key: const ValueKey('case.more'),
+                tooltip: 'मुकदमे के अन्य विकल्प',
+                enabled: !_loading && !_entryOpen,
+                onSelected: (action) async {
+                  if (_isReadOnly) return;
+                  if (action == 'transfer') await _transferCase();
+                  if (action == 'reopen') await _reopenCase();
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: 'transfer',
+                    child: Text('न्यायालय स्थानांतरण दर्ज करें'),
+                  ),
+                  if (AppConstants.disposalOptions.contains(
+                        widget.caseItem.disposalStatus,
+                      ) &&
+                      widget.caseItem.disposalStatus != 'लंबित')
+                    const PopupMenuItem(
+                      value: 'reopen',
+                      child: Text('निस्तारित मुकदमा फिर खोलें'),
+                    ),
+                ],
+              ),
+          ],
+          bottom: TabBar(
             isScrollable: true,
             labelColor: Colors.white,
             unselectedLabelColor: Colors.white70,
             tabs: [
-              Tab(text: 'इतिहास'),
-              Tab(text: 'तैयारी'),
-              Tab(text: 'गवाह / समन'),
-              Tab(text: 'अटैचमेंट'),
-              Tab(text: 'संबंधित मुकदमे'),
+              const Tab(
+                key: ValueKey('case.tab.proceedings'),
+                text: 'कार्यवाही',
+              ),
+              const Tab(
+                key: ValueKey('case.tab.preparation'),
+                text: 'पैरवी तैयारी',
+              ),
+              const Tab(
+                key: ValueKey('case.tab.witnesses'),
+                text: 'साक्षी व समन',
+              ),
+              const Tab(key: ValueKey('case.tab.documents'), text: 'दस्तावेज'),
+              Tab(
+                key: const ValueKey('case.tab.history'),
+                text: AppActionRegistry.label('case.history'),
+              ),
             ],
           ),
         ),
@@ -496,90 +572,152 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   _buildChecklistTab(),
                   _buildWitnessTab(),
                   _buildAttachmentsTab(),
-                  _buildRelatedCasesTab(),
+                  _buildAuditHistoryTab(),
                 ],
               ),
       ),
     );
   }
 
-  Widget _buildTimelineTab() => ListView(
-        padding: const EdgeInsets.all(12),
+  Widget _caseIdentity() => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text(
+            'मुकदमे की जानकारी',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text('मुकदमा संख्या: ${widget.caseItem.mukadmaNo}'),
+          Text('अपराध संख्या: ${widget.caseItem.crimeNo}'),
+          if (widget.caseItem.year > 0) Text('वर्ष: ${widget.caseItem.year}'),
+          if (widget.caseItem.parties.isNotEmpty)
+            SelectableText('पक्षकार: ${widget.caseItem.parties}'),
+          Text('थाना: ${widget.caseItem.thana}'),
+          Text('न्यायालय: ${widget.caseItem.courtName}'),
+          if (widget.caseItem.sections.isNotEmpty)
+            Text('धारा: ${widget.caseItem.sections}'),
+          Text(
+            'अगली पेशी: ${AppConstants.formatDisplayDate(widget.caseItem.nextDate)}',
+          ),
           if (_isReadOnly)
-            const Card(child: Padding(
-              padding: EdgeInsets.all(12),
-              child: Text('यह रिकॉर्ड आर्काइव या रीसायकल बिन में है। इसे केवल पढ़ा जा सकता है।'),
-            ))
-          else ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            const Text(
+              'यह रिकॉर्ड आर्काइव या रीसायकल बिन में है। इसे केवल पढ़ा जा सकता है।',
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _buildTimelineTab() => ListView(
+    padding: const EdgeInsets.all(16),
+    children: [
+      _caseIdentity(),
+      const SizedBox(height: 12),
+      if (!_isReadOnly)
+        FilledButton.icon(
+          key: const ValueKey('hearing.add'),
+          onPressed: _addHearingEntry,
+          icon: const Icon(Icons.add),
+          label: Text(AppActionRegistry.label('hearing.add')),
+        ),
+      const SizedBox(height: 16),
+      Text(
+        'सुनवाई / कार्यवाही इतिहास',
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      const SizedBox(height: 8),
+      if (_history.isEmpty)
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('कोई सुनवाई / कार्यवाही इतिहास दर्ज नहीं है।'),
+          ),
+        ),
+      for (final hearing in _history)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                OutlinedButton.icon(
-                  onPressed: _transferCase,
-                  icon: const Icon(Icons.swap_horiz),
-                  label: const Text('न्यायालय स्थानांतरण'),
+                Text(
+                  '${AppConstants.formatDisplayDate(hearing.hearingDate)} · ${hearing.stage}',
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-                if (AppConstants.disposalOptions.contains(widget.caseItem.disposalStatus) &&
-                    widget.caseItem.disposalStatus != 'लंबित')
-                  FilledButton.tonalIcon(
-                    onPressed: _reopenCase,
-                    icon: const Icon(Icons.lock_open),
-                    label: const Text('मुकदमा फिर खोलें'),
-                  ),
+                if (hearing.orderNote.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  SelectableText(hearing.orderNote),
+                ],
+                const SizedBox(height: 8),
+                Text(
+                  'अगली तारीख: ${AppConstants.formatDisplayDate(hearing.nextDate)}',
+                ),
               ],
             ),
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: _addHearingEntry,
-              icon: const Icon(Icons.add),
-              label: const Text('नई कार्यवाही दर्ज करें'),
-            ),
-          ],
-          const SizedBox(height: 12),
-          const Text('रिकॉर्ड बदलाव', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          if (_auditTimelineUnavailable)
-            const Card(child: Padding(padding: EdgeInsets.all(12), child: Text('रिकॉर्ड बदलाव का इतिहास अभी उपलब्ध नहीं है।')))
-          else if (_caseAuditEvents.isEmpty)
-            const Card(child: Padding(padding: EdgeInsets.all(12), child: Text('अभी कोई रिकॉर्ड बदलाव दर्ज नहीं है।')))
-          else
-            ..._caseAuditEvents.map((event) => Card(
-                  child: ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.history),
-                    title: Text(event.label),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(event.timestampLabel),
-                        if (event.hasOcrSources && event.detail.isNotEmpty)
-                          ExpansionTile(
-                            tilePadding: EdgeInsets.zero,
-                            title: const Text('OCR स्रोत देखें'),
-                            children: [SelectableText(event.detail)],
-                          )
-                        else if (event.detail.isNotEmpty) Text(event.detail),
-                      ],
-                    ),
-                  ),
-                )),
-          const SizedBox(height: 12),
-          const Text('सुनवाई / कार्यवाही इतिहास', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          if (_history.isEmpty)
-            const Card(child: Padding(padding: EdgeInsets.all(12), child: Text('कोई सुनवाई / कार्यवाही इतिहास दर्ज नहीं है।'))),
-          ..._history.map((h) => Card(
-                child: ListTile(
-                  title: Text('${AppConstants.formatDisplayDate(h.hearingDate)} • ${h.stage}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text('${h.orderNote}\nअगली तारीख़: ${AppConstants.formatDisplayDate(h.nextDate)}'),
-                  isThreeLine: true,
-                ),
-              )),
-        ],
-      );
+          ),
+        ),
+    ],
+  );
 
+  Widget _buildAuditHistoryTab() => ListView(
+    key: const ValueKey('case.history'),
+    padding: const EdgeInsets.all(16),
+    children: [
+      Text(
+        AppActionRegistry.label('case.history'),
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      const Text(
+        'रिकॉर्ड में कब और क्या बदलाव हुआ। यह इतिहास केवल पढ़ने के लिए है।',
+      ),
+      const SizedBox(height: 12),
+      if (_auditTimelineUnavailable)
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('रिकॉर्ड बदलाव का इतिहास अभी उपलब्ध नहीं है।'),
+          ),
+        )
+      else if (_caseAuditEvents.isEmpty)
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('अभी कोई रिकॉर्ड बदलाव दर्ज नहीं है।'),
+          ),
+        )
+      else
+        for (final event in _caseAuditEvents)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    event.label,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(event.timestampLabel),
+                  if (event.hasOcrSources && event.detail.isNotEmpty)
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('OCR स्रोत देखें'),
+                      children: [SelectableText(event.detail)],
+                    )
+                  else if (event.detail.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    SelectableText(event.detail),
+                  ],
+                ],
+              ),
+            ),
+          ),
+    ],
+  );
 
   Future<void> _createDefaultCaseChecklist() async {
     final caseId = widget.caseItem.id;
@@ -621,7 +759,10 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
           },
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द करें')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('रद्द करें'),
+          ),
           FilledButton(
             onPressed: () {
               final clean = controller.text.trim();
@@ -641,9 +782,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('कार्य नहीं जुड़ा: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('कार्य नहीं जुड़ा: $e')));
       }
     }
   }
@@ -654,9 +794,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('स्थिति अपडेट नहीं हुई: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('स्थिति अपडेट नहीं हुई: $e')));
       }
     }
   }
@@ -669,8 +808,14 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         title: const Text('तैयारी का कार्य हटाएँ?'),
         content: Text('"${item.title}" सूची से हट जाएगा।'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('हटाएँ')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('हटाएँ'),
+          ),
         ],
       ),
     );
@@ -680,26 +825,31 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('कार्य नहीं हटाया गया: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('कार्य नहीं हटाया गया: $e')));
       }
     }
   }
-
 
   Future<void> _addRelatedCase() async {
     final caseId = widget.caseItem.id;
     if (caseId == null || _isReadOnly) return;
     try {
-      final existingIds = _relatedCases.map((item) => item.id).whereType<int>().toSet();
+      final existingIds = _relatedCases
+          .map((item) => item.id)
+          .whereType<int>()
+          .toSet();
       final candidates = (await DatabaseHelper.instance.getAllCases())
           .where((item) => item.id != caseId && !existingIds.contains(item.id))
           .toList(growable: false);
       if (!mounted) return;
       if (candidates.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('लिंक करने के लिए कोई अन्य सक्रिय मुकदमा उपलब्ध नहीं है।')),
+          const SnackBar(
+            content: Text(
+              'लिंक करने के लिए कोई अन्य सक्रिय मुकदमा उपलब्ध नहीं है।',
+            ),
+          ),
         );
         return;
       }
@@ -709,13 +859,20 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         builder: (dialogContext) => StatefulBuilder(
           builder: (dialogContext, setDialogState) {
             final query = searchController.text.trim().toLowerCase();
-            final filtered = candidates.where((item) {
-              final searchable = [
-                item.parties, item.mukadmaNo, item.crimeNo, item.cnrNo,
-                item.thana, item.courtName, item.year.toString(),
-              ].join(' ').toLowerCase();
-              return query.isEmpty || searchable.contains(query);
-            }).toList(growable: false);
+            final filtered = candidates
+                .where((item) {
+                  final searchable = [
+                    item.parties,
+                    item.mukadmaNo,
+                    item.crimeNo,
+                    item.cnrNo,
+                    item.thana,
+                    item.courtName,
+                    item.year.toString(),
+                  ].join(' ').toLowerCase();
+                  return query.isEmpty || searchable.contains(query);
+                })
+                .toList(growable: false);
             return AlertDialog(
               title: const Text('संबंधित मुकदमा चुनें'),
               content: SizedBox(
@@ -741,9 +898,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                               itemBuilder: (context, index) {
                                 final item = filtered[index];
                                 return ListTile(
-                                  leading: const Icon(Icons.folder_shared_outlined),
+                                  leading: const Icon(
+                                    Icons.folder_shared_outlined,
+                                  ),
                                   title: Text(
-                                    item.parties.isEmpty ? 'मुकदमा ${item.mukadmaNo}' : item.parties,
+                                    item.parties.isEmpty
+                                        ? 'मुकदमा ${item.mukadmaNo}'
+                                        : item.parties,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -752,7 +913,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                  onTap: () => Navigator.pop(dialogContext, item),
+                                  onTap: () =>
+                                      Navigator.pop(dialogContext, item),
                                 );
                               },
                             ),
@@ -836,79 +998,85 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     if (mounted) await _loadAll();
   }
 
-  Widget _buildRelatedCasesTab() => ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'संबंधित मुकदमे',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                      Text('${_relatedCases.length}'),
-                    ],
+  List<Widget> _relatedCaseWidgets() => [
+    Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'संबंधित मुकदमे',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
-                  const SizedBox(height: 8),
-                  const Text('यहाँ केवल आपके द्वारा स्पष्ट रूप से जोड़े गए मुकदमे दिखते हैं।'),
-                  if (!_isReadOnly) ...[
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: _addRelatedCase,
-                      icon: const Icon(Icons.add_link),
-                      label: const Text('संबंधित मुकदमा जोड़ें'),
-                    ),
-                  ] else
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text('आर्काइव / रीसायकल बिन रिकॉर्ड केवल पढ़ा जा सकता है।'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          if (_relatedCases.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(14),
-                child: Text('अभी कोई संबंधित मुकदमा लिंक नहीं है।'),
-              ),
-            ),
-          ..._relatedCases.map((related) => Card(
-                child: ListTile(
-                  leading: const Icon(Icons.folder_shared_outlined),
-                  title: Text(
-                    related.parties.isEmpty ? 'मुकदमा ${related.mukadmaNo}' : related.parties,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    'मुकदमा: ${related.mukadmaNo} | FIR: ${related.crimeNo} | वर्ष: ${related.year}\nन्यायालय: ${related.courtName}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  isThreeLine: true,
-                  onTap: () => _openRelatedCase(related),
-                  trailing: _isReadOnly ||
-                          related.archivedAtUtc != null ||
-                          related.deletedAtUtc != null
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.link_off),
-                          tooltip: 'लिंक हटाएँ',
-                          onPressed: () => _removeRelatedCase(related),
-                        ),
                 ),
-              )),
-        ],
-      );
+                Text('${_relatedCases.length}'),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'यहाँ केवल आपके द्वारा स्पष्ट रूप से जोड़े गए मुकदमे दिखते हैं।',
+            ),
+            if (!_isReadOnly) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _addRelatedCase,
+                icon: const Icon(Icons.add_link),
+                label: const Text('संबंधित मुकदमा जोड़ें'),
+              ),
+            ] else
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'आर्काइव / रीसायकल बिन रिकॉर्ड केवल पढ़ा जा सकता है।',
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+    if (_relatedCases.isEmpty)
+      const Card(
+        child: Padding(
+          padding: EdgeInsets.all(14),
+          child: Text('अभी कोई संबंधित मुकदमा लिंक नहीं है।'),
+        ),
+      ),
+    ..._relatedCases.map(
+      (related) => Card(
+        child: ListTile(
+          leading: const Icon(Icons.folder_shared_outlined),
+          title: Text(
+            related.parties.isEmpty
+                ? 'मुकदमा ${related.mukadmaNo}'
+                : related.parties,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            'मुकदमा: ${related.mukadmaNo} | FIR: ${related.crimeNo} | वर्ष: ${related.year}\nन्यायालय: ${related.courtName}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          isThreeLine: true,
+          onTap: () => _openRelatedCase(related),
+          trailing:
+              _isReadOnly ||
+                  related.archivedAtUtc != null ||
+                  related.deletedAtUtc != null
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.link_off),
+                  tooltip: 'लिंक हटाएँ',
+                  onPressed: () => _removeRelatedCase(related),
+                ),
+        ),
+      ),
+    ),
+  ];
 
   Widget _buildChecklistTab() {
     final total = _checklistItems.length;
@@ -927,7 +1095,10 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                     const Expanded(
                       child: Text(
                         'सुनवाई तैयारी चेकलिस्ट',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                     Text('$done / $total'),
@@ -937,43 +1108,59 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 if (total > 0) LinearProgressIndicator(value: done / total),
                 const SizedBox(height: 10),
                 if (_checklistUnavailable)
-                  const Text('तैयारी सूची अभी उपलब्ध नहीं है। डेटा सुरक्षित रखने के लिए बदलाव रोक दिए गए हैं।')
+                  const Text(
+                    'तैयारी सूची अभी उपलब्ध नहीं है। डेटा सुरक्षित रखने के लिए बदलाव रोक दिए गए हैं।',
+                  )
                 else if (_checklistItems.isEmpty)
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('इस मुकदमे के लिए अभी तैयारी सूची शुरू नहीं की गई है।'),
-                      const SizedBox(height: 8),
-                      if (!_isReadOnly) OutlinedButton.icon(
-                        onPressed: _createDefaultCaseChecklist,
-                        icon: const Icon(Icons.playlist_add_check),
-                        label: const Text('सामान्य तैयारी सूची शुरू करें'),
+                      const Text(
+                        'इस मुकदमे के लिए अभी तैयारी सूची शुरू नहीं की गई है।',
                       ),
+                      const SizedBox(height: 8),
+                      if (!_isReadOnly)
+                        OutlinedButton.icon(
+                          onPressed: _createDefaultCaseChecklist,
+                          icon: const Icon(Icons.playlist_add_check),
+                          label: const Text('सामान्य तैयारी सूची शुरू करें'),
+                        ),
                     ],
                   )
                 else
-                  ..._checklistItems.map((item) => CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        controlAffinity: ListTileControlAffinity.leading,
-                        value: item.isDone,
-                        onChanged: _isReadOnly || item.id == null
-                            ? null
-                            : (value) {
-                                if (value != null) _setCaseChecklistItemDone(item.id!, value);
-                              },
-                        title: Text(
-                          item.title,
-                          style: TextStyle(
-                            decoration: item.isDone ? TextDecoration.lineThrough : null,
-                          ),
+                  ..._checklistItems.map(
+                    (item) => CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: false,
+                      checkboxScaleFactor: 1.35,
+                      key: ValueKey('case.checklist.${item.id}'),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: item.isDone,
+                      onChanged: _isReadOnly || item.id == null
+                          ? null
+                          : (value) {
+                              if (value != null)
+                                _setCaseChecklistItemDone(item.id!, value);
+                            },
+                      title: Text(
+                        item.title,
+                        style: TextStyle(
+                          decoration: item.isDone
+                              ? TextDecoration.lineThrough
+                              : null,
                         ),
-                        secondary: _isReadOnly ? null : IconButton(
-                          tooltip: 'कार्य हटाएँ',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: item.id == null ? null : () => _removeCaseChecklistItem(item),
-                        ),
-                      )),
+                      ),
+                      secondary: _isReadOnly
+                          ? null
+                          : IconButton(
+                              tooltip: 'कार्य हटाएँ',
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: item.id == null
+                                  ? null
+                                  : () => _removeCaseChecklistItem(item),
+                            ),
+                    ),
+                  ),
                 if (!_checklistUnavailable && !_isReadOnly) ...[
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
@@ -993,46 +1180,83 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
             style: TextStyle(fontSize: 12, color: Colors.black54),
           ),
         ),
+        const SizedBox(height: 20),
+        ..._relatedCaseWidgets(),
       ],
     );
   }
 
   bool _witnessLifecycleBusy = false;
 
-  Future<void> _changeWitnessLifecycle(WitnessItem witness, String action) async {
-    if (_isReadOnly || _witnessLifecycleBusy || witness.id == null ||
+  Future<void> _changeWitnessLifecycle(
+    WitnessItem witness,
+    String action,
+  ) async {
+    if (_isReadOnly ||
+        _witnessLifecycleBusy ||
+        witness.id == null ||
         (action == 'archive' ? witness.isArchived : !witness.isArchived)) {
       return;
     }
     setState(() => _witnessLifecycleBusy = true);
     try {
       final purge = action == 'purge';
-      final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-        title: Text(purge ? 'साक्षी स्थायी रूप से हटाएँ?' : action == 'restore' ? 'साक्षी वापस सक्रिय करें?' : 'साक्षी आर्काइव करें?'),
-        content: Text(purge
-            ? 'साक्षी की उपस्थिति, परीक्षा, समन व रिमाइंडर इतिहास स्थायी रूप से हट जाएगा। मुकदमा, सुनवाई, दस्तावेज़ और ऑडिट लॉग सुरक्षित रहेंगे। पुराने बैकअप की प्रतियाँ नहीं हटेंगी।'
-            : action == 'restore' ? 'पुरानी ID और सभी रिकॉर्ड सहित साक्षी वापस सक्रिय होगा।'
-            : 'साक्षी सक्रिय सूची से हटेगा; उसका इतिहास सुरक्षित रहेगा।'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(purge ? 'आगे बढ़ें' : 'पुष्टि करें')),
-        ],
-      ));
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            purge
+                ? 'साक्षी स्थायी रूप से हटाएँ?'
+                : action == 'restore'
+                ? 'साक्षी वापस सक्रिय करें?'
+                : 'साक्षी आर्काइव करें?',
+          ),
+          content: Text(
+            purge
+                ? 'साक्षी की उपस्थिति, परीक्षा, समन व रिमाइंडर इतिहास स्थायी रूप से हट जाएगा। मुकदमा, सुनवाई, दस्तावेज़ और ऑडिट लॉग सुरक्षित रहेंगे। पुराने बैकअप की प्रतियाँ नहीं हटेंगी।'
+                : action == 'restore'
+                ? 'पुरानी ID और सभी रिकॉर्ड सहित साक्षी वापस सक्रिय होगा।'
+                : 'साक्षी सक्रिय सूची से हटेगा; उसका इतिहास सुरक्षित रहेगा।',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('रद्द'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(purge ? 'आगे बढ़ें' : 'पुष्टि करें'),
+            ),
+          ],
+        ),
+      );
       if (confirmed != true || !mounted) return;
       String? phrase;
       if (purge) {
         final controller = TextEditingController();
         try {
-          phrase = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
-            title: const Text('अंतिम पुष्टि'),
-            content: TextField(controller: controller,
-                decoration: const InputDecoration(labelText: 'PERMANENTLY DELETE लिखें')),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, controller.text),
-                  child: const Text('स्थायी रूप से हटाएँ')),
-            ],
-          ));
+          phrase = await showDialog<String>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('अंतिम पुष्टि'),
+              content: TextField(
+                controller: controller,
+                decoration: const InputDecoration(
+                  labelText: 'PERMANENTLY DELETE लिखें',
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('रद्द'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, controller.text),
+                  child: const Text('स्थायी रूप से हटाएँ'),
+                ),
+              ],
+            ),
+          );
         } finally {
           controller.dispose();
         }
@@ -1040,7 +1264,11 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       }
       final db = DatabaseHelper.instance;
       if (purge) {
-        await db.purgeWitness(widget.caseItem.id!, witness.id!, confirmationPhrase: phrase!);
+        await db.purgeWitness(
+          widget.caseItem.id!,
+          witness.id!,
+          confirmationPhrase: phrase!,
+        );
       } else if (action == 'restore') {
         await db.restoreWitness(widget.caseItem.id!, witness.id!);
       } else {
@@ -1054,109 +1282,262 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         await WitnessReminderService.reconcile();
       } catch (_) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-              content: Text('रिकॉर्ड अपडेट हुआ, लेकिन रिमाइंडर अपडेट नहीं हुए।')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'रिकॉर्ड अपडेट हुआ, लेकिन रिमाइंडर अपडेट नहीं हुए।',
+              ),
+            ),
+          );
         }
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('साक्षी रिकॉर्ड में बदलाव पूरा नहीं हुआ।')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('साक्षी रिकॉर्ड में बदलाव पूरा नहीं हुआ।'),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _witnessLifecycleBusy = false);
     }
   }
 
+  Future<void> _changeWitnessSummary(WitnessItem witness) async {
+    if (_isReadOnly ||
+        witness.isArchived ||
+        witness.id == null ||
+        _witnessLifecycleBusy)
+      return;
+    setState(() => _witnessLifecycleBusy = true);
+    try {
+      final status = await showDialog<String>(
+        context: context,
+        builder: (_) =>
+            WitnessSummaryStatusDialog(witness: witness, readOnly: _isReadOnly),
+      );
+      if (!mounted ||
+          _isReadOnly ||
+          witness.isArchived ||
+          status == null ||
+          status == witness.summonStatus ||
+          !AppConstants.summonStatuses.contains(status))
+        return;
+      await DatabaseHelper.instance.updateWitnessStatus(witness.id!, status);
+      widget.onUpdated();
+      if (mounted) await _loadAll();
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'पुराने रिकॉर्ड की समन स्थिति सुरक्षित नहीं हुई। फिर प्रयास करें।',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _witnessLifecycleBusy = false);
+    }
+  }
+
+  Future<void> _openWitnessHistory(WitnessItem witness) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WitnessHistoryScreen(
+          witness: witness,
+          hearings: _history,
+          attachments: _attachments,
+          readOnly: _isReadOnly || witness.isArchived,
+        ),
+      ),
+    );
+    if (mounted) await _loadAll();
+  }
+
   Widget _buildWitnessTab() => ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          if (!_isReadOnly) FilledButton.icon(onPressed: _addWitness, icon: const Icon(Icons.person_add), label: const Text('गवाह / समन जोड़ें')),
-          const SizedBox(height: 10),
-          const Text('गवाह पर टैप करके सुनवाईवार उपस्थिति, परीक्षा, समन व इतिहास देखें।'),
-          if (_witnesses.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('कोई गवाह दर्ज नहीं है।'))),
-          ..._witnesses.map((w) => Card(
-                child: ListTile(
-                  title: Text('${w.name} (${w.role})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text('${w.isArchived ? 'आर्काइव | ' : ''}पुरानी स्थिति: ${w.summonStatus}${w.phone.isNotEmpty ? ' | फ़ोन: ${w.phone}' : ''}'),
-                  onTap: () async {
-                    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
-                        WitnessHistoryScreen(witness: w, hearings: _history,
-                            attachments: _attachments, readOnly: _isReadOnly || w.isArchived)));
-                    if (mounted) await _loadAll();
-                  },
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (w.phone.isNotEmpty)
-                        IconButton(
-                          icon: const Icon(Icons.call, color: Colors.blue),
-                          onPressed: () => launchUrl(Uri.parse('tel:${w.phone}')),
-                        ),
-                      if (w.phone.isNotEmpty)
-                        IconButton(
-                          icon: const Icon(Icons.chat, color: Colors.green),
-                          onPressed: () => _openWhatsApp(w),
-                        ),
-                      if (!_isReadOnly) PopupMenuButton<String>(
+    padding: const EdgeInsets.all(16),
+    children: [
+      if (!_isReadOnly)
+        FilledButton.icon(
+          key: const ValueKey('witness.add'),
+          onPressed: _addWitness,
+          icon: const Icon(Icons.person_add),
+          label: Text(AppActionRegistry.label('witness.add')),
+        ),
+      const SizedBox(height: 12),
+      const Text(
+        'साक्षी चुनकर उपस्थिति, गवाही और समन का नया विवरण दर्ज करें या पिछला इतिहास देखें।',
+      ),
+      if (_witnesses.isEmpty)
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('कोई साक्षी दर्ज नहीं है।'),
+          ),
+        ),
+      for (final witness in _witnesses)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        witness.details.combined(witness.name),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    if (!_isReadOnly)
+                      PopupMenuButton<String>(
+                        key: ValueKey('witness.more.${witness.id}'),
                         enabled: !_witnessLifecycleBusy,
-                        tooltip: 'साक्षी प्रबंधन',
-                        onSelected: (action) => _changeWitnessLifecycle(w, action),
+                        tooltip: '${witness.name} के अन्य विकल्प',
+                        onSelected: (action) async {
+                          if (action == 'summary')
+                            await _changeWitnessSummary(witness);
+                          else
+                            await _changeWitnessLifecycle(witness, action);
+                        },
                         itemBuilder: (_) => [
-                          if (w.isArchived) ...[
-                            const PopupMenuItem(value: 'restore', child: Text('वापस सक्रिय करें')),
-                            const PopupMenuItem(value: 'purge', child: Text('स्थायी रूप से हटाएँ')),
-                          ] else
-                            const PopupMenuItem(value: 'archive', child: Text('आर्काइव करें')),
+                          if (witness.isArchived) ...[
+                            const PopupMenuItem(
+                              value: 'restore',
+                              child: Text('वापस सक्रिय करें'),
+                            ),
+                            const PopupMenuItem(
+                              value: 'purge',
+                              child: Text('स्थायी रूप से हटाएँ'),
+                            ),
+                          ] else ...[
+                            PopupMenuItem(
+                              value: 'summary',
+                              child: Text(
+                                AppActionRegistry.label('witness.summary'),
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'archive',
+                              child: Text('आर्काइव करें'),
+                            ),
+                          ],
                         ],
                       ),
-                      if (!_isReadOnly && !w.isArchived) IconButton(
-                        icon: const Icon(Icons.sync),
-                        tooltip: 'स्थिति बदलें',
-                        onPressed: () async {
-                          final idx = AppConstants.summonStatuses.indexOf(w.summonStatus);
-                          final next = AppConstants.summonStatuses[(idx + 1) % AppConstants.summonStatuses.length];
-                          await DatabaseHelper.instance.updateWitnessStatus(w.id!, next);
-                          _loadAll();
-                        },
+                  ],
+                ),
+                if (witness.role.isNotEmpty) Text('भूमिका: ${witness.role}'),
+                if (witness.isArchived)
+                  const Text('आर्काइव साक्षी · केवल पढ़ें'),
+                Text('पुराने रिकॉर्ड की समन स्थिति: ${witness.summonStatus}'),
+                Text(
+                  witness.phone.isEmpty
+                      ? 'मोबाइल दर्ज नहीं है।'
+                      : 'मोबाइल: ${witness.phone}',
+                ),
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  key: ValueKey('witness.history.${witness.id}'),
+                  onPressed: () => _openWitnessHistory(witness),
+                  icon: const Icon(Icons.history),
+                  label: const Text('उपस्थिति, गवाही और समन खोलें'),
+                ),
+                if (witness.phone.isNotEmpty)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: ValueKey('witness.call.${witness.id}'),
+                        onPressed: () =>
+                            launchUrl(Uri.parse('tel:${witness.phone}')),
+                        icon: const Icon(Icons.call),
+                        label: const Text('कॉल करें'),
+                      ),
+                      OutlinedButton.icon(
+                        key: ValueKey('witness.whatsapp.${witness.id}'),
+                        onPressed: () => _openWhatsApp(witness),
+                        icon: const Icon(Icons.chat),
+                        label: const Text('WhatsApp खोलें'),
                       ),
                     ],
                   ),
-                ),
-              )),
-        ],
-      );
+              ],
+            ),
+          ),
+        ),
+    ],
+  );
 
   Widget _buildAttachmentsTab() => ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          if (!_isReadOnly) Row(
-            children: [
-              Expanded(child: FilledButton.icon(onPressed: () => _attachFile(true), icon: const Icon(Icons.camera_alt), label: const Text('फ़ोटो खींचें'))),
-              const SizedBox(width: 8),
-              Expanded(child: OutlinedButton.icon(onPressed: () => _attachFile(false), icon: const Icon(Icons.attach_file), label: const Text('PDF / फ़ोटो चुनें'))),
-            ],
+    padding: const EdgeInsets.all(12),
+    children: [
+      if (!_isReadOnly)
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                key: const ValueKey('document.camera'),
+                onPressed: () => _attachFile(true),
+                icon: const Icon(Icons.camera_alt),
+                label: const Text('फ़ोटो खींचें'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const ValueKey('document.file'),
+                onPressed: () => _attachFile(false),
+                icon: const Icon(Icons.attach_file),
+                label: const Text('PDF / फ़ोटो चुनें'),
+              ),
+            ),
+          ],
+        ),
+      const SizedBox(height: 10),
+      if (_attachments.isEmpty)
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('कोई अटैचमेंट सेव नहीं है।'),
           ),
-          const SizedBox(height: 10),
-          if (_attachments.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('कोई अटैचमेंट सेव नहीं है।'))),
-          ..._attachments.map((a) => Card(
-                child: ListTile(
-                  leading: Icon(a.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image, color: a.fileType == 'pdf' ? Colors.red : Colors.blue),
-                  title: Text(a.fileName),
-                  subtitle: const Text('खोलने के लिए टैप करें'),
-                  onTap: () => _openAttachment(a),
-                  trailing: _isReadOnly ? null : IconButton(
+        ),
+      ..._attachments.map(
+        (a) => Card(
+          child: ListTile(
+            leading: Icon(
+              a.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image,
+              color: a.fileType == 'pdf' ? Colors.red : Colors.blue,
+            ),
+            title: Text(a.fileName),
+            subtitle: const Text('खोलने के लिए टैप करें'),
+            onTap: () => _openAttachment(a),
+            trailing: _isReadOnly
+                ? null
+                : IconButton(
                     icon: const Icon(Icons.delete_outline, color: Colors.red),
-                    tooltip: 'अटैचमेंट हटाएँ',
+                    key: ValueKey('document.remove.${a.id}'),
+                    tooltip: 'दस्तावेज़ हटाएँ: ${a.fileName}',
                     onPressed: () async {
                       final confirmed = await showDialog<bool>(
                         context: context,
                         builder: (ctx) => AlertDialog(
-                          title: const Text('अटैचमेंट हटाएँ?'),
-                          content: Text('क्या "${a.fileName}" फ़ाइल और उसकी सेव कॉपी हटानी है?'),
+                          title: const Text('दस्तावेज़ हटाएँ?'),
+                          content: Text(
+                            'क्या "${a.fileName}" फ़ाइल और उसकी सेव कॉपी हटानी है?',
+                          ),
                           actions: [
-                            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
-                            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('हटाएँ')),
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('रद्द करें'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('हटाएँ'),
+                            ),
                           ],
                         ),
                       );
@@ -1165,8 +1546,88 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                       if (mounted) await _loadAll();
                     },
                   ),
-                ),
-              )),
-        ],
-      );
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// The legacy summary is explicitly edited; it never creates hearing events or
+/// treats a label such as 'गवाही पूर्ण' as evidence of an examination.
+class WitnessSummaryStatusDialog extends StatefulWidget {
+  const WitnessSummaryStatusDialog({
+    super.key,
+    required this.witness,
+    required this.readOnly,
+  });
+  final WitnessItem witness;
+  final bool readOnly;
+
+  @override
+  State<WitnessSummaryStatusDialog> createState() =>
+      _WitnessSummaryStatusDialogState();
+}
+
+class _WitnessSummaryStatusDialogState
+    extends State<WitnessSummaryStatusDialog> {
+  late String? _status;
+  bool get _readOnly => widget.readOnly || widget.witness.isArchived;
+
+  @override
+  void initState() {
+    super.initState();
+    _status = AppConstants.summonStatuses.contains(widget.witness.summonStatus)
+        ? widget.witness.summonStatus
+        : null;
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(AppActionRegistry.label('witness.summary')),
+    content: SizedBox(
+      width: 560,
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.witness.details.combined(widget.witness.name)),
+            const SizedBox(height: 8),
+            const Text(
+              'यह पुराने रिकॉर्ड का संक्षिप्त समन कॉलम है। इसे बदलने से सुनवाईवार उपस्थिति या गवाही का विवरण नहीं बनेगा।',
+            ),
+            if (_readOnly) const Text('यह साक्षी केवल पढ़ा जा सकता है।'),
+            AppChoiceField<String>(
+              id: 'witness.summary.status',
+              label: 'पुराने रिकॉर्ड की समन स्थिति',
+              value: _status,
+              options: [
+                for (final status in AppConstants.summonStatuses)
+                  AppChoiceOption<String>(value: status, label: status),
+              ],
+              onChanged: _readOnly
+                  ? null
+                  : (value) => setState(() => _status = value),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('रद्द करें'),
+      ),
+      FilledButton(
+        key: const ValueKey('witness.summary.save'),
+        onPressed:
+            _readOnly ||
+                _status == null ||
+                _status == widget.witness.summonStatus
+            ? null
+            : () => Navigator.pop(context, _status),
+        child: const Text('स्थिति सुरक्षित करें'),
+      ),
+    ],
+  );
 }

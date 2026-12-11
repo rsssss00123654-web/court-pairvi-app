@@ -23,7 +23,7 @@ assert "getArchivedCaseCount()" in db_code and "getDeletedCaseCount()" in db_cod
 assert "archivedAtUtc" in model and "deletedAtUtc" in model
 assert "'archived_at_utc': archivedAtUtc" in model and "'deleted_at_utc': deletedAtUtc" in model
 assert "_showArchived()" in register and "_showRecycleBin()" in register
-assert "restoreCase(c.id!" in register and "purgeCase(c.id!" in register
+assert "restoreCase(c.id!" in "".join(register.split()) and "purgeCase(c.id!" in "".join(register.split())
 assert "PERMANENTLY DELETE" in register
 assert "bool get _isReadOnly" in detail and "if (!_isReadOnly)" in detail
 for event in ("case.archived", "case.unarchived", "case.deleted", "case.restored", "case.purged"):
