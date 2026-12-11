@@ -623,7 +623,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       case 'stage': return _caseStage;
       case 'file_category': return _fileCategory;
       case 'next_date': return _ocrDateText(_nextDate);
-      case 'witness': return _witnessDrafts.any((w) => _ocrNameKey(_personName(w.nameCtrl.text)) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
+      case 'witness': return _witnessDrafts.any((w) => _ocrNameKey(LegalAliasParser.withoutPno(_personName(w.nameCtrl.text))) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
       case 'accused': return _accusedDrafts.any((a) => _ocrNameKey(_personName(a.nameCtrl.text)) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
       default: return '';
     }
@@ -835,6 +835,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               !repeatedNames.contains(nameKey(candidates[i])))
             i,
       };
+      selected.addAll(result.suggestedScalarSelections(
+        canFill: (c) => _ocrCanApply(c) && !OcrFieldAudit.legalDocumentFields.contains(c.key),
+        isEmpty: (c) => _ocrCurrent(c).trim().isEmpty,
+      ));
+      selected.addAll(safeBulk);
       final witnessCount = candidates.where((row) => row.key == 'witness').length;
       final accusedCount = candidates.where((row) => row.key == 'accused').length;
       Future<void> editCandidate(BuildContext dialogContext, StateSetter refresh, {int? index}) async {
@@ -912,7 +917,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           itemCount: candidates.length + 2,
           itemBuilder: (_, itemIndex) {
             if (itemIndex == 0) return Column(children: [
-          const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल दस्तावेज़ से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
+          const Text('स्पष्ट खाली फ़ील्ड और नए व्यक्ति पहले से चुने हैं। मूल दस्तावेज़ से मिलाएँ। पहले से भरी जानकारी स्वतः नहीं बदलेगी। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
           if (candidates.isEmpty) ...[
             const SizedBox(height: 8),
@@ -923,7 +928,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           ],
           if (witnessCount + accusedCount + result.unresolvedPersonRows > 0)
             Text('साक्षी: $witnessCount • अभियुक्त: $accusedCount • मैन्युअल जाँच: ${result.unresolvedPersonRows}'),
-          if (witnessCount + accusedCount > 0)
+          if (candidates.isNotEmpty)
             Wrap(
               spacing: 8,
               children: [

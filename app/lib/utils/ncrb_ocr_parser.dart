@@ -183,6 +183,135 @@ class _NcrbParser {
     return null;
   }
 
+  // Some OCR engines lose column boundaries but retain an explicit header
+  // and labels inside each numbered row. Only use this fallback in a known
+  // person section. Never infer the meaning of an unlabelled word stream.
+  static int? _flatHeaderAt(List<String> lines, int index) {
+    String clean(String text) => norm(text.replaceAll('|', ' '));
+    final start = clean(lines[index]);
+    if (!RegExp(
+      r'^(?:s\.?\s*no\.?|sl\.?\s*no\.?|serial(?:\s+no\.?)?)\s*(?:\([^)]*\)\s*)?name\b',
+      caseSensitive: false,
+    ).hasMatch(start)) return null;
+    var joined = start;
+    for (var count = 1; count <= 4; count++) {
+      final relative = RegExp(
+        r"(?:relative['’]?s?\s+name|father(?:'s)?\s+name|husband(?:'s)?\s+name)",
+        caseSensitive: false,
+      ).firstMatch(joined);
+      final address = RegExp(r'\b(?:present\s+)?address\b',
+        caseSensitive: false).firstMatch(joined);
+      if (relative != null && address != null && relative.start < address.start) {
+        if (index + count < lines.length &&
+            RegExp(r'^\s*(?:\([^)]*\)\s*)+$').hasMatch(lines[index + count])) {
+          return count + 1;
+        }
+        return count;
+      }
+      if (index + count >= lines.length || count == 4) break;
+      final next = clean(lines[index + count]);
+      if (next.isEmpty || RegExp(r'^\d').hasMatch(PrintedOcrParser.digits(next)) ||
+          !RegExp(r'^(?:relative|father|husband|present|address|alias|\()',
+              caseSensitive: false).hasMatch(next)) break;
+      joined = norm('$joined $next');
+    }
+    return null;
+  }
+
+  static final _flatSerial = RegExp(r'^([0-9०-९]{1,3})(?:[.)।])?\s+(.+)$');
+  static final _flatLabel = RegExp(
+    r'(?:^|\s)(पिता(?:\s*का\s*नाम)?|पति(?:\s*का\s*नाम)?|father(?:.s)?(?:\s+name)?|husband(?:.s)?(?:\s+name)?|वर्तमान\s+पता|स्थायी\s+पता|पता|present\s+address|permanent\s+address|address|निवासी|mobile(?:\s*(?:no\.?|number))?|मोबाइल(?:\s*(?:नं\.?|नंबर))?|phone(?:\s+number)?|PNO)\s*[:：]\s*',
+    caseSensitive: false,
+  );
+
+  static ({int serial, OcrCandidate candidate})? _flatPerson(
+    String raw, String group, String kind, int page, int line,
+    {required bool uncertain}
+  ) {
+    final row = _flatSerial.firstMatch(raw);
+    if (row == null) return null;
+    final serial = int.parse(PrintedOcrParser.digits(row.group(1)!));
+    if (serial < 1) return null;
+    final body = row.group(2)!;
+    final labels = _flatLabel.allMatches(body).toList();
+    if (labels.isEmpty) return null;
+    final nameText = norm(body.substring(0, labels.first.start));
+    final pno = LegalAliasParser.pno(nameText);
+    final name = LegalAliasParser.withoutPno(nameText);
+    if (name.isEmpty || !PrintedOcrParser._nameOnly(name) ||
+        RegExp(r'\b(?:name|alias|relative|serial)\b|क्रमांक|अज्ञात',
+            caseSensitive: false).hasMatch(name)) return null;
+    String? relative, relationship, address, phone, explicitPno;
+    var conflictingRelative = false, conflictingAddress = false,
+        conflictingPhone = false, conflictingPno = false;
+    void addAddress(String value) {
+      final part = value.trim();
+      if (part.isEmpty || part.length > 300 ||
+          RegExp(r'^[-–—]+$').hasMatch(part)) return;
+      if (address != null && address != part) conflictingAddress = true;
+      address ??= part;
+    }
+    for (var i = 0; i < labels.length; i++) {
+      final marker = labels[i].group(1)!.toLowerCase();
+      var value = norm(body.substring(labels[i].end,
+          i + 1 < labels.length ? labels[i + 1].start : body.length));
+      if (RegExp(r'^(?:पिता|पति|father|husband)', caseSensitive: false).hasMatch(marker)) {
+        // NCRB prints the first numbered address in the Present Address
+        // column. Accept that explicit boundary, not a guessed word split.
+        final addressStart = RegExp(r'(?:^|\s)1[.)]\s+').firstMatch(value);
+        if (addressStart != null) {
+          addAddress(value.substring(addressStart.end));
+          value = value.substring(0, addressStart.start).trim();
+        }
+        if (value.isNotEmpty && PrintedOcrParser._nameOnly(value)) {
+          final relation = RegExp(r'^(?:पति|husband)', caseSensitive: false)
+              .hasMatch(marker) ? 'पति' : 'पिता';
+          if (relative != null && (relative != value || relationship != relation)) {
+            conflictingRelative = true;
+          }
+          relative ??= value;
+          relationship ??= relation;
+        }
+      } else if (RegExp(r'^(?:mobile|phone|मोबाइल)', caseSensitive: false).hasMatch(marker)) {
+        final number = RegExp(r'^(?:\+?91[\s-]?)?([6-9]\d{9})$')
+            .firstMatch(PrintedOcrParser.digits(value))?.group(1);
+        if (number != null) {
+          if (phone != null && phone != number) conflictingPhone = true;
+          phone ??= number;
+        }
+      } else if (marker == 'pno') {
+        final number = LegalAliasParser.pno('PNO $value');
+        if (number != null) {
+          if (explicitPno != null && explicitPno != number) conflictingPno = true;
+          explicitPno ??= number;
+        }
+      } else {
+        addAddress(value);
+      }
+    }
+    // Wrapped, interleaved columns may contain another person's details.
+    // Keep only the clearly bounded name rather than inventing a full row.
+    if (conflictingRelative || uncertain) {
+      relative = null;
+      relationship = null;
+    }
+    if (conflictingAddress || uncertain) address = null;
+    if (conflictingPhone || uncertain) phone = null;
+    if (conflictingPno || uncertain ||
+        (pno != null && explicitPno != null && pno != explicitPno)) {
+      explicitPno = null;
+    } else {
+      explicitPno ??= pno;
+    }
+    return (serial: serial, candidate: OcrCandidate(
+      group, name, raw, line, page: page, sourceType: kind,
+      identity: LegalPersonIdentity(name: name, relationship: relationship,
+        relativeName: relative, residence: address),
+      phone: group == 'witness' ? phone : null,
+      pno: group == 'witness' ? explicitPno : null,
+    ));
+  }
+
   static ({String group, int consumed})? _headingAt(
     List<String> lines,
     int index,
@@ -223,6 +352,7 @@ class _NcrbParser {
     };
     List<String>? columns;
     var accusedTable = false, witnessTable = false;
+    var flatTable = false;
     int? lastSerial;
     final offences = <String>[];
     final offenceRaw = <String>[];
@@ -301,6 +431,7 @@ class _NcrbParser {
       final heading = _headingAt(lines, i);
       if ((heading != null || cells(raw).length == 1) &&
           _excluded.hasMatch(line)) {
+        flatTable = false;
         group = null;
         columns = null;
         lastSerial = null;
@@ -310,6 +441,7 @@ class _NcrbParser {
         continue;
       }
       if (heading != null) {
+        flatTable = false;
         group = heading.group;
         witnessTable = group == 'witness';
         accusedTable = group == 'accused';
@@ -322,7 +454,9 @@ class _NcrbParser {
         i += heading.consumed - 1;
         continue;
       }
-      if (cells(raw).length == 1 && _stop.hasMatch(line)) {
+      if (cells(raw).length == 1 && _stop.hasMatch(line) &&
+          !(flatTable && group != null && _flatSerial.hasMatch(raw) && _flatLabel.hasMatch(raw))) {
+        flatTable = false;
         group = null;
         columns = null;
         lastSerial = null;
@@ -334,6 +468,40 @@ class _NcrbParser {
       // A standalone witness sheet has no case-level form context. It may
       // still contain a fully labelled table or a user-selected table type.
       if (!hasFormMarker && group == null) continue;
+      if (group != null) {
+        final strict = _headerAt(lines, i);
+        if (strict != null) flatTable = false;
+        final flatCount = strict == null ? _flatHeaderAt(lines, i) : null;
+        if (flatCount != null) {
+          flatTable = true;
+          columns = null;
+          lastSerial = null;
+          accusedTable = group == 'accused';
+          witnessTable = group == 'witness';
+          personTableLines.addAll(headingLines);
+          for (var offset = 0; offset < flatCount; offset++) {
+            personTableLines.add(i + offset + 1);
+          }
+          i += flatCount - 1;
+          continue;
+        }
+        if (flatTable) {
+          personTableLines.add(i + 1);
+          final next = i + 1 < lines.length ? lines[i + 1].trim() : '';
+          final nextIsRow = _flatSerial.hasMatch(next) && _flatLabel.hasMatch(next);
+          final uncertain = next.isNotEmpty && !nextIsRow &&
+              _headingAt(lines, i + 1) == null && !_stop.hasMatch(next);
+          final parsed = _flatPerson(raw, group, kind, page, i + 1, uncertain: uncertain);
+          if (parsed != null && (lastSerial == null || parsed.serial > lastSerial)) {
+            rows.add(parsed.candidate);
+            lastSerial = parsed.serial;
+            if (uncertain) unresolved++;
+          } else if (_flatSerial.hasMatch(raw)) {
+            unresolved++;
+          }
+          continue;
+        }
+      }
       final n = columns == null ? _number.firstMatch(line) : null;
       final y = columns == null ? _year.firstMatch(line) : null;
       if (n != null) {
