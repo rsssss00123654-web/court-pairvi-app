@@ -45,6 +45,7 @@ runtime, license and measured size before a mobile trial.
 1. Prepare tight single-line crops and verified references by language, writer
    and photo quality. Use the same crops throughout. Add a separate full-page
    cohort after implementing line detection and ordering for the candidate.
+   Include blank and unreadable crops and count false transcriptions separately.
 2. In the Android case form, open **OCR दस्तावेज़** and select
    **हस्तलेखन OCR — प्रयोगात्मक परीक्षण**. Choose the sample language and crop,
    enter the correct text, and record CER, WER and latency
@@ -61,5 +62,7 @@ runtime, license and measured size before a mobile trial.
 
 Initial smoke run used one rendered printed line per language on Linux x64.
 Both outputs matched their references and the Hindi weights were rejected
-when supplied to the English runner. These samples verify the runner only. Handwriting and Android
-candidate measurements are pending.
+when supplied to the English runner. A blank white crop produced an empty
+result in the Hindi model and `EMPY` in the English model. Preserve such raw
+outputs in evaluation so they count as false transcriptions. Handwriting and
+Android candidate measurements are pending.
