@@ -470,7 +470,7 @@ class HandwritingHtrService {
       image,
       ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
       ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-      Paint(),
+      ui.Paint(),
     );
     final resized = await recorder.endRecording().toImage(width, height);
     try {
@@ -501,7 +501,7 @@ class HandwritingHtrService {
       image,
       ui.Rect.fromLTRB(left, top, right, bottom),
       ui.Rect.fromLTWH(0, 0, contentWidth.toDouble(), 48),
-      Paint(),
+      ui.Paint(),
     );
     final line = await recorder.endRecording().toImage(width, 48);
     try {
