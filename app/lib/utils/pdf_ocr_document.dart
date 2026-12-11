@@ -24,6 +24,7 @@ class PdfOcrDocument {
   static Future<OcrDraft> read(
     File file, {
     required Future<String> Function(PdfPage page) recognizePage,
+    OcrPageProgress? onProgress,
   }) async {
     final size = await file.length();
     if (size < 5 || size > maxFileBytes) {
@@ -60,6 +61,7 @@ class PdfOcrDocument {
 
       final texts = <String>[];
       var totalChars = 0;
+      onProgress?.call(0, pages.length);
       for (final page in pages) {
         final embedded = (await page.loadText())?.fullText ?? '';
         final text =
@@ -72,6 +74,7 @@ class PdfOcrDocument {
           throw const PdfOcrException('PDF का पाठ OCR की सीमा से अधिक है।');
         }
         texts.add(text);
+        onProgress?.call(texts.length, pages.length);
       }
       return PrintedOcrParser.parsePages(texts);
     } finally {

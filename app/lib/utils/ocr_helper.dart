@@ -65,11 +65,11 @@ class OcrHelper {
     }
   }
 
-  static Future<OcrDraft?> scanPhotos() async {
+  static Future<OcrDraft?> scanPhotos({OcrPageProgress? onProgress}) async {
     final photos = await _picker.pickMultiImage(imageQuality: 85,
         maxWidth: 2400, maxHeight: 3200);
     if (photos.isEmpty) return null;
-    return _scanPicked(photos);
+    return _scanPicked(photos, onProgress: onProgress);
   }
 
   static Future<void> _cleanup(String path) async {
@@ -84,7 +84,10 @@ class OcrHelper {
     }
   }
 
-  static Future<OcrDraft> _scanPicked(List<XFile> photos) async {
+  static Future<OcrDraft> _scanPicked(
+    List<XFile> photos, {
+    OcrPageProgress? onProgress,
+  }) async {
     TextRecognizer? recognizer;
     try {
       if (photos.length > PrintedOcrParser.maxPages) {
@@ -94,6 +97,7 @@ class OcrHelper {
       final pages = <String>[];
       final documents = <String>[];
       var totalChars = 0;
+      onProgress?.call(0, photos.length);
       for (final photo in photos) {
         if (await File(photo.path).length() > _maxFileBytes) {
           throw ArgumentError('Image too large');
@@ -105,8 +109,9 @@ class OcrHelper {
           throw ArgumentError('OCR text too large');
         }
         pages.add(result.text);
+        onProgress?.call(pages.length, photos.length);
       }
-      return PrintedOcrParser.parsePages(pages).withSourceDocuments(documents);
+      return PrintedOcrParser.parsePages(pages).withSourceDocuments(documents, fromPhotos: true);
     } finally {
       try {
         await recognizer?.close();
@@ -118,7 +123,7 @@ class OcrHelper {
     }
   }
 
-  static Future<OcrDraft?> scanPdf() async {
+  static Future<OcrDraft?> scanPdf({OcrPageProgress? onProgress}) async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
@@ -135,6 +140,7 @@ class OcrHelper {
     try {
       final draft = await PdfOcrDocument.read(
         File(path),
+        onProgress: onProgress,
         recognizePage: (page) async {
           final directory = work ??= await (await getTemporaryDirectory())
               .createTemp('court-ocr-');

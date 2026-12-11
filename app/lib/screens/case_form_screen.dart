@@ -102,6 +102,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   bool _saving = false;
   Set<int>? _loadedWitnessIds;
   bool _scanning = false;
+  bool _cancelOcr = false;
+  ({int completed, int total})? _ocrProgress;
   final _ocrSources = <String, OcrSourceSelection>{};
   bool _draftRestoreError = false;
   bool _recoveringCameraData = true;
@@ -598,6 +600,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     'disposal_note': _disposalNoteCtrl,
   };
 
+  String _ocrNameKey(String name) =>
+      name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
   String _ocrCurrent(OcrCandidate c) {
     if (_ocrTextFields.containsKey(c.key)) return _ocrTextFields[c.key]!.text;
     switch (c.key) {
@@ -605,8 +610,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       case 'stage': return _caseStage;
       case 'file_category': return _fileCategory;
       case 'next_date': return _ocrDateText(_nextDate);
-      case 'witness': return _witnessDrafts.any((w) => w.nameCtrl.text.trim() == c.value) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
-      case 'accused': return _accusedDrafts.any((a) => a.nameCtrl.text.trim() == c.value) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
+      case 'witness': return _witnessDrafts.any((w) => _ocrNameKey(w.nameCtrl.text) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
+      case 'accused': return _accusedDrafts.any((a) => _ocrNameKey(a.nameCtrl.text) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
       default: return '';
     }
   }
@@ -706,28 +711,86 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   Future<void> _runOcr(ImageSource source) => _runOcrJob(() => OcrHelper.scanImage(source));
 
+  void _reportOcrProgress(int completed, int total) {
+    if (!mounted || _cancelOcr) throw const OcrScanCancelled();
+    setState(() => _ocrProgress = (completed: completed, total: total));
+  }
+
   Future<void> _runOcrJob(Future<OcrDraft?> Function() scan) async {
     if (!mounted || _scanning || _saving) return;
-    setState(() => _scanning = true);
+    setState(() {
+      _scanning = true;
+      _cancelOcr = false;
+      _ocrProgress = null;
+    });
     try {
       final result = await scan();
-      if (!mounted || result == null) return;
+      if (!mounted || result == null || _cancelOcr) return;
+      if (_ocrProgress != null) setState(() => _ocrProgress = null);
       final selected = <int>{};
       final candidates = result.candidates;
+      final personDocuments = {
+        for (final candidate in candidates)
+          if (candidate.isPerson) result.sourceDocuments[candidate.page - 1],
+      };
+      final previouslyUsed = <String>{
+        for (final person in _witnessDrafts)
+          if (person.ocrSource case final source?) source.document,
+        for (final person in _accusedDrafts)
+          if (person.ocrSource case final source?) source.document,
+      };
+      if (widget.existingCase?.id case final caseId?) {
+        previouslyUsed.addAll(await DatabaseHelper.instance.findOcrPersonDocuments(
+          caseId, personDocuments,
+        ));
+        if (!mounted) return;
+      }
+      final repeatedInputs = result.repeatedPhotoDocuments;
+      final seenNames = <String>{};
+      String nameKey(OcrCandidate row) =>
+          '${row.key}|${_ocrNameKey(row.value)}';
+      final repeatedNames = <String>{};
+      for (final candidate in candidates.where((row) => row.isPerson)) {
+        final key = nameKey(candidate);
+        if (!seenNames.add(key)) repeatedNames.add(key);
+      }
+      bool duplicateSource(OcrCandidate row) {
+        final id = result.sourceDocuments[row.page - 1];
+        return previouslyUsed.contains(id) || repeatedInputs.contains(id);
+      }
+      final safeBulk = <int>{
+        for (var i = 0; i < candidates.length; i++)
+          if (candidates[i].isPerson &&
+              _ocrCanApply(candidates[i]) &&
+              _ocrCurrent(candidates[i]).isEmpty &&
+              !duplicateSource(candidates[i]) &&
+              !repeatedNames.contains(nameKey(candidates[i])))
+            i,
+      };
+      final witnessCount = candidates.where((row) => row.key == 'witness').length;
+      final accusedCount = candidates.where((row) => row.key == 'accused').length;
       final confirmed = await showDialog<bool>(context: context, builder: (ctx) =>
           StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
         title: const Text('OCR — जानकारी की पुष्टि'),
         content: SizedBox(width: 520, height: 420, child: Column(children: [
           const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल दस्तावेज़ से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
-          TextButton(onPressed: () => setDlg(() {
-            for (var i = 0; i < candidates.length; i++) {
-              final c = candidates[i];
-              if (c.isPerson && c.identity == null && _ocrCanApply(c) && _ocrCurrent(c).isEmpty) {
-                selected.add(i);
-              }
-            }
-          }), child: const Text('सभी नए साक्षी / अभियुक्त चुनें')),
+          if (witnessCount + accusedCount + result.unresolvedPersonRows > 0)
+            Text('साक्षी: $witnessCount • अभियुक्त: $accusedCount • मैन्युअल जाँच: ${result.unresolvedPersonRows}'),
+          if (witnessCount + accusedCount > 0)
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: safeBulk.isEmpty ? null : () => setDlg(() => selected.addAll(safeBulk)),
+                  child: const Text('सभी नए व्यक्ति चुनें'),
+                ),
+                TextButton(
+                  onPressed: selected.isEmpty ? null : () => setDlg(selected.clear),
+                  child: const Text('चयन हटाएँ'),
+                ),
+              ],
+            ),
           Expanded(child: ListView.builder(
             itemCount: candidates.length + 1,
             itemBuilder: (_, index) {
@@ -748,6 +811,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                     '${c.identity != null ? "\n${c.identity!.reviewText}\nचयन पर संबंध और पता इसी व्यक्ति के संपादन योग्य फ़ील्ड में भरेंगे।" : ""}'
                     '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
                     '${current.isNotEmpty ? "\nवर्तमान: $current" : ""}'
+                    '${c.isPerson && duplicateSource(c) ? "\nयह दस्तावेज़ पहले इस्तेमाल हुआ है या इसी स्कैन में दोहराया गया है।" : ""}'
+                    '${c.isPerson && repeatedNames.contains(nameKey(c)) ? "\nइसी स्कैन में समान नाम है। स्रोत देखकर अलग से चुनें।" : ""}'
                     '${!allowed ? "\nयह मान मैन्युअल जाँच के लिए है" : ""}'),
                 onChanged: !allowed ? null : (checked) => setDlg(() {
                   if (checked != true) {
@@ -766,7 +831,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
           FilledButton(onPressed: selected.isEmpty ? null : () => Navigator.pop(ctx, true),
-              child: const Text('चुनी जानकारी भरें')),
+              child: Text(selected.any((i) => candidates[i].isPerson) ? 'चुने व्यक्ति जोड़ें' : 'चुनी जानकारी भरें')),
         ],
       )));
       if (!mounted || confirmed != true) return;
@@ -781,6 +846,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('OCR जानकारी फॉर्म में भरी गई। जाँचकर ही सुरक्षित करें।')),
       );
+    } on OcrScanCancelled {
+      // The scanner releases its files and returns without applying any fields.
     } on PdfOcrException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -794,7 +861,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _scanning = false);
+      if (mounted) setState(() {
+        _scanning = false;
+        _ocrProgress = null;
+      });
     }
   }
 
@@ -1379,6 +1449,16 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(14),
           children: [
+            if (_ocrProgress case final progress?)
+              ListTile(
+                title: Text(_cancelOcr ? 'स्कैन रोका जा रहा है…' :
+                    'OCR पृष्ठ ${progress.completed} / ${progress.total}'),
+                subtitle: LinearProgressIndicator(value: progress.completed / progress.total),
+                trailing: TextButton(
+                  onPressed: _cancelOcr ? null : () => setState(() => _cancelOcr = true),
+                  child: const Text('रोकें'),
+                ),
+              ),
             Card(
               color: Colors.blue.shade50,
               child: Padding(
@@ -1387,12 +1467,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   children: [
                     ElevatedButton.icon(onPressed: _scanning ? null : () => _runOcr(ImageSource.camera), icon: const Icon(Icons.camera_alt, size: 18), label: const Text('OCR स्कैन')),
                     const SizedBox(width: 8),
-                    OutlinedButton.icon(onPressed: _scanning ? null : () => _runOcrJob(OcrHelper.scanPhotos), icon: const Icon(Icons.photo_library, size: 18), label: const Text('फोटो')),
+                    OutlinedButton.icon(onPressed: _scanning ? null : () => _runOcrJob(() => OcrHelper.scanPhotos(onProgress: _reportOcrProgress)), icon: const Icon(Icons.photo_library, size: 18), label: const Text('फोटो')),
                     PopupMenuButton<String>(
                       enabled: !_scanning && !_saving,
                       tooltip: 'OCR दस्तावेज़',
                       onSelected: (value) {
-                        if (value == 'pdf') { unawaited(_runOcrJob(OcrHelper.scanPdf)); }
+                        if (value == 'pdf') { unawaited(_runOcrJob(() => OcrHelper.scanPdf(onProgress: _reportOcrProgress))); }
                         if (value == 'handwriting') {
                           unawaited(Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const HandwritingEvaluationScreen())));
                         }

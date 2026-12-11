@@ -1,5 +1,11 @@
 import 'legal_alias_parser.dart';
 
+typedef OcrPageProgress = void Function(int completed, int total);
+
+class OcrScanCancelled implements Exception {
+  const OcrScanCancelled();
+}
+
 /// Local printed-text extraction. No inferred facts or database writes.
 class OcrCandidate {
   final String key, value, rawLine;
@@ -17,14 +23,27 @@ class OcrDraft {
   final String rawText;
   final int pageCount;
   final List<String> sourceDocuments;
+  final int unresolvedPersonRows;
+  final Set<String> repeatedPhotoDocuments;
   const OcrDraft(this.candidates, this.rawText, {
     this.pageCount = 1,
     this.sourceDocuments = const [],
+    this.unresolvedPersonRows = 0,
+    this.repeatedPhotoDocuments = const {},
   });
 
-  OcrDraft withSourceDocuments(List<String> documents) =>
-      OcrDraft(candidates, rawText, pageCount: pageCount,
-          sourceDocuments: List.unmodifiable(documents));
+  OcrDraft withSourceDocuments(List<String> documents, {bool fromPhotos = false}) {
+    final seen = <String>{};
+    final repeated = <String>{
+      if (fromPhotos)
+        for (final document in documents)
+          if (!seen.add(document)) document,
+    };
+    return OcrDraft(candidates, rawText, pageCount: pageCount,
+        sourceDocuments: List.unmodifiable(documents),
+        unresolvedPersonRows: unresolvedPersonRows,
+        repeatedPhotoDocuments: Set.unmodifiable(repeated));
+  }
   bool hasConflict(String key) => candidates.where((c) => c.key == key)
       .map((c) => c.value).toSet().length > 1;
 }
@@ -69,6 +88,17 @@ class PrintedOcrParser {
       RegExp(r'^[A-Za-z\u0900-\u0963\u0970-\u097F .]+$').hasMatch(value) &&
       !RegExp(r'(?:पुत्र|पुत्री|पत्नी|निवासी|पता|मोबाइल|थाना|जनपद|विवेचक|धारा|दिनांक|\b(?:address|phone|father|son|wife|district)\b)', caseSensitive: false).hasMatch(value);
 
+  static final _indentedPersonDetail = RegExp(
+    r'^ +(?:पुत्री|पुत्र|पत्नी|निवासी|नि[०0.]|[swd]/o|r/o)(?=\s|[:：])',
+    caseSensitive: false,
+  );
+
+  static final _numberedRow = RegExp(r'^([0-9०-९]{1,4})[.)।]\s+(.+)$');
+  static final _continuedHeading = RegExp(
+    r'^(?:जारी|क्रमशः|continued|(?:witness|accused) list continued)\s*[:：.]?$',
+    caseSensitive: false,
+  );
+
   static const maxPages = 20;
   static const maxTextChars = 200000;
 
@@ -81,24 +111,55 @@ class PrintedOcrParser {
     }
     final all = <OcrCandidate>[];
     final raw = <String>[];
+    ({String group, int serial})? previous;
+    var unresolved = 0;
     for (var i = 0; i < pages.length; i++) {
+      final parsed = _parse(pages[i], previous: previous);
       final page = i + 1;
-      // Parse independently; do not infer a person's role across page boundaries.
-      final draft = parse(pages[i]);
-      raw.add('--- पृष्ठ $page ---\n${draft.rawText}');
-      for (final c in draft.candidates) {
+      previous = parsed.continuation;
+      unresolved += parsed.draft.unresolvedPersonRows;
+      raw.add('--- पृष्ठ $page ---\n${parsed.draft.rawText}');
+      for (final c in parsed.draft.candidates) {
         all.add(OcrCandidate(c.key, c.value, c.rawLine, c.line,
             phone: c.phone, role: c.role, page: page, identity: c.identity));
       }
     }
-    return OcrDraft(List.unmodifiable(all), raw.join('\n\n'), pageCount: pages.length);
+    return OcrDraft(List.unmodifiable(all), raw.join('\n\n'),
+        pageCount: pages.length, unresolvedPersonRows: unresolved);
   }
 
-  static OcrDraft parse(String text) {
+  static OcrDraft parse(String text) => _parse(text).draft;
+
+  static ({OcrDraft draft, ({String group, int serial})? continuation}) _parse(
+    String text, {
+    ({String group, int serial})? previous,
+  }) {
     final candidates = <OcrCandidate>[];
     final lines = text.split(RegExp(r'\r?\n'));
     String? group;
     List<String>? columns;
+    int? serialAtPageEnd;
+    var damagedTable = false;
+    var unresolved = 0;
+    var continuationHeading = -1;
+    if (previous != null) {
+      final first = lines.indexWhere((line) => line.trim().isNotEmpty);
+      if (first >= 0 && _continuedHeading.hasMatch(lines[first].trim())) {
+        final heading = lines[first].trim().toLowerCase();
+        final next = lines.skip(first + 1).firstWhere(
+          (line) => line.trim().isNotEmpty,
+          orElse: () => '',
+        );
+        final serial = _numberedRow.firstMatch(next.trim())?.group(1);
+        final otherGroup = previous.group == 'witness' ? 'accused' : 'witness';
+        if (!heading.startsWith(otherGroup) &&
+            serial != null &&
+            int.parse(digits(serial)) == previous.serial + 1) {
+          group = previous.group;
+          continuationHeading = first;
+        }
+      }
+    }
     List<String> cells(String value) => value.split(value.contains('|') ? '|' : '\t').map((v) => v.trim()).toList();
     String? columnKey(String value) {
       final v = value.toLowerCase();
@@ -161,15 +222,18 @@ class PrintedOcrParser {
     for (var i = 0; i < lines.length; i++) {
       final raw = lines[i].trim();
       final line = digits(raw);
-      if (line.isEmpty) continue;
+      if (line.isEmpty || i == continuationHeading) continue;
+      serialAtPageEnd = null;
       if (RegExp(r'^(?:साक्षीगण|साक्षियों\s*की\s*सूची|गवाहों\s*की\s*सूची|witness(?:es|\s*list))\s*[:：]?\s*$', caseSensitive: false).hasMatch(line)) {
         group = 'witness';
         columns = null;
+        damagedTable = false;
         continue;
       }
       if (RegExp(r'^(?:अभियुक्तगण|अभियुक्तों\s*की\s*सूची|accused\s*list)\s*[:：]?\s*$', caseSensitive: false).hasMatch(line)) {
         group = 'accused';
         columns = null;
+        damagedTable = false;
         continue;
       }
       if (group != null) {
@@ -179,10 +243,11 @@ class PrintedOcrParser {
           if (keys.every((k) => k != null) && keys.contains('name') &&
               keys.toSet().length == keys.length) {
             columns = keys.cast<String>();
+            damagedTable = false;
             continue;
           }
           final header = columns;
-          if (header != null && parts.length == header.length) {
+          if (!damagedTable && header != null && parts.length == header.length) {
             final row = Map<String, String>.fromIterables(header, parts);
             final name = row['name']!;
             final serial = row['serial'];
@@ -198,12 +263,35 @@ class PrintedOcrParser {
               continue;
             }
           }
+          if (header != null) {
+            // A damaged table needs an explicit header before accepting more rows.
+            unresolved++;
+            damagedTable = true;
+            continue;
+          }
           group = null;
           columns = null;
           continue;
         }
-        final row = RegExp(r'^\s*\d{1,3}[.)।]\s+(.+)$').firstMatch(line);
-        if (columns == null && row != null && addPerson(group, raw.replaceFirst(RegExp(r'^[0-9०-९]{1,3}[.)।]\s+'), '').trim(), raw, i + 1)) {
+        final row = _numberedRow.firstMatch(raw);
+        if (columns == null && row != null) {
+          final firstLine = i + 1;
+          var personText = row.group(2)!;
+          var evidence = raw;
+          while (i + 1 < lines.length &&
+              _indentedPersonDetail.hasMatch(lines[i + 1])) {
+            final detail = lines[i + 1].trim();
+            final combined = '$personText $detail';
+            if (LegalAliasParser.parse(combined) == null) break;
+            personText = combined;
+            evidence = '$evidence\n$detail';
+            i++;
+          }
+          if (addPerson(group, personText, evidence, firstLine)) {
+            serialAtPageEnd = int.parse(digits(row.group(1)!));
+          } else {
+            unresolved++;
+          }
           continue;
         }
         group = null;
@@ -232,7 +320,10 @@ class PrintedOcrParser {
           final parsed = date(value);
           if (parsed != null) add(key, parsed, raw, i + 1);
         } else if (key == 'witness' || key == 'accused') {
-          addPerson(key, raw.substring(raw.indexOf(RegExp(r'[:：]')) + 1).trim(), raw, i + 1);
+          if (!addPerson(key,
+              raw.substring(raw.indexOf(RegExp(r'[:：]')) + 1).trim(), raw, i + 1)) {
+            unresolved++;
+          }
         } else if (value.length <= 500) {
           final original = raw.substring(raw.indexOf(RegExp(r'[:：]')) + 1).trim();
           add(key, key == 'district' ? LegalAliasParser.districtName(original) ?? original : original, raw, i + 1);
@@ -240,6 +331,15 @@ class PrintedOcrParser {
         break;
       }
     }
-    return OcrDraft(List.unmodifiable(candidates), text);
+    return (
+      draft: OcrDraft(
+        List.unmodifiable(candidates),
+        text,
+        unresolvedPersonRows: unresolved,
+      ),
+      continuation: group != null && serialAtPageEnd != null
+          ? (group: group, serial: serialAtPageEnd)
+          : null,
+    );
   }
 }

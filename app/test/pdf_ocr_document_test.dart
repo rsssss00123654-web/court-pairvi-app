@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:court_pairvi_register/utils/pdf_ocr_document.dart';
+import 'package:court_pairvi_register/utils/printed_ocr_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:pdfrx/pdfrx.dart';
@@ -92,6 +93,29 @@ void main() {
         (3, '144/2026', 'FIR No: 144/2026'),
       ]);
       expect(draft.hasConflict('crime_no'), isTrue);
+    },
+  );
+
+  test(
+    'cancel during a multi-page PDF stops before processing the next page',
+    () async {
+      final file = await writePdf([scan(), scan()]);
+      final completedPages = <int>[];
+      await expectLater(
+        PdfOcrDocument.read(
+          file,
+          onProgress: (completed, total) {
+            expect(total, 2);
+            if (completed == 1) throw const OcrScanCancelled();
+          },
+          recognizePage: (page) async {
+            completedPages.add(page.pageNumber);
+            return 'FIR No: 142/2026';
+          },
+        ),
+        throwsA(isA<OcrScanCancelled>()),
+      );
+      expect(completedPages, [1]);
     },
   );
 
