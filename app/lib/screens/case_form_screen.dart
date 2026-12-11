@@ -793,7 +793,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       final safeBulk = <int>{
         for (var i = 0; i < candidates.length; i++)
-          if (candidates[i].isPerson && !candidates[i].alternative &&
+          if (candidates[i].isPerson && !candidates[i].alternative && !candidates[i].superseded &&
               _ocrCanApply(candidates[i]) &&
               _ocrCurrent(candidates[i]).isEmpty &&
               !duplicateSource(candidates[i]) &&
@@ -845,7 +845,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 final item = OcrCandidate(key, identity?.name ?? clean, original?.rawLine ?? 'मैन्युअल प्रविष्टि', original?.line ?? 1,
                   page: page, identity: identity, pno: number, role: original?.role,
                   phone: key == 'witness' && mobile.isNotEmpty ? mobile : null,
-                  alternative: original?.alternative ?? false,
+                  alternative: original?.alternative ?? false, sourceType: original?.sourceType ?? '', superseded: original?.superseded ?? false,
                   continuedPage: original?.continuedPage, continuedLine: original?.continuedLine);
                 if (clean.isEmpty || !_ocrCanApply(item) || (key == 'witness' && mobile.isNotEmpty &&
                     !RegExp(r'^[6-9][0-9]{9}$').hasMatch(mobile))) {
@@ -913,6 +913,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 value: selected.contains(index),
                 title: Text('${PrintedOcrParser.labels[c.key]}: ${LegalAliasParser.withPno(c.value, c.pno)}'),
                 subtitle: Text('पृष्ठ ${c.page}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
+                    '${c.sourceType == 'charge_sheet' ? "\nस्रोत: आरोपपत्र" : c.sourceType == 'fir' ? "\nस्रोत: FIR" : ""}'
+                    '${c.superseded ? "\nआरोपपत्र को प्राथमिकता — यह पुराना FIR विकल्प है" : ""}'
                     '${c.alternative ? "\\nवैकल्पिक OCR — मूल से मिलाएँ" : ""}'
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
