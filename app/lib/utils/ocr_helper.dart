@@ -298,6 +298,20 @@ class OcrHelper {
         // Keep each engine's evidence as separate alternatives on the same page.
         // Do not splice uncertain characters into legal identifiers.
         final alternatives = <String>[layout];
+        // An enhanced copy is a second pass, never a replacement of evidence.
+        try {
+          final directory = work ??= await (await getTemporaryDirectory()).createTemp('court-ocr-enhance-');
+          final enhanced = await File(p.join(directory.path, 'enhanced.png')).writeAsBytes(
+            await OcrImageTools.enhance(await input.readAsBytes()));
+          final improved = _layoutText(await recognizer.processImage(InputImage.fromFilePath(enhanced.path)));
+          if (improved.trim().isNotEmpty && improved != layout &&
+              totalChars + improved.length + 1 <= PrintedOcrParser.maxTextChars) {
+            alternatives.add(improved);
+            totalChars += improved.length + 1;
+          }
+        } catch (_) {
+          // Original recognition still works when enhancement is unavailable.
+        }
         for (final script in [HtrScript.devanagari, HtrScript.latin]) {
           if (!await HandwritingHtrService.isInstalled(script)) continue;
           try {
