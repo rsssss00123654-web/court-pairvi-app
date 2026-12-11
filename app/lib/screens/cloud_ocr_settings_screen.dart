@@ -90,7 +90,7 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
       ElevatedButton(onPressed: _busy ? null : _save, child: const Text('API Key सुरक्षित करें')),
       OutlinedButton(onPressed: _busy || !_saved ? null : _remove, child: const Text('API Key हटाएँ')),
       const SizedBox(height: 16),
-      const Text('Offline OCR हमेशा उपलब्ध है। Cloud स्कैन पर चुने हुए पृष्ठ Google के सर्वर पर जाते हैं और शुल्क लग सकता है। विभागीय अनुमति के बिना संवेदनशील रिकॉर्ड न भेजें। फोन में रखी API Key भी पूरी तरह चोरी-रोधी नहीं है।'),
+      const Text('दस्तावेज़ पहचान के लिए इंटरनेट और Cloud OCR की अनुमति आवश्यक है। चुने हुए पृष्ठ Google के सर्वर पर जाते हैं और शुल्क लग सकता है। विभागीय अनुमति के बिना संवेदनशील रिकॉर्ड न भेजें। फोन में रखी API Key भी पूरी तरह चोरी-रोधी नहीं है।'),
     ]),
   );
 }

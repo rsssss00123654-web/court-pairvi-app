@@ -727,7 +727,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       ],
     ));
     if (allow != true || !mounted || _cancelOcr) throw const OcrScanCancelled();
-    return CloudOcrSession(mode: CloudOcrMode.cloud, apiKey: key, isCancelled: () => !mounted || _cancelOcr);
+    return CloudOcrSession(apiKey: key, isCancelled: () => !mounted || _cancelOcr);
   }
 
   Future<void> _runOcr(ImageSource source) {

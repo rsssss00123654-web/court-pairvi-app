@@ -34,7 +34,7 @@ void main() {
     expect(CloudVisionOcr.decodeResponse({'responses': [{}]}).rawText, isEmpty);
   });
   test('cancelled scan cannot start remote request', () async {
-    final scan = CloudOcrSession(mode: CloudOcrMode.cloud,
+    final scan = CloudOcrSession(
       apiKey: 'synthetic_test_key_not_real', isCancelled: () => true);
     await expectLater(scan.recognize(Uint8List.fromList([1])), throwsA(isA<OcrScanCancelled>()));
   });
