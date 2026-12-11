@@ -50,6 +50,68 @@ class OcrHelper {
     }
   }
 
+  /// Experimental handwritten-photo route into the normal source-backed OCR
+  /// review. ML Kit is an on-device baseline, not a handwriting-specific HTR
+  /// model; its output is only a draft and must be reviewed before applying.
+  static Future<OcrDraft?> scanHandwritingDraft(
+    ImageSource source, {
+    required TextRecognitionScript script,
+    Future<Uint8List?> Function(Uint8List bytes)? review,
+  }) async {
+    final picked = await _picker.pickImage(
+      source: source,
+      imageQuality: 90,
+      maxWidth: 2400,
+      maxHeight: 3200,
+    );
+    if (picked == null) return null;
+
+    Directory? work;
+    TextRecognizer? recognizer;
+    try {
+      final original = File(picked.path);
+      if (await original.length() > _maxFileBytes) {
+        throw ArgumentError('Image too large');
+      }
+      final document = (await sha256.bind(original.openRead()).first).toString();
+      var input = original;
+      if (review != null) {
+        final selected = await review(await original.readAsBytes());
+        if (selected == null) throw const OcrScanCancelled();
+        work = await (await getTemporaryDirectory()).createTemp(
+          'court-ocr-handwriting-',
+        );
+        input = File(p.join(work.path, 'review.png'));
+        await input.writeAsBytes(selected, flush: true);
+      }
+
+      recognizer = TextRecognizer(script: script);
+      final result = await recognizer.processImage(
+        InputImage.fromFilePath(input.path),
+      );
+      if (result.text.length > PrintedOcrParser.maxTextChars) {
+        throw ArgumentError('OCR text too large');
+      }
+      final preview = await _preview(input, result);
+      final draft = PrintedOcrParser.parsePages([_layoutText(result)]);
+      return draft.withSourceDocuments(
+        [document],
+        fromPhotos: true,
+        previews: {1: preview},
+      );
+    } finally {
+      try {
+        await recognizer?.close();
+      } finally {
+        try {
+          await work?.delete(recursive: true);
+        } finally {
+          await _cleanup(picked.path);
+        }
+      }
+    }
+  }
+
   static Future<HandwritingSample?> _measureHandwriting(
     InputImage image,
     TextRecognitionScript script,

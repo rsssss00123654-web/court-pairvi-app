@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
@@ -1545,10 +1546,58 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                         if (value == 'handwriting') {
                           unawaited(Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const HandwritingEvaluationScreen())));
                         }
+                        final handwriting = switch (value) {
+                          'handwriting_hi_camera' => (
+                            ImageSource.camera,
+                            TextRecognitionScript.devanagiri,
+                          ),
+                          'handwriting_hi_gallery' => (
+                            ImageSource.gallery,
+                            TextRecognitionScript.devanagiri,
+                          ),
+                          'handwriting_en_camera' => (
+                            ImageSource.camera,
+                            TextRecognitionScript.latin,
+                          ),
+                          'handwriting_en_gallery' => (
+                            ImageSource.gallery,
+                            TextRecognitionScript.latin,
+                          ),
+                          _ => null,
+                        };
+                        if (handwriting != null) {
+                          unawaited(_runOcrJob(() => OcrHelper.scanHandwritingDraft(
+                                handwriting.$1,
+                                script: handwriting.$2,
+                                review: (bytes) => reviewOcrPhoto(context, bytes),
+                              )));
+                        }
                       },
                       itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'pdf', child: Text('PDF OCR (20 पृष्ठ / 20 MB तक)')),
-                        PopupMenuItem(value: 'handwriting', child: Text('हस्तलेखन OCR — प्रयोगात्मक परीक्षण')),
+                        PopupMenuItem(
+                          value: 'pdf',
+                          child: Text('PDF OCR (20 पृष्ठ / 20 MB तक)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting_hi_camera',
+                          child: Text('हस्तलेखन पहचान · हिंदी कैमरा (प्रायोगिक)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting_hi_gallery',
+                          child: Text('हस्तलेखन पहचान · हिंदी फोटो (प्रायोगिक)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting_en_camera',
+                          child: Text('Handwriting · English camera (experimental)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting_en_gallery',
+                          child: Text('Handwriting · English photo (experimental)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting',
+                          child: Text('हस्तलेखन शुद्धता परीक्षण'),
+                        ),
                       ],
                     ),
                   ],
