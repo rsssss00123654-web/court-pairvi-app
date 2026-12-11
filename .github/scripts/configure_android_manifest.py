@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Idempotently configure the generated Flutter Android manifest for v2 embedding and reminders."""
+"""Configure the generated Android manifest for embedding, reminders and local voice."""
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -163,6 +163,13 @@ def configure_manifest(manifest_path: Path) -> None:
         if not any(item.get(ANDROID + "name") == permission
                    for item in verified.findall("uses-permission")):
             raise SystemExit(f"Required Android permission missing: {permission}")
+    if not any(
+        action.get(ANDROID + "name") == speech_action
+        for query in verified.findall("queries")
+        for intent in query.findall("intent")
+        for action in intent.findall("action")
+    ):
+        raise SystemExit("Local speech recognition service query is missing")
     expected_receivers = {
         "com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver",
         "com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver",
@@ -202,4 +209,4 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Usage: configure_android_manifest.py <AndroidManifest.xml>")
     configure_manifest(Path(sys.argv[1]))
-    print("Configured Flutter Android v2 embedding and scheduled-notification manifest.")
+    print("Configured Android embedding, scheduled notifications and local voice manifest.")

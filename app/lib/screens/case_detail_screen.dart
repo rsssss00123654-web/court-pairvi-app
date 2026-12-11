@@ -9,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
+import 'case_hearing_editor_dialog.dart';
+import 'case_witness_editor_dialog.dart';
 import 'witness_history_screen.dart';
 import '../models/case_audit_timeline_item.dart';
 import '../models/case_checklist_item.dart';
@@ -110,62 +112,28 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     });
   }
 
+  bool _entryOpen = false;
+
   Future<void> _addHearingEntry() async {
-    final noteCtrl = TextEditingController();
-    String stage = widget.caseItem.caseStage;
-    DateTime nextDt = DateTime.tryParse(widget.caseItem.nextDate) ?? DateTime.now();
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('नई कार्यवाही जोड़ें'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                value: AppConstants.stages.contains(stage) ? stage : AppConstants.stages.first,
-                decoration: const InputDecoration(labelText: 'स्टेज', border: OutlineInputBorder()),
-                items: AppConstants.stages.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
-                onChanged: (v) => setDlg(() => stage = v ?? stage),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.calendar_today, size: 16),
-                label: Text('अगली तारीख़: ${AppConstants.formatDisplayDate(AppConstants.toYmd(nextDt))}'),
-                onPressed: () async {
-                  final picked = await showDatePicker(context: ctx, initialDate: nextDt, firstDate: DateTime(2000), lastDate: DateTime(2040));
-                  if (picked != null) setDlg(() => nextDt = picked);
-                },
-              ),
-              const SizedBox(height: 10),
-              TextField(controller: noteCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'कार्यवाही विवरण', border: OutlineInputBorder())),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('जोड़ें')),
-          ],
-        ),
-      ),
-    );
-
-    if (ok == true && noteCtrl.text.trim().isNotEmpty && widget.caseItem.id != null) {
+    if (_entryOpen || _isReadOnly || widget.caseItem.id == null) return;
+    _entryOpen = true;
+    try {
+      final entry = await showDialog<HearingHistoryItem>(
+        context: context,
+        builder: (_) => CaseHearingEditorDialog(caseItem: widget.caseItem),
+      );
+      if (!mounted || entry == null || _isReadOnly) return;
       await DatabaseHelper.instance.addHearingEntryAndUpdateCase(
-        HearingHistoryItem(
-          caseId: widget.caseItem.id!,
-          hearingDate: AppConstants.todayYmd(),
-          stage: stage,
-          orderNote: noteCtrl.text.trim(),
-          nextDate: AppConstants.toYmd(nextDt),
-        ),
-        nextDate: AppConstants.toYmd(nextDt),
-        caseStage: stage,
+        entry, nextDate: entry.nextDate, caseStage: entry.stage,
       );
       widget.onUpdated();
-      _loadAll();
+      if (mounted) await _loadAll();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('कार्यवाही सुरक्षित नहीं हुई। मुकदमे की स्थिति जाँचकर फिर प्रयास करें।')));
+    } finally {
+      _entryOpen = false;
     }
-    noteCtrl.dispose();
   }
 
   Future<void> _transferCase() async {
@@ -387,51 +355,24 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _addWitness() async {
-    final nameCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    String role = 'PW-1 (वादी)';
-    String status = AppConstants.summonStatuses.first;
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('नया गवाह / समन जोड़ें'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'गवाह का नाम', border: OutlineInputBorder())),
-                const SizedBox(height: 8),
-                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'मोबाइल नंबर', border: OutlineInputBorder())),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: status,
-                  decoration: const InputDecoration(labelText: 'समन / वारंट स्थिति', border: OutlineInputBorder()),
-                  items: AppConstants.summonStatuses.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
-                  onChanged: (v) => setDlg(() => status = v ?? status),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('जोड़ें')),
-          ],
-        ),
-      ),
-    );
-
-    if (ok == true && nameCtrl.text.trim().isNotEmpty && widget.caseItem.id != null) {
-      await DatabaseHelper.instance.addWitness(
-        WitnessItem(caseId: widget.caseItem.id!, name: nameCtrl.text.trim(), role: role, phone: phoneCtrl.text.trim(), summonStatus: status),
+    if (_entryOpen || _isReadOnly || widget.caseItem.id == null) return;
+    _entryOpen = true;
+    try {
+      final witness = await showDialog<WitnessItem>(
+        context: context,
+        builder: (_) => CaseWitnessEditorDialog(caseItem: widget.caseItem),
       );
-      _loadAll();
+      if (!mounted || witness == null || _isReadOnly) return;
+      await DatabaseHelper.instance.addWitness(witness);
+      widget.onUpdated();
+      if (mounted) await _loadAll();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('साक्षी सुरक्षित नहीं हुआ। मुकदमे की स्थिति जाँचकर फिर प्रयास करें।')));
+    } finally {
+      _entryOpen = false;
     }
-    nameCtrl.dispose();
-    phoneCtrl.dispose();
   }
-
 
   Future<void> _attachFile(bool fromCamera) async {
     if (widget.caseItem.id == null) return;

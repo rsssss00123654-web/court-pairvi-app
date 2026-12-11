@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inject the reviewed Tink Streaming AEAD bridge into Flutter's generated Android host."""
+"""Configure the reviewed native bridges in Flutter's generated Android host."""
 
 from pathlib import Path
 import re
@@ -48,9 +48,17 @@ replacement = """class MainActivity : FlutterFragmentActivity() {
         super.onDestroy()
     }
 }"""
-source, count = activity_class.subn(replacement, source, count=1)
-if count != 1:
+activity_match = activity_class.search(source)
+if activity_match is None:
     raise SystemExit("Could not attach DocumentVaultChannel to generated MainActivity")
+# This script owns the generated host, but must not append a second class body
+# on a repeated setup or silently discard a developer's custom native code.
+existing_body = source[activity_match.end():].strip()
+generated_body = replacement[replacement.index("{"):].strip()
+if (existing_body and existing_body != generated_body
+        and re.fullmatch(r"\{\s*\}", existing_body) is None):
+    raise SystemExit("MainActivity has an unexpected body; preserve and review its native changes")
+source = source[:activity_match.start()] + replacement + "\n"
 activity_path.write_text(source, encoding="utf-8")
 
 channel_source = r'''package __PACKAGE__

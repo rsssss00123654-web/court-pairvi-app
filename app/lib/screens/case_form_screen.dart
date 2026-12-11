@@ -784,16 +784,21 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       return PairviAiRegistry.options.containsKey(v.key) ||
         _ocrCanApply(OcrCandidate(v.key, v.value, v.evidence, 1));
     }).toList();
-    final names = <String>{
-      for (final a in _accusedDrafts) 'accused|${_ocrNameKey(_personName(a.nameCtrl.text))}',
-      for (final w in _witnessDrafts) 'witness|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(w.nameCtrl.text)))}',
+    final identities = <String>{
+      for (final a in _accusedDrafts) 'accused|${_ocrNameKey(a.nameCtrl.text)}',
+      for (final w in _witnessDrafts) 'witness|${_ocrNameKey(w.nameCtrl.text)}',
     };
-    final people = selection.selected.people.where((p) =>
-        (p.kind == 'accused' || p.kind == 'witness') &&
-        names.add('${p.kind}|${_ocrNameKey(p.name.value)}')).toList();
+    String personIdentity(PairviAiPerson person) {
+      final details = PersonDetails.fromMap({for (final field in person.details) field.key: field.value});
+      final pno = person.value('pno');
+      return details.combined(LegalAliasParser.withPno(person.name.value, pno.isEmpty ? null : pno));
+    }
+    final people = selection.selected.people.where((person) =>
+        (person.kind == 'accused' || person.kind == 'witness') &&
+        identities.add('${person.kind}|${_ocrNameKey(personIdentity(person))}')).toList();
     if (fields.isEmpty && people.isEmpty) {
       if (selection.selected.fields.isNotEmpty || selection.selected.people.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('कोई सुरक्षित नया फ़ील्ड नहीं मिला। समान व्यक्ति या संरक्षित फ़ील्ड स्वयं जाँचें।')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('कोई सुरक्षित नया फ़ील्ड नहीं मिला। समान पहचान या संरक्षित फ़ील्ड स्वयं जाँचें।')));
       }
       return;
     }
@@ -806,9 +811,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           for (final v in fields) ListTile(dense: true,
             title: Text(PairviAiRegistry.fields[v.key] ?? v.key),
             subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}')),
-          for (final person in people) Text('${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${person.name.value}'),
+          for (final person in people) Text('${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}'),
           if (fields.length != selection.selected.fields.length || people.length != selection.selected.people.length)
-            const Text('संरक्षित फ़ील्ड / समान नाम / अमान्य मान छोड़े गए हैं।'),
+            const Text('संरक्षित फ़ील्ड / समान पूरी पहचान / अमान्य मान छोड़े गए हैं।'),
         ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),

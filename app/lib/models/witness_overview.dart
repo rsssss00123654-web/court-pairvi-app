@@ -4,6 +4,7 @@ class WitnessOverview {
   final int id;
   final int caseId;
   final String name;
+  final String phone;
   final String caseNumber;
   final String caseDate;
   final bool activeCase;
@@ -15,7 +16,9 @@ class WitnessOverview {
   const WitnessOverview({required this.id, required this.caseId,
       required this.name, required this.caseNumber, required this.caseDate,
       required this.activeCase, required this.archived, required this.events,
-      required this.offsets, required this.testimonyDate});
+      required this.offsets, required this.testimonyDate, this.phone = ''});
+
+  bool get missingPhone => phone.trim().isEmpty;
 
   String get state => WitnessEvent.pendingState(events,
       archived: archived || !activeCase);
@@ -28,7 +31,8 @@ class WitnessOverview {
 
   factory WitnessOverview.fromMap(Map<String, Object?> row) {
     return WitnessOverview(id: row['id'] as int, caseId: row['case_id'] as int,
-        name: row['name'] as String, caseNumber: row['mukadma_no'] as String,
+        name: row['name'] as String, phone: (row['phone'] ?? '').toString(),
+        caseNumber: row['mukadma_no'] as String,
         caseDate: (row['next_date'] ?? '').toString(),
         activeCase: row['case_archived'] == null && row['case_deleted'] == null &&
             row['disposal_status'] == 'लंबित',

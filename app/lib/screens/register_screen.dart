@@ -56,8 +56,10 @@ class RegisterFilter {
 
 class RegisterScreen extends StatefulWidget {
   final RegisterFilter initialFilter;
+  final bool initialMissingOnly;
   final VoidCallback onDataChanged;
-  const RegisterScreen({super.key, required this.initialFilter, required this.onDataChanged});
+  const RegisterScreen({super.key, required this.initialFilter, required this.onDataChanged,
+    this.initialMissingOnly = false});
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -86,6 +88,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   void initState() {
     super.initState();
     _filter = widget.initialFilter;
+    _missingOnly = widget.initialMissingOnly;
     _searchCtrl.text = _filter.search;
     _loadData();
     _loadDraftCount();
@@ -94,6 +97,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   void didUpdateWidget(covariant RegisterScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialMissingOnly != widget.initialMissingOnly) {
+      _missingOnly = widget.initialMissingOnly;
+    }
     if (oldWidget.initialFilter != widget.initialFilter) {
       _filter = widget.initialFilter;
       _searchCtrl.text = _filter.search;

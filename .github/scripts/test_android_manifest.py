@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for Flutter Android embedding and notification manifest setup."""
+"""Regression tests for embedding, notifications and local-voice manifest setup."""
 from pathlib import Path
 import sys
 import tempfile
@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory() as temp:
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.USE_BIOMETRIC",
         "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
         "android.permission.REQUEST_INSTALL_PACKAGES",
     ):
         check(permissions.count(permission) == 1,
@@ -59,6 +60,18 @@ with tempfile.TemporaryDirectory() as temp:
         ]
         check(permission_indices[0] < application_index,
               f"permission must precede application: {permission}")
+
+    speech_queries = [
+        action
+        for query in root.findall("queries")
+        for intent in query.findall("intent")
+        for action in intent.findall("action")
+        if action.get(ANDROID + "name") == "android.speech.RecognitionService"
+    ]
+    check(len(speech_queries) == 1,
+          "speech recognition service must be visible exactly once")
+    check(child_tags.index("queries") < application_index,
+          "generated service visibility query must precede application")
 
     receivers = {
         item.get(ANDROID + "name"): item for item in app.findall("receiver")
@@ -81,4 +94,27 @@ with tempfile.TemporaryDirectory() as temp:
         "android.intent.action.MY_PACKAGE_REPLACED",
     }.issubset(actions), "boot recovery actions are incomplete")
 
-print("Android manifest embedding/receiver regression tests passed.")
+    # Existing visibility entries from Flutter/plugins must survive setup.
+    manifest.write_text(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+        '<queries><intent><action android:name="android.intent.action.PROCESS_TEXT" />'
+        '<data android:mimeType="text/plain" /></intent>'
+        '<intent><action android:name="android.speech.RecognitionService" /></intent>'
+        '</queries><application /></manifest>',
+        encoding="utf-8",
+    )
+    configure_manifest(manifest)
+    configure_manifest(manifest)
+    root = ET.parse(manifest).getroot()
+    actions = [
+        action.get(ANDROID + "name")
+        for query in root.findall("queries")
+        for intent in query.findall("intent")
+        for action in intent.findall("action")
+    ]
+    check(actions.count("android.speech.RecognitionService") == 1,
+          "existing speech visibility query was duplicated")
+    check(actions.count("android.intent.action.PROCESS_TEXT") == 1,
+          "unrelated plugin visibility query was lost")
+
+print("Android manifest embedding, receiver and local voice regression tests passed.")

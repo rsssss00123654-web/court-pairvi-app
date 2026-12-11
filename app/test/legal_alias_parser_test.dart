@@ -3,6 +3,19 @@ import 'package:court_pairvi_register/utils/legal_alias_parser.dart';
 import 'package:court_pairvi_register/utils/printed_ocr_parser.dart';
 
 void main() {
+  test('missing PNO never adds an empty identifier to a name', () {
+    expect(LegalAliasParser.withPno('राम', null), 'राम');
+    expect(LegalAliasParser.withPno('राम', ''), 'राम');
+    expect(LegalAliasParser.withPno('राम', '  '), 'राम');
+    expect(LegalAliasParser.withPno('राम', ' 123456 '), 'राम PNO 123456');
+  });
+  test('explicit mother identity survives combined-name form editing', () {
+    final person = LegalAliasParser.parse('सीता माता कमला निवासी रामनगर')!;
+    expect(person.name, 'सीता');
+    expect(person.relationship, 'माता');
+    expect(person.relativeName, 'कमला');
+    expect(person.residence, 'रामनगर');
+  });
   test('Hindi and mixed abbreviations have the same explicit meaning', () {
     for (final text in [
       'राम मिलन पुत्र सीताराम निवासी रामनगर थाना रामनगर बाराबंकी',
