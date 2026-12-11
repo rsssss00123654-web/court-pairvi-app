@@ -4,17 +4,67 @@ import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
 import 'package:court_pairvi_register/screens/register_screen.dart';
 import 'package:court_pairvi_register/screens/witness_overview_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+Future<void> pumpUntil(
+  WidgetTester tester,
+  bool Function() ready, {
+  required String reason,
+}) async {
+  // Loading indicators can legitimately animate behind navigation. Wait for
+  // the state being asserted, not for every animation in the app to stop.
+  await tester.pump();
+  for (var frame = 0; frame < 40 && !ready(); frame++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(ready(), isTrue, reason: reason);
+}
+
+Future<void> scrollToAiControl(WidgetTester tester, Finder target) async {
+  if (target.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      target,
+      180,
+      scrollable: find
+          .descendant(
+            of: find.byType(PairviAiScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+      maxScrolls: 20,
+    );
+  } else {
+    await tester.ensureVisible(target);
+  }
+  await pumpUntil(
+    tester,
+    () => target.hitTestable().evaluate().isNotEmpty,
+    reason: 'AI control did not become visible',
+  );
+}
 
 Future<void> proposeLocalCommand(WidgetTester tester, String command) async {
   await tester.tap(find.byTooltip('Pairvi AI'));
-  await tester.pumpAndSettle();
+  final input = find.descendant(
+    of: find.byType(PairviAiScreen),
+    matching: find.byType(TextField),
+  );
+  await pumpUntil(
+    tester,
+    () => input.hitTestable().evaluate().isNotEmpty,
+    reason: 'AI input did not open',
+  );
   expect(find.byType(PairviAiScreen), findsOneWidget);
-  await tester.enterText(find.byType(TextField), command);
+  await tester.enterText(input, command);
   final local = find.text('स्थानीय निर्देश समझें');
-  await tester.ensureVisible(local);
+  await scrollToAiControl(tester, local);
   await tester.tap(local);
-  await tester.pumpAndSettle();
+  await pumpUntil(
+    tester,
+    () => find.text('प्रस्तावित कार्य की पुष्टि करें।').evaluate().isNotEmpty,
+    reason: 'Local navigation proposal did not appear',
+  );
 }
 
 Future<void> confirmAction(WidgetTester tester, String label) async {
@@ -22,19 +72,41 @@ Future<void> confirmAction(WidgetTester tester, String label) async {
     of: find.byType(FilledButton),
     matching: find.textContaining(label),
   );
-  await tester.ensureVisible(button);
+  await scrollToAiControl(tester, button);
   await tester.tap(button);
-  await tester.pumpAndSettle();
+  await pumpUntil(
+    tester,
+    () => find.byType(PairviAiScreen).evaluate().isEmpty,
+    reason: 'Confirmed navigation did not close the AI workspace',
+  );
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const databaseChannel = MethodChannel('com.davidmartos96.sqflite_sqlcipher');
+  setUp(() {
+    // A deterministic unavailable database keeps these navigation tests out
+    // of host filesystem/plugin initialization. The existing UI handles it.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(databaseChannel, (_) async {
+          throw PlatformException(code: 'test-database-unavailable');
+        });
+  });
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(databaseChannel, null);
+  });
   testWidgets(
     'AI navigation waits for confirmation and resets register views',
     (tester) async {
       // Database/plugin failures are handled by the existing home/register UI.
       // Navigation itself needs no private records, API key, or network call.
       await tester.pumpWidget(const MaterialApp(home: MainShell()));
-      await tester.pumpAndSettle();
+      await pumpUntil(
+        tester,
+        () => find.byTooltip('Pairvi AI').hitTestable().evaluate().isNotEmpty,
+        reason: 'Main AI entry is unavailable',
+      );
 
       await proposeLocalCommand(tester, 'अधूरे रिकॉर्ड');
       expect(find.byType(RegisterScreen), findsNothing);
@@ -60,7 +132,11 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const MaterialApp(home: MainShell()));
-    await tester.pumpAndSettle();
+    await pumpUntil(
+      tester,
+      () => find.byTooltip('Pairvi AI').hitTestable().evaluate().isNotEmpty,
+      reason: 'Main AI entry is unavailable',
+    );
     await proposeLocalCommand(tester, 'आज की पेशियाँ');
     await confirmAction(tester, 'आज की पेशियाँ');
     expect(
@@ -83,7 +159,11 @@ void main() {
 
   testWidgets('missing-phone command opens the witness filter', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: MainShell()));
-    await tester.pumpAndSettle();
+    await pumpUntil(
+      tester,
+      () => find.byTooltip('Pairvi AI').hitTestable().evaluate().isNotEmpty,
+      reason: 'Main AI entry is unavailable',
+    );
     await proposeLocalCommand(tester, 'बिना मोबाइल वाले साक्षी');
     await confirmAction(tester, 'बिना मोबाइल वाले साक्षी');
     expect(
@@ -112,20 +192,31 @@ void main() {
     );
     await tester.enterText(find.byType(TextField), 'नया केस जोड़ें');
     final local = find.text('स्थानीय निर्देश समझें');
-    await tester.ensureVisible(local);
+    await scrollToAiControl(tester, local);
     await tester.tap(local);
-    await tester.pumpAndSettle();
+    await tester.pump();
     final proposal = find.descendant(
       of: find.byType(Card),
       matching: find.byType(ListTile),
     );
 
     Future<void> review() async {
-      await tester.ensureVisible(proposal);
+      await scrollToAiControl(tester, proposal);
       await tester.tap(proposal);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('चुनी जानकारी फॉर्म में भेजें'));
-      await tester.pumpAndSettle();
+      final confirm = find.text('चुनी जानकारी फॉर्म में भेजें');
+      await pumpUntil(
+        tester,
+        () => confirm.hitTestable().evaluate().isNotEmpty,
+        reason: 'Case review did not open',
+      );
+      final previousOpens = opens;
+      await tester.tap(confirm);
+      await pumpUntil(
+        tester,
+        () => opens == previousOpens + 1 && confirm.evaluate().isEmpty,
+        reason: 'Case form callback did not finish',
+      );
+      await scrollToAiControl(tester, proposal);
     }
 
     await review();

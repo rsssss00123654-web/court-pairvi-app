@@ -77,6 +77,7 @@ Future<void> _returnProposal(
   WidgetTester tester, {
   required PairviAiCase original,
   required PairviAiCase selected,
+  Finder? expectedRejection,
 }) async {
   // Represents a completed evidence review. These tests make no model request
   // and never open the database or a microphone/plugin channel.
@@ -86,7 +87,26 @@ Future<void> _returnProposal(
       selection: PairviAiSelection(original, selected, cloud: false),
     ),
   );
-  await tester.pumpAndSettle();
+  // The parent editor intentionally remains busy until the confirmation
+  // dialog closes. Its progress indicator cannot settle during this review.
+  final expected =
+      expectedRejection ?? find.byKey(const ValueKey('pairvi-ai-form-confirm'));
+  await tester.pump();
+  for (
+    var frame = 0;
+    frame < 40 &&
+        (expected.evaluate().isEmpty ||
+            find.byType(PairviAiScreen).evaluate().isNotEmpty);
+    frame++
+  ) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(
+    expected,
+    findsOneWidget,
+    reason: 'The proposal must produce a confirmation or its rejection',
+  );
+  expect(find.byType(PairviAiScreen), findsNothing);
 }
 
 Future<void> _confirmCaseIdentity(WidgetTester tester) async {
@@ -130,6 +150,7 @@ void main() {
       tester,
       original: original,
       selected: const PairviAiCase([], [_witness]),
+      expectedRejection: find.textContaining('पहचान अलग'),
     );
     expect(find.textContaining('पहचान अलग'), findsOneWidget);
     expect(find.byKey(const ValueKey('pairvi-ai-form-confirm')), findsNothing);
@@ -277,7 +298,12 @@ void main() {
         PairviAiValue('person_police_station', station, station, 0),
       ]);
       final proposal = PairviAiCase(const [], [person]);
-      await _returnProposal(tester, original: proposal, selected: proposal);
+      await _returnProposal(
+        tester,
+        original: proposal,
+        selected: proposal,
+        expectedRejection: find.textContaining('पहचान बहुत लंबी'),
+      );
       expect(find.textContaining('पहचान बहुत लंबी'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('pairvi-ai-form-confirm')),

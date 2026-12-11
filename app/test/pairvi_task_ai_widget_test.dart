@@ -88,10 +88,17 @@ void main() {
           selection: PairviAiSelection(proposal, proposal, cloud: false),
         ),
       );
-      await tester.pumpAndSettle();
+      final confirm = find.byKey(const ValueKey('pairvi-ai-form-confirm'));
+      // The task remains busy until this confirmation completes, so its
+      // progress indicator keeps animating behind the dialog. Wait for the
+      // review route itself instead of waiting for every animation to stop.
+      for (var frame = 0; frame < 20 && confirm.evaluate().isEmpty; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(confirm, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
 
       expect(saved, isNull);
-      final confirm = find.byKey(const ValueKey('pairvi-ai-form-confirm'));
       await tester.ensureVisible(confirm);
       await tester.tap(confirm);
       await tester.pumpAndSettle();
