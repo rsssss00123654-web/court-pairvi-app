@@ -47,7 +47,7 @@ class HandwritingHtrService {
   static const _maxImageBytes = 20 * 1024 * 1024;
   static const _maxModelBytes = 90 * 1024 * 1024;
 
-  static String get downloadSizeLabel => 'हिंदी लगभग 13 MB · English लगभग 82 MB';
+  static String get downloadSizeLabel => 'हिंदी लगभग 13 MB · English लगभग 78 MB';
 
   static Future<Directory> _root(HtrScript script) async {
     final support = await getApplicationSupportDirectory();
@@ -115,7 +115,7 @@ class HandwritingHtrService {
     final charsetRelative = _charsetRelativePath(script);
     final totalBytes = script == HtrScript.devanagari
         ? 13 * 1024 * 1024
-        : 82 * 1024 * 1024;
+        : 78 * 1024 * 1024;
     var completed = 0;
     try {
       await _downloadFile(

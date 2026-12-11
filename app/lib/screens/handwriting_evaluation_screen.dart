@@ -144,7 +144,7 @@ class _HandwritingEvaluationScreenState
             'local HTR और ML Kit engines की तुलना करें। पहचान केवल draft है।',
           ),
           _htrModelTile(HtrScript.devanagari, 'हिंदी HTR', 'लगभग 13 MB'),
-          _htrModelTile(HtrScript.latin, 'English HTR', 'लगभग 82 MB'),
+          _htrModelTile(HtrScript.latin, 'English HTR', 'लगभग 78 MB'),
           if (_modelError != null) Text(_modelError!),
           DropdownButton<String>(
             value: _language,
