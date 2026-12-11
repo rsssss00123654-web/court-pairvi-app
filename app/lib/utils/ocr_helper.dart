@@ -21,27 +21,46 @@ class OcrHelper {
 
   /// Experimental image transcription only. No field mapping, no claim of
   /// handwriting accuracy, and no network fallback.
-  static Future<HandwritingSample?> scanHandwriting(ImageSource source) async {
+  static Future<Map<HandwritingBaseline, HandwritingSample?>?> scanHandwriting(
+    ImageSource source,
+  ) async {
     final picked = await _picker.pickImage(source: source, imageQuality: 90,
         maxWidth: 2400, maxHeight: 3200);
     if (picked == null) return null;
-    TextRecognizer? recognizer;
     try {
       if (await File(picked.path).length() > _maxFileBytes) {
         throw ArgumentError('Image too large');
       }
-      recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
-      final watch = Stopwatch()..start();
-      final result = await recognizer.processImage(InputImage.fromFilePath(picked.path));
-      watch.stop();
-      if (result.text.length > 4000) throw ArgumentError('Sample too long');
-      return HandwritingSample(result.text, watch.elapsedMilliseconds);
+      final image = InputImage.fromFilePath(picked.path);
+      return {
+        HandwritingBaseline.devanagari:
+            await _measureHandwriting(image, TextRecognitionScript.devanagiri),
+        HandwritingBaseline.latin:
+            await _measureHandwriting(image, TextRecognitionScript.latin),
+      };
     } finally {
+      await _cleanup(picked.path);
+    }
+  }
+
+  static Future<HandwritingSample?> _measureHandwriting(
+    InputImage image,
+    TextRecognitionScript script,
+  ) async {
+    try {
+      final recognizer = TextRecognizer(script: script);
       try {
-        await recognizer?.close();
+        final watch = Stopwatch()..start();
+        final result = await recognizer.processImage(image);
+        watch.stop();
+        if (result.text.length > HandwritingMetrics.maxCodeUnits) return null;
+        return HandwritingSample(result.text, watch.elapsedMilliseconds);
       } finally {
-        await _cleanup(picked.path);
+        await recognizer.close();
       }
+    } catch (_) {
+      // A failed baseline must not prevent measuring the other engine.
+      return null;
     }
   }
 

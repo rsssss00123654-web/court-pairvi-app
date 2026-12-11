@@ -1,11 +1,19 @@
-/// Experimental, local-only measurement. Rates are edit errors divided by
-/// reference length, not model confidence, and may exceed 100%.
+enum HandwritingBaseline {
+  devanagari('ML Kit Devanagari'),
+  latin('ML Kit Latin');
+
+  const HandwritingBaseline(this.label);
+  final String label;
+}
+
 class HandwritingSample {
   final String text;
   final int inferenceMs;
   const HandwritingSample(this.text, this.inferenceMs);
 }
 
+/// Experimental, local-only measurement. Rates are edit errors divided by
+/// reference length, not model confidence, and may exceed 100%.
 class HandwritingMetrics {
   final int characterErrors, referenceCharacters, wordErrors, referenceWords;
   const HandwritingMetrics(this.characterErrors, this.referenceCharacters,
