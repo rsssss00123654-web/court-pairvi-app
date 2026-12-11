@@ -120,6 +120,11 @@ jobs:
           grep -Fq 'ScheduledNotificationReceiver' "$MANIFEST"
           grep -Fq 'ScheduledNotificationBootReceiver' "$MANIFEST"
 
+          # ONNX Runtime's Android classes must stay available to the plugin.
+          mkdir -p android/app
+          printf '%s\n' '-keep class ai.onnxruntime.** { *; }' > android/app/proguard-rules.pro
+          test -s android/app/proguard-rules.pro
+
           # local_auth requires FragmentActivity and an AppCompat launch theme.
           ACTIVITY_FILE="$(find android/app/src/main/kotlin -type f -name 'MainActivity.kt' -print -quit)"
           test -n "$ACTIVITY_FILE"

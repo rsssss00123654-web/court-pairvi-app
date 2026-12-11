@@ -1570,6 +1570,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                 handwriting.$1,
                                 script: handwriting.$2,
                                 review: (bytes) => reviewOcrPhoto(context, bytes),
+                                onProgress: _reportOcrProgress,
                               )));
                         }
                       },
@@ -1580,19 +1581,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                         ),
                         PopupMenuItem(
                           value: 'handwriting_hi_camera',
-                          child: Text('हस्तलेखन पहचान · हिंदी कैमरा (प्रायोगिक)'),
+                          child: Text('हस्तलेखन OCR · हिंदी कैमरा (प्रायोगिक)'),
                         ),
                         PopupMenuItem(
                           value: 'handwriting_hi_gallery',
-                          child: Text('हस्तलेखन पहचान · हिंदी फोटो (प्रायोगिक)'),
+                          child: Text('हस्तलेखन OCR · हिंदी फोटो (प्रायोगिक)'),
                         ),
                         PopupMenuItem(
                           value: 'handwriting_en_camera',
-                          child: Text('Handwriting · English camera (experimental)'),
+                          child: Text('Handwriting OCR · English camera (experimental)'),
                         ),
                         PopupMenuItem(
                           value: 'handwriting_en_gallery',
-                          child: Text('Handwriting · English photo (experimental)'),
+                          child: Text('Handwriting OCR · English photo (experimental)'),
                         ),
                         PopupMenuItem(
                           value: 'handwriting',

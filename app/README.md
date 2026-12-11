@@ -19,5 +19,8 @@ flutter build apk --release
 ```
 APK फ़ाइल: `build/app/outputs/flutter-apk/app-release.apk` (सुनिश्चित करें कि `android/app/build.gradle` में `minSdk = 21` हो)।
 
+## वैकल्पिक हस्तलेखन मॉडल
+हिंदी और English HTR मॉडल परीक्षण स्क्रीन से अलग-अलग डाउनलोड किए जा सकते हैं। डाउनलोड के बाद पहचान डिवाइस पर चलती है; केस की फोटो या पहचाना पाठ किसी सर्वर पर नहीं भेजा जाता। हिंदी पैक लगभग 13 MB और English पैक लगभग 82 MB का है। मॉडल का स्रोत [wycliffeassociates/docscanner-ocr](https://huggingface.co/wycliffeassociates/docscanner-ocr) (Apache-2.0) है; ऐप में डाउनलोड एक निश्चित model revision और SHA-256 जाँच के साथ होता है। यह प्रायोगिक सुविधा है और पहचाने गए पाठ को केस में भरने से पहले उपयोगकर्ता समीक्षा करता है।
+
 ### तरीका 2 (बिना कंप्यूटर — फ़्री GitHub Actions से):
 इस फ़ोल्डर को GitHub रिपॉजिटरी में अपलोड करें → **Actions** टैब → **Build Android APK** → **Run workflow** → 3-4 मिनट में `court-pairvi-register-apk` डाउनलोड करके मोबाइल में इंस्टॉल करें।
