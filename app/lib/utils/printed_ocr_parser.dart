@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'legal_alias_parser.dart';
 
+part 'ncrb_ocr_parser.dart';
+
 typedef OcrPageProgress = void Function(int completed, int total);
 
 class OcrScanCancelled implements Exception {
@@ -14,10 +16,12 @@ class OcrCandidate {
   final int line;
   final String? phone, role, pno;
   final bool alternative;
+  final String sourceType;
+  final bool superseded;
   final int page;
   final int? continuedPage, continuedLine;
   final LegalPersonIdentity? identity;
-  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.pno, this.alternative = false, this.page = 1, this.identity, this.continuedPage, this.continuedLine});
+  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.pno, this.alternative = false, this.sourceType = '', this.superseded = false, this.page = 1, this.identity, this.continuedPage, this.continuedLine});
   bool get isPerson => key == 'witness' || key == 'accused';
   String get confidence => 'UNKNOWN';
 }
@@ -137,8 +141,10 @@ class PrintedOcrParser {
     final raw = <String>[];
     ({String group, int serial})? previous;
     var unresolved = 0;
+    final ncrbPages = <_NcrbPage>[];
     for (var i = 0; i < pages.length; i++) {
       final input = pages[i];
+      ncrbPages.add(_NcrbParser.parse(input, i + 1, previous: ncrbPages.isEmpty ? null : ncrbPages.last));
       final lines = input.split(RegExp(r'\r?\n'));
       final prior = previous;
       if (prior != null && all.isNotEmpty && all.last.isPerson &&
@@ -184,7 +190,34 @@ class PrintedOcrParser {
             phone: c.phone, role: c.role, pno: c.pno, page: page, identity: c.identity));
       }
     }
-    return OcrDraft(List.unmodifiable(all), raw.join('\n\n'),
+    final typed = ncrbPages.expand((p) => p.rows).toList();
+    final firIds = ncrbPages.where((p) => p.kind == 'fir' && p.identity != null).map((p) => p.identity!).toSet();
+    final chargeIds = ncrbPages.where((p) => p.kind == 'charge_sheet' && p.identity != null).map((p) => p.identity!).toSet();
+    final sameCase = firIds.length == 1 && chargeIds.length == 1 && firIds.single == chargeIds.single;
+    final preferredKeys = typed.where((c) => c.sourceType == 'charge_sheet').map((c) => c.key).toSet();
+    final seen = <String>{};
+    String scalarKey(OcrCandidate c) => [c.page, c.key, c.value].join('|');
+    for (final c in typed) {
+      if (!c.isPerson) seen.add(scalarKey(c));
+    }
+    final combined = [
+      ...all.where((c) => !seen.contains(scalarKey(c))),
+      ...typed,
+    ];
+    // Keep original FIR candidates for review; only deprioritize them when
+    // explicit identifiers agree. Never silently combine unrelated cases.
+    if (sameCase) {
+      final preferred = combined.where((c) => c.sourceType == 'charge_sheet').toList();
+      final rest = combined.where((c) => c.sourceType != 'charge_sheet').map((c) {
+        if (c.sourceType != 'fir' || !preferredKeys.contains(c.key)) return c;
+        return OcrCandidate(c.key, c.value, c.rawLine, c.line, page: c.page,
+          identity: c.identity, phone: c.phone, role: c.role, pno: c.pno,
+          sourceType: c.sourceType, alternative: true, superseded: true);
+      });
+      final ordered = [...preferred, ...rest];
+      combined..clear()..addAll(ordered);
+    }
+    return OcrDraft(List.unmodifiable(combined), raw.join('\n\n'),
         pageCount: pages.length, unresolvedPersonRows: unresolved);
   }
 
@@ -208,7 +241,7 @@ class PrintedOcrParser {
           for (final c in draft.candidates) {
             final item = OcrCandidate(c.key, c.value, c.rawLine, offset + c.line,
               page: page + 1, phone: c.phone, role: c.role, pno: c.pno,
-              identity: c.identity, alternative: true);
+              identity: c.identity, alternative: true, sourceType: c.sourceType, superseded: c.superseded);
             if (seen.add(key(item))) candidates.add(item);
           }
         }
@@ -219,7 +252,13 @@ class PrintedOcrParser {
       pageCount: pages.length, unresolvedPersonRows: unresolved);
   }
 
-  static OcrDraft parse(String text) => _parse(text).draft;
+  static OcrDraft parse(String text) {
+    final base = _parse(text).draft;
+    final ncrb = _NcrbParser.parse(text, 1);
+    if (ncrb.rows.isEmpty) return base;
+    final typed = ncrb.rows.map((c) => '${c.key}|${c.value}').toSet();
+    return OcrDraft([...base.candidates.where((c) => !typed.contains('${c.key}|${c.value}')), ...ncrb.rows], text, unresolvedPersonRows: base.unresolvedPersonRows);
+  }
 
   static ({OcrDraft draft, ({String group, int serial})? continuation}) _parse(
     String text, {
