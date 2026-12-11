@@ -151,15 +151,25 @@ class CloudVisionOcr {
     _ => const CloudOcrException('Google Cloud OCR अभी उपलब्ध नहीं है।'),
   };
 
-  static Map<String, dynamic> _map(Object? value) =>
-      value is Map<String, dynamic> ? value : const {};
+  // JSON objects have string keys. Accept an empty or generically typed
+  // map from a caller too, but do not interpret scalars as valid objects.
+  static bool _isObject(Object? value) =>
+      value is Map && value.keys.every((key) => key is String);
+
+  static Map<String, dynamic> _map(Object? value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map && _isObject(value)) {
+      return Map<String, dynamic>.from(value);
+    }
+    return const {};
+  }
   static List<dynamic> _list(Object? value) => value is List ? value : const [];
 
   static CloudVisionResult decodeResponse(Object? payload) {
     final root = _map(payload);
     final responses = _list(root['responses']);
     if (root.containsKey('error') || responses.length != 1 ||
-        responses.single is! Map<String, dynamic>) {
+        !_isObject(responses.single)) {
       throw const CloudOcrException('Cloud OCR का उत्तर अमान्य है।');
     }
     final item = _map(responses.single);
@@ -171,6 +181,10 @@ class CloudVisionOcr {
         8 => _statusError(429),
         _ => _statusError(500),
       };
+    }
+    if (item.containsKey('fullTextAnnotation') &&
+        !_isObject(item['fullTextAnnotation'])) {
+      throw const CloudOcrException('Cloud OCR का उत्तर अमान्य है।');
     }
     final annotation = _map(item['fullTextAnnotation']);
     final raw = annotation['text'];
@@ -211,7 +225,7 @@ class CloudVisionOcr {
           final vertices = _list(polygon['vertices']);
           final normalized = vertices.isEmpty;
           final points = normalized ? _list(polygon['normalizedVertices']) : vertices;
-          if (points.length != 4 || points.any((v) => v is! Map<String, dynamic>)) continue;
+          if (points.length != 4 || points.any((v) => !_isObject(v))) continue;
           final xs = <double>[], ys = <double>[];
           var valid = true;
           for (final vertex in points) {
