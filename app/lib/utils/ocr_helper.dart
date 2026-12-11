@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
@@ -91,11 +92,13 @@ class OcrHelper {
       }
       recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
       final pages = <String>[];
+      final documents = <String>[];
       var totalChars = 0;
       for (final photo in photos) {
         if (await File(photo.path).length() > _maxFileBytes) {
           throw ArgumentError('Image too large');
         }
+        documents.add((await sha256.bind(File(photo.path).openRead()).first).toString());
         final result = await recognizer.processImage(InputImage.fromFilePath(photo.path));
         totalChars += result.text.length;
         if (totalChars > PrintedOcrParser.maxTextChars) {
@@ -103,7 +106,7 @@ class OcrHelper {
         }
         pages.add(result.text);
       }
-      return PrintedOcrParser.parsePages(pages);
+      return PrintedOcrParser.parsePages(pages).withSourceDocuments(documents);
     } finally {
       try {
         await recognizer?.close();
@@ -130,7 +133,7 @@ class OcrHelper {
     Directory? work;
     TextRecognizer? recognizer;
     try {
-      return await PdfOcrDocument.read(
+      final draft = await PdfOcrDocument.read(
         File(path),
         recognizePage: (page) async {
           final directory = work ??= await (await getTemporaryDirectory())
@@ -150,6 +153,8 @@ class OcrHelper {
           }
         },
       );
+      final document = (await sha256.bind(File(path).openRead()).first).toString();
+      return draft.withSourceDocuments(List.filled(draft.pageCount, document));
     } finally {
       try {
         await recognizer?.close();

@@ -613,7 +613,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(event.timestampLabel),
-                        if (event.detail.isNotEmpty) Text(event.detail),
+                        if (event.hasOcrSources && event.detail.isNotEmpty)
+                          ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            title: const Text('OCR स्रोत देखें'),
+                            children: [SelectableText(event.detail)],
+                          )
+                        else if (event.detail.isNotEmpty) Text(event.detail),
                       ],
                     ),
                   ),

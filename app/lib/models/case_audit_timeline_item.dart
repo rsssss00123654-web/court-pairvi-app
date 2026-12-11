@@ -1,26 +1,32 @@
 import 'dart:convert';
 
+import '../utils/printed_ocr_parser.dart';
+import 'person_details.dart';
+
 /// Safe, read-only presentation of an audit event linked to one case.
 ///
-/// Only bounded, allow-listed C04 transfer/reopen details are presented.
+/// Only allow-listed details are presented.
 /// Raw payloads, entity IDs and unrelated audit details remain hidden.
 class CaseAuditTimelineItem {
   final int id;
   final String label;
   final DateTime? occurredAt;
   final String detail;
+  final bool hasOcrSources;
 
   const CaseAuditTimelineItem({
     required this.id,
     required this.label,
     required this.occurredAt,
     this.detail = '',
+    this.hasOcrSources = false,
   });
 
   static const Map<String, String> _labels = {
     'case.created': 'मुकदमा रजिस्टर में जोड़ा गया',
     'case.updated': 'मुकदमे के रिकॉर्ड में बदलाव हुआ',
     'case.imported': 'मुकदमा आयात किया गया',
+    'case.ocr_confirmed': 'OCR का स्रोत दर्ज हुआ',
     'case.transferred': 'मुकदमा दूसरे न्यायालय में स्थानांतरित किया गया',
     'case.reopened': 'निस्तारित मुकदमा कारण सहित फिर खोला गया',
     'case.archived': 'निस्तारित मुकदमा आर्काइव किया गया',
@@ -37,7 +43,8 @@ class CaseAuditTimelineItem {
     'witness.restored': 'साक्षी वापस सक्रिय किया गया',
     'witness.purged': 'साक्षी स्थायी रूप से हटाया गया',
     'witness.updated': 'साक्षी की सामान्य स्थिति बदली गई',
-    'witness.observation_recorded': 'साक्षी की सुनवाई / परीक्षा का विवरण दर्ज हुआ',
+    'witness.observation_recorded':
+        'साक्षी की सुनवाई / परीक्षा का विवरण दर्ज हुआ',
     'witness.reminder_updated': 'साक्षी रिमाइंडर में बदलाव हुआ',
     'attachment.created': 'दस्तावेज़ संलग्न किया गया',
     'case_checklist.initialized': 'सुनवाई तैयारी चेकलिस्ट शुरू की गई',
@@ -46,15 +53,14 @@ class CaseAuditTimelineItem {
     'case_checklist.item_deleted': 'तैयारी सूची से कार्य हटाया गया',
   };
 
-  factory CaseAuditTimelineItem.fromAuditEvent(
-    Map<String, Object?> event,
-  ) {
+  factory CaseAuditTimelineItem.fromAuditEvent(Map<String, Object?> event) {
     final eventType = event['event_type'];
     final safeEventType = eventType is String ? eventType : '';
     final timestamp = event['occurred_at_utc'];
     Map<String, dynamic> details = const {};
     if (safeEventType == 'case.transferred' ||
-        safeEventType == 'case.reopened') {
+        safeEventType == 'case.reopened' ||
+        safeEventType == 'case.ocr_confirmed') {
       final encodedDetails = event['details_json'];
       if (encodedDetails is String) {
         try {
@@ -115,12 +121,67 @@ class CaseAuditTimelineItem {
       detail = lines.join('\n');
     }
 
+    if (safeEventType == 'case.ocr_confirmed') {
+      detail = _ocrDetail(details['fields']);
+    }
+
     return CaseAuditTimelineItem(
       id: event['id'] is int ? event['id'] as int : 0,
       label: _labels[safeEventType] ?? 'रजिस्टर में बदलाव दर्ज हुआ',
       occurredAt: timestamp is String ? DateTime.tryParse(timestamp) : null,
       detail: detail,
+      hasOcrSources: safeEventType == 'case.ocr_confirmed',
     );
+  }
+
+  static String _ocrDetail(Object? fields) {
+    if (fields is! List) return '';
+    const labels = {
+      'value': '',
+      'role': 'पद',
+      'phone': 'मोबाइल',
+      ...PersonDetails.labels,
+    };
+    String values(Object? raw) {
+      if (raw is! Map) return '';
+      return [
+        for (final entry in labels.entries)
+          if (raw[entry.key] case final String value)
+            if (value.isNotEmpty)
+              entry.value.isEmpty ? value : '${entry.value}: $value',
+      ].join(' • ');
+    }
+
+    final sections = <String>[];
+    for (final row in fields.whereType<Map>()) {
+      final label = PrintedOcrParser.labels[row['field']];
+      final document = row['document'];
+      final page = row['page'];
+      final line = row['line'];
+      if (label == null || document is! String || page is! int || line is! int)
+        continue;
+      final rowNumber = row['person_row'];
+      final accepted = values(row['accepted']);
+      final saved = values(row['saved']);
+      final previous = row['previous'];
+      final reason = row['reason'];
+      final confirmation = DateTime.tryParse(
+        row['confirmed_at']?.toString() ?? '',
+      );
+      sections.add(
+        [
+          '${rowNumber is int ? '$label ($rowNumber)' : label} — $saved',
+          'दस्तावेज़ SHA-256: $document',
+          'पृष्ठ $page, पंक्ति $line',
+          if (confirmation != null)
+            'पुष्टि: ${confirmation.toLocal().toString().substring(0, 16)}',
+          if (previous is String && previous.isNotEmpty) 'पिछला मान: $previous',
+          if (accepted != saved) 'OCR मान: $accepted',
+          if (reason is String && reason.isNotEmpty) 'सुधार का कारण: $reason',
+        ].join('\n'),
+      );
+    }
+    return sections.join('\n\n');
   }
 
   String get timestampLabel {

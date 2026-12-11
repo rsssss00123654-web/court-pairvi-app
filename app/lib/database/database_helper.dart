@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../models/ocr_source_audit.dart';
 import '../models/case_register_tools.dart';
 import '../models/witness_edit_plan.dart';
 import '../models/witness_event.dart';
@@ -127,7 +128,7 @@ class DatabaseHelper {
     return db.query(
       AuditTrailService.tableName,
       where: "(entity_type = 'case' AND entity_id = ? "
-          "AND event_type IN ('case.created', 'case.updated', 'case.imported', "
+          "AND event_type IN ('case.created', 'case.updated', 'case.imported', 'case.ocr_confirmed', "
           "'case_checklist.initialized', 'case_checklist.item_added', "
           "'case_checklist.item_updated', 'case_checklist.item_deleted', 'case.transferred', 'case.reopened', 'case.archived', 'case.unarchived', 'case.deleted', 'case.restored', 'case.purged', 'case.related_linked', 'case.related_unlinked')) "
           "OR (entity_type = 'accused_group' AND entity_id = ? "
@@ -1085,7 +1086,14 @@ class DatabaseHelper {
     Set<int>? expectedWitnessIds,
     required List<AttachmentItem> attachments,
     int? sourceDraftId,
+    List<OcrFieldAudit> ocrAudit = const [],
+    String? ocrCorrectionReason,
   }) async {
+    final reason = ocrCorrectionReason?.trim();
+    if (ocrAudit.any((entry) => entry.corrected) &&
+        (reason == null || reason.isEmpty || reason.length > 500)) {
+      throw ArgumentError('OCR सुधार का कारण 1 से 500 अक्षरों के बीच होना चाहिए।');
+    }
     for (final attachment in attachments.where((item) => item.storageKind == 'vault')) {
       if (attachment.vaultId == null ||
           !await AttachmentVaultService.instance.isAvailableVaultFile(attachment.filePath)) {
@@ -1105,16 +1113,22 @@ class DatabaseHelper {
         if (draft.isEmpty) throw StateError('ड्राफ्ट अब उपलब्ध नहीं है; केस सुरक्षित नहीं हुआ।');
         if (item.id != null) throw StateError('ड्राफ्ट को केवल नए मुकदमे में बदला जा सकता है।');
       }
+      Map<String, Object?> previousCase = const {};
       if (item.id != null) {
         final currentRows = await txn.query(
           tableCases,
-          columns: ['court_name', 'disposal_status', 'disposal_note', 'archived_at_utc', 'deleted_at_utc'],
+          columns: {
+            'court_name', 'disposal_status', 'disposal_note', 'archived_at_utc', 'deleted_at_utc',
+            for (final entry in ocrAudit)
+              if (OcrFieldAudit.caseColumns[entry.field] case final column?) column,
+          }.toList(),
           where: 'id = ?',
           whereArgs: [item.id],
           limit: 1,
         );
         if (currentRows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; बदलाव सुरक्षित नहीं हुए।');
         final current = currentRows.first;
+        previousCase = current;
         if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
           throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
         }
@@ -1177,6 +1191,23 @@ class DatabaseHelper {
           'attachment_count': attachments.length,
         },
       );
+      if (ocrAudit.isNotEmpty) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'case.ocr_confirmed',
+          entityType: 'case',
+          entityId: '$caseId',
+          details: {
+            'fields': [
+              for (final entry in ocrAudit)
+                entry.toAudit(
+                  correctionReason: reason,
+                  previousValue: previousCase[OcrFieldAudit.caseColumns[entry.field]]?.toString(),
+                ),
+            ],
+          },
+        );
+      }
       return caseId;
     });
   }
