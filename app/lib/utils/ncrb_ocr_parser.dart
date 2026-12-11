@@ -38,7 +38,9 @@ class _NcrbParser {
   static String? header(String s) {
     final v = norm(s).toLowerCase();
     if (RegExp(r'^(?:s\.?\s*no\.?|serial|क्र\.?\s*सं\.?|क्रमांक)').hasMatch(v)) return 'serial';
-    if (RegExp(r"^(?:relative.s\s+name|father.s?\s+name|husband.s?\s+name|पिता|पति|रिश्तेदार)").hasMatch(v)) return 'relative';
+    if (RegExp(r'^(?:father|पिता)').hasMatch(v) && !v.contains('husband') && !v.contains('पति')) return 'father';
+    if (RegExp(r'^(?:husband|पति)').hasMatch(v)) return 'husband';
+    if (RegExp(r"^(?:relative.s\s+name|father|रिश्तेदार)").hasMatch(v)) return 'relative';
     if (RegExp(r'^(?:name|नाम|mob(?:ile)?\s*no)').hasMatch(v)) return 'name';
     if (RegExp(r'^(?:alias|उपनाम)').hasMatch(v)) return 'alias';
     if (RegExp(r'^(?:present\s+address|address|वर्तमान\s+पता|पता)').hasMatch(v)) return 'address';
@@ -68,11 +70,13 @@ class _NcrbParser {
     }
     // Only a form marker plus consecutive row numbering and the previous
     // explicit table schema permit a headerless continuation.
-    if (kind.isNotEmpty && previous?.kind == kind && previous?.columns != null && previous?.serial != null) {
+    if (kind.isNotEmpty && !_number.hasMatch(text) && previous?.kind == kind && previous?.columns != null && previous?.serial != null) {
       final prior = previous!;
-      final firstRow = lines.map(cells).where((c) => c.length == prior.columns!.length && _serial.hasMatch(PrintedOcrParser.digits(c.first))).firstOrNull;
+      final matches = lines.map(cells).where((c) => c.length == prior.columns!.length && _serial.hasMatch(PrintedOcrParser.digits(c.first)));
+      final firstRow = matches.isEmpty ? null : matches.first;
       if (firstRow != null && int.tryParse(PrintedOcrParser.digits(firstRow.first).replaceAll(RegExp(r'[.)]'), '')) == prior.serial! + 1) {
         columns = prior.columns;
+        lastSerial = prior.serial;
         group = prior.witnessTable ? 'witness' : prior.accusedTable ? 'accused' : null;
         witnessTable = group == 'witness';
         accusedTable = group == 'accused';
@@ -121,8 +125,8 @@ class _NcrbParser {
         offenceTable = false;
       }
       if (_excluded.hasMatch(line) || _stop.hasMatch(line)) { group = null; columns = null; lastSerial = null; continue; }
-      if (_witness.hasMatch(line)) { group = 'witness'; witnessTable = true; columns = null; lastSerial = null; continue; }
-      if (_accused.hasMatch(line)) { group = 'accused'; accusedTable = true; columns = null; lastSerial = null; continue; }
+      if (_witness.hasMatch(line)) { group = 'witness'; witnessTable = true; accusedTable = false; columns = null; lastSerial = null; continue; }
+      if (_accused.hasMatch(line)) { group = 'accused'; accusedTable = true; witnessTable = false; columns = null; lastSerial = null; continue; }
       if (group == null) continue;
       final c = cells(raw);
       final keys = c.map(header).toList();
@@ -142,10 +146,10 @@ class _NcrbParser {
       final phone = mobileMatches.length == 1 ? mobileMatches.single.group(1) : null;
       if (row['phone'] == null && phone != null) name = norm(name.replaceAll(_phone, ' '));
       if (!PrintedOcrParser._nameOnly(name)) { columns = null; continue; }
-      final relativeRaw = norm(row['relative'] ?? '');
+      final relativeRaw = norm(row['relative'] ?? row['father'] ?? row['husband'] ?? '');
       final relativeMatch = RegExp(r'^(पिता(?:\s*का\s*नाम)?|पति(?:\s*का\s*नाम)?|father(?:.s)?(?:\s+name)?|husband(?:.s)?(?:\s+name)?)\s*[:：\-–]?\s*(.+)$', caseSensitive: false).firstMatch(relativeRaw);
       final relative = relativeMatch?.group(2) ?? relativeRaw;
-      final relationship = relativeMatch == null ? null : RegExp(r'^(?:पति|husband)', caseSensitive: false).hasMatch(relativeMatch.group(1)!) ? 'पति' : 'पिता';
+      final relationship = relativeMatch == null ? (row['father'] != null ? 'पिता' : row['husband'] != null ? 'पति' : null) : RegExp(r'^(?:पति|husband)', caseSensitive: false).hasMatch(relativeMatch.group(1)!) ? 'पति' : 'पिता';
       final address = norm(row['address'] ?? '');
       final identity = LegalPersonIdentity(name: name, relativeName: relative.isEmpty ? null : relative,
         relationship: relationship, residence: address.isEmpty ? null : address);
