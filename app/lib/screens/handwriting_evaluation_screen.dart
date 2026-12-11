@@ -1,21 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import '../utils/ocr_helper.dart';
-import '../utils/handwriting_evaluation.dart';
 
-/// Evaluation is deliberately separate from case editing. Raw text and
-/// reference remain in memory; there is no apply, export or save action.
+import '../utils/handwriting_evaluation.dart';
+import '../utils/ocr_helper.dart';
+
+/// The transcriptions and reference are used only for this evaluation screen.
 class HandwritingEvaluationScreen extends StatefulWidget {
   const HandwritingEvaluationScreen({super.key});
 
   @override
-  State<HandwritingEvaluationScreen> createState() => _HandwritingEvaluationScreenState();
+  State<HandwritingEvaluationScreen> createState() =>
+      _HandwritingEvaluationScreenState();
 }
 
-class _HandwritingEvaluationScreenState extends State<HandwritingEvaluationScreen> {
+class _HandwritingEvaluationScreenState
+    extends State<HandwritingEvaluationScreen> {
   final _reference = TextEditingController();
-  HandwritingSample? _sample;
-  HandwritingMetrics? _metrics;
+  final _candidate = TextEditingController();
+  Map<HandwritingBaseline, HandwritingSample?>? _samples;
+  Map<HandwritingBaseline, HandwritingMetrics> _metrics = {};
+  HandwritingMetrics? _candidateMetrics;
+  bool _includeCandidate = false;
   bool _busy = false;
   bool _failed = false;
   String _language = 'hi';
@@ -25,13 +30,17 @@ class _HandwritingEvaluationScreenState extends State<HandwritingEvaluationScree
     setState(() {
       _busy = true;
       _failed = false;
-      _sample = null;
-      _metrics = null;
-      _reference.clear();
     });
     try {
-      final result = await OcrHelper.scanHandwriting(source);
-      if (mounted) setState(() => _sample = result);
+      final samples = await OcrHelper.scanHandwriting(source);
+      if (!mounted || samples == null) return;
+      setState(() {
+        _samples = samples;
+        _reference.clear();
+        _candidate.clear();
+        _includeCandidate = false;
+        _clearMetrics();
+      });
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     } finally {
@@ -39,73 +48,166 @@ class _HandwritingEvaluationScreenState extends State<HandwritingEvaluationScree
     }
   }
 
+  void _clearMetrics() {
+    _metrics = {};
+    _candidateMetrics = null;
+  }
+
+  bool get _canCompare =>
+      !_busy &&
+      _reference.text.trim().isNotEmpty &&
+      _reference.text.length <= HandwritingMetrics.maxCodeUnits &&
+      (!_includeCandidate ||
+          _candidate.text.length <= HandwritingMetrics.maxCodeUnits) &&
+      (_includeCandidate ||
+          _samples?.values.any((sample) => sample != null) == true);
+
   void _compare() {
-    final sample = _sample;
-    if (sample == null || _reference.text.trim().isEmpty) return;
+    final samples = _samples;
+    if (samples == null || !_canCompare) return;
+    final reference = _reference.text;
     setState(() {
-      _metrics = HandwritingMetrics.compare(_reference.text, sample.text);
+      _metrics = {
+        for (final entry in samples.entries)
+          if (entry.value case final sample?)
+            entry.key: HandwritingMetrics.compare(reference, sample.text),
+      };
+      _candidateMetrics = _includeCandidate
+          ? HandwritingMetrics.compare(reference, _candidate.text)
+          : null;
     });
   }
 
   @override
   void dispose() {
     _reference.dispose();
+    _candidate.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final sample = _sample;
-    final metrics = _metrics;
+    final samples = _samples;
+    final candidateMetrics = _candidateMetrics;
     return Scaffold(
       appBar: AppBar(title: const Text('हस्तलेखन OCR परीक्षण')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('प्रयोगात्मक परीक्षण — अभी हस्तलिखित फोटो की विश्वसनीय पहचान प्रमाणित नहीं है। केवल कृत्रिम या पहचान हटाए गए नमूने इस्तेमाल करें। यह स्क्रीन मुकदमे में कोई जानकारी नहीं भरेगी।'),
-        const SizedBox(height: 12),
-        const Text('इंजन: मौजूदा ML Kit Devanagari; यह विशेष हस्तलेखन मॉडल नहीं है।'),
-        DropdownButton<String>(
-          value: _language,
-          items: const [
-            DropdownMenuItem(value: 'hi', child: Text('हिंदी नमूना')),
-            DropdownMenuItem(value: 'en', child: Text('English sample')),
-            DropdownMenuItem(value: 'mixed', child: Text('मिश्रित नमूना')),
-          ],
-          onChanged: _busy ? null : (value) {
-            if (value != null) setState(() {
-              _language = value;
-              _metrics = null;
-            });
-          },
-        ),
-        Wrap(spacing: 8, children: [
-          FilledButton(onPressed: _busy ? null : () => _scan(ImageSource.camera), child: const Text('कैमरा')),
-          OutlinedButton(onPressed: _busy ? null : () => _scan(ImageSource.gallery), child: const Text('फोटो')),
-        ]),
-        if (_busy) const LinearProgressIndicator(),
-        if (_failed) const Text('परीक्षण विफल। दूसरी फोटो चुनें। कोई रिकॉर्ड नहीं बदला।'),
-        if (sample != null) ...[
-          const SizedBox(height: 12),
-          Text('OCR समय: ${sample.inferenceMs} ms (केवल पहचान)'),
-          const Text('इंजन से निकला पाठ:'),
-          SelectableText(sample.text.isEmpty ? 'कोई पाठ नहीं मिला' : sample.text),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _reference,
-            maxLength: 2000,
-            minLines: 3,
-            maxLines: 6,
-            decoration: const InputDecoration(labelText: 'फोटो में वास्तव में लिखा सही पाठ'),
-            onChanged: (_) => setState(() => _metrics = null),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text(
+            'केवल कृत्रिम या पहचान हटाए गए नमूने इस्तेमाल करें। '
+            'एक ही फोटो पर दोनों ML Kit इंजन चलेंगे।',
           ),
-          FilledButton(onPressed: _reference.text.trim().isEmpty || _reference.text.length > HandwritingMetrics.maxCodeUnits ? null : _compare,
-              child: const Text('त्रुटि दर मापें')),
-          if (metrics != null) ...[
-            Text('CER: ${(metrics.cer * 100).toStringAsFixed(1)}% (${metrics.characterErrors}/${metrics.referenceCharacters})'),
-            Text('WER: ${(metrics.wer * 100).toStringAsFixed(1)}% (${metrics.wordErrors}/${metrics.referenceWords})'),
-            const Text('कम त्रुटि दर बेहतर है। यह केवल इस नमूने का परिणाम है; मॉडल की समग्र सटीकता या अनुमोदन नहीं।'),
+          DropdownButton<String>(
+            value: _language,
+            items: const [
+              DropdownMenuItem(value: 'hi', child: Text('हिंदी नमूना')),
+              DropdownMenuItem(value: 'en', child: Text('English sample')),
+              DropdownMenuItem(value: 'mixed', child: Text('मिश्रित नमूना')),
+            ],
+            onChanged: _busy
+                ? null
+                : (value) {
+                    if (value != null) setState(() => _language = value);
+                  },
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              FilledButton(
+                onPressed: _busy ? null : () => _scan(ImageSource.camera),
+                child: const Text('कैमरा'),
+              ),
+              OutlinedButton(
+                onPressed: _busy ? null : () => _scan(ImageSource.gallery),
+                child: const Text('फोटो'),
+              ),
+            ],
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          if (_failed) const Text('नई फोटो का परीक्षण विफल। दूसरी फोटो चुनें।'),
+          if (samples != null) ...[
+            for (final entry in samples.entries) ...[
+              const SizedBox(height: 12),
+              Text(entry.key.label),
+              if (entry.value case final sample?) ...[
+                Text('पहचान का समय: ${sample.inferenceMs} ms'),
+                SelectableText(
+                  sample.text.isEmpty ? 'कोई पाठ नहीं मिला' : sample.text,
+                ),
+              ] else
+                const Text('इंजन विफल रहा या उसके पाठ की सीमा पार हुई।'),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _reference,
+              enabled: !_busy,
+              maxLength: HandwritingMetrics.maxCodeUnits,
+              minLines: 3,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                labelText: 'फोटो में वास्तव में लिखा सही पाठ',
+              ),
+              onChanged: (_) => setState(_clearMetrics),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'दूसरे ऑफ़लाइन मॉडल का परिणाम भी तुलना में लें',
+              ),
+              value: _includeCandidate,
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() {
+                      _includeCandidate = value ?? false;
+                      _clearMetrics();
+                    }),
+            ),
+            if (_includeCandidate)
+              TextField(
+                controller: _candidate,
+                enabled: !_busy,
+                maxLength: HandwritingMetrics.maxCodeUnits,
+                minLines: 2,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  labelText: 'उसी फोटो पर मिले मॉडल का मूल पाठ',
+                  helperText: 'मॉडल को कोई पाठ न मिले तो यह बॉक्स खाली रखें।',
+                ),
+                onChanged: (_) => setState(_clearMetrics),
+              ),
+            FilledButton(
+              onPressed: _canCompare ? _compare : null,
+              child: const Text('त्रुटि दर मापें'),
+            ),
+            for (final entry in _metrics.entries)
+              _MetricsResult(entry.key.label, entry.value),
+            if (candidateMetrics != null)
+              _MetricsResult('अलग ऑफ़लाइन मॉडल', candidateMetrics),
           ],
         ],
-      ]),
+      ),
+    );
+  }
+}
+
+class _MetricsResult extends StatelessWidget {
+  const _MetricsResult(this.label, this.metrics);
+
+  final String label;
+  final HandwritingMetrics metrics;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(label),
+      subtitle: Text(
+        'CER: ${(metrics.cer * 100).toStringAsFixed(1)}% '
+        '(${metrics.characterErrors}/${metrics.referenceCharacters})\n'
+        'WER: ${(metrics.wer * 100).toStringAsFixed(1)}% '
+        '(${metrics.wordErrors}/${metrics.referenceWords})',
+      ),
     );
   }
 }
