@@ -12,7 +12,9 @@ class OcrImageTools {
     }
   }
 
-  static Future<bool> hasLowContrast(ui.Image image) async {
+  static Future<({bool lowContrast, bool soft, int skew})> assess(
+    ui.Image image,
+  ) async {
     const side = 96;
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawImageRect(
@@ -27,6 +29,7 @@ class OcrImageTools {
       try {
         final bytes = (await sample.toByteData())!.buffer.asUint8List();
         final levels = List<int>.filled(256, 0);
+        final luminance = <int>[];
         for (var index = 0; index < bytes.length; index += 4) {
           final level =
               (bytes[index] * 77 +
@@ -34,6 +37,7 @@ class OcrImageTools {
                   bytes[index + 2] * 29) >>
               8;
           levels[level]++;
+          luminance.add(level);
         }
         int percentile(int rank) {
           var count = 0;
@@ -44,9 +48,52 @@ class OcrImageTools {
           return 255;
         }
 
-        return percentile(side * side * 99 ~/ 100) -
-                percentile(side * side ~/ 100) <
-            28;
+        final dark = percentile(side * side ~/ 100);
+        final light = percentile(side * side * 99 ~/ 100);
+        final lowContrast = light - dark < 28;
+        var edges = 0;
+        var strength = 0;
+        final ink = <({int x, int y})>[];
+        for (var y = 4; y < side - 4; y++) {
+          for (var x = 4; x < side - 4; x++) {
+            final i = y * side + x;
+            final delta = math.max(
+              (luminance[i + 1] - luminance[i]).abs(),
+              (luminance[i + side] - luminance[i]).abs(),
+            );
+            if (delta >= 8) {
+              edges++;
+              strength += delta;
+            }
+            if (luminance[i] < (light + dark) ~/ 2) ink.add((x: x, y: y));
+          }
+        }
+        double score(int angle) {
+          final shift = math.tan(angle * math.pi / 180);
+          final rows = List<int>.filled(side + 24, 0);
+          for (final point in ink) {
+            rows[point.y + 12 + ((point.x - side / 2) * shift).round()]++;
+          }
+          return rows.fold<double>(0, (sum, count) => sum + count * count);
+        }
+
+        var skew = 0;
+        if (!lowContrast && ink.length >= 90 && ink.length < side * side ~/ 3) {
+          final baseline = score(0);
+          var best = baseline * 1.12;
+          for (var angle = -10; angle <= 10; angle++) {
+            final value = score(angle);
+            if (value > best) {
+              best = value;
+              skew = angle;
+            }
+          }
+        }
+        return (
+          lowContrast: lowContrast,
+          soft: !lowContrast && (edges < 40 || strength < edges * 19),
+          skew: skew,
+        );
       } finally {
         sample.dispose();
       }
@@ -59,6 +106,7 @@ class OcrImageTools {
     ui.Image image,
     ui.Rect area, {
     int turns = 0,
+    double fineDegrees = 0,
     int maxSide = 2400,
   }) async {
     final source = area.intersect(
@@ -71,11 +119,16 @@ class OcrImageTools {
     );
     final width = math.max(1, (source.width * scale).round());
     final height = math.max(1, (source.height * scale).round());
-    final odd = turns.isOdd;
+    final angle = (turns * 90 + fineDegrees) * math.pi / 180;
+    final sine = math.sin(angle).abs();
+    final cosine = math.cos(angle).abs();
+    final outputWidth = (width * cosine + height * sine - 1e-8).ceil();
+    final outputHeight = (width * sine + height * cosine - 1e-8).ceil();
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
-    canvas.translate((odd ? height : width) / 2, (odd ? width : height) / 2);
-    canvas.rotate(turns * math.pi / 2);
+    canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
+    canvas.translate(outputWidth / 2, outputHeight / 2);
+    canvas.rotate(angle);
     canvas.drawImageRect(
       image,
       source,
@@ -89,10 +142,7 @@ class OcrImageTools {
     );
     final picture = recorder.endRecording();
     try {
-      final output = await picture.toImage(
-        odd ? height : width,
-        odd ? width : height,
-      );
+      final output = await picture.toImage(outputWidth, outputHeight);
       try {
         final data = (await output.toByteData(format: ui.ImageByteFormat.png))!;
         return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);

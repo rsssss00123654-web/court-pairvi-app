@@ -173,6 +173,12 @@ class CaseAuditTimelineItem {
           '${rowNumber is int ? '$label ($rowNumber)' : label} — $saved',
           'दस्तावेज़ SHA-256: $document',
           'पृष्ठ $page, पंक्ति $line',
+          if (row['continuation'] case {
+            'page': final int nextPage,
+            'line': final int nextLine,
+            'document': final String nextDocument,
+          })
+            'जारी स्रोत: पृष्ठ $nextPage, पंक्ति $nextLine • SHA-256: $nextDocument',
           if (confirmation != null)
             'पुष्टि: ${confirmation.toLocal().toString().substring(0, 16)}',
           if (previous is String && previous.isNotEmpty) 'पिछला मान: $previous',

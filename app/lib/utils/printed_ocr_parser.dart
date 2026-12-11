@@ -14,8 +14,9 @@ class OcrCandidate {
   final int line;
   final String? phone, role;
   final int page;
+  final int? continuedPage, continuedLine;
   final LegalPersonIdentity? identity;
-  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.page = 1, this.identity});
+  const OcrCandidate(this.key, this.value, this.rawLine, this.line, {this.phone, this.role, this.page = 1, this.identity, this.continuedPage, this.continuedLine});
   bool get isPerson => key == 'witness' || key == 'accused';
   String get confidence => 'UNKNOWN';
 }
@@ -136,11 +137,47 @@ class PrintedOcrParser {
     ({String group, int serial})? previous;
     var unresolved = 0;
     for (var i = 0; i < pages.length; i++) {
-      final parsed = _parse(pages[i], previous: previous);
+      final input = pages[i];
+      final lines = input.split(RegExp(r'\r?\n'));
+      final prior = previous;
+      if (prior != null && all.isNotEmpty && all.last.isPerson &&
+          all.last.page == i && all.last.key == prior.group) {
+        final heading = lines.indexWhere((line) => line.trim().isNotEmpty);
+        if (heading >= 0 && _continuedHeading.hasMatch(lines[heading].trim())) {
+          final otherGroup = prior.group == 'witness' ? 'accused' : 'witness';
+          var next = heading + 1;
+          while (next < lines.length && lines[next].trim().isEmpty) {
+            next++;
+          }
+          if (next < lines.length && !lines[heading].trim().toLowerCase().startsWith(otherGroup)) {
+            final continued = _numberedRow.firstMatch(lines[next].trim());
+            final detail = continued?.group(2);
+            final last = all.last;
+            final firstRow = _numberedRow.firstMatch(last.rawLine.split('\n').first);
+            if (continued != null && detail != null && firstRow != null &&
+                int.parse(digits(continued.group(1)!)) == prior.serial &&
+                _indentedPersonDetail.hasMatch(' $detail')) {
+              final original = last.rawLine.replaceFirst(firstRow.group(0)!, firstRow.group(2)!);
+              final identity = LegalAliasParser.parse(
+                '${original.replaceAll("\n", " ")} $detail',
+              );
+              if (identity != null && identity.name == last.value) {
+                all[all.length - 1] = OcrCandidate(
+                  last.key, last.value, last.rawLine, last.line,
+                  page: last.page, identity: identity, role: last.role, phone: last.phone,
+                  continuedPage: i + 1, continuedLine: next + 1,
+                );
+                lines[next] = '';
+              }
+            }
+          }
+        }
+      }
+      final parsed = _parse(lines.join('\n'), previous: previous);
       final page = i + 1;
       previous = parsed.continuation;
       unresolved += parsed.draft.unresolvedPersonRows;
-      raw.add('--- पृष्ठ $page ---\n${parsed.draft.rawText}');
+      raw.add('--- पृष्ठ $page ---\n$input');
       for (final c in parsed.draft.candidates) {
         all.add(OcrCandidate(c.key, c.value, c.rawLine, c.line,
             phone: c.phone, role: c.role, page: page, identity: c.identity));

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -8,12 +9,13 @@ import '../utils/ocr_image_tools.dart';
 Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
   final image = await OcrImageTools.decode(bytes);
   try {
-    final lowContrast = await OcrImageTools.hasLowContrast(image);
+    final quality = await OcrImageTools.assess(image);
     if (!context.mounted) return null;
     var horizontal = const RangeValues(0, 1);
     var vertical = const RangeValues(0, 1);
     var turns = 0;
-    final selected = await showDialog<(ui.Rect, int)>(
+    var fine = 0.0;
+    final selected = await showDialog<(ui.Rect, int, double)>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) {
@@ -84,17 +86,38 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
                       label: Text('घुमाव: ${turns * 90}°'),
                       onPressed: () => update(() => turns = (turns + 1) % 4),
                     ),
-                    if (turns != 0)
+                    if (quality.skew.abs() >= 2)
+                      TextButton(
+                        onPressed: () =>
+                            update(() => fine = quality.skew.toDouble()),
+                        child: Text('टेढ़ापन मिला। सुझाव: ${quality.skew}°'),
+                      ),
+                    Text('बारीक घुमाव: ${fine.round()}°'),
+                    Slider(
+                      value: fine,
+                      min: -12,
+                      max: 12,
+                      divisions: 24,
+                      onChanged: (value) => update(() => fine = value),
+                    ),
+                    if (turns != 0 || fine != 0)
                       SizedBox(
                         height: 100,
                         child: RotatedBox(
                           quarterTurns: turns,
-                          child: RawImage(image: image, fit: BoxFit.contain),
+                          child: Transform.rotate(
+                            angle: fine * math.pi / 180,
+                            child: RawImage(image: image, fit: BoxFit.contain),
+                          ),
                         ),
                       ),
-                    if (lowContrast)
+                    if (quality.lowContrast)
                       const Text(
                         'फोटो में पाठ और पृष्ठ का रंग बहुत पास है। बेहतर रोशनी में फिर से फोटो लें।',
+                      ),
+                    if (quality.soft)
+                      const Text(
+                        'पाठ धुंधला हो सकता है। फ़ोकस जाँचें या फोटो दोबारा लें।',
                       ),
                     if (width < 480 || height < 320)
                       const Text(
@@ -121,6 +144,7 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
                           crop.bottom * image.height,
                         ),
                         turns,
+                        fine,
                       )),
                 child: const Text('स्कैन करें'),
               ),
@@ -130,7 +154,12 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
       ),
     );
     if (selected == null) return null;
-    return await OcrImageTools.crop(image, selected.$1, turns: selected.$2);
+    return await OcrImageTools.crop(
+      image,
+      selected.$1,
+      turns: selected.$2,
+      fineDegrees: selected.$3,
+    );
   } finally {
     image.dispose();
   }

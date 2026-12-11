@@ -90,6 +90,31 @@ class OcrHelper {
     }
   }
 
+  /// Restores visible cell gaps when the recognizer collapses them to one space.
+  /// The person parser still requires a recognized heading and column names.
+  static String _layoutText(RecognizedText result) {
+    final lines = result.blocks.expand((block) => block.lines).toList();
+    final original = result.text.split('\n');
+    if (original.length != lines.length) return result.text;
+    for (var index = 0; index < lines.length; index++) {
+      final line = lines[index];
+      if (original[index].contains(RegExp(r' {2,}'))) continue;
+      if (line.text.trim() != original[index].trim() ||
+          line.elements.length < 2 || line.boundingBox.height <= 0) continue;
+      final words = line.elements;
+      if (OcrPagePreview.lineKey(words.map((word) => word.text).join(' ')) !=
+          OcrPagePreview.lineKey(line.text)) continue;
+      final formatted = StringBuffer(words.first.text);
+      for (var i = 1; i < words.length; i++) {
+        final gap = words[i].boundingBox.left - words[i - 1].boundingBox.right;
+        formatted.write(gap >= line.boundingBox.height * 0.8 ? '  ' : ' ');
+        formatted.write(words[i].text);
+      }
+      original[index] = formatted.toString();
+    }
+    return original.join('\n');
+  }
+
   static Future<OcrPagePreview> _preview(File file, RecognizedText result) async {
     final image = await OcrImageTools.decode(await file.readAsBytes());
     try {
@@ -150,11 +175,12 @@ class OcrHelper {
         }
         final result = await recognizer.processImage(InputImage.fromFilePath(input.path));
         previews[pages.length + 1] = await _preview(input, result);
-        totalChars += result.text.length;
+        final layout = _layoutText(result);
+        totalChars += layout.length;
         if (totalChars > PrintedOcrParser.maxTextChars) {
           throw ArgumentError('OCR text too large');
         }
-        pages.add(result.text);
+        pages.add(layout);
         onProgress?.call(pages.length, photos.length);
       }
       return PrintedOcrParser.parsePages(pages).withSourceDocuments(documents, fromPhotos: true, previews: previews);
@@ -237,7 +263,7 @@ class OcrHelper {
               InputImage.fromFilePath(image.path),
             );
             previews[page.pageNumber] = await _preview(image, result);
-            return result.text;
+            return _layoutText(result);
           } finally {
             if (await image.exists()) await image.delete();
           }
