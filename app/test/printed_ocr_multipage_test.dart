@@ -90,6 +90,24 @@ void main() {
     );
   });
 
+  test('same serial and labeled continuation keeps both source pages', () {
+    final draft = PrintedOcrParser.parsePages([
+      'साक्षीगण:\n1. राम कुमार',
+      'जारी:\n1. निवासी ग्राम रामपुर\n2. मोहन लाल',
+    ]);
+    expect(draft.candidates.map((item) => item.value), [
+      'राम कुमार',
+      'मोहन लाल',
+    ]);
+    final first = draft.candidates.first;
+    expect(first.identity?.residence, 'ग्राम रामपुर');
+    expect(
+      (first.page, first.line, first.continuedPage, first.continuedLine),
+      (1, 2, 2, 2),
+    );
+    expect(draft.candidates.last.line, 3);
+  });
+
   test('page and text limits fail instead of truncating', () {
     expect(() => PrintedOcrParser.parsePages([]), throwsArgumentError);
     expect(

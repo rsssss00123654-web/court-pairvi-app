@@ -7,6 +7,7 @@ class OcrSourceSelection {
     required this.confirmedAt,
     required this.accepted,
     this.previous = '',
+    this.continuation,
   });
 
   final String document;
@@ -15,6 +16,7 @@ class OcrSourceSelection {
   final DateTime confirmedAt;
   final Map<String, String> accepted;
   final String previous;
+  final Map<String, Object>? continuation;
 
   static OcrSourceSelection? fromDraft(Object? value) {
     if (value is! Map) return null;
@@ -37,7 +39,21 @@ class OcrSourceSelection {
         accepted.entries.any((e) => e.key is! String || e.value is! String)) {
       return null;
     }
+    final next = value['continuation'];
+    final nextDocument = next is Map ? next['document'] : null;
+    final nextPage = next is Map ? next['page'] : null;
+    final nextLine = next is Map ? next['line'] : null;
     return OcrSourceSelection(
+      continuation:
+          nextDocument is String &&
+              RegExp(r'^[a-f0-9]{64}$').hasMatch(nextDocument) &&
+              nextPage is int &&
+              nextPage >= 1 &&
+              nextPage <= 20 &&
+              nextLine is int &&
+              nextLine > 0
+          ? {'document': nextDocument, 'page': nextPage, 'line': nextLine}
+          : null,
       document: document,
       page: page,
       line: line,
@@ -54,11 +70,25 @@ class OcrSourceSelection {
     'confirmed_at': confirmedAt.toUtc().toIso8601String(),
     'accepted': accepted,
     'previous': previous,
+    if (continuation != null) 'continuation': continuation!,
   };
 }
 
 class OcrFieldAudit {
   OcrFieldAudit(this.field, this.source, this.saved, {this.personRow});
+
+  static const legalDocumentFields = {
+    'order_no',
+    'order_date',
+    'order_text',
+    'summons_no',
+    'summons_date',
+    'summons',
+    'warrant_no',
+    'warrant_date',
+    'warrant',
+    'service_date',
+  };
 
   static const caseColumns = {
     'case_no': 'mukadma_no',

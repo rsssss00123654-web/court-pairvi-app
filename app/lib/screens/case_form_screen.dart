@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
@@ -230,7 +231,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
     final sources = payload['ocrSources'];
     if (sources is Map) {
-      for (final key in OcrFieldAudit.caseColumns.keys) {
+      for (final key in {...OcrFieldAudit.caseColumns.keys, ...OcrFieldAudit.legalDocumentFields}) {
         final source = OcrSourceSelection.fromDraft(sources[key]);
         if (source != null) _ocrSources[key] = source;
       }
@@ -607,6 +608,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
   String _ocrCurrent(OcrCandidate c) {
+    if (OcrFieldAudit.legalDocumentFields.contains(c.key)) {
+      return _ocrSources[c.key]?.accepted['value'] ?? '';
+    }
     if (_ocrTextFields.containsKey(c.key)) return _ocrTextFields[c.key]!.text;
     switch (c.key) {
       case 'court': return _courtName == 'अन्य (मैन्युअल लिखें)' ? _customCourtCtrl.text : _courtName;
@@ -620,6 +624,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   }
 
   bool _ocrCanApply(OcrCandidate c) {
+    if (OcrFieldAudit.legalDocumentFields.contains(c.key)) return true;
     if (c.key == 'court') return widget.existingCase == null && c.value.length <= 120 && c.value != 'अन्य (मैन्युअल लिखें)';
     if (c.key == 'stage') return AppConstants.stages.contains(c.value);
     if (c.key == 'file_category') return AppConstants.fileCategories.contains(c.value);
@@ -679,6 +684,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       page: c.page,
       line: c.line,
       confirmedAt: confirmedAt,
+      continuation: c.continuedPage == null ? null : {
+        'document': draft.sourceDocuments[c.continuedPage! - 1],
+        'page': c.continuedPage!,
+        'line': c.continuedLine!,
+      },
       accepted: {
         'value': c.value.trim(),
         if (c.role?.trim().isNotEmpty == true) 'role': c.role!.trim(),
@@ -719,7 +729,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     setState(() => _ocrProgress = (completed: completed, total: total));
   }
 
-  Future<void> _showOcrSource(OcrPagePreview preview, OcrCandidate candidate) async {
+  Future<void> _showOcrSource(OcrPagePreview preview, OcrCandidate candidate, {
+    OcrPagePreview? continuation,
+  }) async {
     final region = preview.lines[OcrPagePreview.lineKey(candidate.rawLine)];
     var bytes = preview.bytes;
     var cropped = false;
@@ -744,6 +756,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         if (!cropped) const Text('पूरा पृष्ठ देखें और नीचे लिखी पंक्ति मिलाएँ।'),
         InteractiveViewer(child: Image.memory(bytes)),
         SelectableText(candidate.rawLine),
+        if (continuation != null) ...[
+          Text('जारी स्रोत पृष्ठ ${candidate.continuedPage}'),
+          InteractiveViewer(child: Image.memory(continuation.bytes)),
+        ],
       ])),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('बंद करें'))],
     ));
@@ -843,7 +859,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 secondary: preview == null ? null : IconButton(
                   tooltip: 'मूल स्रोत देखें',
                   icon: const Icon(Icons.image_search),
-                  onPressed: () => unawaited(_showOcrSource(preview, c)),
+                  onPressed: () => unawaited(_showOcrSource(
+                    preview, c, continuation: result.previews[c.continuedPage],
+                  )),
                 ),
                 controlAffinity: ListTileControlAffinity.trailing,
                 value: selected.contains(index),
@@ -852,6 +870,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
                     '${c.identity != null ? "\n${c.identity!.reviewText}\nचयन पर संबंध और पता इसी व्यक्ति के संपादन योग्य फ़ील्ड में भरेंगे।" : ""}'
+                    '${c.continuedPage != null ? "\nजारी स्रोत: पृष्ठ ${c.continuedPage}, पंक्ति ${c.continuedLine}" : ""}'
+                    '${OcrFieldAudit.legalDocumentFields.contains(c.key) ? "\nचयन पर केस के रिकॉर्ड इतिहास में दस्तावेज़ विवरण जुड़ेंगे।" : ""}'
                     '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
                     '${current.isNotEmpty ? "\nवर्तमान: $current" : ""}'
                     '${c.isPerson && duplicateSource(c) ? "\nयह दस्तावेज़ पहले इस्तेमाल हुआ है या इसी स्कैन में दोहराया गया है।" : ""}'
@@ -1261,6 +1281,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final fields = item.toMap();
     final entries = <OcrFieldAudit>[];
     for (final entry in _ocrSources.entries) {
+      if (OcrFieldAudit.legalDocumentFields.contains(entry.key)) {
+        entries.add(OcrFieldAudit(entry.key, entry.value, entry.value.accepted));
+        continue;
+      }
       if (entry.key == 'parties' && _partiesCtrl.text.trim().isEmpty) continue;
       final value = fields[OcrFieldAudit.caseColumns[entry.key]]?.toString();
       if (value == null || value.isEmpty) continue;
@@ -1522,10 +1546,58 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                         if (value == 'handwriting') {
                           unawaited(Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const HandwritingEvaluationScreen())));
                         }
+                        final handwriting = switch (value) {
+                          'handwriting_hi_camera' => (
+                            ImageSource.camera,
+                            TextRecognitionScript.devanagiri,
+                          ),
+                          'handwriting_hi_gallery' => (
+                            ImageSource.gallery,
+                            TextRecognitionScript.devanagiri,
+                          ),
+                          'handwriting_en_camera' => (
+                            ImageSource.camera,
+                            TextRecognitionScript.latin,
+                          ),
+                          'handwriting_en_gallery' => (
+                            ImageSource.gallery,
+                            TextRecognitionScript.latin,
+                          ),
+                          _ => null,
+                        };
+                        if (handwriting != null) {
+                          unawaited(_runOcrJob(() => OcrHelper.scanHandwritingDraft(
+                                handwriting.$1,
+                                script: handwriting.$2,
+                                review: (bytes) => reviewOcrPhoto(context, bytes),
+                              )));
+                        }
                       },
                       itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'pdf', child: Text('PDF OCR (20 पृष्ठ / 20 MB तक)')),
-                        PopupMenuItem(value: 'handwriting', child: Text('हस्तलेखन OCR — प्रयोगात्मक परीक्षण')),
+                        PopupMenuItem(
+                          value: 'pdf',
+                          child: Text('PDF OCR (20 पृष्ठ / 20 MB तक)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting_hi_camera',
+                          child: Text('हस्तलेखन पहचान · हिंदी कैमरा (प्रायोगिक)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting_hi_gallery',
+                          child: Text('हस्तलेखन पहचान · हिंदी फोटो (प्रायोगिक)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting_en_camera',
+                          child: Text('Handwriting · English camera (experimental)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting_en_gallery',
+                          child: Text('Handwriting · English photo (experimental)'),
+                        ),
+                        PopupMenuItem(
+                          value: 'handwriting',
+                          child: Text('हस्तलेखन शुद्धता परीक्षण'),
+                        ),
                       ],
                     ),
                   ],

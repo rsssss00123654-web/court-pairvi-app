@@ -50,6 +50,68 @@ class OcrHelper {
     }
   }
 
+  /// Experimental handwritten-photo route into the normal source-backed OCR
+  /// review. ML Kit is an on-device baseline, not a handwriting-specific HTR
+  /// model; its output is only a draft and must be reviewed before applying.
+  static Future<OcrDraft?> scanHandwritingDraft(
+    ImageSource source, {
+    required TextRecognitionScript script,
+    Future<Uint8List?> Function(Uint8List bytes)? review,
+  }) async {
+    final picked = await _picker.pickImage(
+      source: source,
+      imageQuality: 90,
+      maxWidth: 2400,
+      maxHeight: 3200,
+    );
+    if (picked == null) return null;
+
+    Directory? work;
+    TextRecognizer? recognizer;
+    try {
+      final original = File(picked.path);
+      if (await original.length() > _maxFileBytes) {
+        throw ArgumentError('Image too large');
+      }
+      final document = (await sha256.bind(original.openRead()).first).toString();
+      var input = original;
+      if (review != null) {
+        final selected = await review(await original.readAsBytes());
+        if (selected == null) throw const OcrScanCancelled();
+        work = await (await getTemporaryDirectory()).createTemp(
+          'court-ocr-handwriting-',
+        );
+        input = File(p.join(work.path, 'review.png'));
+        await input.writeAsBytes(selected, flush: true);
+      }
+
+      recognizer = TextRecognizer(script: script);
+      final result = await recognizer.processImage(
+        InputImage.fromFilePath(input.path),
+      );
+      if (result.text.length > PrintedOcrParser.maxTextChars) {
+        throw ArgumentError('OCR text too large');
+      }
+      final preview = await _preview(input, result);
+      final draft = PrintedOcrParser.parsePages([_layoutText(result)]);
+      return draft.withSourceDocuments(
+        [document],
+        fromPhotos: true,
+        previews: {1: preview},
+      );
+    } finally {
+      try {
+        await recognizer?.close();
+      } finally {
+        try {
+          await work?.delete(recursive: true);
+        } finally {
+          await _cleanup(picked.path);
+        }
+      }
+    }
+  }
+
   static Future<HandwritingSample?> _measureHandwriting(
     InputImage image,
     TextRecognitionScript script,
@@ -88,6 +150,31 @@ class OcrHelper {
     } catch (_) {
       // Best effort; do not log sensitive paths.
     }
+  }
+
+  /// Restores visible cell gaps when the recognizer collapses them to one space.
+  /// The person parser still requires a recognized heading and column names.
+  static String _layoutText(RecognizedText result) {
+    final lines = result.blocks.expand((block) => block.lines).toList();
+    final original = result.text.split('\n');
+    if (original.length != lines.length) return result.text;
+    for (var index = 0; index < lines.length; index++) {
+      final line = lines[index];
+      if (original[index].contains(RegExp(r' {2,}'))) continue;
+      if (line.text.trim() != original[index].trim() ||
+          line.elements.length < 2 || line.boundingBox.height <= 0) continue;
+      final words = line.elements;
+      if (OcrPagePreview.lineKey(words.map((word) => word.text).join(' ')) !=
+          OcrPagePreview.lineKey(line.text)) continue;
+      final formatted = StringBuffer(words.first.text);
+      for (var i = 1; i < words.length; i++) {
+        final gap = words[i].boundingBox.left - words[i - 1].boundingBox.right;
+        formatted.write(gap >= line.boundingBox.height * 0.8 ? '  ' : ' ');
+        formatted.write(words[i].text);
+      }
+      original[index] = formatted.toString();
+    }
+    return original.join('\n');
   }
 
   static Future<OcrPagePreview> _preview(File file, RecognizedText result) async {
@@ -150,11 +237,12 @@ class OcrHelper {
         }
         final result = await recognizer.processImage(InputImage.fromFilePath(input.path));
         previews[pages.length + 1] = await _preview(input, result);
-        totalChars += result.text.length;
+        final layout = _layoutText(result);
+        totalChars += layout.length;
         if (totalChars > PrintedOcrParser.maxTextChars) {
           throw ArgumentError('OCR text too large');
         }
-        pages.add(result.text);
+        pages.add(layout);
         onProgress?.call(pages.length, photos.length);
       }
       return PrintedOcrParser.parsePages(pages).withSourceDocuments(documents, fromPhotos: true, previews: previews);
@@ -237,7 +325,7 @@ class OcrHelper {
               InputImage.fromFilePath(image.path),
             );
             previews[page.pageNumber] = await _preview(image, result);
-            return result.text;
+            return _layoutText(result);
           } finally {
             if (await image.exists()) await image.delete();
           }
