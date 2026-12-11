@@ -4,6 +4,29 @@ import 'package:court_pairvi_register/utils/legal_alias_parser.dart';
 import 'package:court_pairvi_register/models/person_details.dart';
 
 void main() {
+  test('witness PNO and mobile stay separate, with no cross-row attachment', () {
+    final d = PrintedOcrParser.parse(
+      'नाम पता साक्षी\n1- राम कुमार\nPNO- 123456789\nMo- 9000000001\n'
+      '2- मोहन लाल\nमोबाइल: 9000000002',
+    );
+    final rows = d.candidates.where((c) => c.key == 'witness').toList();
+    expect(rows.length, 2);
+    expect(rows.first.pno, '123456789');
+    expect(rows.first.phone, '9000000001');
+    expect(rows.last.pno, isNull);
+    expect(rows.last.phone, '9000000002');
+    expect(LegalAliasParser.withPno(rows.first.value, rows.first.pno), 'राम कुमार PNO 123456789');
+  });
+  test('duplicate engine results suppressed, primary same-name rows preserved', () {
+    final d = PrintedOcrParser.parseAlternatives([
+      ['साक्षीगण:\n1. राम कुमार\n2. राम कुमार\nथाना: जैदपुर',
+       'साक्षीगण:\n1. राम कुमार\nथाना: जैदपुर\nअपराध संख्या: 12/2026'],
+    ]);
+    expect(d.pageCount, 1);
+    expect(d.candidates.where((c) => c.key == 'witness').length, 2);
+    expect(d.candidates.where((c) => c.key == 'thana').length, 1);
+    expect(d.candidates.singleWhere((c) => c.key == 'crime_no').alternative, isTrue);
+  });
   test('summons with dash labels and handwritten-style identifiers', () {
     final draft = PrintedOcrParser.parse(
       'सम्मन साक्षी\nकिशोर न्याय बोर्ड, जनपद- बाराबंकी\n'
