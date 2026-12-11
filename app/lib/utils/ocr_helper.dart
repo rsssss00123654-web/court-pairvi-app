@@ -270,7 +270,7 @@ class OcrHelper {
         throw ArgumentError('Too many OCR pages');
       }
       recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
-      final pages = <String>[];
+      final pages = <List<String>>[];
       final documents = <String>[];
       final previews = <int, OcrPagePreview>{};
       var totalChars = 0;
@@ -295,10 +295,40 @@ class OcrHelper {
         if (totalChars > PrintedOcrParser.maxTextChars) {
           throw ArgumentError('OCR text too large');
         }
-        pages.add(layout);
+        // Keep each engine's evidence as separate alternatives on the same page.
+        // Do not splice uncertain characters into legal identifiers.
+        final alternatives = <String>[layout];
+        // An enhanced copy is a second pass, never a replacement of evidence.
+        try {
+          final directory = work ??= await (await getTemporaryDirectory()).createTemp('court-ocr-enhance-');
+          final enhanced = await File(p.join(directory.path, 'enhanced.png')).writeAsBytes(
+            await OcrImageTools.enhance(await input.readAsBytes()));
+          final improved = _layoutText(await recognizer.processImage(InputImage.fromFilePath(enhanced.path)));
+          if (improved.trim().isNotEmpty && improved != layout &&
+              totalChars + improved.length + 1 <= PrintedOcrParser.maxTextChars) {
+            alternatives.add(improved);
+            totalChars += improved.length + 1;
+          }
+        } catch (_) {
+          // Original recognition still works when enhancement is unavailable.
+        }
+        for (final script in [HtrScript.devanagari, HtrScript.latin]) {
+          if (!await HandwritingHtrService.isInstalled(script)) continue;
+          try {
+            final text = await HandwritingHtrService.recognizeFile(input.path, script);
+            if (text.trim().isNotEmpty &&
+                totalChars + text.length + 1 <= PrintedOcrParser.maxTextChars) {
+              alternatives.add(text);
+              totalChars += text.length + 1;
+            }
+          } catch (_) {
+            // Printed OCR remains available if an optional model fails.
+          }
+        }
+        pages.add(alternatives);
         onProgress?.call(pages.length, photos.length);
       }
-      return PrintedOcrParser.parsePages(pages).withSourceDocuments(documents, fromPhotos: true, previews: previews);
+      return PrintedOcrParser.parseAlternatives(pages).withSourceDocuments(documents, fromPhotos: true, previews: previews);
     } finally {
       try {
         await recognizer?.close();

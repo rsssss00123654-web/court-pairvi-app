@@ -21,6 +21,7 @@ import 'handwriting_evaluation_screen.dart';
 import 'ocr_photo_review.dart';
 import '../utils/ocr_image_tools.dart';
 import '../utils/printed_ocr_parser.dart';
+import '../utils/legal_alias_parser.dart';
 
 class _AccusedDraft {
   final TextEditingController nameCtrl;
@@ -28,7 +29,7 @@ class _AccusedDraft {
   PersonDetails details;
   OcrSourceSelection? ocrSource;
   _AccusedDraft({String name = '', this.ocrSource, this.custody = 'ज़मानत पर', this.details = const PersonDetails()})
-      : nameCtrl = TextEditingController(text: name);
+      : nameCtrl = TextEditingController(text: details.combined(name));
 }
 
 class _WitnessDraft {
@@ -49,7 +50,7 @@ class _WitnessDraft {
     String phone = '',
     this.examStatus = 'अपरीक्षित',
     this.summonStatus = 'लंबित',
-  })  : nameCtrl = TextEditingController(text: name),
+  })  : nameCtrl = TextEditingController(text: details.combined(name)),
         roleCtrl = TextEditingController(text: role),
         phoneCtrl = TextEditingController(text: phone);
 }
@@ -321,18 +322,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           'ocrSources': _ocrSources.map((key, source) => MapEntry(key, source.toDraft())),
         'accused': _accusedDrafts
             .map((a) => {
-                  'name': a.nameCtrl.text,
+                  'name': _personName(a.nameCtrl.text),
                   'custody': a.custody,
-                  ...a.details.toMap(),
+                  ..._personDetails(a.nameCtrl.text).toMap(),
                   if (a.ocrSource != null) 'ocrSource': a.ocrSource!.toDraft(),
                 })
             .toList(),
         'witnesses': _witnessDrafts
             .map((w) => {
-                  'name': w.nameCtrl.text,
+                  'name': _personName(w.nameCtrl.text),
                   'role': w.roleCtrl.text,
                   'phone': w.phoneCtrl.text,
-                  ...w.details.toMap(),
+                  ..._personDetails(w.nameCtrl.text).toMap(),
                   if (w.ocrSource != null) 'ocrSource': w.ocrSource!.toDraft(),
                   'examStatus': w.examStatus,
                   'summonStatus': w.summonStatus,
@@ -617,8 +618,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       case 'stage': return _caseStage;
       case 'file_category': return _fileCategory;
       case 'next_date': return _ocrDateText(_nextDate);
-      case 'witness': return _witnessDrafts.any((w) => _ocrNameKey(w.nameCtrl.text) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
-      case 'accused': return _accusedDrafts.any((a) => _ocrNameKey(a.nameCtrl.text) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
+      case 'witness': return _witnessDrafts.any((w) => _ocrNameKey(_personName(w.nameCtrl.text)) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
+      case 'accused': return _accusedDrafts.any((a) => _ocrNameKey(_personName(a.nameCtrl.text)) == _ocrNameKey(c.value)) ? 'समान नाम मौजूद — अलग व्यक्ति हो सकता है' : '';
       default: return '';
     }
   }
@@ -635,6 +636,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     return c.isPerson || _ocrTextFields.containsKey(c.key);
   }
 
+  String _personName(String text) {
+    final clean = LegalAliasParser.withoutPno(text);
+    final identity = LegalAliasParser.parse(clean);
+    if (identity == null) return text.trim();
+    return LegalAliasParser.withPno(identity.name, LegalAliasParser.pno(text));
+  }
+
+  PersonDetails _personDetails(String text) {
+    final identity = LegalAliasParser.parse(LegalAliasParser.withoutPno(text));
+    return PersonDetails(relationship: identity?.relationship ?? '', relativeName: identity?.relativeName ?? '', residence: identity?.residence ?? '', policeStation: identity?.policeStation ?? '', district: identity?.district ?? '');
+  }
+
   PersonDetails _ocrPersonDetails(OcrCandidate c) => PersonDetails(
     relationship: c.identity?.relationship ?? '',
     relativeName: c.identity?.relativeName ?? '',
@@ -643,42 +656,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     district: c.identity?.district ?? '',
   );
 
-  Future<void> _editPersonDetails(PersonDetails current, ValueChanged<PersonDetails> apply) async {
-    final fields = current.toMap();
-    final result = await showDialog<PersonDetails>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('व्यक्ति का संबंध एवं पता'),
-        content: SingleChildScrollView(child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final entry in PersonDetails.labels.entries)
-              TextFormField(
-                initialValue: fields[entry.key],
-                maxLength: entry.key == 'residence' ? 500 : 120,
-                decoration: InputDecoration(labelText: entry.value),
-                onChanged: (value) => fields[entry.key] = value,
-              ),
-          ],
-        )),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, PersonDetails.fromMap(fields)), child: const Text('लागू करें')),
-        ],
-      ),
-    );
-    if (mounted && result != null) setState(() => apply(result));
-  }
-
-  Widget _personDetailsButton(PersonDetails details, ValueChanged<PersonDetails> apply) =>
-      TextButton.icon(
-        icon: const Icon(Icons.person_pin_circle_outlined, size: 18),
-        label: Text(details.isEmpty ? 'संबंध / पता जोड़ें' : 'संबंध / पता संपादित करें'),
-        onPressed: () => _editPersonDetails(details, apply),
-      );
-
-  void _applyOcrCandidate(OcrCandidate c, OcrDraft draft, DateTime confirmedAt) {
+  void _applyOcrCandidate(OcrCandidate c, OcrDraft draft, DateTime confirmedAt, {bool manual = false, OcrCandidate? original}) {
     final details = _ocrPersonDetails(c);
+    final evidence = original ?? c;
+    final evidenceDetails = _ocrPersonDetails(evidence);
     final source = OcrSourceSelection(
       document: draft.sourceDocuments[c.page - 1],
       page: c.page,
@@ -690,14 +671,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         'line': c.continuedLine!,
       },
       accepted: {
-        'value': c.value.trim(),
-        if (c.role?.trim().isNotEmpty == true) 'role': c.role!.trim(),
-        if (c.phone?.trim().isNotEmpty == true) 'phone': c.phone!.trim(),
-        ...Map.fromEntries(details.toMap().entries.where((e) => e.value.isNotEmpty)),
+        'value': LegalAliasParser.withPno(evidence.value.trim(), evidence.pno),
+        if (evidence.role?.trim().isNotEmpty == true) 'role': evidence.role!.trim(),
+        if (evidence.phone?.trim().isNotEmpty == true) 'phone': evidence.phone!.trim(),
+        ...Map.fromEntries(evidenceDetails.toMap().entries.where((e) => e.value.isNotEmpty)),
       },
       previous: c.isPerson ? '' : _ocrSources[c.key]?.previous ?? _ocrCurrent(c).trim(),
     );
-    if (!c.isPerson) _ocrSources[c.key] = source;
+    if (!c.isPerson) { if (manual) { _ocrSources.remove(c.key); } else { _ocrSources[c.key] = source; } }
     final controller = _ocrTextFields[c.key];
     if (controller != null) {
       controller.text = c.value;
@@ -716,9 +697,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       case 'file_category': _fileCategory = c.value; break;
       case 'next_date': _nextDate = DateTime.parse(c.value); break;
       case 'witness':
-        _witnessDrafts.add(_WitnessDraft(name: c.value, role: c.role ?? '', phone: c.phone ?? '', details: details, ocrSource: source));
+        _witnessDrafts.add(_WitnessDraft(name: LegalAliasParser.withPno(c.value, c.pno), role: c.role ?? '', phone: c.phone ?? '', details: details, ocrSource: manual ? null : source));
         break;
-      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value, details: details, ocrSource: source)); break;
+      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value, details: details, ocrSource: manual ? null : source)); break;
     }
   }
 
@@ -778,7 +759,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (!mounted || result == null || _cancelOcr) return;
       if (_ocrProgress != null) setState(() => _ocrProgress = null);
       final selected = <int>{};
-      final candidates = result.candidates;
+      final candidates = result.candidates.toList();
+      final manual = <int>{};
+      final editedRows = <int>{};
       final personDocuments = {
         for (final candidate in candidates)
           if (candidate.isPerson) result.sourceDocuments[candidate.page - 1],
@@ -810,7 +793,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       final safeBulk = <int>{
         for (var i = 0; i < candidates.length; i++)
-          if (candidates[i].isPerson &&
+          if (candidates[i].isPerson && !candidates[i].alternative && !candidates[i].superseded &&
               _ocrCanApply(candidates[i]) &&
               _ocrCurrent(candidates[i]).isEmpty &&
               !duplicateSource(candidates[i]) &&
@@ -819,6 +802,68 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       };
       final witnessCount = candidates.where((row) => row.key == 'witness').length;
       final accusedCount = candidates.where((row) => row.key == 'accused').length;
+      Future<void> editCandidate(BuildContext dialogContext, StateSetter refresh, {int? index}) async {
+        final original = index == null ? null : candidates[index];
+        final keys = <String>{..._ocrTextFields.keys, 'court', 'next_date', 'witness', 'accused'};
+        var key = original?.key ?? 'crime_no';
+        var value = original == null ? '' : _ocrPersonDetails(original).combined(LegalAliasParser.withPno(original.value, original.pno));
+        var phone = original?.phone ?? '';
+        var page = original?.page ?? 1;
+        String? error;
+        final edited = await showDialog<OcrCandidate>(context: dialogContext, builder: (editContext) =>
+          StatefulBuilder(builder: (editContext, redraw) => AlertDialog(
+            title: Text(index == null ? 'छूटी जानकारी भरें' : 'OCR जानकारी सुधारें'),
+            content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (index == null) DropdownButtonFormField<String>(
+                value: key, items: keys.map((k) => DropdownMenuItem(value: k, child: Text(PrintedOcrParser.labels[k] ?? k))).toList(),
+                onChanged: (v) { if (v != null) redraw(() => key = v); }),
+              if (index == null && result.pageCount > 1) DropdownButtonFormField<int>(
+                value: page, decoration: const InputDecoration(labelText: 'स्रोत पृष्ठ'),
+                items: List.generate(result.pageCount, (i) => DropdownMenuItem(value: i + 1, child: Text('पृष्ठ ' + (i + 1).toString()))),
+                onChanged: (v) { if (v != null) redraw(() => page = v); }),
+              if (result.previews[page] case final preview?)
+                SizedBox(height: 160, child: InteractiveViewer(child: Image.memory(preview.bytes))),
+              if (original != null) SelectableText(original.rawLine),
+              TextFormField(initialValue: value, maxLines: 4, minLines: 1,
+                decoration: InputDecoration(labelText: PrintedOcrParser.labels[key] ?? key),
+                onChanged: (v) => value = v),
+              if (key == 'witness') TextFormField(initialValue: phone, keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'मोबाइल नंबर (अलग)'),
+                onChanged: (v) => phone = v),
+              if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
+            ])),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(editContext), child: const Text('रद्द')),
+              FilledButton(onPressed: () {
+                var clean = value.trim();
+                final number = key == 'witness' ? LegalAliasParser.pno(clean) : null;
+                final person = key == 'witness' || key == 'accused';
+                final identity = person ? LegalAliasParser.parse(LegalAliasParser.withoutPno(clean)) : null;
+                if (person && number != null) clean = LegalAliasParser.withoutPno(clean);
+                if (key.endsWith('_date')) clean = PrintedOcrParser.date(clean) ?? '';
+                final mobile = PrintedOcrParser.digits(phone.trim());
+                final item = OcrCandidate(key, identity?.name ?? clean, original?.rawLine ?? 'मैन्युअल प्रविष्टि', original?.line ?? 1,
+                  page: page, identity: identity, pno: number, role: original?.role,
+                  phone: key == 'witness' && mobile.isNotEmpty ? mobile : null,
+                  alternative: original?.alternative ?? false, sourceType: original?.sourceType ?? '', superseded: original?.superseded ?? false,
+                  continuedPage: original?.continuedPage, continuedLine: original?.continuedLine);
+                if (clean.isEmpty || !_ocrCanApply(item) || (key == 'witness' && mobile.isNotEmpty &&
+                    !RegExp(r'^[6-9][0-9]{9}$').hasMatch(mobile))) {
+                  redraw(() => error = 'मान या मोबाइल नंबर जाँचें।'); return;
+                }
+                Navigator.pop(editContext, item);
+              }, child: const Text('लागू करें')),
+            ],
+          )));
+        if (edited == null || !dialogContext.mounted) return;
+        refresh(() {
+          final i = index ?? candidates.length;
+          if (index == null) { candidates.add(edited); manual.add(i); } else { candidates[i] = edited; editedRows.add(i); }
+          if (!edited.isPerson) selected.removeWhere((j) => candidates[j].key == edited.key);
+          else selected.removeWhere((j) => j != i && candidates[j].page == edited.page && candidates[j].key == edited.key && (edited.alternative || candidates[j].alternative) && (nameKey(candidates[j]) == nameKey(edited) || (edited.pno != null && edited.pno == candidates[j].pno)));
+          selected.add(i);
+        });
+      }
       final confirmed = await showDialog<String>(context: context, builder: (ctx) =>
           StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
         title: const Text('OCR — जानकारी की पुष्टि'),
@@ -826,7 +871,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल दस्तावेज़ से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
           if (candidates.isEmpty)
-            const Text('कोई फ़ील्ड नहीं मिला। धुंधले या कटे पन्ने की फोटो दोबारा लें।'),
+            const Text('कोई फ़ील्ड नहीं मिला। मूल पाठ देखकर मैन्युअल जानकारी भरें या दोबारा स्कैन करें।'),
           if (witnessCount + accusedCount + result.unresolvedPersonRows > 0)
             Text('साक्षी: $witnessCount • अभियुक्त: $accusedCount • मैन्युअल जाँच: ${result.unresolvedPersonRows}'),
           if (witnessCount + accusedCount > 0)
@@ -834,7 +879,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               spacing: 8,
               children: [
                 TextButton(
-                  onPressed: safeBulk.isEmpty ? null : () => setDlg(() => selected.addAll(safeBulk)),
+                  onPressed: safeBulk.isEmpty ? null : () => setDlg(() => selected.addAll(safeBulk.where((i) => !editedRows.contains(i)))),
                   child: const Text('सभी नए व्यक्ति चुनें'),
                 ),
                 TextButton(
@@ -843,6 +888,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 ),
               ],
             ),
+          TextButton.icon(onPressed: () => unawaited(editCandidate(ctx, setDlg)), icon: const Icon(Icons.add), label: const Text('छूटी जानकारी भरें')),
           Expanded(child: ListView.builder(
             itemCount: candidates.length + 1,
             itemBuilder: (_, index) {
@@ -855,7 +901,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               final conflict = !c.isPerson && result.hasConflict(c.key);
               final allowed = _ocrCanApply(c);
               final preview = result.previews[c.page];
-              return CheckboxListTile(
+              return Column(mainAxisSize: MainAxisSize.min, children: [CheckboxListTile(
                 secondary: preview == null ? null : IconButton(
                   tooltip: 'मूल स्रोत देखें',
                   icon: const Icon(Icons.image_search),
@@ -865,11 +911,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 ),
                 controlAffinity: ListTileControlAffinity.trailing,
                 value: selected.contains(index),
-                title: Text('${PrintedOcrParser.labels[c.key]}: ${c.value}'),
+                title: Text('${PrintedOcrParser.labels[c.key]}: ${LegalAliasParser.withPno(c.value, c.pno)}'),
                 subtitle: Text('पृष्ठ ${c.page}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
+                    '${c.sourceType == 'charge_sheet' ? "\nस्रोत: आरोपपत्र" : c.sourceType == 'fir' ? "\nस्रोत: FIR" : ""}'
+                    '${c.superseded ? "\nआरोपपत्र को प्राथमिकता — यह पुराना FIR विकल्प है" : ""}'
+                    '${c.alternative ? "\\nवैकल्पिक OCR — मूल से मिलाएँ" : ""}'
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
-                    '${c.identity != null ? "\n${c.identity!.reviewText}\nचयन पर संबंध और पता इसी व्यक्ति के संपादन योग्य फ़ील्ड में भरेंगे।" : ""}'
+                    '${c.identity != null ? "\n${c.identity!.reviewText}\nचयन पर नाम, संबंध और पता एक ही संपादन योग्य कॉलम में भरेंगे।" : ""}'
                     '${c.continuedPage != null ? "\nजारी स्रोत: पृष्ठ ${c.continuedPage}, पंक्ति ${c.continuedLine}" : ""}'
                     '${OcrFieldAudit.legalDocumentFields.contains(c.key) ? "\nचयन पर केस के रिकॉर्ड इतिहास में दस्तावेज़ विवरण जुड़ेंगे।" : ""}'
                     '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
@@ -883,11 +932,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   } else {
                     if (!c.isPerson) {
                       selected.removeWhere((i) => candidates[i].key == c.key);
+                    } else {
+                      selected.removeWhere((i) => i != index && candidates[i].page == c.page && candidates[i].key == c.key &&
+                        (c.alternative || candidates[i].alternative) &&
+                        (nameKey(candidates[i]) == nameKey(c) || (c.pno != null && c.pno == candidates[i].pno)));
                     }
                     selected.add(index);
                   }
                 }),
-              );
+              ), TextButton.icon(onPressed: () => unawaited(editCandidate(ctx, setDlg, index: index)), icon: const Icon(Icons.edit), label: const Text('सुधारें'))]);
             },
           )),
         ])),
@@ -904,7 +957,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       setState(() {
         for (var i = 0; i < candidates.length; i++) {
           if (selected.contains(i) && _ocrCanApply(candidates[i])) {
-            _applyOcrCandidate(candidates[i], result, confirmedAt);
+            _applyOcrCandidate(candidates[i], result, confirmedAt, manual: manual.contains(i), original: editedRows.contains(i) ? result.candidates[i] : null);
           }
         }
       });
@@ -1304,17 +1357,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     for (var i = 0; i < accused.length; i++) {
       final person = accused[i];
       addPerson('accused', person.ocrSource, i + 1, {
-        'value': person.nameCtrl.text.trim(), ...person.details.toMap(),
+        'value': _personName(person.nameCtrl.text), ..._personDetails(person.nameCtrl.text).toMap(),
       });
     }
     for (var i = 0; i < witnesses.length; i++) {
       final person = witnesses[i];
       final role = person.roleCtrl.text.trim();
       addPerson('witness', person.ocrSource, i + 1, {
-        'value': person.nameCtrl.text.trim(),
+        'value': _personName(person.nameCtrl.text),
         'role': role.isEmpty ? 'साक्षी' : role,
         'phone': person.phoneCtrl.text.trim(),
-        ...person.details.toMap(),
+        ..._personDetails(person.nameCtrl.text).toMap(),
       });
     }
     return entries;
@@ -1362,11 +1415,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
     setState(() => _saving = true);
 
-    final validAccused = _accusedDrafts.where((a) => a.nameCtrl.text.trim().isNotEmpty).toList();
+    final validAccused = _accusedDrafts.where((a) => _personName(a.nameCtrl.text).isNotEmpty).toList();
     final partiesText = _partiesCtrl.text.trim().isNotEmpty
         ? _partiesCtrl.text.trim()
         : (validAccused.isNotEmpty
-            ? 'राज्य बनाम ${validAccused.map((a) => a.nameCtrl.text.trim()).join(', ')}'
+            ? 'राज्य बनाम ${validAccused.map((a) => _personName(a.nameCtrl.text)).join(', ')}'
             : 'राज्य बनाम अज्ञात');
 
     final model = CaseModel(
@@ -1403,7 +1456,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       remarks: _remarksCtrl.text.trim(),
     );
 
-    final validWitnesses = _witnessDrafts.where((w) => w.nameCtrl.text.trim().isNotEmpty).toList();
+    final validWitnesses = _witnessDrafts.where((w) => _personName(w.nameCtrl.text).isNotEmpty).toList();
     final pendingAttachments = _pendingAttachments.map((att) => AttachmentItem(
       caseId: model.id ?? 0,
       fileName: att['name']!,
@@ -1444,15 +1497,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         ocrCorrectionReason: correctionReason,
         sourceDraftId: _currentDraftId,
         accused: validAccused.map((a) => AccusedItem(
-          caseId: model.id ?? 0, name: a.nameCtrl.text.trim(), custodyStatus: a.custody, details: a.details,
+          caseId: model.id ?? 0, name: _personName(a.nameCtrl.text), custodyStatus: a.custody, details: _personDetails(a.nameCtrl.text),
         )).toList(),
         expectedWitnessIds: _loadedWitnessIds,
         witnesses: validWitnesses.map((w) => WitnessItem(
           id: w.id,
-          caseId: model.id ?? 0, name: w.nameCtrl.text.trim(),
+          caseId: model.id ?? 0, name: _personName(w.nameCtrl.text),
           role: w.roleCtrl.text.trim().isEmpty ? 'साक्षी' : w.roleCtrl.text.trim(),
           phone: w.phoneCtrl.text.trim(),
-          details: w.details,
+          details: _personDetails(w.nameCtrl.text),
           summonStatus: w.summonStatus,
           examStatus: w.examStatus,
         )).toList(),
@@ -1645,7 +1698,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                               flex: 3,
                               child: TextField(
                                 controller: a.nameCtrl,
-                                decoration: InputDecoration(labelText: 'अभियुक्त ${i + 1} नाम', isDense: true, border: const OutlineInputBorder()),
+                                minLines: 2, maxLines: 5,
+                                decoration: InputDecoration(labelText: 'अभियुक्त ${i + 1} नाम व पूरा पता', isDense: true, border: const OutlineInputBorder()),
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -1665,8 +1719,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                             ),
                           ],
                         ),
-                        if (!a.details.isEmpty) Text(a.details.summary),
-                        _personDetailsButton(a.details, (value) => a.details = value),
                         ]),
                       );
                     }),
@@ -1708,7 +1760,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                 Expanded(
                                   child: TextField(
                                     controller: w.nameCtrl,
-                                    decoration: InputDecoration(labelText: 'साक्षी ${i + 1} का नाम', isDense: true, border: const OutlineInputBorder()),
+                                    minLines: 2, maxLines: 5,
+                                    decoration: InputDecoration(labelText: 'साक्षी ${i + 1} नाम व पूरा पता', isDense: true, border: const OutlineInputBorder()),
                                   ),
                                 ),
                                 IconButton(
@@ -1722,8 +1775,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                                 ),
                               ],
                             ),
-                            if (!w.details.isEmpty) Text(w.details.summary),
-                            _personDetailsButton(w.details, (value) => w.details = value),
                             const SizedBox(height: 6),
                             Row(
                               children: [

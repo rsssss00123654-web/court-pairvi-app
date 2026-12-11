@@ -102,6 +102,69 @@ class OcrImageTools {
     }
   }
 
+  /// Local illumination normalization. Keep original scan available.
+  static Future<Uint8List> enhance(Uint8List bytes) async {
+    final image = await decode(bytes);
+    try {
+      final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+      final pixels = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final w = image.width, h = image.height;
+      const tile = 64;
+      final nx = (w + tile - 1) ~/ tile, ny = (h + tile - 1) ~/ tile;
+      final backgrounds = List<int>.filled(nx * ny, 255);
+      for (var ty = 0; ty < ny; ty++) {
+        for (var tx = 0; tx < nx; tx++) {
+          final hist = List<int>.filled(256, 0);
+          var count = 0;
+          for (var y = ty * tile; y < math.min(h, (ty + 1) * tile); y += 3) {
+            for (var x = tx * tile; x < math.min(w, (tx + 1) * tile); x += 3) {
+              final i = (y * w + x) * 4;
+              hist[(pixels[i] * 77 + pixels[i + 1] * 150 + pixels[i + 2] * 29) >> 8]++;
+              count++;
+            }
+          }
+          var sum = 0;
+          for (var v = 0; v < 256; v++) {
+            sum += hist[v];
+            if (sum >= count * 0.85) {
+              backgrounds[ty * nx + tx] = math.max(90, v);
+              break;
+            }
+          }
+        }
+      }
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final gx = (x / tile - 0.5).clamp(0.0, nx - 1.0);
+          final gy = (y / tile - 0.5).clamp(0.0, ny - 1.0);
+          final x0 = gx.floor(), y0 = gy.floor();
+          final x1 = math.min(nx - 1, x0 + 1), y1 = math.min(ny - 1, y0 + 1);
+          final fx = gx - x0, fy = gy - y0;
+          final bg = (backgrounds[y0 * nx + x0] * (1 - fx) + backgrounds[y0 * nx + x1] * fx) * (1 - fy)
+              + (backgrounds[y1 * nx + x0] * (1 - fx) + backgrounds[y1 * nx + x1] * fx) * fy;
+          final i = (y * w + x) * 4;
+          for (var c = 0; c < 3; c++) {
+            pixels[i + c] = ((pixels[i + c] * 245 / bg - 245) * 1.15 + 245).round().clamp(0, 255).toInt();
+          }
+        }
+      }
+      final buffer = await ui.ImmutableBuffer.fromUint8List(pixels);
+      try {
+        final descriptor = ui.ImageDescriptor.raw(buffer, width: w, height: h, pixelFormat: ui.PixelFormat.rgba8888);
+        try {
+          final codec = await descriptor.instantiateCodec();
+          try {
+            final output = (await codec.getNextFrame()).image;
+            try {
+              final png = (await output.toByteData(format: ui.ImageByteFormat.png))!;
+              return png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
+            } finally { output.dispose(); }
+          } finally { codec.dispose(); }
+        } finally { descriptor.dispose(); }
+      } finally { buffer.dispose(); }
+    } finally { image.dispose(); }
+  }
+
   static Future<Uint8List> crop(
     ui.Image image,
     ui.Rect area, {
