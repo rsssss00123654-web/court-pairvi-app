@@ -17,6 +17,8 @@ import '../models/case_register_tools.dart';
 import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
+import '../services/cloud_vision_ocr.dart';
+import 'cloud_ocr_settings_screen.dart';
 import '../utils/pdf_ocr_document.dart';
 import 'handwriting_evaluation_screen.dart';
 import 'ocr_photo_review.dart';
@@ -108,6 +110,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   bool _saving = false;
   Set<int>? _loadedWitnessIds;
   bool _scanning = false;
+  CloudOcrMode _cloudMode = CloudOcrMode.offline;
   OcrDocumentHint _ocrDocumentHint = OcrDocumentHint.automatic;
   bool _cancelOcr = false;
   ({int completed, int total})? _ocrProgress;
@@ -705,10 +708,35 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
+  Future<CloudOcrSession?> _authorizeCloud(CloudOcrMode mode) async {
+    if (mode == CloudOcrMode.offline) return null;
+    final key = await CloudVisionSettings.readKey();
+    if (!mounted) throw const OcrScanCancelled();
+    if (key == null) {
+      throw const CloudOcrException('Cloud OCR सेटिंग्स में पहले API Key सुरक्षित करें।');
+    }
+    final allow = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Google Cloud OCR की अनुमति'),
+      content: Text(mode == CloudOcrMode.hybrid
+        ? 'जिन स्कैन पृष्ठों में Offline OCR कोई फ़ील्ड नहीं पहचानता, उन्हें Google के सर्वर पर भेजा जा सकता है। शुल्क लग सकता है। केवल विभागीय अनुमति वाले दस्तावेज़ भेजें।'
+        : 'चुने गए सभी फोटो/पीडीएफ पृष्ठ Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। केवल विभागीय अनुमति वाले दस्तावेज़ भेजें।'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('अनुमति दें')),
+      ],
+    ));
+    if (allow != true || !mounted || _cancelOcr) throw const OcrScanCancelled();
+    return CloudOcrSession(mode: mode, apiKey: key, isCancelled: () => !mounted || _cancelOcr);
+  }
+
   Future<void> _runOcr(ImageSource source) {
     final hint = _ocrDocumentHint;
-    return _runOcrJob(() => OcrHelper.scanImage(source,
-      hint: hint, review: (bytes) => reviewOcrPhoto(context, bytes)));
+    final mode = _cloudMode;
+    return _runOcrJob(() async {
+      final cloud = await _authorizeCloud(mode);
+      return OcrHelper.scanImage(source, hint: hint, cloud: cloud,
+        review: (bytes) => reviewOcrPhoto(context, bytes));
+    });
   }
 
   void _reportOcrProgress(int completed, int total) {
@@ -999,6 +1027,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       );
     } on OcrScanCancelled {
       // The scanner releases its files and returns without applying any fields.
+    } on CloudOcrException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
     } on PdfOcrException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1623,6 +1653,24 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    DropdownButtonFormField<CloudOcrMode>(
+                      value: _cloudMode,
+                      decoration: const InputDecoration(labelText: 'OCR इंजन'),
+                      items: const [
+                        DropdownMenuItem(value: CloudOcrMode.offline, child: Text('Offline OCR')),
+                        DropdownMenuItem(value: CloudOcrMode.cloud, child: Text('Google Cloud OCR')),
+                        DropdownMenuItem(value: CloudOcrMode.hybrid, child: Text('Hybrid OCR')),
+                      ],
+                      onChanged: _scanning || _saving ? null : (value) {
+                        if (value != null) setState(() => _cloudMode = value);
+                      },
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _scanning || _saving ? null : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(builder: (_) => const CloudOcrSettingsScreen())),
+                      icon: const Icon(Icons.settings),
+                      label: const Text('Cloud OCR सेटिंग्स'),
+                    ),
                     DropdownButtonFormField<OcrDocumentHint>(
                       value: _ocrDocumentHint,
                       decoration: const InputDecoration(labelText: 'इस स्कैन में दस्तावेज़'),
@@ -1641,14 +1689,24 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                     ElevatedButton.icon(onPressed: _scanning || _saving ? null : () => _runOcr(ImageSource.camera), icon: const Icon(Icons.camera_alt, size: 18), label: const Text('OCR स्कैन')),
                     OutlinedButton.icon(onPressed: _scanning || _saving ? null : () {
                       final hint = _ocrDocumentHint;
-                      unawaited(_runOcrJob(() => OcrHelper.scanPhotos(hint: hint, onProgress: _reportOcrProgress, review: (bytes) => reviewOcrPhoto(context, bytes))));
+                      final mode = _cloudMode;
+                      unawaited(_runOcrJob(() async {
+                        final cloud = await _authorizeCloud(mode);
+                        return OcrHelper.scanPhotos(hint: hint, cloud: cloud, onProgress: _reportOcrProgress, review: (bytes) => reviewOcrPhoto(context, bytes));
+                      }));
                     }, icon: const Icon(Icons.photo_library, size: 18), label: const Text('फोटो')),
                     PopupMenuButton<String>(
                       enabled: !_scanning && !_saving,
                       tooltip: 'OCR दस्तावेज़',
                       onSelected: (value) {
                         final hint = _ocrDocumentHint;
-                        if (value == 'pdf') { unawaited(_runOcrJob(() => OcrHelper.scanPdf(hint: hint, onProgress: _reportOcrProgress))); }
+                        if (value == 'pdf') {
+                          final mode = _cloudMode;
+                          unawaited(_runOcrJob(() async {
+                            final cloud = await _authorizeCloud(mode);
+                            return OcrHelper.scanPdf(hint: hint, cloud: cloud, onProgress: _reportOcrProgress);
+                          }));
+                        }
                         if (value == 'handwriting') {
                           unawaited(Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const HandwritingEvaluationScreen())));
                         }
