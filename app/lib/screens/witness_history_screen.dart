@@ -4,6 +4,7 @@ import '../models/case_model.dart';
 import '../models/witness_event.dart';
 import '../services/witness_reminder_service.dart';
 import '../utils/constants.dart';
+import 'case_detail_screen.dart';
 
 class WitnessHistoryScreen extends StatefulWidget {
   final WitnessItem witness;
@@ -22,11 +23,15 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
   List<WitnessEvent>? _events;
   bool _failed = false;
   bool _busy = false;
+  CaseModel? _parentCase;
+  bool _caseLoading = true;
+  bool _caseFailed = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _loadParentCase();
   }
 
   Future<void> _load() async {
@@ -38,8 +43,62 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
     }
   }
 
+  Future<void> _loadParentCase() async {
+    if (mounted) setState(() { _caseLoading = true; _caseFailed = false; });
+    try {
+      final item = await DatabaseHelper.instance.getCaseById(widget.witness.caseId);
+      if (mounted) setState(() { _parentCase = item; _caseLoading = false; });
+    } catch (_) {
+      if (mounted) setState(() { _parentCase = null; _caseLoading = false; _caseFailed = true; });
+    }
+  }
+
+  Future<void> _openParentCase() async {
+    final item = _parentCase;
+    if (item == null || _caseLoading || _busy) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => CaseDetailScreen(caseItem: item, onUpdated: () {}),
+    ));
+    if (mounted) {
+      await _loadParentCase();
+      await _load();
+    }
+  }
+
+  Widget _caseSummary() {
+    final item = _parentCase;
+    String display(String value) => value.trim().isEmpty ? 'दर्ज नहीं' : value;
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('संबंधित मुकदमा', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        if (_caseLoading) const LinearProgressIndicator()
+        else if (item == null) ...[
+          Text(_caseFailed ? 'मुकदमे की जानकारी लोड नहीं हुई।' : 'संबंधित मुकदमा उपलब्ध नहीं है।'),
+          TextButton(onPressed: _loadParentCase, child: const Text('फिर प्रयास करें')),
+        ] else ...[
+          Text('मुकदमा संख्या: ' + display(item.mukadmaNo)),
+          Text('अपराध संख्या: ' + display(item.crimeNo)),
+          if (item.year > 0) Text('अपराध वर्ष: ' + item.year.toString()),
+          Text('पक्षकार: ' + display(item.parties)),
+          Text('धारा: ' + display(item.sections)),
+          Text('थाना: ' + display(item.thana)),
+          Text('न्यायालय: ' + display(item.courtName)),
+          Text('मुकदमे की अग्रिम तारीख: ' + display(item.nextDate)),
+          if (item.archivedAtUtc != null) const Text('मुकदमा आर्काइव है।'),
+          if (!widget.readOnly) FilledButton.icon(
+            onPressed: _busy ? null : _openParentCase,
+            icon: const Icon(Icons.folder_open),
+            label: const Text('पूरा मुकदमा खोलें'),
+          ),
+        ],
+      ],
+    )));
+  }
+
   Future<void> _add(String kind) async {
-    if (_busy || widget.readOnly || _failed) return;
+    if (_busy || widget.readOnly || _failed || _caseLoading || _parentCase == null || _parentCase!.archivedAtUtc != null) return;
     setState(() => _busy = true);
     final reason = TextEditingController();
     final previous = WitnessEvent.latest(_events ?? [], 'summons')?.status;
@@ -171,11 +230,12 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
       body: _failed ? const Center(child: Text('साक्षी इतिहास उपलब्ध नहीं है।'))
           : events == null ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(12), children: [
+        _caseSummary(),
         Text('श्रेणी: ${WitnessEvent.statusLabels[WitnessEvent.latest(events, 'category')?.status] ?? 'अज्ञात'}'),
         Text('पुरानी परीक्षा स्थिति: ${widget.witness.examStatus} (सुनवाईवार प्रमाण नहीं)'),
         Text('लंबित स्थिति: ${const {'pending': 'लंबित', 'unknown': 'अज्ञात', 'complete': 'पूर्ण', 'excluded': 'गणना से बाहर'}[WitnessEvent.pendingState(events, archived: widget.witness.isArchived)]}'),
         Text('उपस्थिति रिकॉर्ड: ${events.where((e) => e.kind == 'attendance' && e.status == 'present').length} | अनुपस्थिति: ${events.where((e) => e.kind == 'attendance' && e.status == 'absent').length}'),
-        if (!widget.readOnly) ...[
+        if (!widget.readOnly && !_caseLoading && _parentCase != null && _parentCase!.archivedAtUtc == null) ...[
           const Text('नया विवरण — सीधे चुनें', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           Wrap(
