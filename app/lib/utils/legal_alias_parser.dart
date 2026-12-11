@@ -16,8 +16,26 @@ class LegalPersonIdentity {
 }
 
 class LegalAliasParser {
+  // Only an explicitly labelled identifier; do not guess digits or use phones.
+  static final pnoPattern = RegExp(
+    r'(?:^|\s)(?:P\s*\.?\s*N\s*\.?\s*[O0]\.?|पी\s*एन\s*ओ)\s*[:：.\-–]?\s*([0-9०-९]{6,12})(?=\s|$|[,;])',
+    caseSensitive: false,
+  );
+  static String? pno(String text) {
+    final matches = pnoPattern.allMatches(text).toList();
+    if (matches.length != 1) return null;
+    return matches.single.group(1)!.replaceAllMapped(RegExp(r'[०-९]'),
+        (m) => String.fromCharCode(m.group(0)!.codeUnitAt(0) - 0x0966 + 0x30));
+  }
+
+  static String withoutPno(String text) =>
+      text.replaceAll(pnoPattern, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  static String withPno(String name, String? number) =>
+      number == null ? name : '$name PNO $number';
+
   static final _markers = RegExp(
-    r'(?:^|\s)(पुत्री|पुत्र|पत्नी|निवासी|नि[०0.]|थाना|जनपद|district|[swd]\/o|r\/o|p\/s|ps)(?=\s|[:：])',
+    r'(?:^|\s)(पुत्री|पुत्र|पत्नी|पिता|संबंधित व्यक्ति|निवासी|नि[०0.]|थाना|जनपद|district|[swd]\/o|r\/o|p\/s|ps)(?=\s|[:：])',
     caseSensitive: false,
   );
 
@@ -46,9 +64,9 @@ class LegalAliasParser {
       var value = _clean(input.substring(matches[i].end,
           i + 1 < matches.length ? matches[i + 1].start : input.length));
       if (value.isEmpty) return null;
-      if (const ['पुत्र', 'पुत्री', 'पत्नी', 's/o', 'w/o', 'd/o'].contains(marker)) {
+      if (const ['पुत्र', 'पुत्री', 'पत्नी', 'पिता', 'संबंधित व्यक्ति', 's/o', 'w/o', 'd/o'].contains(marker)) {
         if (relationship != null || !_name(value)) return null;
-        relationship = const {'s/o': 'पुत्र', 'w/o': 'पत्नी', 'd/o': 'पुत्री'}[marker] ?? marker;
+        relationship = marker == 'संबंधित व्यक्ति' ? '' : const {'s/o': 'पुत्र', 'w/o': 'पत्नी', 'd/o': 'पुत्री'}[marker] ?? marker;
         relativeName = value;
       } else if (marker == 'जनपद' || marker == 'district') {
         if (district != null) return null;
