@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Idempotently configure the generated Flutter Android manifest for v2 embedding and reminders."""
+"""Configure the generated Android manifest for embedding, reminders and local voice."""
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -57,6 +57,18 @@ def configure_manifest(manifest_path: Path) -> None:
     ensure_permission("android.permission.RECEIVE_BOOT_COMPLETED")
     ensure_permission("android.permission.USE_BIOMETRIC")
     ensure_permission("android.permission.INTERNET")
+    # Only user-initiated, on-device speech recognition.
+    ensure_permission("android.permission.RECORD_AUDIO")
+    queries = root.find("queries")
+    if queries is None:
+        queries = ET.Element("queries")
+        root.insert(list(root).index(app), queries)
+    speech_action = "android.speech.RecognitionService"
+    if not any(action.get(ANDROID + "name") == speech_action
+               for intent in queries.findall("intent")
+               for action in intent.findall("action")):
+        intent = ET.SubElement(queries, "intent")
+        ET.SubElement(intent, "action", {ANDROID + "name": speech_action})
     ensure_permission("android.permission.REQUEST_INSTALL_PACKAGES")
 
     # Make the v2 embedding marker explicit instead of depending on whatever
@@ -145,11 +157,19 @@ def configure_manifest(manifest_path: Path) -> None:
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.USE_BIOMETRIC",
         "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
         "android.permission.REQUEST_INSTALL_PACKAGES",
     ):
         if not any(item.get(ANDROID + "name") == permission
                    for item in verified.findall("uses-permission")):
             raise SystemExit(f"Required Android permission missing: {permission}")
+    if not any(
+        action.get(ANDROID + "name") == speech_action
+        for query in verified.findall("queries")
+        for intent in query.findall("intent")
+        for action in intent.findall("action")
+    ):
+        raise SystemExit("Local speech recognition service query is missing")
     expected_receivers = {
         "com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver",
         "com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver",
@@ -189,4 +209,4 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Usage: configure_android_manifest.py <AndroidManifest.xml>")
     configure_manifest(Path(sys.argv[1]))
-    print("Configured Flutter Android v2 embedding and scheduled-notification manifest.")
+    print("Configured Android embedding, scheduled notifications and local voice manifest.")

@@ -12,6 +12,8 @@ ALLOWED_PERMISSIONS = {
     "android.permission.USE_BIOMETRIC",
     "android.permission.CAMERA",
     "android.permission.INTERNET",
+    # User-initiated on-device speech recognition.
+    "android.permission.RECORD_AUDIO",
     # Required for the user-initiated, SHA-256-verified GitHub APK update flow.
     "android.permission.REQUEST_INSTALL_PACKAGES",
 }

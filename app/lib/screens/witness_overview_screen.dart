@@ -13,7 +13,8 @@ import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
 
 class WitnessOverviewScreen extends StatefulWidget {
-  const WitnessOverviewScreen({super.key});
+  const WitnessOverviewScreen({super.key, this.initialMissingPhoneOnly = false});
+  final bool initialMissingPhoneOnly;
 
   @override
   State<WitnessOverviewScreen> createState() => _WitnessOverviewScreenState();
@@ -24,11 +25,21 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
   bool _failed = false;
   bool _busy = false;
   String _query = '';
+  late bool _missingPhoneOnly;
 
   @override
   void initState() {
     super.initState();
+    _missingPhoneOnly = widget.initialMissingPhoneOnly;
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant WitnessOverviewScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialMissingPhoneOnly != widget.initialMissingPhoneOnly) {
+      _missingPhoneOnly = widget.initialMissingPhoneOnly;
+    }
   }
 
   Future<void> _load() async {
@@ -166,26 +177,87 @@ class _WitnessOverviewScreenState extends State<WitnessOverviewScreen> {
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
-    final visible = (rows ?? <WitnessOverview>[]).where((row) =>
-        (row.state == 'pending' || row.state == 'unknown') &&
-        row.matchesQuery(_query)).toList();
-    return Scaffold(appBar: AppBar(title: const Text('संयुक्त साक्षी सूची'),
-      actions: [IconButton(tooltip: 'गोपनीय रिपोर्ट साझा करें', icon: const Icon(Icons.share),
-          onPressed: rows == null || _failed ? null : () => _export(rows))]),
-      body: _failed ? Center(child: TextButton(onPressed: _load, child: const Text('फिर प्रयास करें')))
-          : rows == null ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: const EdgeInsets.all(12), children: [
-              Text('लंबित: ${rows.where((r) => r.state == 'pending').length} | अज्ञात: ${rows.where((r) => r.state == 'unknown').length}'),
-              TextField(onChanged: (value) => setState(() => _query = value),
-                  decoration: const InputDecoration(labelText: 'साक्षी / मुकदमा खोजें')),
-              if (visible.isEmpty) const Text('कोई मेल खाता लंबित या अज्ञात साक्षी नहीं।'),
-              ...visible.map((row) => Card(child: ListTile(
-                title: Text(row.name),
-                subtitle: Text('${row.caseNumber} | ${row.state == 'pending' ? 'लंबित' : 'अज्ञात'}\nगवाही: ${row.testimonyDate.isEmpty ? 'निर्धारित नहीं' : row.testimonyDate}'),
-                onTap: () => _openWitnessHistory(row),
-                trailing: IconButton(tooltip: 'रिमाइंडर', icon: const Icon(Icons.notifications_outlined),
-                    onPressed: _busy ? null : () => _editReminder(row)),
-              ))),
-            ]));
+    final visible = (rows ?? <WitnessOverview>[])
+        .where(
+          (row) =>
+              (_missingPhoneOnly
+                  ? row.activeCase && !row.archived && row.missingPhone
+                  : row.state == 'pending' || row.state == 'unknown') &&
+              row.matchesQuery(_query),
+        )
+        .toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          _missingPhoneOnly ? 'बिना मोबाइल वाले साक्षी' : 'संयुक्त साक्षी सूची',
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'गोपनीय रिपोर्ट साझा करें',
+            icon: const Icon(Icons.share),
+            onPressed: rows == null || _failed
+                ? null
+                : () => _export(_missingPhoneOnly ? visible : rows),
+          ),
+        ],
+      ),
+      body: _failed
+          ? Center(
+              child: TextButton(
+                onPressed: _load,
+                child: const Text('फिर प्रयास करें'),
+              ),
+            )
+          : rows == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                Text(
+                  _missingPhoneOnly
+                      ? 'बिना मोबाइल: ${visible.length}'
+                      : 'लंबित: ${rows.where((r) => r.state == 'pending').length} | अज्ञात: ${rows.where((r) => r.state == 'unknown').length}',
+                ),
+                TextField(
+                  onChanged: (value) => setState(() => _query = value),
+                  decoration: const InputDecoration(
+                    labelText: 'साक्षी / मुकदमा खोजें',
+                  ),
+                ),
+                FilterChip(
+                  label: const Text('बिना मोबाइल वाले साक्षी'),
+                  selected: _missingPhoneOnly,
+                  onSelected: (value) =>
+                      setState(() => _missingPhoneOnly = value),
+                ),
+                if (_missingPhoneOnly)
+                  const Text(
+                    'सक्रिय मुकदमों के उन साक्षियों की सूची जिनका मोबाइल खाली है।',
+                  ),
+                if (visible.isEmpty)
+                  Text(
+                    _missingPhoneOnly
+                        ? 'इस खोज में बिना मोबाइल वाला कोई सक्रिय साक्षी नहीं मिला।'
+                        : 'कोई मेल खाता लंबित या अज्ञात साक्षी नहीं।',
+                  ),
+                ...visible.map(
+                  (row) => Card(
+                    child: ListTile(
+                      title: Text(row.name),
+                      subtitle: Text(
+                        '${row.caseNumber} | ${const {'pending': 'लंबित', 'unknown': 'अज्ञात', 'complete': 'पूर्ण', 'excluded': 'गणना से बाहर'}[row.state] ?? 'अज्ञात'}\nगवाही: ${row.testimonyDate.isEmpty ? 'निर्धारित नहीं' : row.testimonyDate}',
+                      ),
+                      onTap: () => _openWitnessHistory(row),
+                      trailing: IconButton(
+                        tooltip: 'रिमाइंडर',
+                        icon: const Icon(Icons.notifications_outlined),
+                        onPressed: _busy ? null : () => _editReminder(row),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
   }
 }

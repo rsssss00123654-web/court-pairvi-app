@@ -8,8 +8,6 @@ import '../utils/ocr_page_layout.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/secure_settings.dart';
 
-enum CloudOcrMode { offline, cloud, hybrid }
-
 class CloudOcrException implements Exception {
   const CloudOcrException(this.message);
   final String message;
@@ -45,15 +43,13 @@ class CloudVisionResult {
 /// One explicitly authorized scan. No persistence, retry or implicit upload.
 class CloudOcrSession {
   CloudOcrSession({
-    required this.mode,
     required String apiKey,
     required bool Function() isCancelled,
   }) : _apiKey = apiKey, _isCancelled = isCancelled {
-    if (mode == CloudOcrMode.offline || !CloudVisionSettings.validKey(apiKey)) {
+    if (!CloudVisionSettings.validKey(apiKey)) {
       throw const CloudOcrException('Cloud OCR की सेटिंग अमान्य है।');
     }
   }
-  final CloudOcrMode mode;
   final String _apiKey;
   final bool Function() _isCancelled;
   int _requests = 0;

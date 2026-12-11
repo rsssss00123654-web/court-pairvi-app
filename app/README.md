@@ -1,26 +1,51 @@
-# कोर्ट पैरवी रजिस्टर Pro (Flutter + SQLite)
+# कोर्ट पैरवी रजिस्टर (Flutter + SQLite)
 
-100% ऑफ़लाइन Android मोबाइल ऐप का संपूर्ण सोर्स कोड (v2.0):
-- 12-फ़ील्ड केस रजिस्टर + अभियुक्त स्थिति (जेल/ज़मानत/फरार) व निस्तारण (Conviction / Acquittal Rate %)
-- तारीख़-वार कार्यवाही इतिहास (Hearing Timeline)
-- गवाह व समन/वारंट ट्रैकर (1-टैप कॉल व WhatsApp रिमाइंडर)
-- वन-क्लिक PDF कॉज़-लिस्ट व Operation Conviction प्रगति रिपोर्ट
-- पत्रावली फ़ोटो / PDF ऑफ़लाइन अटैचमेंट
-- दैनिक सुबह का लोकल नोटिफ़िकेशन अलर्ट
-- CSV / Excel बैकअप व रिस्टोर + Google ML Kit Devanagari OCR
+Android ऐप का सोर्स कोड `app/` में है। केस रजिस्टर, तारीख़वार कार्यवाही,
+गवाह/समन की स्थिति, स्थानीय अटैचमेंट, रिमाइंडर, रिपोर्ट और बैकअप फोन पर काम
+करते हैं। दस्तावेज़ पहचान और वैकल्पिक Gemini सहायता के लिए इंटरनेट चाहिए।
 
-## Android APK कैसे बनाएँ
-### तरीका 1 (कंप्यूटर पर):
-```bash
-cd court_pairvi_register
-flutter create . --org com.pairvi.register --project-name court_pairvi_register
-flutter pub get
-flutter build apk --release
-```
-APK फ़ाइल: `build/app/outputs/flutter-apk/app-release.apk` (सुनिश्चित करें कि `android/app/build.gradle` में `minSdk = 21` हो)।
+## दस्तावेज़ और AI सहायता
 
-## वैकल्पिक हस्तलेखन मॉडल
-हिंदी और English HTR मॉडल परीक्षण स्क्रीन से अलग-अलग डाउनलोड किए जा सकते हैं। डाउनलोड के बाद पहचान डिवाइस पर चलती है; केस की फोटो या पहचाना पाठ किसी सर्वर पर नहीं भेजा जाता। हिंदी पैक लगभग 13 MB और English पैक लगभग 78 MB का है। मॉडल का स्रोत [wycliffeassociates/docscanner-ocr](https://huggingface.co/wycliffeassociates/docscanner-ocr) (Apache-2.0) है और यह PaddleOCR के मॉडल से निर्यात हुआ है; PaddleOCR attribution बनाए रखें। ऐप में डाउनलोड एक निश्चित model revision और SHA-256 जाँच के साथ होता है। यह प्रायोगिक सुविधा है और पहचाने गए पाठ को केस में भरने से पहले उपयोगकर्ता समीक्षा करता है।
+- **Google Cloud Vision OCR:** चुने फोटो या PDF के पृष्ठ पहचानता है। व्यक्तिगत
+  Vision API key, उपलब्ध सेवा और अपलोड से पहले सहमति आवश्यक है। पहचाने गए
+  नाम, पिता/संबंधी का नाम, पता, PNO और मोबाइल की अलग-अलग समीक्षा करें।
+- **Pairvi AI:** लिखे निर्देश या चुने दस्तावेज़ से भरने योग्य प्रस्ताव बनाता है।
+  Gemini key की सेटिंग Vision key से अलग है। चुने प्रस्ताव फॉर्म में आने के
+  बाद भी रिकॉर्ड सुरक्षित करने के लिए फॉर्म का Save बटन दबाना होता है।
+- **स्थानीय निर्देश:** समर्थित नेविगेशन/लेबल वाले टेक्स्ट निर्देश इंटरनेट के
+  बिना पढ़े जा सकते हैं। यह फोटो/PDF के लिए ऑफ़लाइन OCR नहीं है।
+- **बोलकर लिखना:** समर्थित Android 12+ फोन में उपलब्ध स्थानीय speech service
+  से हिंदी या English निर्देश लिखें। माइक्रोफोन अनुमति केवल आवाज़ विकल्प
+  चुनने पर माँगी जाती है। सेवा या भाषा उपलब्ध न होने पर टेक्स्ट लिखें।
 
-### तरीका 2 (बिना कंप्यूटर — फ़्री GitHub Actions से):
-इस फ़ोल्डर को GitHub रिपॉजिटरी में अपलोड करें → **Actions** टैब → **Build Android APK** → **Run workflow** → 3-4 मिनट में `court-pairvi-register-apk` डाउनलोड करके मोबाइल में इंस्टॉल करें।
+ML Kit OCR, ONNX Runtime और डाउनलोड होने वाले हस्तलेखन मॉडल ऐप से हटा दिए
+गए हैं। ऐप में उनकी जगह कोई छिपा हुआ ऑफ़लाइन फोटो पहचान विकल्प नहीं है।
+Google/Gemini को भेजे जाने वाले चुने टेक्स्ट या दस्तावेज़ का पूर्वावलोकन और
+सहमति ज़रूरी है; वर्तमान डेटाबेस अपने-आप अपलोड नहीं होता।
+
+## Android APK बनाना
+
+सत्यापित बिल्ड क्रम रिपॉजिटरी की
+[Build Pairvi APK workflow](../.github/workflows/main.yml) में है। इसमें
+Flutter 3.50.2, Java 21, Android SDK, Hindi PDF fonts, generated Android host,
+माइक्रोफोन manifest, native voice/vault bridges, permission audit, tests और
+APK build शामिल हैं। केवल `flutter create` और `flutter build` चलाने से ये
+कस्टम native bridges नहीं जुड़ते।
+
+GitHub में **Actions → Build Pairvi APK → Run workflow** से सामान्य बिल्ड
+चलाएँ; सामान्य परीक्षण के लिए release tag खाली रखें। सफल रन के
+`court-pairvi-register-split-apks` artifact में ABI के अनुसार APK मिलते हैं।
+PR बिल्ड और प्रकाशित release के हस्ताक्षर अलग हो सकते हैं; आधिकारिक अपडेट
+के लिए [ऐप अपडेट दस्तावेज़](../docs/APP_UPDATES.md) का पालन करें।
+
+स्थानीय development में उसी workflow का host generation और toolchain क्रम
+दोहराएँ। ऐप का Android minimum SDK 23 है; स्थानीय voice पहचान के लिए API 31
+या नया और फोन में उपलब्ध speech service/भाषा मॉडल आवश्यक है।
+
+## परीक्षण
+
+[दस्तावेज़ पहचान की फोन जाँच](../docs/ocr/witness-table-recognition.md),
+[हस्तलेखन की जाँच](../docs/ocr/handwriting-benchmark.md) और
+[स्थानीय आवाज़ की जाँच](../docs/ai/native-voice.md) में मैनुअल परीक्षण दिए हैं।
+सिंथेटिक/पहचान हटाए हुए नमूने इस्तेमाल करें। CI पास होना किसी वास्तविक फोन
+की आवाज़ या दस्तावेज़ पहचान की शुद्धता की गारंटी नहीं है।

@@ -40,9 +40,16 @@ with tempfile.TemporaryDirectory() as temp:
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.USE_BIOMETRIC",
         "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
         "android.permission.REQUEST_INSTALL_PACKAGES",
     ])
-    assert len(audit(manifest, pubspec)) == 5
+    assert len(audit(manifest, pubspec)) == 6
+
+    # Foreground dictation does not authorize a background recording service.
+    write_manifest(manifest, ["android.permission.FOREGROUND_SERVICE_MICROPHONE"])
+    assert_audit_rejects(
+        manifest, pubspec, "Unexpected Android permissions", "FOREGROUND_SERVICE_MICROPHONE"
+    )
 
     # Broad media/storage and unrelated sensitive permissions must be rejected.
     write_manifest(manifest, ["android.permission.READ_EXTERNAL_STORAGE"])

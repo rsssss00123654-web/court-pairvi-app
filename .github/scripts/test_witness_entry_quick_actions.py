@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression checks for direct witness detail entry actions."""
 from pathlib import Path
+import re
 
 root = Path(__file__).resolve().parents[2]
 screen = (root / "app/lib/screens/witness_history_screen.dart").read_text(encoding="utf-8")
@@ -12,7 +13,10 @@ if "विवरण का प्रकार" in screen:
     raise SystemExit("The repetitive detail-kind dropdown is still present")
 if "title: Text('${WitnessEvent.kindLabels[kind]} दर्ज करें')" not in screen:
     raise SystemExit("The direct form title must identify the selected detail kind")
-if "WitnessEvent.kindLabels.entries.map((entry) => ActionChip(" not in screen:
+if not re.search(
+    r"WitnessEvent\.kindLabels\.entries\s*\.map\(\s*\(entry\)\s*=>\s*ActionChip\(",
+    screen,
+):
     raise SystemExit("Direct witness detail actions are missing")
 if "onPressed: _busy ? null : () => _add(entry.key)" not in screen:
     raise SystemExit("Direct actions are not wired to the detail form")
@@ -28,13 +32,23 @@ for required in (
     "final hasHearings = widget.hearings.any((h) => h.id != null);",
     "if (requiresHearing && hasHearings)",
     "इस विवरण को सुरक्षित करने से पहले मुकदमे के",
-    "final requiresReason = const ['absent', 'exempted', 'failed', 'returned', 'cancelled'].contains(status);",
     "कारण / टिप्पणी *",
     "इस स्थिति के लिए कारण लिखना अनिवार्य है।",
-    "onPressed: canSave ? ()",
     "onChanged: (_) => setDlg(() {}),",
 ):
     if required not in screen:
         raise SystemExit(f"Missing witness save validation guidance: {required}")
+
+reason_statuses = re.search(
+    r"final\s+requiresReason\s*=\s*const\s*\[(.*?)\]\s*\.contains\(status\)",
+    screen,
+    re.DOTALL,
+)
+if reason_statuses is None or set(re.findall(r"'([^']+)'", reason_statuses.group(1))) != {
+    "absent", "exempted", "failed", "returned", "cancelled"
+}:
+    raise SystemExit("Exceptional witness states must still require an explicit reason")
+if not re.search(r"onPressed:\s*canSave\s*\?\s*\(\)", screen):
+    raise SystemExit("Witness save must remain gated by required hearing and reason validation")
 
 print("Witness save validation guidance checks passed.")

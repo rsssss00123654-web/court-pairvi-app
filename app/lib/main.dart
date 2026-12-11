@@ -14,6 +14,8 @@ import 'screens/register_screen.dart';
 import 'screens/stats_screen.dart';
 import 'screens/witness_overview_screen.dart';
 import 'screens/pending_summons_screen.dart';
+import 'screens/pairvi_ai_screen.dart';
+import 'services/pairvi_ai.dart';
 import 'services/witness_reminder_service.dart';
 import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
@@ -143,7 +145,10 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _tabIndex = 0;
   RegisterFilter _registerFilter = const RegisterFilter();
+  bool _registerMissingOnly = false;
+  int _registerOpenToken = 0;
   int _refreshToken = 0;
+  bool _aiOpen = false;
 
   void _triggerRefresh() {
     if (!mounted) return;
@@ -155,7 +160,128 @@ class _MainShellState extends State<MainShell> {
       }
     }));
   }
-  void _openRegisterWithFilter(RegisterFilter filter) => setState(() { _registerFilter = filter; _tabIndex = 1; });
+  void _openRegisterWithFilter(
+    RegisterFilter filter, {
+    bool missingOnly = false,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      _registerFilter = filter;
+      _registerMissingOnly = missingOnly;
+      // A new command starts an active-register view even if the old screen
+      // was showing drafts, archives, or its own subsequently changed filter.
+      _registerOpenToken++;
+      _tabIndex = 1;
+    });
+  }
+
+  Future<bool> _openAiCase(PairviAiSelection selection) async {
+    if (!mounted) return false;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CaseFormScreen(initialAiSelection: selection),
+      ),
+    );
+    if (saved == true) _triggerRefresh();
+    // The AI workspace retains unsaved/cancelled proposals for review.
+    return saved == true;
+  }
+
+  Future<void> _openWitnessOverview({bool missingPhoneOnly = false}) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            WitnessOverviewScreen(initialMissingPhoneOnly: missingPhoneOnly),
+      ),
+    );
+    if (mounted) _triggerRefresh();
+  }
+
+  Future<void> _openPairviAi() async {
+    if (!mounted || _aiOpen) return;
+    setState(() => _aiOpen = true);
+    try {
+      final result = await Navigator.push<PairviAiScreenResult>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PairviAiScreen(onOpenCase: _openAiCase),
+        ),
+      );
+      if (!mounted || result == null) return;
+      // Navigation is dispatched only after the operator confirms the plan.
+      // The model cannot call the database, export, restore, or save records.
+      switch (result.plan.action) {
+        case PairviAiAction.caseDraft:
+          final selection = result.selection;
+          if (selection != null) await _openAiCase(selection);
+          break;
+        case PairviAiAction.register:
+          _openRegisterWithFilter(const RegisterFilter());
+          break;
+        case PairviAiAction.today:
+          _openRegisterWithFilter(const RegisterFilter(preset: 'today'));
+          break;
+        case PairviAiAction.dataCheck:
+          _openRegisterWithFilter(const RegisterFilter(), missingOnly: true);
+          break;
+        case PairviAiAction.search:
+          final query = result.plan.query.trim();
+          if (query.isNotEmpty && query.length <= 120) {
+            _openRegisterWithFilter(RegisterFilter(search: query));
+          }
+          break;
+        case PairviAiAction.calendar:
+          await Navigator.push<void>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CalendarScreen(onDataChanged: _triggerRefresh),
+            ),
+          );
+          break;
+        case PairviAiAction.reports:
+          _openReports();
+          break;
+        case PairviAiAction.statistics:
+          setState(() => _tabIndex = 3);
+          break;
+        case PairviAiAction.witnesses:
+          await _openWitnessOverview();
+          break;
+        case PairviAiAction.missingPhones:
+          await _openWitnessOverview(missingPhoneOnly: true);
+          break;
+        case PairviAiAction.pendingSummons:
+          await Navigator.push<void>(
+            context,
+            MaterialPageRoute(builder: (_) => const PendingSummonsScreen()),
+          );
+          break;
+        case PairviAiAction.backup:
+          _openBackup();
+          break;
+        case PairviAiAction.addWitness:
+          await _openCaseQuickAction(CaseDetailQuickAction.addWitness);
+          break;
+        case PairviAiAction.addHearing:
+          await _openCaseQuickAction(CaseDetailQuickAction.addHearingEntry);
+          break;
+        case PairviAiAction.unsupported:
+          break;
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('चुनी स्क्रीन नहीं खुल सकी। फिर प्रयास करें।'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _aiOpen = false);
+    }
+  }
 
   Future<void> _openCaseForm([CaseModel? existing]) async {
     final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => CaseFormScreen(existingCase: existing)));
@@ -263,7 +389,9 @@ class _MainShellState extends State<MainShell> {
             builder: (_) => const PendingSummonsScreen())),
         onOpenBackup: _openBackup,
       ),
-      1 => RegisterScreen(key: ValueKey('r_$_refreshToken'), initialFilter: _registerFilter, onDataChanged: _triggerRefresh),
+      1 => RegisterScreen(key: ValueKey('r_${_refreshToken}_$_registerOpenToken'),
+        initialFilter: _registerFilter, initialMissingOnly: _registerMissingOnly,
+        onDataChanged: _triggerRefresh),
       2 => OfficerReportScreen(key: ValueKey('o_$_refreshToken')),
       3 => StatsScreen(key: ValueKey('s_$_refreshToken'), onSelectFilter: _openRegisterWithFilter),
       _ => BackupScreen(key: ValueKey('b_$_refreshToken'), onDataChanged: _triggerRefresh),
@@ -275,12 +403,10 @@ class _MainShellState extends State<MainShell> {
         backgroundColor: AppConstants.primaryColor,
         foregroundColor: Colors.white,
         actions: [
+          IconButton(tooltip: 'Pairvi AI', icon: const Icon(Icons.auto_awesome),
+              onPressed: _aiOpen ? null : _openPairviAi),
           IconButton(tooltip: 'लंबित साक्षी / रिपोर्ट', icon: const Icon(Icons.groups_outlined),
-              onPressed: () async {
-                await Navigator.push<void>(context, MaterialPageRoute(
-                    builder: (_) => const WitnessOverviewScreen()));
-                if (mounted) _triggerRefresh();
-              }),
+              onPressed: _openWitnessOverview),
           IconButton(tooltip: 'मासिक कैलेंडर', icon: const Icon(Icons.calendar_month), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CalendarScreen(onDataChanged: _triggerRefresh)))),
           IconButton(tooltip: 'नया केस', icon: const Icon(Icons.add_circle_outline), onPressed: () => _openCaseForm()),
         ],

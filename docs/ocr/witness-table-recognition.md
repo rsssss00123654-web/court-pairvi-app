@@ -28,11 +28,13 @@ identity. Labelled PNO and mobile remain separate. The narrow printed police-ran
 abbreviations using `०` as punctuation are preserved without treating arbitrary
 numbers as names. An empty relative cell does not create a dangling relationship.
 
-Hindi and Latin recognizers produce independent alternatives. Positioned PDF
-text uses the same layout reconstruction. If the original photo has no usable
-fields, up to three quarter-turn retries are considered; a rotation is selected
-only when it yields labelled fields/rows. There is no cross-engine word splicing.
-Local enhancement and rotation failures preserve the original transcription.
+The current scan pipeline sends selected image pixels to Google Cloud Vision
+after explicit consent and reconstructs rows from the returned word positions.
+PDF pages are rasterized and follow the same cloud pipeline. The raw response
+text and reconstructed rows remain separate alternatives; words from different
+responses are not spliced together. The crop/rotation preview stays available
+before upload. ML Kit, ONNX and the previous automatic local recognition passes
+have been removed.
 
 FIR candidates remain visible. A charge sheet takes priority only on pages whose
 explicit FIR number, year and police station match. An unidentified additional
@@ -41,7 +43,8 @@ receive charge-sheet priority. Alternative OCR passes retain this context.
 
 ## Review on a phone
 
-1. Open a case form and choose **अपने-आप** for a full document. For a cropped
+1. Configure the separate Google Vision key and review the upload consent.
+   Open a case form and choose **अपने-आप** for a full document. For a cropped
    table without its section heading, choose **साक्षी सूची** or **अभियुक्त सूची**.
 2. Select the original photo/PDF where available. For a screenshot, keep every
    table column in the crop. If offered, **कागज़ का सुझाया हिस्सा चुनें** proposes

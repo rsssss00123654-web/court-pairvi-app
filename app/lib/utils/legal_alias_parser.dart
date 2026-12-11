@@ -42,7 +42,7 @@ class LegalAliasParser {
       text.replaceAll(pnoPattern, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
   static String withPno(String name, String? number) =>
-      number == null ? name : '$name PNO $number';
+      number == null || number.trim().isEmpty ? name : '$name PNO ${number.trim()}';
 
   // These printed police-rank abbreviations use ०/0 as punctuation. Permit
   // that narrow leading form for validation, without accepting badge numbers
@@ -56,7 +56,7 @@ class LegalAliasParser {
   );
 
   static final _markers = RegExp(
-    r'(?:^|\s)(पुत्री|पुत्र|पत्नी|पिता|पति|संबंधित व्यक्ति|निवासी|नि[०0.]|थाना|जनपद|district|[swd]\/o|r\/o|p\/s|ps)(?=\s|[:：])',
+    r'(?:^|\s)(पुत्री|पुत्र|पत्नी|पिता|पति|माता|संबंधित व्यक्ति|निवासी|नि[०0.]|थाना|जनपद|district|[swd]\/o|r\/o|p\/s|ps)(?=\s|[:：])',
     caseSensitive: false,
   );
 
@@ -109,6 +109,7 @@ class LegalAliasParser {
         'पत्नी',
         'पिता',
         'पति',
+        'माता',
         'संबंधित व्यक्ति',
         's/o',
         'w/o',

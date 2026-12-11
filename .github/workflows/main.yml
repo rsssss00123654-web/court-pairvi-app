@@ -120,21 +120,10 @@ jobs:
           grep -Fq 'ScheduledNotificationReceiver' "$MANIFEST"
           grep -Fq 'ScheduledNotificationBootReceiver' "$MANIFEST"
 
-          # ONNX Runtime's Android classes must stay available to the plugin.
           mkdir -p android/app
           cat > android/app/proguard-rules.pro <<'PROGUARD'
           # Native runtime/JNI entry points and reflection-based plugin registration.
-          -keep class ai.onnxruntime.** { *; }
           -keep class net.sqlcipher.** { *; }
-          -keep class com.google.mlkit.** { *; }
-          # The Flutter plugin references optional scripts not bundled by this app.
-          # OcrHelper permits only Latin and Devanagari before native invocation.
-          -dontwarn com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
-          -dontwarn com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions$Builder
-          -dontwarn com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
-          -dontwarn com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions$Builder
-          -dontwarn com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
-          -dontwarn com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions$Builder
           -keep class com.dexterous.flutterlocalnotifications.** { *; }
           -keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
           -keepclasseswithmembernames,includedescriptorclasses class * {
@@ -230,7 +219,6 @@ jobs:
 
           dependencies {
               coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
-              implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
               implementation("androidx.appcompat:appcompat:1.7.1")
               implementation("com.google.crypto.tink:tink-android:1.24.0")
           }
@@ -242,7 +230,6 @@ jobs:
           grep -Fq 'ndkVersion = "28.2.13676358"' "$GRADLE_FILE"
           grep -Fq 'isCoreLibraryDesugaringEnabled = true' "$GRADLE_FILE"
           grep -Fq 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")' "$GRADLE_FILE"
-          grep -Fq 'implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")' "$GRADLE_FILE"
           grep -Fq 'implementation("androidx.appcompat:appcompat:1.7.1")' "$GRADLE_FILE"
           grep -Fq 'implementation("com.google.crypto.tink:tink-android:1.24.0")' "$GRADLE_FILE"
           grep -Fq 'isMinifyEnabled = true' "$GRADLE_FILE"
