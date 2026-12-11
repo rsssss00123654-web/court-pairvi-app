@@ -10,7 +10,7 @@ import '../utils/secure_settings.dart';
 /// AI proposes only registered actions; the phone owns all execution.
 enum PairviAiAction {
   caseDraft, register, calendar, reports, statistics, witnesses,
-  pendingSummons, backup, addWitness, addHearing, search, unsupported,
+  pendingSummons, backup, addWitness, addHearing, search, dataCheck, today, missingPhones, unsupported,
 }
 
 class PairviAiRegistry {
@@ -26,6 +26,9 @@ class PairviAiRegistry {
     PairviAiAction.addWitness: 'साक्षी जोड़ने का फॉर्म खोलें',
     PairviAiAction.addHearing: 'कार्यवाही का फॉर्म खोलें',
     PairviAiAction.search: 'रजिस्टर में खोजें',
+    PairviAiAction.dataCheck: 'अधूरे रिकॉर्ड की जाँच',
+    PairviAiAction.today: 'आज की पेशियाँ',
+    PairviAiAction.missingPhones: 'बिना मोबाइल वाले साक्षी',
     PairviAiAction.unsupported: 'असमर्थित निर्देश',
   };
   static const fields = <String, String>{
@@ -132,6 +135,21 @@ class PairviAiException implements Exception {
 class PairviAiSettings {
   static const _key = 'pairvi_gemini_personal_key_v1';
   static const model = 'gemini-3.8-flash';
+  static const maxRequestsPerDay = 10;
+  static const _usageKey = 'pairvi_ai_daily_count_v1';
+  static bool _reserving = false;
+  // A local safety limit, not a provider-side billing guarantee.
+  static Future<void> reserveRequest() async {
+    if (_reserving) throw const PairviAiException('एक अनुरोध पहले से चल रहा है।');
+    _reserving = true;
+    try {
+      final day = DateTime.now().toUtc().toIso8601String().substring(0, 10);
+      final previous = (await SecureSettings.read(_usageKey) ?? '').split(':');
+      final count = previous.length == 2 && previous.first == day ? int.tryParse(previous.last) ?? maxRequestsPerDay : 0;
+      if (count < 0 || count >= maxRequestsPerDay) throw const PairviAiException('फोन की दैनिक Gemini सीमा पूरी हुई। Offline विकल्प प्रयोग करें।');
+      await SecureSettings.write(_usageKey, '$day:${count + 1}');
+    } finally { _reserving = false; }
+  }
   static bool validKey(String key) => RegExp(r'^[A-Za-z0-9_-]{20,128}$').hasMatch(key);
   static Future<String?> readKey() async {
     final key = await SecureSettings.read(_key);
@@ -159,7 +177,7 @@ class PairviAiDecoder {
   static String _str(Object? v, int max) => v is String && v.length <= max ? v.trim() : '';
 
   static PairviAiPlan decode(String json, {
-    required String instruction, required bool hasDocument, required bool caseOnly,
+    required String instruction, required bool hasDocument, required bool caseOnly, int documentPages = 20,
   }) {
     if (json.length > 200000) throw const PairviAiException('AI उत्तर बहुत बड़ा है।');
     final root = _object(jsonDecode(json));
@@ -185,16 +203,24 @@ class PairviAiDecoder {
       final evidence = _str(item['evidence'], 1000);
       final page = item['page'];
       if (PairviAiRegistry.missing(value) || evidence.isEmpty ||
-          page is! int || page < 0 || page > 20 || (!hasDocument && page != 0)) return null;
+          page is! int || page < 0 || page > documentPages || (!hasDocument && page != 0)) return null;
       if (page == 0 && !PairviAiCase.compact(instruction).contains(PairviAiCase.compact(evidence))) return null;
       final normalized = person ? _personValue(key, value) : PairviAiRegistry.normalize(key, value);
       if (normalized == null) return null;
       // The quote is not independently verified for documents. The UI
       // requires review. Reject values absent from the quote where exact
       // matching is meaningful; dates can have a normalized representation.
-      if (!key.endsWith('_date') && key != 'relationship' &&
+      if (key.endsWith('_date')) {
+        final dates = RegExp(r'\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})\b')
+            .allMatches(PrintedOcrParser.digits(evidence))
+            .map((m) => PrintedOcrParser.date(m.group(0)!.replaceAll('.', '/')))
+            .whereType<String>().toSet();
+        if (dates.length != 1 || !dates.contains(normalized)) return null;
+      } else if (key != 'relationship' &&
           !PairviAiRegistry.options.containsKey(key) &&
-          !PairviAiCase.compact(evidence).contains(PairviAiCase.compact(value))) return null;
+          !PairviAiCase.compact(evidence).contains(PairviAiCase.compact(value))) {
+        return null;
+      }
       return PairviAiValue(key, normalized, evidence, page);
     }
     List<PairviAiValue> unique(List<PairviAiValue> values) {
@@ -324,14 +350,15 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
   }
   static Future<PairviAiPlan> propose({
     required String apiKey, required String instruction, Uint8List? file,
-    String? mimeType, required bool caseOnly,
+    String? mimeType, required bool caseOnly, int documentPages = 1,
   }) async {
     if (!PairviAiSettings.validKey(apiKey)) throw const PairviAiException('पहले Gemini API Key सुरक्षित करें।');
     final body = utf8.encode(jsonEncode(requestBody(instruction, file:file, mimeType:mimeType, caseOnly:caseOnly)));
+    await PairviAiSettings.reserveRequest();
     final client = HttpClient()..connectionTimeout = const Duration(seconds:15);
     try {
       final result = await _request(client, apiKey, body).timeout(const Duration(seconds:90));
-      return PairviAiDecoder.decode(result, instruction:instruction, hasDocument:file != null, caseOnly:caseOnly);
+      return PairviAiDecoder.decode(result, instruction:instruction, hasDocument:file != null, caseOnly:caseOnly, documentPages:documentPages);
     } on PairviAiException {
       rethrow;
     } on TimeoutException {
@@ -374,5 +401,60 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
         .map((p) => p['text'] as String).join();
     if (output.isEmpty) throw const PairviAiException('Gemini उत्तर खाली है।');
     return output;
+  }
+}
+
+
+/// No cloud calls: local navigation, search and explicit labelled form text.
+class PairviLocalCommands {
+  static PairviAiPlan? interpret(String instruction, {bool caseOnly = false}) {
+    final text = instruction.trim();
+    if (text.isEmpty) return null;
+    if (!caseOnly) {
+      final search = RegExp(r'^(?:खोजें|खोजो|ढूँढो|search)\s*[:：]?\s+(.+)$', caseSensitive: false).firstMatch(text);
+      if (search != null && search.group(1)!.length <= 120) {
+        return PairviAiPlan(PairviAiAction.search, query: search.group(1)!.trim());
+      }
+      const commands = <String, PairviAiAction>{
+        'रजिस्टर खोलें': PairviAiAction.register, 'कैलेंडर खोलें': PairviAiAction.calendar,
+        'सूचना खोलें': PairviAiAction.reports, 'रिपोर्ट खोलें': PairviAiAction.reports,
+        'सांख्यिकी खोलें': PairviAiAction.statistics, 'साक्षी सूची': PairviAiAction.witnesses,
+        'लंबित समन': PairviAiAction.pendingSummons, 'बैकअप': PairviAiAction.backup,
+        'साक्षी जोड़ें': PairviAiAction.addWitness, 'कार्यवाही दर्ज करें': PairviAiAction.addHearing,
+        'अधूरे रिकॉर्ड': PairviAiAction.dataCheck, 'आज की पेशियाँ': PairviAiAction.today,
+        'बिना मोबाइल वाले साक्षी': PairviAiAction.missingPhones,
+        'open register': PairviAiAction.register,
+      };
+      final action = commands[text.toLowerCase()];
+      if (action != null) return PairviAiPlan(action);
+      if (text == 'नया केस जोड़ें') return const PairviAiPlan(PairviAiAction.caseDraft, cases: [PairviAiCase([], [])]);
+    }
+    final parsed = PrintedOcrParser.parse(text);
+    if (['case_no','crime_no','year','cnr','thana'].any(parsed.hasConflict)) return null;
+    final fields = <PairviAiValue>[];
+    final people = <PairviAiPerson>[];
+    final seen = <String>{};
+    for (final c in parsed.candidates) {
+      if (c.superseded || c.alternative) continue;
+      if (c.isPerson) {
+        if (!seen.add('person|${c.key}|${PairviAiCase.compact(c.value)}')) continue;
+        final details = c.identity;
+        final values = <String, String?>{
+          'relationship': details?.relationship, 'relative_name': details?.relativeName,
+          'residence': details?.residence, 'person_police_station': details?.policeStation,
+          'person_district': details?.district, 'phone': c.phone, 'role': c.role, 'pno': c.pno,
+        };
+        people.add(PairviAiPerson(c.key, PairviAiValue('name', c.value, c.rawLine, 0), [
+          for (final entry in values.entries)
+            if (entry.value != null && entry.value!.trim().isNotEmpty)
+              PairviAiValue(entry.key, entry.value!, c.rawLine, 0),
+        ]));
+      } else if (!parsed.hasConflict(c.key) && seen.add(c.key)) {
+        final value = PairviAiRegistry.normalize(c.key, c.value);
+        if (value != null) fields.add(PairviAiValue(c.key, value, c.rawLine, 0));
+      }
+    }
+    if (fields.isEmpty && people.isEmpty) return null;
+    return PairviAiPlan(PairviAiAction.caseDraft, cases: [PairviAiCase(fields, people)]);
   }
 }
