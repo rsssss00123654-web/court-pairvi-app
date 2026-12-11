@@ -30,6 +30,22 @@ replacement = """class MainActivity : FlutterFragmentActivity() {
         DocumentVaultChannel.register(this, flutterEngine)
         HealthCheckChannel.register(this, flutterEngine)
         AppUpdateInstallerChannel.register(this, flutterEngine)
+        PairviVoiceChannel.register(this, flutterEngine)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        PairviVoiceChannel.onPermissionResult(this, requestCode, grantResults)
+    }
+
+    override fun onStop() {
+        PairviVoiceChannel.cancel(this)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        PairviVoiceChannel.cancel(this)
+        super.onDestroy()
     }
 }"""
 source, count = activity_class.subn(replacement, source, count=1)
@@ -417,3 +433,128 @@ app_update_channel_source = app_update_channel_source.replace("__PACKAGE__", pac
     app_update_channel_source, encoding="utf-8"
 )
 print("Configured Android verified APK installer bridge.")
+
+
+# Generate a bounded, on-device voice channel. No network speech fallback.
+voice_source = r'''package __PACKAGE__
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+object PairviVoiceChannel {
+    private const val CHANNEL = "court_pairvi/voice"
+    private const val PERMISSION = 4192
+    private val handler = Handler(Looper.getMainLooper())
+    private var owner: FlutterFragmentActivity? = null
+    private var pending: MethodChannel.Result? = null
+    private var speech: SpeechRecognizer? = null
+    private var language = "hi-IN"
+    private var generation = 0
+    private var deadline: Runnable? = null
+
+    fun register(activity: FlutterFragmentActivity, engine: FlutterEngine) {
+        MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "listen" -> {
+                    val lang = call.argument<String>("language")
+                    if (lang != "hi-IN" && lang != "en-IN") {
+                        result.error("LANGUAGE", "Unsupported language", null)
+                    } else if (pending != null) {
+                        result.error("BUSY", "Speech session already active", null)
+                    } else if (Build.VERSION.SDK_INT < 31 ||
+                        !SpeechRecognizer.isOnDeviceRecognitionAvailable(activity)) {
+                        result.error("UNAVAILABLE", "Local speech recognition unavailable", null)
+                    } else {
+                        owner = activity
+                        pending = result
+                        language = lang
+                        val token = ++generation
+                        deadline = Runnable { if (generation == token) finish(null, "TIMEOUT") }
+                            .also { handler.postDelayed(it, 45000L) }
+                        try {
+                            if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), PERMISSION)
+                            } else start(activity)
+                        } catch (_: Exception) { finish(null, "VOICE_ERROR") }
+                    }
+                }
+                "cancel" -> { cancel(activity); result.success(null) }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    fun onPermissionResult(activity: FlutterFragmentActivity, code: Int, grants: IntArray) {
+        if (code != PERMISSION || owner !== activity || pending == null) return
+        if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) start(activity)
+        else finish(null, "PERMISSION_DENIED")
+    }
+
+    private fun start(activity: FlutterFragmentActivity) {
+        if (owner !== activity || pending == null || speech != null) return
+        if (Build.VERSION.SDK_INT < 31) { finish(null, "UNAVAILABLE"); return }
+        val token = generation
+        try {
+            val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(activity)
+            speech = recognizer
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+                override fun onError(error: Int) {
+                    if (generation == token) finish(null, "RECOGNITION_ERROR")
+                }
+                override fun onResults(results: Bundle?) {
+                    if (generation != token) return
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                    if (text.isNullOrBlank() || text.length > 12000) finish(null, "NO_RESULT")
+                    else finish(text, null)
+                }
+            })
+            recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
+        } catch (_: Exception) { finish(null, "VOICE_ERROR") }
+    }
+
+    fun cancel(activity: FlutterFragmentActivity) {
+        if (owner === activity) finish(null, null)
+    }
+
+    private fun finish(text: String?, error: String?) {
+        val result = pending ?: return
+        pending = null
+        owner = null
+        generation++
+        deadline?.let { handler.removeCallbacks(it) }
+        deadline = null
+        val recognizer = speech
+        speech = null
+        try { recognizer?.cancel() } catch (_: Exception) {}
+        try { recognizer?.destroy() } catch (_: Exception) {}
+        if (error == null) result.success(text)
+        else result.error(error, "Local voice recognition did not complete", null)
+    }
+}
+'''
+(activity_path.parent / "PairviVoiceChannel.kt").write_text(
+    voice_source.replace("__PACKAGE__", package_name), encoding="utf-8"
+)
