@@ -41,6 +41,8 @@ class SecureSettings {
 
   static Future<String?> read(String key) => _defaultStore.read(key);
 
+  static Future<void> delete(String key) => _storage.delete(key: key);
+
   static Future<void> write(String key, String value) =>
       _defaultStore.write(key, value);
 
