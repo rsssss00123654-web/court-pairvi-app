@@ -103,6 +103,32 @@ class OcrDraft {
       .trim()
       .isNotEmpty;
 
+  /// Select one evidenced value per still-empty scalar field. A contradictory
+  /// reading remains unselected; superseded FIR values remain visible for review.
+  Set<int> suggestedScalarSelections({
+    required bool Function(OcrCandidate) canFill,
+    required bool Function(OcrCandidate) isEmpty,
+  }) {
+    final byField = <String, List<int>>{};
+    for (var i = 0; i < candidates.length; i++) {
+      final c = candidates[i];
+      if (!c.isPerson && !c.superseded && c.value.trim().isNotEmpty) {
+        byField.putIfAbsent(c.key, () => <int>[]).add(i);
+      }
+    }
+    final selected = <int>{};
+    for (final indices in byField.values) {
+      final values = indices.map((i) => candidates[i].value.trim()).toSet();
+      if (values.length != 1) continue;
+      final eligible = indices.where((i) => canFill(candidates[i]) &&
+          isEmpty(candidates[i])).toList();
+      if (eligible.isEmpty) continue;
+      selected.add(eligible.firstWhere((i) => !candidates[i].alternative,
+          orElse: () => eligible.first));
+    }
+    return selected;
+  }
+
   bool hasConflict(String key) =>
       candidates.where((c) => c.key == key).map((c) => c.value).toSet().length >
       1;
@@ -673,7 +699,7 @@ class PrintedOcrParser {
       'parties': r'पक्षकार|parties',
       'court': r'न्यायालय|court(?:\s*name)?',
       'next_date': r'अग्रिम\s*(?:तिथि|तारीख)|अगली\s*(?:तिथि|तारीख)|(?:तारीख|दिनांक)\s*पेशी|पेशी\s*(?:तिथि|तारीख|दिनांक)|next\s*(?:hearing\s*)?date',
-      'officer': r'अभियोजन\s*अधिकारी|prosecution\s*officer',
+      'officer': r'अभियोजन\s*अधिकारी|पैरोकार|prosecution\s*officer',
       'chargesheet_date': r'आरोपपत्र\s*(?:दिनांक|तिथि)|charge\s*sheet\s*date',
       'cognizance_date': r'संज्ञान\s*(?:दिनांक|तिथि)|cognizance\s*date',
       'charge_date':
@@ -684,10 +710,10 @@ class PrintedOcrParser {
           r'साक्षी(?:\s*का\s*नाम)?|गवाह(?:\s*का\s*नाम)?|witness(?:\s*name)?',
       'accused': r'अभियुक्त(?:\s*का\s*नाम)?|accused(?:\s*name)?',
       'chief_exam': r'मुख्य\s*परीक्षा|chief\s*examination',
-      'cross_exam': r'जिरह|cross\s*examination',
+      'cross_exam': r'जिरह|प्रति\s*परीक्षा|cross\s*examination',
       're_exam': r'पुनः\s*परीक्षा|re[- ]?examination',
       'remaining_witnesses': r'शेष\s*(?:साक्षी|गवाह)|remaining\s*witnesses',
-      'next_action': r'अगली\s*कार्यवाही|next\s*action',
+      'next_action': r'(?:अगली|अग्रिम)\s*कार्यवाही|next\s*action',
       'remarks': r'टिप्पणी|remarks',
       'disposal_note': r'निस्तारण\s*विवरण|disposal\s*note',
       'district': r'जनपद|जिला|district',
