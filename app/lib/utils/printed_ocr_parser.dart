@@ -16,7 +16,15 @@ class OcrDraft {
   final List<OcrCandidate> candidates;
   final String rawText;
   final int pageCount;
-  const OcrDraft(this.candidates, this.rawText, {this.pageCount = 1});
+  final List<String> sourceDocuments;
+  const OcrDraft(this.candidates, this.rawText, {
+    this.pageCount = 1,
+    this.sourceDocuments = const [],
+  });
+
+  OcrDraft withSourceDocuments(List<String> documents) =>
+      OcrDraft(candidates, rawText, pageCount: pageCount,
+          sourceDocuments: List.unmodifiable(documents));
   bool hasConflict(String key) => candidates.where((c) => c.key == key)
       .map((c) => c.value).toSet().length > 1;
 }

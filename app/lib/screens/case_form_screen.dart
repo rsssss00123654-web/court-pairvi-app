@@ -9,6 +9,7 @@ import '../services/attachment_vault_service.dart';
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../models/person_details.dart';
+import '../models/ocr_source_audit.dart';
 import '../models/case_register_tools.dart';
 import '../models/case_draft.dart';
 import '../utils/constants.dart';
@@ -21,7 +22,8 @@ class _AccusedDraft {
   final TextEditingController nameCtrl;
   String custody;
   PersonDetails details;
-  _AccusedDraft({String name = '', this.custody = 'ज़मानत पर', this.details = const PersonDetails()})
+  OcrSourceSelection? ocrSource;
+  _AccusedDraft({String name = '', this.ocrSource, this.custody = 'ज़मानत पर', this.details = const PersonDetails()})
       : nameCtrl = TextEditingController(text: name);
 }
 
@@ -33,8 +35,10 @@ class _WitnessDraft {
   String examStatus;
   String summonStatus;
   PersonDetails details;
+  OcrSourceSelection? ocrSource;
   _WitnessDraft({
     this.id,
+    this.ocrSource,
     this.details = const PersonDetails(),
     String name = '',
     String role = 'PW',
@@ -98,6 +102,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   bool _saving = false;
   Set<int>? _loadedWitnessIds;
   bool _scanning = false;
+  final _ocrSources = <String, OcrSourceSelection>{};
   bool _draftRestoreError = false;
   bool _recoveringCameraData = true;
   int? _currentDraftId;
@@ -218,6 +223,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final draftDate = value('nextDate');
     _nextDate = CaseRegisterTools.validDate(draftDate) ? DateTime.parse(draftDate) : null;
 
+    final sources = payload['ocrSources'];
+    if (sources is Map) {
+      for (final key in OcrFieldAudit.caseColumns.keys) {
+        final source = OcrSourceSelection.fromDraft(sources[key]);
+        if (source != null) _ocrSources[key] = source;
+      }
+    }
+
     _accusedDrafts.clear();
     final rawAccused = payload['accused'];
     if (rawAccused is List) {
@@ -228,6 +241,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         _accusedDrafts.add(_AccusedDraft(
           name: (row['name'] ?? '').toString(),
           details: PersonDetails.fromMap(row),
+          ocrSource: OcrSourceSelection.fromDraft(row['ocrSource']),
           custody: AppConstants.custodyOptions.contains(rawCustody)
               ? rawCustody
               : AppConstants.custodyOptions.first,
@@ -247,6 +261,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         _witnessDrafts.add(_WitnessDraft(
           name: (row['name'] ?? '').toString(),
           details: PersonDetails.fromMap(row),
+          ocrSource: OcrSourceSelection.fromDraft(row['ocrSource']),
           role: (row['role'] ?? 'PW').toString(),
           phone: (row['phone'] ?? '').toString(),
           examStatus: AppConstants.examStatuses.contains(exam) ? exam : 'अपरीक्षित',
@@ -296,8 +311,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               : AppConstants.toYmd(_pendingSinceDate!),
           'nextDate': _nextDate == null ? '' : AppConstants.toYmd(_nextDate!),
         },
+        if (_ocrSources.isNotEmpty)
+          'ocrSources': _ocrSources.map((key, source) => MapEntry(key, source.toDraft())),
         'accused': _accusedDrafts
-            .map((a) => {'name': a.nameCtrl.text, 'custody': a.custody, ...a.details.toMap()})
+            .map((a) => {
+                  'name': a.nameCtrl.text,
+                  'custody': a.custody,
+                  ...a.details.toMap(),
+                  if (a.ocrSource != null) 'ocrSource': a.ocrSource!.toDraft(),
+                })
             .toList(),
         'witnesses': _witnessDrafts
             .map((w) => {
@@ -305,6 +327,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   'role': w.roleCtrl.text,
                   'phone': w.phoneCtrl.text,
                   ...w.details.toMap(),
+                  if (w.ocrSource != null) 'ocrSource': w.ocrSource!.toDraft(),
                   'examStatus': w.examStatus,
                   'summonStatus': w.summonStatus,
                 })
@@ -641,7 +664,22 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         onPressed: () => _editPersonDetails(details, apply),
       );
 
-  void _applyOcrCandidate(OcrCandidate c) {
+  void _applyOcrCandidate(OcrCandidate c, OcrDraft draft, DateTime confirmedAt) {
+    final details = _ocrPersonDetails(c);
+    final source = OcrSourceSelection(
+      document: draft.sourceDocuments[c.page - 1],
+      page: c.page,
+      line: c.line,
+      confirmedAt: confirmedAt,
+      accepted: {
+        'value': c.value.trim(),
+        if (c.role?.trim().isNotEmpty == true) 'role': c.role!.trim(),
+        if (c.phone?.trim().isNotEmpty == true) 'phone': c.phone!.trim(),
+        ...Map.fromEntries(details.toMap().entries.where((e) => e.value.isNotEmpty)),
+      },
+      previous: c.isPerson ? '' : _ocrSources[c.key]?.previous ?? _ocrCurrent(c).trim(),
+    );
+    if (!c.isPerson) _ocrSources[c.key] = source;
     final controller = _ocrTextFields[c.key];
     if (controller != null) {
       controller.text = c.value;
@@ -660,9 +698,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       case 'file_category': _fileCategory = c.value; break;
       case 'next_date': _nextDate = DateTime.parse(c.value); break;
       case 'witness':
-        _witnessDrafts.add(_WitnessDraft(name: c.value, role: c.role ?? '', phone: c.phone ?? '', details: _ocrPersonDetails(c)));
+        _witnessDrafts.add(_WitnessDraft(name: c.value, role: c.role ?? '', phone: c.phone ?? '', details: details, ocrSource: source));
         break;
-      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value, details: _ocrPersonDetails(c))); break;
+      case 'accused': _accusedDrafts.add(_AccusedDraft(name: c.value, details: details, ocrSource: source)); break;
     }
   }
 
@@ -732,10 +770,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         ],
       )));
       if (!mounted || confirmed != true) return;
+      final confirmedAt = DateTime.now().toUtc();
       setState(() {
         for (var i = 0; i < candidates.length; i++) {
           if (selected.contains(i) && _ocrCanApply(candidates[i])) {
-            _applyOcrCandidate(candidates[i]);
+            _applyOcrCandidate(candidates[i], result, confirmedAt);
           }
         }
       });
@@ -1098,6 +1137,74 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     );
   }
 
+  List<OcrFieldAudit> _ocrAuditForSave(
+    CaseModel item,
+    List<_AccusedDraft> accused,
+    List<_WitnessDraft> witnesses,
+  ) {
+    final fields = item.toMap();
+    final entries = <OcrFieldAudit>[];
+    for (final entry in _ocrSources.entries) {
+      if (entry.key == 'parties' && _partiesCtrl.text.trim().isEmpty) continue;
+      final value = fields[OcrFieldAudit.caseColumns[entry.key]]?.toString();
+      if (value == null || value.isEmpty) continue;
+      entries.add(OcrFieldAudit(entry.key, entry.value, {'value': value}));
+    }
+
+    void addPerson(String field, OcrSourceSelection? source, int row,
+        Map<String, String> values) {
+      if (source == null) return;
+      entries.add(OcrFieldAudit(
+        field, source,
+        {for (final key in source.accepted.keys) if (values.containsKey(key)) key: values[key]!},
+        personRow: row,
+      ));
+    }
+
+    for (var i = 0; i < accused.length; i++) {
+      final person = accused[i];
+      addPerson('accused', person.ocrSource, i + 1, {
+        'value': person.nameCtrl.text.trim(), ...person.details.toMap(),
+      });
+    }
+    for (var i = 0; i < witnesses.length; i++) {
+      final person = witnesses[i];
+      final role = person.roleCtrl.text.trim();
+      addPerson('witness', person.ocrSource, i + 1, {
+        'value': person.nameCtrl.text.trim(),
+        'role': role.isEmpty ? 'साक्षी' : role,
+        'phone': person.phoneCtrl.text.trim(),
+        ...person.details.toMap(),
+      });
+    }
+    return entries;
+  }
+
+  Future<String?> _askOcrCorrectionReason() {
+    var reason = '';
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('OCR से मिली जानकारी में सुधार'),
+          content: TextField(
+            autofocus: true,
+            maxLength: 500,
+            decoration: const InputDecoration(labelText: 'सुधार का कारण'),
+            onChanged: (text) => update(() => reason = text.trim()),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('वापस')),
+            FilledButton(
+              onPressed: reason.isEmpty ? null : () => Navigator.pop(ctx, reason),
+              child: const Text('पुष्टि करें'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _save() async {
     if (_scanning || _saving) return;
     if (widget.existingCase != null && _loadedWitnessIds == null) return;
@@ -1184,8 +1291,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         await _showDuplicateCasesDialog(duplicates);
         return;
       }
+      if (!mounted) return;
+      final ocrAudit = _ocrAuditForSave(model, validAccused, validWitnesses);
+      String? correctionReason;
+      if (ocrAudit.any((entry) => entry.corrected)) {
+        correctionReason = await _askOcrCorrectionReason();
+        if (correctionReason == null || !mounted) return;
+      }
       await DatabaseHelper.instance.saveCaseWithRelatedData(
         item: model,
+        ocrAudit: ocrAudit,
+        ocrCorrectionReason: correctionReason,
         sourceDraftId: _currentDraftId,
         accused: validAccused.map((a) => AccusedItem(
           caseId: model.id ?? 0, name: a.nameCtrl.text.trim(), custodyStatus: a.custody, details: a.details,
