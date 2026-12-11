@@ -122,7 +122,26 @@ jobs:
 
           # ONNX Runtime's Android classes must stay available to the plugin.
           mkdir -p android/app
-          printf '%s\n' '-keep class ai.onnxruntime.** { *; }' > android/app/proguard-rules.pro
+          cat > android/app/proguard-rules.pro <<'PROGUARD'
+          # Native runtime/JNI entry points and reflection-based plugin registration.
+          -keep class ai.onnxruntime.** { *; }
+          -keep class net.sqlcipher.** { *; }
+          -keep class com.google.mlkit.** { *; }
+          # The Flutter plugin references optional scripts not bundled by this app.
+          # OcrHelper permits only Latin and Devanagari before native invocation.
+          -dontwarn com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+          -dontwarn com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions$Builder
+          -dontwarn com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+          -dontwarn com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions$Builder
+          -dontwarn com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+          -dontwarn com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions$Builder
+          -keep class com.dexterous.flutterlocalnotifications.** { *; }
+          -keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
+          -keepclasseswithmembernames,includedescriptorclasses class * {
+              native <methods>;
+          }
+          -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+          PROGUARD
           test -s android/app/proguard-rules.pro
 
           # local_auth requires FragmentActivity and an AppCompat launch theme.
@@ -217,7 +236,7 @@ jobs:
           }
           GRADLE
 
-          sed -i '/signingConfig = signingConfigs.getByName/a\            isMinifyEnabled = false\n            isShrinkResources = false' "$GRADLE_FILE"
+          sed -i '/signingConfig = signingConfigs.getByName/a\            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")' "$GRADLE_FILE"
 
           grep -Fq 'minSdk = 23' "$GRADLE_FILE"
           grep -Fq 'ndkVersion = "28.2.13676358"' "$GRADLE_FILE"
@@ -226,8 +245,9 @@ jobs:
           grep -Fq 'implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")' "$GRADLE_FILE"
           grep -Fq 'implementation("androidx.appcompat:appcompat:1.7.1")' "$GRADLE_FILE"
           grep -Fq 'implementation("com.google.crypto.tink:tink-android:1.24.0")' "$GRADLE_FILE"
-          grep -Fq 'isMinifyEnabled = false' "$GRADLE_FILE"
-          grep -Fq 'isShrinkResources = false' "$GRADLE_FILE"
+          grep -Fq 'isMinifyEnabled = true' "$GRADLE_FILE"
+          grep -Fq 'isShrinkResources = true' "$GRADLE_FILE"
+          grep -Fq 'proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")' "$GRADLE_FILE"
           grep -Fq 'signingConfig = signingConfigs.getByName("debug")' "$GRADLE_FILE"
 
       - name: Audit Android permissions and SDK dependencies (S06)
@@ -454,13 +474,75 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
+          flutter build apk --release --split-per-abi
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          import hashlib
+          import os
+          from collections import Counter
+
+          root = Path("build/app/outputs/flutter-apk")
+          budget = 100_000_000
+          failed = False
+          lines = ["### APK size audit (100 MB = 100,000,000 bytes)", ""]
+          for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+              apk = root / f"app-{abi}-release.apk"
+              size = apk.stat().st_size
+              with zipfile.ZipFile(apk) as archive:
+                  native = {i.filename.split("/")[1] for i in archive.infolist()
+                            if i.filename.startswith("lib/") and i.filename.endswith(".so")}
+                  if native != {abi} or not size:
+                      raise SystemExit(f"Unexpected native libraries in {apk.name}: {native}")
+                  groups = Counter()
+                  for entry in archive.infolist():
+                      groups[entry.filename.split("/")[0]] += entry.compress_size
+                  largest = sorted(archive.infolist(), key=lambda x: x.compress_size, reverse=True)[:10]
+              lines.append(f"- {abi}: {size / 1_000_000:.2f} MB ({'FAIL' if size > budget else 'PASS'})")
+              lines.append("  - Compressed groups: " + ", ".join(f"{k}: {v/1_000_000:.2f} MB" for k,v in groups.most_common()))
+              lines.extend(f"  - {i.filename}: {i.compress_size/1_000_000:.2f} MB" for i in largest)
+              with apk.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              apk.with_suffix(".apk.sha256").write_text(f"{digest}  {apk.name}\n")
+              failed |= size > budget
+          report = "\n".join(lines) + "\n"
+          print(report)
+          (root / "apk-size-report.md").write_text(report)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(report)
+          if failed:
+              raise SystemExit("APK exceeds the 100 MB budget")
+          PY
+
+      # Preserve the existing universal release/update contract until an
+      # architecture-aware updater is implemented and tested. Never publish
+      # an oversized universal APK under the existing release filename.
+      - name: Build compatible universal APK for public release
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd app
           flutter build apk --release
           APK="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK"
+          test "$(stat -c%s "$APK")" -le 100000000 || { echo "Universal APK exceeds 100 MB; public release blocked until ABI-aware update support is ready"; exit 1; }
           sha256sum "$APK" > "$APK.sha256"
 
+      - name: Upload split APKs and size report
+        if: success() || failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: court-pairvi-register-split-apks
+          path: |
+            app/build/app/outputs/flutter-apk/app-*-release.apk
+            app/build/app/outputs/flutter-apk/app-*-release.apk.sha256
+            app/build/app/outputs/flutter-apk/apk-size-report.md
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Upload APK
-        if: github.event_name != 'pull_request' || github.head_ref == 'feat/ocr-followup'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: court-pairvi-register-apk

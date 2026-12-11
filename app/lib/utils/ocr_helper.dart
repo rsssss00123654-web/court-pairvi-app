@@ -98,6 +98,12 @@ class OcrHelper {
     OcrPageProgress? onProgress,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
   }) async {
+    // Only the bundled Latin and Devanagari ML Kit models are supported.
+    // Do not call the native plugin with an optional, absent recognizer.
+    if (script != TextRecognitionScript.devanagiri &&
+        script != TextRecognitionScript.latin) {
+      throw ArgumentError.value(script, 'script', 'Unsupported OCR script');
+    }
     final picked = await _picker.pickImage(
       source: source,
       imageQuality: 90,
