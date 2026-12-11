@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'legal_alias_parser.dart';
 
 typedef OcrPageProgress = void Function(int completed, int total);
@@ -18,6 +20,17 @@ class OcrCandidate {
   String get confidence => 'UNKNOWN';
 }
 
+typedef OcrRegion = ({double left, double top, double right, double bottom});
+
+class OcrPagePreview {
+  const OcrPagePreview(this.bytes, [this.lines = const {}]);
+  final Uint8List bytes;
+  final Map<String, OcrRegion> lines;
+
+  static String lineKey(String value) =>
+      value.trim().replaceAll(RegExp(r'\s+'), ' ');
+}
+
 class OcrDraft {
   final List<OcrCandidate> candidates;
   final String rawText;
@@ -25,14 +38,16 @@ class OcrDraft {
   final List<String> sourceDocuments;
   final int unresolvedPersonRows;
   final Set<String> repeatedPhotoDocuments;
+  final Map<int, OcrPagePreview> previews;
   const OcrDraft(this.candidates, this.rawText, {
     this.pageCount = 1,
     this.sourceDocuments = const [],
     this.unresolvedPersonRows = 0,
     this.repeatedPhotoDocuments = const {},
+    this.previews = const {},
   });
 
-  OcrDraft withSourceDocuments(List<String> documents, {bool fromPhotos = false}) {
+  OcrDraft withSourceDocuments(List<String> documents, {bool fromPhotos = false, Map<int, OcrPagePreview> previews = const {}}) {
     final seen = <String>{};
     final repeated = <String>{
       if (fromPhotos)
@@ -42,7 +57,7 @@ class OcrDraft {
     return OcrDraft(candidates, rawText, pageCount: pageCount,
         sourceDocuments: List.unmodifiable(documents),
         unresolvedPersonRows: unresolvedPersonRows,
-        repeatedPhotoDocuments: Set.unmodifiable(repeated));
+        repeatedPhotoDocuments: Set.unmodifiable(repeated), previews: Map.unmodifiable(previews));
   }
   bool hasConflict(String key) => candidates.where((c) => c.key == key)
       .map((c) => c.value).toSet().length > 1;
@@ -66,6 +81,13 @@ class PrintedOcrParser {
     'investigator': 'विवेचक (मैन्युअल जाँच)', 'hearing_date': 'सुनवाई दिनांक (मैन्युअल जाँच)',
     'order_text': 'आदेश (मैन्युअल जाँच)', 'summons': 'समन (मैन्युअल जाँच)',
     'warrant': 'वारंट (मैन्युअल जाँच)', 'act': 'अधिनियम (मैन्युअल जाँच)',
+    'order_no': 'आदेश संख्या (मैन्युअल जाँच)',
+    'order_date': 'आदेश की तारीख (मैन्युअल जाँच)',
+    'summons_no': 'समन संख्या (मैन्युअल जाँच)',
+    'summons_date': 'समन जारी होने की तारीख (मैन्युअल जाँच)',
+    'warrant_no': 'वारंट संख्या (मैन्युअल जाँच)',
+    'warrant_date': 'वारंट जारी होने की तारीख (मैन्युअल जाँच)',
+    'service_date': 'तामील की तारीख (मैन्युअल जाँच)',
   };
   static String digits(String text) => text.replaceAllMapped(
       RegExp(r'[०-९]'), (m) => String.fromCharCode(m.group(0)!.codeUnitAt(0) - 0x0966 + 0x30));
@@ -160,13 +182,19 @@ class PrintedOcrParser {
         }
       }
     }
-    List<String> cells(String value) => value.split(value.contains('|') ? '|' : '\t').map((v) => v.trim()).toList();
+    final tableSeparator = RegExp(r'\t| {2,}');
+    List<String> cells(String value) =>
+        value.split(value.contains('|') ? '|' : tableSeparator).map((v) => v.trim()).toList();
     String? columnKey(String value) {
       final v = value.toLowerCase();
       if (const ['क्रम', 'क्रम संख्या', 'क्र.सं.', 'क्रमांक', 's.no', 's.no.', 'no', 'serial'].contains(v)) return 'serial';
       if (const ['नाम', 'साक्षी का नाम', 'अभियुक्त का नाम', 'name', 'witness name', 'accused name'].contains(v)) return 'name';
       if (const ['मोबाइल', 'मोबाइल नंबर', 'फोन', 'phone', 'mobile'].contains(v)) return 'phone';
       if (const ['भूमिका', 'पद', 'role', 'designation'].contains(v)) return 'role';
+      if (const ['पिता का नाम', 'पति का नाम', 'father name', 'husband name'].contains(v)) return v;
+      if (const ['निवास', 'पता', 'address', 'residence'].contains(v)) return 'address';
+      if (const ['थाना', 'police station', 'ps'].contains(v)) return 'station';
+      if (const ['जनपद', 'district'].contains(v)) return 'district';
       return null;
     }
     void add(String key, String value, String raw, int line) {
@@ -214,6 +242,13 @@ class PrintedOcrParser {
       'complainant': r'वादी|शिकायतकर्ता|complainant',
       'investigator': r'विवेचक|investigating\s*officer',
       'hearing_date': r'सुनवाई\s*(?:दिनांक|तिथि)|hearing\s*date',
+      'order_no': r'आदेश\s*(?:संख्या|सं\.?)|order\s*(?:no\.?|number)',
+      'order_date': r'आदेश\s*(?:दिनांक|तिथि|तारीख)|order\s*date',
+      'summons_no': r'समन\s*(?:संख्या|सं\.?)|summons\s*(?:no\.?|number)',
+      'summons_date': r'समन\s*(?:जारी\s*)?(?:दिनांक|तिथि|तारीख)|summons\s*(?:issue\s*)?date',
+      'warrant_no': r'वारंट\s*(?:संख्या|सं\.?)|warrant\s*(?:no\.?|number)',
+      'warrant_date': r'वारंट\s*(?:जारी\s*)?(?:दिनांक|तिथि|तारीख)|warrant\s*(?:issue\s*)?date',
+      'service_date': r'तामील\s*(?:दिनांक|तिथि|तारीख)|service\s*date',
       'order_text': r'आदेश|order\s*text',
       'summons': r'समन|summons',
       'warrant': r'वारंट|warrant',
@@ -237,7 +272,7 @@ class PrintedOcrParser {
         continue;
       }
       if (group != null) {
-        if (line.contains('|') || line.contains('\t')) {
+        if (line.contains('|') || tableSeparator.hasMatch(line)) {
           final parts = cells(line);
           final keys = parts.map(columnKey).toList();
           if (keys.every((k) => k != null) && keys.contains('name') &&
@@ -253,11 +288,29 @@ class PrintedOcrParser {
             final serial = row['serial'];
             final phone = row['phone'];
             final role = row['role'];
+            final father = row['पिता का नाम'] ?? row['father name'];
+            final husband = row['पति का नाम'] ?? row['husband name'];
+            String? field(String? value) =>
+                value == null || value.isEmpty ? null : value;
+            final relative = field(father) ?? field(husband);
+            final address = field(row['address']);
+            final station = field(row['station']);
+            final district = field(row['district']);
+            final identity = relative == null && address == null && station == null && district == null
+                ? null
+                : LegalPersonIdentity(
+                    name: name, relativeName: relative, residence: address,
+                    policeStation: station,
+                    district: district == null ? null : LegalAliasParser.districtName(district) ?? district,
+                  );
             if (_nameOnly(name) &&
+                !(field(father) != null && field(husband) != null) &&
+                (relative == null || _nameOnly(relative)) &&
+                [address, station, district].every((v) => v == null || v.length <= 160) &&
                 (serial == null || RegExp(r'^\d{1,3}$').hasMatch(serial)) &&
                 (phone == null || phone.isEmpty || RegExp(r'^\d{10}$').hasMatch(phone)) &&
                 (role == null || role.length <= 80)) {
-              candidates.add(OcrCandidate(group, name, raw, i + 1,
+              candidates.add(OcrCandidate(group, name, raw, i + 1, identity: identity,
                   phone: group == 'witness' && phone != null && phone.isNotEmpty ? phone : null,
                   role: group == 'witness' && role != null && role.isNotEmpty ? role : null));
               continue;
