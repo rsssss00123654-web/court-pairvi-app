@@ -51,7 +51,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 17;
+  static const int _dbVersion = 18;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -358,7 +358,12 @@ class DatabaseHelper {
         archived_at_utc TEXT,
         event_history_json TEXT NOT NULL DEFAULT '[]',
         testimony_date TEXT NOT NULL DEFAULT '',
-        reminder_offsets TEXT NOT NULL DEFAULT ''
+        reminder_offsets TEXT NOT NULL DEFAULT '',
+        relationship TEXT NOT NULL DEFAULT '',
+        relative_name TEXT NOT NULL DEFAULT '',
+        residence TEXT NOT NULL DEFAULT '',
+        person_police_station TEXT NOT NULL DEFAULT '',
+        person_district TEXT NOT NULL DEFAULT ''
       )
     ''');
 
@@ -367,7 +372,12 @@ class DatabaseHelper {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         case_id INTEGER NOT NULL,
         name TEXT NOT NULL,
-        custody_status TEXT DEFAULT 'ज़मानत पर'
+        custody_status TEXT DEFAULT 'ज़मानत पर',
+        relationship TEXT NOT NULL DEFAULT '',
+        relative_name TEXT NOT NULL DEFAULT '',
+        residence TEXT NOT NULL DEFAULT '',
+        person_police_station TEXT NOT NULL DEFAULT '',
+        person_district TEXT NOT NULL DEFAULT ''
       )
     ''');
 
@@ -431,7 +441,12 @@ class DatabaseHelper {
         archived_at_utc TEXT,
         event_history_json TEXT NOT NULL DEFAULT '[]',
         testimony_date TEXT NOT NULL DEFAULT '',
-        reminder_offsets TEXT NOT NULL DEFAULT ''
+        reminder_offsets TEXT NOT NULL DEFAULT '',
+        relationship TEXT NOT NULL DEFAULT '',
+        relative_name TEXT NOT NULL DEFAULT '',
+        residence TEXT NOT NULL DEFAULT '',
+        person_police_station TEXT NOT NULL DEFAULT '',
+        person_district TEXT NOT NULL DEFAULT ''
       )
     ''');
     await db.execute('''
@@ -439,7 +454,12 @@ class DatabaseHelper {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         case_id INTEGER NOT NULL,
         name TEXT NOT NULL DEFAULT '',
-        custody_status TEXT DEFAULT 'ज़मानत पर'
+        custody_status TEXT DEFAULT 'ज़मानत पर',
+        relationship TEXT NOT NULL DEFAULT '',
+        relative_name TEXT NOT NULL DEFAULT '',
+        residence TEXT NOT NULL DEFAULT '',
+        person_police_station TEXT NOT NULL DEFAULT '',
+        person_district TEXT NOT NULL DEFAULT ''
       )
     ''');
     await db.execute('''
@@ -627,6 +647,11 @@ class DatabaseHelper {
     await _ensureColumn(db, tableWitnesses, 'event_history_json', "TEXT NOT NULL DEFAULT '[]'");
     await _ensureColumn(db, tableWitnesses, 'testimony_date', "TEXT NOT NULL DEFAULT ''");
     await _ensureColumn(db, tableWitnesses, 'reminder_offsets', "TEXT NOT NULL DEFAULT ''");
+    for (final table in [tableWitnesses, tableAccused]) {
+      for (final column in const ['relationship', 'relative_name', 'residence', 'person_police_station', 'person_district']) {
+        await _ensureColumn(db, table, column, "TEXT NOT NULL DEFAULT ''");
+      }
+    }
     await _ensureColumn(
       db, tableHistory, 'next_date', "TEXT DEFAULT ''",
     );
