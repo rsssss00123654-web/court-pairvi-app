@@ -122,7 +122,18 @@ jobs:
 
           # ONNX Runtime's Android classes must stay available to the plugin.
           mkdir -p android/app
-          printf '%s\n' '-keep class ai.onnxruntime.** { *; }' > android/app/proguard-rules.pro
+          cat > android/app/proguard-rules.pro <<'PROGUARD'
+          # Native runtime/JNI entry points and reflection-based plugin registration.
+          -keep class ai.onnxruntime.** { *; }
+          -keep class net.sqlcipher.** { *; }
+          -keep class com.google.mlkit.** { *; }
+          -keep class com.dexterous.flutterlocalnotifications.** { *; }
+          -keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
+          -keepclasseswithmembernames,includedescriptorclasses class * {
+              native <methods>;
+          }
+          -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+          PROGUARD
           test -s android/app/proguard-rules.pro
 
           # local_auth requires FragmentActivity and an AppCompat launch theme.
@@ -217,7 +228,7 @@ jobs:
           }
           GRADLE
 
-          sed -i '/signingConfig = signingConfigs.getByName/a\            isMinifyEnabled = false\n            isShrinkResources = false' "$GRADLE_FILE"
+          sed -i '/signingConfig = signingConfigs.getByName/a\            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")' "$GRADLE_FILE"
 
           grep -Fq 'minSdk = 23' "$GRADLE_FILE"
           grep -Fq 'ndkVersion = "28.2.13676358"' "$GRADLE_FILE"
@@ -226,8 +237,9 @@ jobs:
           grep -Fq 'implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")' "$GRADLE_FILE"
           grep -Fq 'implementation("androidx.appcompat:appcompat:1.7.1")' "$GRADLE_FILE"
           grep -Fq 'implementation("com.google.crypto.tink:tink-android:1.24.0")' "$GRADLE_FILE"
-          grep -Fq 'isMinifyEnabled = false' "$GRADLE_FILE"
-          grep -Fq 'isShrinkResources = false' "$GRADLE_FILE"
+          grep -Fq 'isMinifyEnabled = true' "$GRADLE_FILE"
+          grep -Fq 'isShrinkResources = true' "$GRADLE_FILE"
+          grep -Fq 'proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")' "$GRADLE_FILE"
           grep -Fq 'signingConfig = signingConfigs.getByName("debug")' "$GRADLE_FILE"
 
       - name: Audit Android permissions and SDK dependencies (S06)
