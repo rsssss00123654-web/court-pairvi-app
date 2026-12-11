@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
@@ -20,7 +19,8 @@ import '../utils/ocr_helper.dart';
 import '../services/cloud_vision_ocr.dart';
 import 'cloud_ocr_settings_screen.dart';
 import '../utils/pdf_ocr_document.dart';
-import 'handwriting_evaluation_screen.dart';
+import 'pairvi_ai_screen.dart';
+import '../services/pairvi_ai.dart';
 import 'ocr_photo_review.dart';
 import '../utils/ocr_image_tools.dart';
 import '../utils/printed_ocr_parser.dart';
@@ -61,7 +61,8 @@ class _WitnessDraft {
 class CaseFormScreen extends StatefulWidget {
   final CaseModel? existingCase;
   final CaseDraft? initialDraft;
-  const CaseFormScreen({super.key, this.existingCase, this.initialDraft});
+  final PairviAiSelection? initialAiSelection;
+  const CaseFormScreen({super.key, this.existingCase, this.initialDraft, this.initialAiSelection});
 
   @override
   State<CaseFormScreen> createState() => _CaseFormScreenState();
@@ -110,7 +111,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   bool _saving = false;
   Set<int>? _loadedWitnessIds;
   bool _scanning = false;
-  CloudOcrMode _cloudMode = CloudOcrMode.offline;
   OcrDocumentHint _ocrDocumentHint = OcrDocumentHint.automatic;
   bool _cancelOcr = false;
   ({int completed, int total})? _ocrProgress;
@@ -166,6 +166,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _yearCtrl.text = '';
       _accusedDrafts.add(_AccusedDraft());
       _witnessDrafts.add(_WitnessDraft(role: 'PW-1 (वादी)'));
+    }
+    final selection = widget.initialAiSelection;
+    if (selection != null && c == null && widget.initialDraft == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_applyPairviAi(selection));
+      });
     }
   }
 
@@ -708,35 +714,138 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
-  Future<CloudOcrSession?> _authorizeCloud(CloudOcrMode mode) async {
-    if (mode == CloudOcrMode.offline) return null;
+  Future<CloudOcrSession> _authorizeCloud() async {
     final key = await CloudVisionSettings.readKey();
     if (!mounted) throw const OcrScanCancelled();
-    if (key == null) {
-      throw const CloudOcrException('Cloud OCR सेटिंग्स में पहले API Key सुरक्षित करें।');
-    }
+    if (key == null) throw const CloudOcrException('Cloud OCR सेटिंग्स में पहले API Key सुरक्षित करें।');
     final allow = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('Google Cloud OCR की अनुमति'),
-      content: Text(mode == CloudOcrMode.hybrid
-        ? 'जिन स्कैन पृष्ठों में Offline OCR कोई फ़ील्ड नहीं पहचानता, उन्हें Google के सर्वर पर भेजा जा सकता है। शुल्क लग सकता है। केवल विभागीय अनुमति वाले दस्तावेज़ भेजें।'
-        : 'चुने गए सभी फोटो/पीडीएफ पृष्ठ Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। केवल विभागीय अनुमति वाले दस्तावेज़ भेजें।'),
+      title: const Text('Google Vision OCR की अनुमति'),
+      content: const Text('चुने पृष्ठ Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। केवल विभागीय अनुमति वाले दस्तावेज भेजें।'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('अनुमति दें')),
       ],
     ));
     if (allow != true || !mounted || _cancelOcr) throw const OcrScanCancelled();
-    return CloudOcrSession(mode: mode, apiKey: key, isCancelled: () => !mounted || _cancelOcr);
+    return CloudOcrSession(mode: CloudOcrMode.cloud, apiKey: key, isCancelled: () => !mounted || _cancelOcr);
   }
 
   Future<void> _runOcr(ImageSource source) {
     final hint = _ocrDocumentHint;
-    final mode = _cloudMode;
     return _runOcrJob(() async {
-      final cloud = await _authorizeCloud(mode);
+      final cloud = await _authorizeCloud();
       return OcrHelper.scanImage(source, hint: hint, cloud: cloud,
         review: (bytes) => reviewOcrPhoto(context, bytes));
     });
+  }
+
+  String _aiCurrent(String key) {
+    switch (key) {
+      case 'summon_status': return _summonStatus;
+      case 'custody_status': return _custodyStatus;
+      case 'disposal_status': return _disposalStatus;
+      case 'pending_since_date': return _ocrDateText(_pendingSinceDate);
+      default: return _ocrCurrent(OcrCandidate(key, '', '', 1));
+    }
+  }
+
+  Future<void> _runPairviAi() async {
+    if (!mounted || _scanning || _saving || _draftRestoreError ||
+        (widget.existingCase != null && _loadedWitnessIds == null)) return;
+    setState(() => _scanning = true);
+    try {
+      final result = await Navigator.of(context).push<PairviAiScreenResult>(
+        MaterialPageRoute(builder: (_) => const PairviAiScreen(caseOnly: true)));
+      if (mounted && result?.selection != null) await _applyPairviAi(result!.selection!);
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _applyPairviAi(PairviAiSelection selection) async {
+    if (!mounted || _saving) return;
+    final existing = widget.existingCase;
+    const identity = ['case_no','crime_no','year','cnr','thana'];
+    final current = {for (final key in identity) key: _aiCurrent(key)};
+    if (selection.original.conflictsWith(current)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('AI प्रस्ताव और खुले केस की पहचान अलग है। इसे नए केस में खोलें।')));
+      return;
+    }
+    final fields = selection.selected.fields.where((v) {
+      if (PairviAiRegistry.normalize(v.key, v.value) != v.value) return false;
+      if (existing != null && identity.contains(v.key) && _aiCurrent(v.key).trim().isNotEmpty) return false;
+      if (v.key == 'court' && existing != null) return false;
+      if (v.key == 'disposal_status' && existing != null && existing.disposalStatus != 'लंबित') return false;
+      if (v.key == 'pending_since_date') {
+        final d = DateTime.tryParse(v.value);
+        return d != null && !d.isAfter(DateTime.now());
+      }
+      return PairviAiRegistry.options.containsKey(v.key) ||
+        _ocrCanApply(OcrCandidate(v.key, v.value, v.evidence, 1));
+    }).toList();
+    final names = <String>{
+      for (final a in _accusedDrafts) 'accused|${_ocrNameKey(_personName(a.nameCtrl.text))}',
+      for (final w in _witnessDrafts) 'witness|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(w.nameCtrl.text)))}',
+    };
+    final people = selection.selected.people.where((p) =>
+        (p.kind == 'accused' || p.kind == 'witness') &&
+        names.add('${p.kind}|${_ocrNameKey(p.name.value)}')).toList();
+    if (fields.isEmpty && people.isEmpty) {
+      if (selection.selected.fields.isNotEmpty || selection.selected.people.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('कोई सुरक्षित नया फ़ील्ड नहीं मिला। समान व्यक्ति या संरक्षित फ़ील्ड स्वयं जाँचें।')));
+      }
+      return;
+    }
+    final approved = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('AI बदलाव की अंतिम पुष्टि'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('केवल चुनी हुई जानकारी फॉर्म में आएगी। यह अभी डेटाबेस में सुरक्षित नहीं होगी। पुराने और नए मान मिलाएँ।'),
+          if (existing != null) const Text('खुले मुकदमे से दस्तावेज का संबंध स्वयं सत्यापित करें।'),
+          for (final v in fields) ListTile(dense: true,
+            title: Text(PairviAiRegistry.fields[v.key] ?? v.key),
+            subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}')),
+          for (final person in people) Text('${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${person.name.value}'),
+          if (fields.length != selection.selected.fields.length || people.length != selection.selected.people.length)
+            const Text('संरक्षित फ़ील्ड / समान नाम / अमान्य मान छोड़े गए हैं।'),
+        ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('फॉर्म में भरें')),
+      ],
+    ));
+    if (!mounted || approved != true || _saving) return;
+    setState(() {
+      for (final v in fields) {
+        final ctrl = _ocrTextFields[v.key];
+        if (ctrl != null) { ctrl.text = v.value; continue; }
+        switch (v.key) {
+          case 'court':
+            if (AppConstants.courts.contains(v.value)) { _courtName = v.value; }
+            else { _courtName = 'अन्य (मैन्युअल लिखें)'; _customCourtCtrl.text = v.value; }
+            break;
+          case 'stage': _caseStage = v.value; break;
+          case 'file_category': _fileCategory = v.value; break;
+          case 'next_date': _nextDate = DateTime.parse(v.value); break;
+          case 'summon_status': _summonStatus = v.value; break;
+          case 'custody_status': _custodyStatus = v.value; break;
+          case 'disposal_status': _disposalStatus = v.value; break;
+          case 'pending_since_date': _pendingSinceDate = DateTime.parse(v.value); break;
+        }
+      }
+      for (final p in people) {
+        final details = PersonDetails.fromMap({for (final v in p.details) v.key: v.value});
+        if (p.kind == 'accused') {
+          _accusedDrafts.add(_AccusedDraft(name: p.name.value, details: details));
+        } else {
+          _witnessDrafts.add(_WitnessDraft(name: LegalAliasParser.withPno(p.name.value, p.value('pno')),
+            details: details, role: p.value('role'), phone: p.value('phone')));
+        }
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('AI जानकारी फॉर्म में है। मूल स्रोत से जाँचकर सुरक्षित करें।')));
   }
 
   void _reportOcrProgress(int completed, int total) {
@@ -1658,18 +1767,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    DropdownButtonFormField<CloudOcrMode>(
-                      value: _cloudMode,
-                      decoration: const InputDecoration(labelText: 'OCR इंजन'),
-                      items: const [
-                        DropdownMenuItem(value: CloudOcrMode.offline, child: Text('Offline OCR')),
-                        DropdownMenuItem(value: CloudOcrMode.cloud, child: Text('Google Cloud OCR')),
-                        DropdownMenuItem(value: CloudOcrMode.hybrid, child: Text('Hybrid OCR')),
-                      ],
-                      onChanged: _scanning || _saving ? null : (value) {
-                        if (value != null) setState(() => _cloudMode = value);
-                      },
+                    FilledButton.icon(
+                      onPressed: _scanning || _saving ? null : _runPairviAi,
+                      icon: const Icon(Icons.auto_awesome),
+                      label: const Text('Pairvi AI से भरें · बोलें / फोटो / PDF'),
                     ),
+                    const Text('Google Vision OCR (अलग विकल्प)'),
                     OutlinedButton.icon(
                       onPressed: _scanning || _saving ? null : () => Navigator.of(context).push<void>(
                         MaterialPageRoute<void>(builder: (_) => const CloudOcrSettingsScreen())),
@@ -1694,82 +1797,21 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                     ElevatedButton.icon(onPressed: _scanning || _saving ? null : () => _runOcr(ImageSource.camera), icon: const Icon(Icons.camera_alt, size: 18), label: const Text('OCR स्कैन')),
                     OutlinedButton.icon(onPressed: _scanning || _saving ? null : () {
                       final hint = _ocrDocumentHint;
-                      final mode = _cloudMode;
                       unawaited(_runOcrJob(() async {
-                        final cloud = await _authorizeCloud(mode);
+                        final cloud = await _authorizeCloud();
                         return OcrHelper.scanPhotos(hint: hint, cloud: cloud, onProgress: _reportOcrProgress, review: (bytes) => reviewOcrPhoto(context, bytes));
                       }));
                     }, icon: const Icon(Icons.photo_library, size: 18), label: const Text('फोटो')),
-                    PopupMenuButton<String>(
-                      enabled: !_scanning && !_saving,
-                      tooltip: 'OCR दस्तावेज़',
-                      onSelected: (value) {
+                    OutlinedButton.icon(
+                      onPressed: _scanning || _saving ? null : () {
                         final hint = _ocrDocumentHint;
-                        if (value == 'pdf') {
-                          final mode = _cloudMode;
-                          unawaited(_runOcrJob(() async {
-                            final cloud = await _authorizeCloud(mode);
-                            return OcrHelper.scanPdf(hint: hint, cloud: cloud, onProgress: _reportOcrProgress);
-                          }));
-                        }
-                        if (value == 'handwriting') {
-                          unawaited(Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const HandwritingEvaluationScreen())));
-                        }
-                        final handwriting = switch (value) {
-                          'handwriting_hi_camera' => (
-                            ImageSource.camera,
-                            TextRecognitionScript.devanagiri,
-                          ),
-                          'handwriting_hi_gallery' => (
-                            ImageSource.gallery,
-                            TextRecognitionScript.devanagiri,
-                          ),
-                          'handwriting_en_camera' => (
-                            ImageSource.camera,
-                            TextRecognitionScript.latin,
-                          ),
-                          'handwriting_en_gallery' => (
-                            ImageSource.gallery,
-                            TextRecognitionScript.latin,
-                          ),
-                          _ => null,
-                        };
-                        if (handwriting != null) {
-                          unawaited(_runOcrJob(() => OcrHelper.scanHandwritingDraft(
-                                handwriting.$1,
-                                script: handwriting.$2,
-                                hint: hint,
-                                review: (bytes) => reviewOcrPhoto(context, bytes),
-                                onProgress: _reportOcrProgress,
-                              )));
-                        }
+                        unawaited(_runOcrJob(() async {
+                          final cloud = await _authorizeCloud();
+                          return OcrHelper.scanPdf(hint: hint, cloud: cloud, onProgress: _reportOcrProgress);
+                        }));
                       },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'pdf',
-                          child: Text('PDF OCR (20 पृष्ठ / 20 MB तक)'),
-                        ),
-                        PopupMenuItem(
-                          value: 'handwriting_hi_camera',
-                          child: Text('हस्तलेखन OCR · हिंदी कैमरा (प्रायोगिक)'),
-                        ),
-                        PopupMenuItem(
-                          value: 'handwriting_hi_gallery',
-                          child: Text('हस्तलेखन OCR · हिंदी फोटो (प्रायोगिक)'),
-                        ),
-                        PopupMenuItem(
-                          value: 'handwriting_en_camera',
-                          child: Text('Handwriting OCR · English camera (experimental)'),
-                        ),
-                        PopupMenuItem(
-                          value: 'handwriting_en_gallery',
-                          child: Text('Handwriting OCR · English photo (experimental)'),
-                        ),
-                        PopupMenuItem(
-                          value: 'handwriting',
-                          child: Text('हस्तलेखन शुद्धता परीक्षण'),
-                        ),
-                      ],
+                      icon: const Icon(Icons.picture_as_pdf),
+                      label: const Text('Vision PDF'),
                     ),
                     ]),
                   ],
