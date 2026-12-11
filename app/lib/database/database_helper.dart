@@ -825,6 +825,16 @@ class DatabaseHelper {
     });
   }
 
+  /// Resolve the exact parent of a witness, never by name or case number.
+  Future<CaseModel?> getCaseById(int caseId) async {
+    if (caseId <= 0) return null;
+    final db = await database;
+    final rows = await db.query(tableCases,
+      where: 'id = ? AND deleted_at_utc IS NULL',
+      whereArgs: [caseId], limit: 1);
+    return rows.isEmpty ? null : CaseModel.fromMap(rows.single);
+  }
+
   Future<List<CaseModel>> getAllCases({bool ascending = true}) async {
     final db = await database;
     final rows = await db.query(
