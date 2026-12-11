@@ -656,8 +656,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     district: c.identity?.district ?? '',
   );
 
-  void _applyOcrCandidate(OcrCandidate c, OcrDraft draft, DateTime confirmedAt, {bool manual = false}) {
+  void _applyOcrCandidate(OcrCandidate c, OcrDraft draft, DateTime confirmedAt, {bool manual = false, OcrCandidate? original}) {
     final details = _ocrPersonDetails(c);
+    final evidence = original ?? c;
+    final evidenceDetails = _ocrPersonDetails(evidence);
     final source = OcrSourceSelection(
       document: draft.sourceDocuments[c.page - 1],
       page: c.page,
@@ -669,10 +671,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         'line': c.continuedLine!,
       },
       accepted: {
-        'value': LegalAliasParser.withPno(c.value.trim(), c.pno),
-        if (c.role?.trim().isNotEmpty == true) 'role': c.role!.trim(),
-        if (c.phone?.trim().isNotEmpty == true) 'phone': c.phone!.trim(),
-        ...Map.fromEntries(details.toMap().entries.where((e) => e.value.isNotEmpty)),
+        'value': LegalAliasParser.withPno(evidence.value.trim(), evidence.pno),
+        if (evidence.role?.trim().isNotEmpty == true) 'role': evidence.role!.trim(),
+        if (evidence.phone?.trim().isNotEmpty == true) 'phone': evidence.phone!.trim(),
+        ...Map.fromEntries(evidenceDetails.toMap().entries.where((e) => e.value.isNotEmpty)),
       },
       previous: c.isPerson ? '' : _ocrSources[c.key]?.previous ?? _ocrCurrent(c).trim(),
     );
@@ -759,6 +761,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       final selected = <int>{};
       final candidates = result.candidates.toList();
       final manual = <int>{};
+      final editedRows = <int>{};
       final personDocuments = {
         for (final candidate in candidates)
           if (candidate.isPerson) result.sourceDocuments[candidate.page - 1],
@@ -855,8 +858,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         if (edited == null || !dialogContext.mounted) return;
         refresh(() {
           final i = index ?? candidates.length;
-          if (index == null) { candidates.add(edited); manual.add(i); } else { candidates[i] = edited; }
+          if (index == null) { candidates.add(edited); manual.add(i); } else { candidates[i] = edited; editedRows.add(i); }
           if (!edited.isPerson) selected.removeWhere((j) => candidates[j].key == edited.key);
+          else selected.removeWhere((j) => j != i && candidates[j].page == edited.page && candidates[j].key == edited.key && (edited.alternative || candidates[j].alternative) && (nameKey(candidates[j]) == nameKey(edited) || (edited.pno != null && edited.pno == candidates[j].pno)));
           selected.add(i);
         });
       }
@@ -875,7 +879,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               spacing: 8,
               children: [
                 TextButton(
-                  onPressed: safeBulk.isEmpty ? null : () => setDlg(() => selected.addAll(safeBulk)),
+                  onPressed: safeBulk.isEmpty ? null : () => setDlg(() => selected.addAll(safeBulk.where((i) => !editedRows.contains(i)))),
                   child: const Text('सभी नए व्यक्ति चुनें'),
                 ),
                 TextButton(
@@ -926,6 +930,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   } else {
                     if (!c.isPerson) {
                       selected.removeWhere((i) => candidates[i].key == c.key);
+                    } else {
+                      selected.removeWhere((i) => i != index && candidates[i].page == c.page && candidates[i].key == c.key &&
+                        (c.alternative || candidates[i].alternative) &&
+                        (nameKey(candidates[i]) == nameKey(c) || (c.pno != null && c.pno == candidates[i].pno)));
                     }
                     selected.add(index);
                   }
@@ -947,7 +955,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       setState(() {
         for (var i = 0; i < candidates.length; i++) {
           if (selected.contains(i) && _ocrCanApply(candidates[i])) {
-            _applyOcrCandidate(candidates[i], result, confirmedAt, manual: manual.contains(i));
+            _applyOcrCandidate(candidates[i], result, confirmedAt, manual: manual.contains(i), original: editedRows.contains(i) ? result.candidates[i] : null);
           }
         }
       });
