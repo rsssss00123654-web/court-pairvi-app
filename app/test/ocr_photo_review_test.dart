@@ -43,12 +43,19 @@ void main() {
 
       // Synthetic 100 x 160 screenshot: blank paper between dark margins.
       final photo = base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAGQAAACgCAIAAAB1+V6hAAABbUlEQVR4nO3SMQ3AMBAEwTgQnj9N96GQrSxLMwhOq1sz8/DPe3rATcQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECsQKxArECtbe+/SGa3hWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWsGbm9IZreFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgViBWIFYgVvABm7IEiVY5aT4AAAAASUVORK5CYII=',
+        'iVBORw0KGgoAAAANSUhEUgAAAGQAAACgCAIAAAB1+V6hAAAA7UlEQVR42u3cMQEAAAjDMDTg3yY/FsZNKiECWq24QgALFixYsGAhgAULFixYsBDAggULFixYCGDBggULFiwEsGDBggULFgJYsGDBggULASxYsGDBgoUAFixYsGDBQnDAGsXBggULFixYggULFixYsAQLFixYsGAJFixYsGDBEixYsGDBgiVYsGDBggVLsGDBggULlmDBggULFizBggULFixYggULFixYsATrgmX05J8FCxYsWLAQwIIFCxYsWAhgwYIFCxYsBLBgwYIFCxYCWLBgwYIFCwEsWLBgwYKFABYsWLBgwUIACxYsWLDet9JioHzRDrbKAAAAAElFTkSuQmCC',
       );
       late Future<Uint8List?> result;
       await tester.runAsync(() async {
         result = reviewOcrPhoto(context, photo);
-        await observer.opened.future;
+        // Image decoding can fail before a dialog route is pushed. Surface
+        // that error instead of waiting forever for an observer notification.
+        await Future.any<void>([
+          observer.opened.future,
+          result.then<void>(
+            (_) => throw StateError('Review ended before opening'),
+          ),
+        ]).timeout(const Duration(seconds: 20));
       });
       await tester.pumpAndSettle();
       final sliders = find.byType(RangeSlider);
@@ -92,9 +99,9 @@ void main() {
 
       await tester.tap(find.text('स्कैन करें'));
       await tester.runAsync(() async {
-        final bytes = await result;
+        final bytes = await result.timeout(const Duration(seconds: 20));
         expect(bytes, isNotNull);
-        final output = await OcrImageTools.decode(bytes!);
+        final output = await OcrImageTools.decode(bytes!).timeout(const Duration(seconds: 20));
         try {
           expect(output.width, 100);
           expect(output.height, 160);
