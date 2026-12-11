@@ -13,6 +13,7 @@ import '../models/case_register_tools.dart';
 import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
+import '../utils/pdf_ocr_document.dart';
 import 'handwriting_evaluation_screen.dart';
 import '../utils/printed_ocr_parser.dart';
 
@@ -679,7 +680,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
         title: const Text('OCR — जानकारी की पुष्टि'),
         content: SizedBox(width: 520, height: 420, child: Column(children: [
-          const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल फोटो से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
+          const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल दस्तावेज़ से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
           TextButton(onPressed: () => setDlg(() {
             for (var i = 0; i < candidates.length; i++) {
@@ -741,6 +742,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('OCR जानकारी फॉर्म में भरी गई। जाँचकर ही सुरक्षित करें।')),
       );
+    } on PdfOcrException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message)),
+        );
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 2.2.0+4
 
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -16,7 +16,7 @@ dependencies:
   sqflite_sqlcipher: 3.2.1
   flutter_secure_storage: 9.2.4
   path: ^1.9.0
-  intl: ^0.19.0
+  intl: ^0.20.2
   csv: ^6.0.0
   path_provider: ^2.1.4
   package_info_plus: ^9.0.1
@@ -29,6 +29,7 @@ dependencies:
   pdf: ^3.13.1
   pdf_text_shaper: ^1.1.1
   printing: ^5.13.2
+  pdfrx: 3.6.0
   url_launcher: ^6.3.0
   open_filex: ^4.7.0
 
