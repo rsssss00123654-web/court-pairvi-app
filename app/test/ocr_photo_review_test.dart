@@ -7,16 +7,6 @@ import 'package:court_pairvi_register/utils/ocr_image_tools.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class _DialogObserver extends NavigatorObserver {
-  final opened = Completer<void>();
-
-  @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (route is DialogRoute && !opened.isCompleted) opened.complete();
-    super.didPush(route, previousRoute);
-  }
-}
-
 void main() {
   testWidgets(
     'paper suggestion is optional and reset restores original photo on a phone',
@@ -25,11 +15,9 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final observer = _DialogObserver();
       late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
-          navigatorObservers: [observer],
           home: Scaffold(
             body: Builder(
               builder: (ctx) {
@@ -45,18 +33,41 @@ void main() {
       final photo = base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAGQAAACgCAIAAAB1+V6hAAAA7UlEQVR42u3cMQEAAAjDMDTg3yY/FsZNKiECWq24QgALFixYsGAhgAULFixYsBDAggULFixYCGDBggULFiwEsGDBggULFgJYsGDBggULASxYsGDBgoUAFixYsGDBQnDAGsXBggULFixYggULFixYsAQLFixYsGAJFixYsGDBEixYsGDBgiVYsGDBggVLsGDBggULlmDBggULFizBggULFixYggULFixYsATrgmX05J8FCxYsWLAQwIIFCxYsWAhgwYIFCxYsBLBgwYIFCxYCWLBgwYIFCwEsWLBgwYKFABYsWLBgwUIACxYsWLDet9JioHzRDrbKAAAAAElFTkSuQmCC',
       );
-      late Future<Uint8List?> result;
+      Uint8List? selectedBytes;
+      Object? reviewError;
+      var completed = false;
+      // Native image callbacks run in real time; route transitions/microtasks
+      // need pumped test frames. Do not await a fake-zone observer completer
+      // while runAsync prevents the test from pumping those frames.
       await tester.runAsync(() async {
-        result = reviewOcrPhoto(context, photo);
-        // Image decoding can fail before a dialog route is pushed. Surface
-        // that error instead of waiting forever for an observer notification.
-        await Future.any<void>([
-          observer.opened.future,
-          result.then<void>(
-            (_) => throw StateError('Review ended before opening'),
+        unawaited(
+          reviewOcrPhoto(context, photo).then<void>(
+            (bytes) {
+              selectedBytes = bytes;
+              completed = true;
+            },
+            onError: (Object error, StackTrace stack) {
+              reviewError = error;
+              completed = true;
+            },
           ),
-        ]).timeout(const Duration(seconds: 20));
+        );
       });
+      Future<void> pumpUntil(bool Function() ready) async {
+        for (var attempt = 0; attempt < 400 && !ready(); attempt++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        expect(ready(), isTrue, reason: 'Photo review did not make progress');
+        expect(reviewError, isNull);
+        expect(tester.takeException(), isNull);
+      }
+
+      await pumpUntil(
+        () => find.byType(RangeSlider).evaluate().isNotEmpty || completed,
+      );
       await tester.pumpAndSettle();
       final sliders = find.byType(RangeSlider);
       expect(
@@ -98,17 +109,20 @@ void main() {
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.text('स्कैन करें'));
-      await tester.runAsync(() async {
-        final bytes = await result.timeout(const Duration(seconds: 20));
-        expect(bytes, isNotNull);
-        final output = await OcrImageTools.decode(bytes!).timeout(const Duration(seconds: 20));
-        try {
-          expect(output.width, 100);
-          expect(output.height, 160);
-        } finally {
-          output.dispose();
-        }
-      });
+      await pumpUntil(() => completed);
+      expect(selectedBytes, isNotNull);
+      final output = await tester.runAsync(
+        () =>
+            OcrImageTools.decode(selectedBytes!)
+                .timeout(const Duration(seconds: 20)),
+      );
+      expect(output, isNotNull);
+      try {
+        expect(output!.width, 100);
+        expect(output.height, 160);
+      } finally {
+        output?.dispose();
+      }
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },
