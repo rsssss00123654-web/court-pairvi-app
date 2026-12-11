@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -8,8 +9,10 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
+
 import 'pdf_ocr_document.dart';
 import 'ocr_image_tools.dart';
+import 'ocr_page_layout.dart';
 import 'printed_ocr_parser.dart';
 import 'handwriting_evaluation.dart';
 import 'handwriting_htr_service.dart';
@@ -18,13 +21,19 @@ class OcrHelper {
   static final ImagePicker _picker = ImagePicker();
   static const _maxFileBytes = 20 * 1024 * 1024;
 
-  static Future<OcrDraft?> scanImage(ImageSource source, {
+  static Future<OcrDraft?> scanImage(
+    ImageSource source, {
     Future<Uint8List?> Function(Uint8List bytes)? review,
+    OcrDocumentHint hint = OcrDocumentHint.automatic,
   }) async {
-    final picked = await _picker.pickImage(source: source, imageQuality: 85,
-        maxWidth: 2400, maxHeight: 3200);
+    final picked = await _picker.pickImage(
+      source: source,
+      imageQuality: 85,
+      maxWidth: 2400,
+      maxHeight: 3200,
+    );
     if (picked == null) return null;
-    return _scanPicked([picked], review: review);
+    return _scanPicked([picked], review: review, hint: hint);
   }
 
   /// Experimental image transcription only. No field mapping, no claim of
@@ -32,8 +41,12 @@ class OcrHelper {
   static Future<Map<HandwritingBaseline, HandwritingSample?>?> scanHandwriting(
     ImageSource source,
   ) async {
-    final picked = await _picker.pickImage(source: source, imageQuality: 90,
-        maxWidth: 2400, maxHeight: 3200);
+    final picked = await _picker.pickImage(
+      source: source,
+      imageQuality: 90,
+      maxWidth: 2400,
+      maxHeight: 3200,
+    );
     if (picked == null) return null;
     try {
       if (await File(picked.path).length() > _maxFileBytes) {
@@ -41,10 +54,14 @@ class OcrHelper {
       }
       final image = InputImage.fromFilePath(picked.path);
       final samples = <HandwritingBaseline, HandwritingSample?>{
-        HandwritingBaseline.devanagari:
-            await _measureHandwriting(image, TextRecognitionScript.devanagiri),
-        HandwritingBaseline.latin:
-            await _measureHandwriting(image, TextRecognitionScript.latin),
+        HandwritingBaseline.devanagari: await _measureHandwriting(
+          image,
+          TextRecognitionScript.devanagiri,
+        ),
+        HandwritingBaseline.latin: await _measureHandwriting(
+          image,
+          TextRecognitionScript.latin,
+        ),
       };
       for (final entry in [
         (HtrScript.devanagari, HandwritingBaseline.htrDevanagari),
@@ -79,6 +96,7 @@ class OcrHelper {
     required TextRecognitionScript script,
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrPageProgress? onProgress,
+    OcrDocumentHint hint = OcrDocumentHint.automatic,
   }) async {
     final picked = await _picker.pickImage(
       source: source,
@@ -95,7 +113,8 @@ class OcrHelper {
       if (await original.length() > _maxFileBytes) {
         throw ArgumentError('Image too large');
       }
-      final document = (await sha256.bind(original.openRead()).first).toString();
+      final document = (await sha256.bind(original.openRead()).first)
+          .toString();
       var input = original;
       if (review != null) {
         final selected = await review(await original.readAsBytes());
@@ -126,13 +145,14 @@ class OcrHelper {
         final result = await recognizer.processImage(
           InputImage.fromFilePath(input.path),
         );
-        rawText = _layoutText(result);
-        preview = await _preview(input, result);
+        final layout = _layout(result);
+        rawText = layout.text;
+        preview = await _preview(input, result, layouts: [layout]);
       }
       if (rawText.length > PrintedOcrParser.maxTextChars) {
         throw ArgumentError('OCR text too large');
       }
-      final draft = PrintedOcrParser.parsePages([rawText]);
+      final draft = PrintedOcrParser.parsePages([rawText], hint: hint);
       return draft.withSourceDocuments(
         [document],
         fromPhotos: true,
@@ -186,18 +206,31 @@ class OcrHelper {
     }
   }
 
-  static Future<OcrDraft?> scanPhotos({OcrPageProgress? onProgress, Future<Uint8List?> Function(Uint8List bytes)? review}) async {
-    final photos = await _picker.pickMultiImage(imageQuality: 85,
-        maxWidth: 2400, maxHeight: 3200);
+  static Future<OcrDraft?> scanPhotos({
+    OcrPageProgress? onProgress,
+    Future<Uint8List?> Function(Uint8List bytes)? review,
+    OcrDocumentHint hint = OcrDocumentHint.automatic,
+  }) async {
+    final photos = await _picker.pickMultiImage(
+      imageQuality: 85,
+      maxWidth: 2400,
+      maxHeight: 3200,
+    );
     if (photos.isEmpty) return null;
-    return _scanPicked(photos, onProgress: onProgress, review: review);
+    return _scanPicked(
+      photos,
+      onProgress: onProgress,
+      review: review,
+      hint: hint,
+    );
   }
 
   static Future<void> _cleanup(String path) async {
     try {
       final root = await (await getTemporaryDirectory()).resolveSymbolicLinks();
       final file = File(path);
-      if (await file.exists() && p.isWithin(root, await file.resolveSymbolicLinks())) {
+      if (await file.exists() &&
+          p.isWithin(root, await file.resolveSymbolicLinks())) {
         await file.delete();
       }
     } catch (_) {
@@ -205,32 +238,157 @@ class OcrHelper {
     }
   }
 
-  /// Restores visible cell gaps when the recognizer collapses them to one space.
-  /// The person parser still requires a recognized heading and column names.
-  static String _layoutText(RecognizedText result) {
-    final lines = result.blocks.expand((block) => block.lines).toList();
-    final original = result.text.split('\n');
-    if (original.length != lines.length) return result.text;
-    for (var index = 0; index < lines.length; index++) {
-      final line = lines[index];
-      if (original[index].contains(RegExp(r' {2,}'))) continue;
-      if (line.text.trim() != original[index].trim() ||
-          line.elements.length < 2 || line.boundingBox.height <= 0) continue;
-      final words = line.elements;
-      if (OcrPagePreview.lineKey(words.map((word) => word.text).join(' ')) !=
-          OcrPagePreview.lineKey(line.text)) continue;
-      final formatted = StringBuffer(words.first.text);
-      for (var i = 1; i < words.length; i++) {
-        final gap = words[i].boundingBox.left - words[i - 1].boundingBox.right;
-        formatted.write(gap >= line.boundingBox.height * 0.8 ? '  ' : ' ');
-        formatted.write(words[i].text);
+  /// ML Kit blocks are often column-major. Reconstruct rows from coordinates
+  /// rather than treating each block's line as a complete legal record.
+  static OcrPageLayout _layout(RecognizedText result) {
+    final boxes = <OcrTextBox>[];
+    for (final block in result.blocks) {
+      for (final line in block.lines) {
+        if (line.elements.isEmpty) {
+          final box = line.boundingBox;
+          boxes.add(
+            OcrTextBox(line.text, box.left, box.top, box.right, box.bottom),
+          );
+        } else {
+          for (final word in line.elements) {
+            final box = word.boundingBox;
+            boxes.add(
+              OcrTextBox(word.text, box.left, box.top, box.right, box.bottom),
+            );
+          }
+        }
       }
-      original[index] = formatted.toString();
     }
-    return original.join('\n');
+    return OcrPageLayout.reconstruct(boxes, fallback: result.text);
   }
 
-  static Future<OcrPagePreview> _preview(File file, RecognizedText result) async {
+  static int _fieldScore(String text, OcrDocumentHint hint) {
+    if (text.length > PrintedOcrParser.maxTextChars) return 0;
+    final fields = PrintedOcrParser.parse(text, hint: hint).candidates;
+    return fields.fold(0, (score, field) => score + (field.isPerson ? 20 : 2));
+  }
+
+  /// Each script and image pass remains independent. Choosing a rotation needs
+  /// actual labelled fields/rows; character count alone cannot rotate evidence.
+  static Future<
+    ({List<String> texts, OcrPagePreview preview, String inputPath})
+  >
+  _readPrintedPage(
+    File source,
+    TextRecognizer devanagari,
+    TextRecognizer latin,
+    Directory work,
+    OcrDocumentHint hint,
+  ) async {
+    Future<({RecognizedText raw, OcrPageLayout layout})> read(
+      File file,
+      TextRecognizer engine,
+    ) async {
+      final raw = await engine.processImage(InputImage.fromFilePath(file.path));
+      return (raw: raw, layout: _layout(raw));
+    }
+
+    var input = source;
+    var first = await read(input, devanagari);
+    final passes = [first];
+    try {
+      passes.add(await read(input, latin));
+    } catch (_) {
+      // The Hindi pass remains available if the other script cannot run.
+    }
+    int score(({RecognizedText raw, OcrPageLayout layout}) pass) {
+      final layoutScore = _fieldScore(pass.layout.text, hint);
+      final rawScore = _fieldScore(pass.raw.text, hint);
+      return layoutScore > rawScore ? layoutScore : rawScore;
+    }
+
+    // The user still sees the chosen crop/rotation in the source preview. Retry
+    // quarter turns only for an unreadable page, keeping the original on ties.
+    if (passes.every((pass) => score(pass) == 0)) {
+      try {
+        final image = await OcrImageTools.decode(await source.readAsBytes());
+        try {
+          var bestScore = 0;
+          for (var turns = 1; turns < 4; turns++) {
+            try {
+              final rotated =
+                  await File(p.join(work.path, 'rotation-$turns.png'))
+                      .writeAsBytes(
+                        await OcrImageTools.crop(
+                          image,
+                          ui.Rect.fromLTWH(
+                            0,
+                            0,
+                            image.width.toDouble(),
+                            image.height.toDouble(),
+                          ),
+                          turns: turns,
+                        ),
+                      );
+              final candidate = await read(rotated, devanagari);
+              final value = score(candidate);
+              if (value > bestScore) {
+                bestScore = value;
+                input = rotated;
+                first = candidate;
+              }
+            } catch (_) {
+              // An optional rotated pass must not discard the original text.
+            }
+          }
+          if (input != source) {
+            passes
+              ..clear()
+              ..add(first);
+            try {
+              passes.add(await read(input, latin));
+            } catch (_) {}
+          }
+        } finally {
+          image.dispose();
+        }
+      } catch (_) {
+        // Keep the original if image conversion is unsupported.
+      }
+    }
+    try {
+      final enhanced = await File(p.join(work.path, 'enhanced.png'))
+          .writeAsBytes(await OcrImageTools.enhance(await input.readAsBytes()));
+      passes.add(await read(enhanced, devanagari));
+    } catch (_) {
+      // The unenhanced transcription is retained when this optional pass fails.
+    }
+    final texts = <String>[];
+    for (final pass in passes) {
+      for (final text in [pass.layout.text, pass.raw.text]) {
+        if (text.trim().isNotEmpty && !texts.contains(text)) texts.add(text);
+      }
+    }
+    if (texts.isEmpty) texts.add('');
+    // Prefer the pass with the most usable fields, preserving stable order on
+    // ties. Do not splice words from different recognizers into one person.
+    var best = 0;
+    for (var i = 1; i < texts.length; i++) {
+      if (_fieldScore(texts[i], hint) > _fieldScore(texts[best], hint))
+        best = i;
+    }
+    if (best != 0) texts.insert(0, texts.removeAt(best));
+    return (
+      texts: texts,
+      inputPath: input.path,
+      preview: await _preview(
+        input,
+        first.raw,
+        layouts: passes.map((pass) => pass.layout).toList(),
+      ),
+    );
+  }
+
+  static Future<OcrPagePreview> _preview(
+    File file,
+    RecognizedText result, {
+    List<OcrPageLayout> layouts = const [],
+  }) async {
     final image = await OcrImageTools.decode(await file.readAsBytes());
     try {
       final regions = <String, OcrRegion>{};
@@ -241,17 +399,42 @@ class OcrHelper {
           final box = line.boundingBox;
           if (regions.containsKey(key)) ambiguous.add(key);
           regions[key] = (
-            left: box.left / image.width, top: box.top / image.height,
-            right: box.right / image.width, bottom: box.bottom / image.height,
+            left: box.left / image.width,
+            top: box.top / image.height,
+            right: box.right / image.width,
+            bottom: box.bottom / image.height,
           );
+        }
+      }
+      for (final layout in layouts) {
+        for (final entry in layout.lines.entries) {
+          final box = entry.value;
+          final region = (
+            left: box.left / image.width,
+            top: box.top / image.height,
+            right: box.right / image.width,
+            bottom: box.bottom / image.height,
+          );
+          final existing = regions[entry.key];
+          if (existing != null &&
+              ((existing.left - region.left).abs() > 0.01 ||
+                  (existing.top - region.top).abs() > 0.01 ||
+                  (existing.right - region.right).abs() > 0.01 ||
+                  (existing.bottom - region.bottom).abs() > 0.01)) {
+            ambiguous.add(entry.key);
+          } else {
+            regions[entry.key] = region;
+          }
         }
       }
       for (final key in ambiguous) {
         regions.remove(key);
       }
-      final bytes = await OcrImageTools.crop(image,
-          ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-          maxSide: 850);
+      final bytes = await OcrImageTools.crop(
+        image,
+        ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        maxSide: 850,
+      );
       return OcrPagePreview(bytes, regions);
     } finally {
       image.dispose();
@@ -262,14 +445,19 @@ class OcrHelper {
     List<XFile> photos, {
     OcrPageProgress? onProgress,
     Future<Uint8List?> Function(Uint8List bytes)? review,
+    OcrDocumentHint hint = OcrDocumentHint.automatic,
   }) async {
-    TextRecognizer? recognizer;
+    TextRecognizer? recognizer, latin;
     Directory? work;
     try {
       if (photos.length > PrintedOcrParser.maxPages) {
         throw ArgumentError('Too many OCR pages');
       }
       recognizer = TextRecognizer(script: TextRecognitionScript.devanagiri);
+      latin = TextRecognizer(script: TextRecognitionScript.latin);
+      work = await (await getTemporaryDirectory()).createTemp(
+        'court-ocr-review-',
+      );
       final pages = <List<String>>[];
       final documents = <String>[];
       final previews = <int, OcrPagePreview>{};
@@ -279,59 +467,62 @@ class OcrHelper {
         if (await File(photo.path).length() > _maxFileBytes) {
           throw ArgumentError('Image too large');
         }
-        documents.add((await sha256.bind(File(photo.path).openRead()).first).toString());
+        documents.add(
+          (await sha256.bind(File(photo.path).openRead()).first).toString(),
+        );
         var input = File(photo.path);
         if (review != null) {
           final selected = await review(await input.readAsBytes());
           if (selected == null) throw const OcrScanCancelled();
-          final directory = work ??= await (await getTemporaryDirectory())
-              .createTemp('court-ocr-review-');
-          input = await File(p.join(directory.path, 'review.png')).writeAsBytes(selected);
+          input = await File(p.join(work.path, 'review.png'))
+              .writeAsBytes(selected);
         }
-        final result = await recognizer.processImage(InputImage.fromFilePath(input.path));
-        previews[pages.length + 1] = await _preview(input, result);
-        final layout = _layoutText(result);
-        totalChars += layout.length;
-        if (totalChars > PrintedOcrParser.maxTextChars) {
-          throw ArgumentError('OCR text too large');
-        }
-        // Keep each engine's evidence as separate alternatives on the same page.
-        // Do not splice uncertain characters into legal identifiers.
-        final alternatives = <String>[layout];
-        // An enhanced copy is a second pass, never a replacement of evidence.
-        try {
-          final directory = work ??= await (await getTemporaryDirectory()).createTemp('court-ocr-enhance-');
-          final enhanced = await File(p.join(directory.path, 'enhanced.png')).writeAsBytes(
-            await OcrImageTools.enhance(await input.readAsBytes()));
-          final improved = _layoutText(await recognizer.processImage(InputImage.fromFilePath(enhanced.path)));
-          if (improved.trim().isNotEmpty && improved != layout &&
-              totalChars + improved.length + 1 <= PrintedOcrParser.maxTextChars) {
-            alternatives.add(improved);
-            totalChars += improved.length + 1;
+        final page = await _readPrintedPage(
+          input,
+          recognizer,
+          latin,
+          work,
+          hint,
+        );
+        previews[pages.length + 1] = page.preview;
+        final alternatives = <String>[];
+        for (final text in page.texts) {
+          if (totalChars + text.length > PrintedOcrParser.maxTextChars) {
+            if (alternatives.isEmpty) throw ArgumentError('OCR text too large');
+            continue;
           }
-        } catch (_) {
-          // Original recognition still works when enhancement is unavailable.
+          alternatives.add(text);
+          totalChars += text.length;
         }
         for (final script in [HtrScript.devanagari, HtrScript.latin]) {
           if (!await HandwritingHtrService.isInstalled(script)) continue;
           try {
-            final text = await HandwritingHtrService.recognizeFile(input.path, script);
+            final text = await HandwritingHtrService.recognizeFile(
+              page.inputPath,
+              script,
+            );
             if (text.trim().isNotEmpty &&
-                totalChars + text.length + 1 <= PrintedOcrParser.maxTextChars) {
+                !alternatives.contains(text) &&
+                totalChars + text.length <= PrintedOcrParser.maxTextChars) {
               alternatives.add(text);
-              totalChars += text.length + 1;
+              totalChars += text.length;
             }
-          } catch (_) {
-            // Printed OCR remains available if an optional model fails.
-          }
+          } catch (_) {}
         }
         pages.add(alternatives);
         onProgress?.call(pages.length, photos.length);
       }
-      return PrintedOcrParser.parseAlternatives(pages).withSourceDocuments(documents, fromPhotos: true, previews: previews);
+      return PrintedOcrParser.parseAlternatives(
+        pages,
+        hint: hint,
+      ).withSourceDocuments(documents, fromPhotos: true, previews: previews);
     } finally {
       try {
-        await recognizer?.close();
+        try {
+          await recognizer?.close();
+        } finally {
+          await latin?.close();
+        }
       } finally {
         try {
           await work?.delete(recursive: true);
@@ -363,14 +554,39 @@ class OcrHelper {
       if (bounds == null) continue;
       final rect = bounds.toRect(page: page);
       regions[key] = (
-        left: rect.left / page.width, top: rect.top / page.height,
-        right: rect.right / page.width, bottom: rect.bottom / page.height,
+        left: rect.left / page.width,
+        top: rect.top / page.height,
+        right: rect.right / page.width,
+        bottom: rect.bottom / page.height,
       );
     }
     return regions;
   }
 
-  static Future<OcrDraft?> scanPdf({OcrPageProgress? onProgress}) async {
+  static OcrPageLayout _pdfLayout(PdfPage page, PdfPageRawText text) {
+    if (text.charRects.length != text.fullText.length) {
+      return OcrPageLayout(text.fullText, const {});
+    }
+    final boxes = <OcrTextBox>[];
+    for (final word in RegExp(r'\S+').allMatches(text.fullText)) {
+      PdfRect? bounds;
+      for (var i = word.start; i < word.end; i++) {
+        final rect = text.charRects[i];
+        if (!rect.isEmpty) bounds = bounds?.merge(rect) ?? rect;
+      }
+      if (bounds == null) continue;
+      final box = bounds.toRect(page: page);
+      boxes.add(
+        OcrTextBox(word.group(0)!, box.left, box.top, box.right, box.bottom),
+      );
+    }
+    return OcrPageLayout.reconstruct(boxes, fallback: text.fullText);
+  }
+
+  static Future<OcrDraft?> scanPdf({
+    OcrPageProgress? onProgress,
+    OcrDocumentHint hint = OcrDocumentHint.automatic,
+  }) async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
@@ -383,16 +599,37 @@ class OcrHelper {
       throw const PdfOcrException('चुनी गई PDF उपलब्ध नहीं है।');
     }
     Directory? work;
-    TextRecognizer? recognizer;
+    TextRecognizer? recognizer, latin;
     try {
       final previews = <int, OcrPagePreview>{};
+      final alternatives = <int, List<String>>{};
       final draft = await PdfOcrDocument.read(
         File(path),
         onProgress: onProgress,
         onTextPage: (page, text) async {
+          final layout = _pdfLayout(page, text);
+          final regions = _pdfRegions(page, text);
+          for (final entry in layout.lines.entries) {
+            final box = entry.value;
+            regions[entry.key] = (
+              left: box.left / page.width,
+              top: box.top / page.height,
+              right: box.right / page.width,
+              bottom: box.bottom / page.height,
+            );
+          }
+          final texts = [
+            layout.text,
+            if (layout.text != text.fullText) text.fullText,
+          ];
+          if (texts.length == 2 &&
+              _fieldScore(texts[1], hint) > _fieldScore(texts[0], hint)) {
+            texts.insert(0, texts.removeLast());
+          }
+          alternatives[page.pageNumber] = texts;
           previews[page.pageNumber] = OcrPagePreview(
             await PdfOcrDocument.renderPage(page, maxSide: 850),
-            _pdfRegions(page, text),
+            regions,
           );
         },
         recognizePage: (page) async {
@@ -404,21 +641,39 @@ class OcrHelper {
           final image = File(p.join(directory.path, 'page.png'));
           try {
             await image.writeAsBytes(await PdfOcrDocument.renderPage(page));
-            final result = await engine.processImage(
-              InputImage.fromFilePath(image.path),
+            final second = latin ??= TextRecognizer(
+              script: TextRecognitionScript.latin,
             );
-            previews[page.pageNumber] = await _preview(image, result);
-            return _layoutText(result);
+            final result = await _readPrintedPage(
+              image,
+              engine,
+              second,
+              directory,
+              hint,
+            );
+            previews[page.pageNumber] = result.preview;
+            alternatives[page.pageNumber] = result.texts;
+            return result.texts.first;
           } finally {
             if (await image.exists()) await image.delete();
           }
         },
       );
-      final document = (await sha256.bind(File(path).openRead()).first).toString();
-      return draft.withSourceDocuments(List.filled(draft.pageCount, document), previews: previews);
+      final document = (await sha256.bind(File(path).openRead()).first)
+          .toString();
+      return PrintedOcrParser.parseAlternatives([
+        for (var page = 1; page <= draft.pageCount; page++) alternatives[page]!,
+      ], hint: hint).withSourceDocuments(
+        List.filled(draft.pageCount, document),
+        previews: previews,
+      );
     } finally {
       try {
-        await recognizer?.close();
+        try {
+          await recognizer?.close();
+        } finally {
+          await latin?.close();
+        }
       } finally {
         try {
           final directory = work;

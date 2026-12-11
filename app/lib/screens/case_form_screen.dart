@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
@@ -107,6 +108,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   bool _saving = false;
   Set<int>? _loadedWitnessIds;
   bool _scanning = false;
+  OcrDocumentHint _ocrDocumentHint = OcrDocumentHint.automatic;
   bool _cancelOcr = false;
   ({int completed, int total})? _ocrProgress;
   final _ocrSources = <String, OcrSourceSelection>{};
@@ -703,7 +705,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
-  Future<void> _runOcr(ImageSource source) => _runOcrJob(() => OcrHelper.scanImage(source, review: (bytes) => reviewOcrPhoto(context, bytes)));
+  Future<void> _runOcr(ImageSource source) {
+    final hint = _ocrDocumentHint;
+    return _runOcrJob(() => OcrHelper.scanImage(source,
+      hint: hint, review: (bytes) => reviewOcrPhoto(context, bytes)));
+  }
 
   void _reportOcrProgress(int completed, int total) {
     if (!mounted || _cancelOcr) throw const OcrScanCancelled();
@@ -759,6 +765,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (!mounted || result == null || _cancelOcr) return;
       if (_ocrProgress != null) setState(() => _ocrProgress = null);
       final selected = <int>{};
+      var rawTextCopied = false;
       final candidates = result.candidates.toList();
       final manual = <int>{};
       final editedRows = <int>{};
@@ -825,7 +832,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 SizedBox(height: 160, child: InteractiveViewer(child: Image.memory(preview.bytes))),
               if (original != null) SelectableText(original.rawLine),
               TextFormField(initialValue: value, maxLines: 4, minLines: 1,
-                decoration: InputDecoration(labelText: PrintedOcrParser.labels[key] ?? key),
+                decoration: InputDecoration(
+                  labelText: key == 'witness' || key == 'accused'
+                      ? 'नाम, पिता / संबंधित व्यक्ति का नाम व पूरा पता'
+                      : PrintedOcrParser.labels[key] ?? key,
+                  hintText: key == 'witness' || key == 'accused'
+                      ? 'राम पिता मोहन निवासी ग्राम रामपुर थाना उदाहरणपुर जनपद उदाहरण' : null,
+                ),
                 onChanged: (v) => value = v),
               if (key == 'witness') TextFormField(initialValue: phone, keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(labelText: 'मोबाइल नंबर (अलग)'),
@@ -867,11 +880,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       final confirmed = await showDialog<String>(context: context, builder: (ctx) =>
           StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
         title: const Text('OCR — जानकारी की पुष्टि'),
-        content: SizedBox(width: 520, height: 420, child: Column(children: [
+        content: SizedBox(width: 520, height: 420, child: ListView.builder(
+          itemCount: candidates.length + 2,
+          itemBuilder: (_, itemIndex) {
+            if (itemIndex == 0) return Column(children: [
           const Text('प्रिंटेड दस्तावेज़ से निकली जानकारी मूल दस्तावेज़ से मिलाएँ। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा। लिखावट सत्यापित नहीं है।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
-          if (candidates.isEmpty)
-            const Text('कोई फ़ील्ड नहीं मिला। मूल पाठ देखकर मैन्युअल जानकारी भरें या दोबारा स्कैन करें।'),
+          if (candidates.isEmpty) ...[
+            const SizedBox(height: 8),
+            Text(!result.hasRecognizedText
+                ? 'फोटो से पढ़ने योग्य पाठ नहीं मिला।'
+                : 'पाठ पढ़ा गया, लेकिन फ़ील्ड नहीं पहचान पाए।'),
+            const Text('नीचे मूल पाठ जाँचें या छूटी जानकारी भरें। दोबारा स्कैन करते समय केवल कागज़ का हिस्सा चुनें और लिखावट सीधी रखें। स्क्रीनशॉट की जगह मूल फोटो या PDF चुनें, यदि उपलब्ध हो।'),
+          ],
           if (witnessCount + accusedCount + result.unresolvedPersonRows > 0)
             Text('साक्षी: $witnessCount • अभियुक्त: $accusedCount • मैन्युअल जाँच: ${result.unresolvedPersonRows}'),
           if (witnessCount + accusedCount > 0)
@@ -889,13 +910,26 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               ],
             ),
           TextButton.icon(onPressed: () => unawaited(editCandidate(ctx, setDlg)), icon: const Icon(Icons.add), label: const Text('छूटी जानकारी भरें')),
-          Expanded(child: ListView.builder(
-            itemCount: candidates.length + 1,
-            itemBuilder: (_, index) {
-              if (index == candidates.length) {
-                return ExpansionTile(title: const Text('पहचाना गया पूरा मूल पाठ'),
-                    children: [SelectableText(result.rawText.isEmpty ? 'पाठ नहीं मिला।' : result.rawText)]);
+            ]);
+              if (itemIndex == candidates.length + 1) {
+                return ExpansionTile(
+                  key: const ValueKey('ocr-raw-text'),
+                  initiallyExpanded: candidates.isEmpty,
+                  title: const Text('पहचाना गया पूरा मूल पाठ'),
+                  children: [
+                    TextButton.icon(
+                      onPressed: !result.hasRecognizedText ? null : () async {
+                        await Clipboard.setData(ClipboardData(text: result.rawText));
+                        if (ctx.mounted) setDlg(() => rawTextCopied = true);
+                      },
+                      icon: Icon(rawTextCopied ? Icons.check : Icons.copy),
+                      label: Text(rawTextCopied ? 'पाठ कॉपी हो गया' : 'पूरा पाठ कॉपी करें'),
+                    ),
+                    SelectableText(!result.hasRecognizedText ? 'पाठ नहीं मिला।' : result.rawText),
+                  ],
+                );
               }
+              final index = itemIndex - 1;
               final c = candidates[index];
               final current = _ocrCurrent(c);
               final conflict = !c.isPerson && result.hasConflict(c.key);
@@ -915,7 +949,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 subtitle: Text('पृष्ठ ${c.page}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
                     '${c.sourceType == 'charge_sheet' ? "\nस्रोत: आरोपपत्र" : c.sourceType == 'fir' ? "\nस्रोत: FIR" : ""}'
                     '${c.superseded ? "\nआरोपपत्र को प्राथमिकता — यह पुराना FIR विकल्प है" : ""}'
-                    '${c.alternative ? "\\nवैकल्पिक OCR — मूल से मिलाएँ" : ""}'
+                    '${c.alternative ? "\nवैकल्पिक OCR — मूल से मिलाएँ" : ""}'
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
                     '${c.identity != null ? "\n${c.identity!.reviewText}\nचयन पर नाम, संबंध और पता एक ही संपादन योग्य कॉलम में भरेंगे।" : ""}'
@@ -942,8 +976,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 }),
               ), TextButton.icon(onPressed: () => unawaited(editCandidate(ctx, setDlg, index: index)), icon: const Icon(Icons.edit), label: const Text('सुधारें'))]);
             },
-          )),
-        ])),
+        )),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
           TextButton(onPressed: () => Navigator.pop(ctx, 'retry'), child: const Text('दोबारा स्कैन')),
@@ -982,6 +1015,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (mounted) setState(() {
         _scanning = false;
         _ocrProgress = null;
+        if (!retry) _ocrDocumentHint = OcrDocumentHint.automatic;
       });
       if (mounted && retry) unawaited(_runOcrJob(scan));
     }
@@ -1586,16 +1620,35 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               color: Colors.blue.shade50,
               child: Padding(
                 padding: const EdgeInsets.all(10),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    ElevatedButton.icon(onPressed: _scanning ? null : () => _runOcr(ImageSource.camera), icon: const Icon(Icons.camera_alt, size: 18), label: const Text('OCR स्कैन')),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(onPressed: _scanning ? null : () => _runOcrJob(() => OcrHelper.scanPhotos(onProgress: _reportOcrProgress, review: (bytes) => reviewOcrPhoto(context, bytes))), icon: const Icon(Icons.photo_library, size: 18), label: const Text('फोटो')),
+                    DropdownButtonFormField<OcrDocumentHint>(
+                      value: _ocrDocumentHint,
+                      decoration: const InputDecoration(labelText: 'इस स्कैन में दस्तावेज़'),
+                      items: const [
+                        DropdownMenuItem(value: OcrDocumentHint.automatic, child: Text('अपने-आप')),
+                        DropdownMenuItem(value: OcrDocumentHint.witnessList, child: Text('साक्षी सूची')),
+                        DropdownMenuItem(value: OcrDocumentHint.accusedList, child: Text('अभियुक्त सूची')),
+                      ],
+                      onChanged: _scanning || _saving ? null : (value) {
+                        if (value != null) setState(() => _ocrDocumentHint = value);
+                      },
+                    ),
+                    const Text('केवल सूची का पन्ना हो और शीर्षक न दिखे, तो सूची का प्रकार चुनें। FIR और आरोपपत्र साथ हों तो अपने-आप रखें।'),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 8, runSpacing: 4, children: [
+                    ElevatedButton.icon(onPressed: _scanning || _saving ? null : () => _runOcr(ImageSource.camera), icon: const Icon(Icons.camera_alt, size: 18), label: const Text('OCR स्कैन')),
+                    OutlinedButton.icon(onPressed: _scanning || _saving ? null : () {
+                      final hint = _ocrDocumentHint;
+                      unawaited(_runOcrJob(() => OcrHelper.scanPhotos(hint: hint, onProgress: _reportOcrProgress, review: (bytes) => reviewOcrPhoto(context, bytes))));
+                    }, icon: const Icon(Icons.photo_library, size: 18), label: const Text('फोटो')),
                     PopupMenuButton<String>(
                       enabled: !_scanning && !_saving,
                       tooltip: 'OCR दस्तावेज़',
                       onSelected: (value) {
-                        if (value == 'pdf') { unawaited(_runOcrJob(() => OcrHelper.scanPdf(onProgress: _reportOcrProgress))); }
+                        final hint = _ocrDocumentHint;
+                        if (value == 'pdf') { unawaited(_runOcrJob(() => OcrHelper.scanPdf(hint: hint, onProgress: _reportOcrProgress))); }
                         if (value == 'handwriting') {
                           unawaited(Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const HandwritingEvaluationScreen())));
                         }
@@ -1622,6 +1675,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                           unawaited(_runOcrJob(() => OcrHelper.scanHandwritingDraft(
                                 handwriting.$1,
                                 script: handwriting.$2,
+                                hint: hint,
                                 review: (bytes) => reviewOcrPhoto(context, bytes),
                                 onProgress: _reportOcrProgress,
                               )));
@@ -1654,6 +1708,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                         ),
                       ],
                     ),
+                    ]),
                   ],
                 ),
               ),
