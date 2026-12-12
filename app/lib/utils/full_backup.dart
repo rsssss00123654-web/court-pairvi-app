@@ -5,7 +5,10 @@ import 'dart:math';
 import 'package:cryptography/cryptography.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+
 import '../database/database_helper.dart';
+import '../database/dak_repository.dart';
+import '../models/dak_record.dart';
 import '../models/witness_event.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/document_vault_storage.dart';
@@ -26,6 +29,9 @@ class FullBackup {
     'pairvi_tasks',
     'case_checklist_items',
     'case_drafts',
+    'dak_records',
+    'dak_attachments',
+    'dak_sequences',
     AuditTrailService.tableName,
   ];
   static const _maxPayloadBytes = 64 * 1024 * 1024;
@@ -40,10 +46,7 @@ class FullBackup {
       macAlgorithm: Hmac.sha256(),
       iterations: _iterations,
       bits: 256,
-    ).deriveKey(
-      secretKey: SecretKey(utf8.encode(password)),
-      nonce: salt,
-    );
+    ).deriveKey(secretKey: SecretKey(utf8.encode(password)), nonce: salt);
   }
 
   /// Creates an authenticated, disk-backed JSON payload for the portable
@@ -57,9 +60,11 @@ class FullBackup {
     if (password.length < 12) {
       throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
     }
-    final validId = backupId.length == 32 &&
-        backupId.codeUnits.every((unit) =>
-            (unit >= 48 && unit <= 57) || (unit >= 97 && unit <= 102));
+    final validId =
+        backupId.length == 32 &&
+        backupId.codeUnits.every(
+          (unit) => (unit >= 48 && unit <= 57) || (unit >= 97 && unit <= 102),
+        );
     if (!validId) throw ArgumentError('Backup ID अमान्य है।');
 
     final db = await DatabaseHelper.instance.database;
@@ -68,10 +73,14 @@ class FullBackup {
       columns: ['vault_id', 'status'],
     );
     if (unresolvedWrites.isNotEmpty) {
-      throw StateError('अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।');
+      throw StateError(
+        'अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।',
+      );
     }
     if (!await AuditTrailService.verifyDatabase(db)) {
-      throw StateError('Audit trail integrity check failed; backup export was stopped.');
+      throw StateError(
+        'Audit trail integrity check failed; backup export was stopped.',
+      );
     }
 
     final temporaryDirectory = await getTemporaryDirectory();
@@ -96,7 +105,9 @@ class FullBackup {
           columns: ['vault_id', 'status'],
         );
         if (pendingWrites.isNotEmpty) {
-          throw StateError('अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।');
+          throw StateError(
+            'अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।',
+          );
         }
 
         await AuditTrailService.append(
@@ -127,7 +138,7 @@ class FullBackup {
                 firstRow = false;
                 final row = Map<String, dynamic>.from(sourceRow);
 
-                if (table == 'case_attachments') {
+                if (table == 'case_attachments' || table == 'dak_attachments') {
                   final path = (row.remove('file_path') ?? '').toString();
                   row.remove('storage_kind');
                   row.remove('vault_id');
@@ -140,25 +151,33 @@ class FullBackup {
                   late final File sourceFile;
                   try {
                     if ((sourceRow['storage_kind'] ?? 'legacy') == 'vault') {
-                      preview = await AttachmentVaultService.instance.createPreview(
-                        vaultPath: path,
-                        originalFileName:
-                            (sourceRow['file_name'] ?? 'attachment').toString(),
-                      );
+                      preview = await AttachmentVaultService.instance
+                          .createPreview(
+                            vaultPath: path,
+                            originalFileName:
+                                (sourceRow['file_name'] ?? 'attachment')
+                                    .toString(),
+                          );
                       sourceFile = preview.file;
                     } else {
                       sourceFile = File(path);
                       if (!await sourceFile.exists()) {
-                        throw StateError('एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।');
+                        throw StateError(
+                          'एक अटैचमेंट फ़ाइल डिवाइस पर नहीं मिली।',
+                        );
                       }
                     }
 
                     final fileLength = await sourceFile.length();
                     if (fileLength == 0) {
-                      throw StateError('एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।');
+                      throw StateError(
+                        'एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।',
+                      );
                     }
                     if (fileLength > remainingBytes) {
-                      throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
+                      throw StateError(
+                        'अटैचमेंट का कुल आकार 40 MB से अधिक है।',
+                      );
                     }
                     attachmentBytes += fileLength;
 
@@ -280,10 +299,14 @@ class FullBackup {
       columns: ['vault_id', 'status'],
     );
     if (unresolvedWrites.isNotEmpty) {
-      throw StateError('अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।');
+      throw StateError(
+        'अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।',
+      );
     }
     if (!await AuditTrailService.verifyDatabase(db)) {
-      throw StateError('Audit trail integrity check failed; backup export was stopped.');
+      throw StateError(
+        'Audit trail integrity check failed; backup export was stopped.',
+      );
     }
     var attachmentBytes = 0;
     final tables = await db.transaction((txn) async {
@@ -292,7 +315,9 @@ class FullBackup {
         columns: ['vault_id', 'status'],
       );
       if (pendingWrites.isNotEmpty) {
-        throw StateError('अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।');
+        throw StateError(
+          'अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।',
+        );
       }
       await AuditTrailService.append(
         txn,
@@ -305,10 +330,8 @@ class FullBackup {
         final rows = (await txn.query(
           table,
           orderBy: table == AuditTrailService.tableName ? 'id ASC' : null,
-        ))
-            .map((row) => Map<String, dynamic>.from(row))
-            .toList();
-        if (table == 'case_attachments') {
+        )).map((row) => Map<String, dynamic>.from(row)).toList();
+        if (table == 'case_attachments' || table == 'dak_attachments') {
           for (final row in rows) {
             final path = (row.remove('file_path') ?? '').toString();
             if (path.isEmpty) {
@@ -318,16 +341,20 @@ class FullBackup {
             final storageKind = (row['storage_kind'] ?? 'legacy').toString();
             late final List<int> content;
             if (storageKind == 'vault') {
-              final preview = await AttachmentVaultService.instance.createPreview(
-                vaultPath: path,
-                originalFileName: (row['file_name'] ?? 'attachment').toString(),
-              );
+              final preview = await AttachmentVaultService.instance
+                  .createPreview(
+                    vaultPath: path,
+                    originalFileName: (row['file_name'] ?? 'attachment')
+                        .toString(),
+                  );
               try {
                 // Check the decrypted file's size before loading it into memory.
                 // The vault decrypt itself is streaming and writes only to cache.
                 final previewLength = await preview.file.length();
                 if (previewLength == 0) {
-                  throw StateError('एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।');
+                  throw StateError(
+                    'एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।',
+                  );
                 }
                 if (previewLength > remainingBytes) {
                   throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
@@ -343,7 +370,9 @@ class FullBackup {
               }
               final fileLength = await file.length();
               if (fileLength == 0) {
-                throw StateError('एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।');
+                throw StateError(
+                  'एक अटैचमेंट फ़ाइल खाली है; इसे backup में शामिल नहीं किया जा सकता।',
+                );
               }
               if (fileLength > remainingBytes) {
                 throw StateError('अटैचमेंट का कुल आकार 40 MB से अधिक है।');
@@ -359,13 +388,15 @@ class FullBackup {
       return result;
     });
 
-    final payload = utf8.encode(jsonEncode({
-      'format': 'court-pairvi-encrypted-backup',
-      'version': 2,
-      'createdAt': DateTime.now().toUtc().toIso8601String(),
-      'auditKey': AuditTrailService.exportKey(),
-      'tables': tables,
-    }));
+    final payload = utf8.encode(
+      jsonEncode({
+        'format': 'court-pairvi-encrypted-backup',
+        'version': 2,
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+        'auditKey': AuditTrailService.exportKey(),
+        'tables': tables,
+      }),
+    );
     if (payload.length > _maxPayloadBytes) {
       throw StateError('बैकअप का कुल आकार 64 MB से अधिक है।');
     }
@@ -389,10 +420,12 @@ class FullBackup {
     });
 
     final dir = await getTemporaryDirectory();
-    final file = File(p.join(
-      dir.path,
-      'court-pairvi-${DateTime.now().microsecondsSinceEpoch}.pairvi',
-    ));
+    final file = File(
+      p.join(
+        dir.path,
+        'court-pairvi-${DateTime.now().microsecondsSinceEpoch}.pairvi',
+      ),
+    );
     await file.writeAsString(envelope, flush: true);
     try {
       await SecureSettings.write(
@@ -422,21 +455,20 @@ class FullBackup {
         envelope['kdf'] != 'PBKDF2-HMAC-SHA256' ||
         envelope['iterations'] != _iterations ||
         envelope['cipher'] != 'AES-256-GCM') {
-      throw const FormatException('यह समर्थित कोर्ट पैरवी बैकअप फ़ाइल नहीं है।');
+      throw const FormatException(
+        'यह समर्थित कोर्ट पैरवी बैकअप फ़ाइल नहीं है।',
+      );
     }
 
     List<int> bytes(String key) {
       final value = envelope[key];
-      if (value is! String) throw FormatException('बैकअप फ़ील्ड $key अमान्य है।');
+      if (value is! String)
+        throw FormatException('बैकअप फ़ील्ड $key अमान्य है।');
       return base64Decode(value);
     }
 
     final clearText = await AesGcm.with256bits().decrypt(
-      SecretBox(
-        bytes('data'),
-        nonce: bytes('nonce'),
-        mac: Mac(bytes('mac')),
-      ),
+      SecretBox(bytes('data'), nonce: bytes('nonce'), mac: Mac(bytes('mac'))),
       secretKey: await _deriveKey(password, bytes('salt')),
     );
     if (clearText.length > _maxPayloadBytes) {
@@ -463,6 +495,77 @@ class FullBackup {
     return true;
   }
 
+  /// Validates DAK relations and sequence watermarks before encrypted I/O.
+  static void validateDakBackupRows(
+    Map<String, List<Map<String, dynamic>>> tables,
+    Set<int> caseIds,
+  ) {
+    final ids = <int>{};
+    final serials = <String>{};
+    final usedByYear = <int, int>{};
+    for (final row in tables[DakRepository.tableRecords] ?? const []) {
+      final record = DakRecord.fromMap(row);
+      final match = RegExp(r'^DAK/(\d{4})/(\d{6,})$')
+          .firstMatch(record.serialNumber);
+      if (record.id == null ||
+          !ids.add(record.id!) ||
+          !serials.add(record.serialNumber) ||
+          match == null ||
+          (record.caseId != null && !caseIds.contains(record.caseId)) ||
+          DateTime.tryParse(record.createdAt) == null ||
+          DateTime.tryParse(record.updatedAt) == null) {
+        throw const FormatException(
+          'बैकअप में डाक पहचान, क्रमांक या केस लिंक अमान्य है।',
+        );
+      }
+      final year = int.parse(match.group(1)!);
+      final number = int.parse(match.group(2)!);
+      if (year < 1900 || year > 2100 || number < 1) {
+        throw const FormatException('बैकअप में डाक क्रमांक अमान्य है।');
+      }
+      if (number > (usedByYear[year] ?? 0)) usedByYear[year] = number;
+    }
+    final sequences = <int>{};
+    for (final row in tables[DakRepository.tableSequences] ?? const []) {
+      final year = row['id'];
+      final next = row['next_value'];
+      if (year is! int ||
+          year < 1900 ||
+          year > 2100 ||
+          !sequences.add(year) ||
+          next is! int ||
+          next <= (usedByYear[year] ?? 0)) {
+        throw const FormatException('बैकअप में डाक क्रमांक अनुक्रम अमान्य है।');
+      }
+    }
+    if (usedByYear.keys.any((year) => !sequences.contains(year))) {
+      throw const FormatException(
+        'बैकअप में डाक क्रमांक अनुक्रम उपलब्ध नहीं है।',
+      );
+    }
+    final attachmentIds = <int>{};
+    for (final row in tables[DakRepository.tableAttachments] ?? const []) {
+      final id = row['id'];
+      final owner = row['dak_id'];
+      final name = row['file_name'];
+      if (id is! int ||
+          id <= 0 ||
+          !attachmentIds.add(id) ||
+          owner is! int ||
+          !ids.contains(owner) ||
+          name is! String ||
+          name.trim().isEmpty ||
+          name.length > 255 ||
+          name.contains('/') ||
+          name.contains(r'\') ||
+          (row['file_type'] != 'image' && row['file_type'] != 'pdf')) {
+        throw const FormatException(
+          'बैकअप में डाक अटैचमेंट लिंक या metadata अमान्य है।',
+        );
+      }
+    }
+  }
+
   /// Restores an already-authenticated payload after validating every record
   /// and relation. The final SQL transaction performs post-insert checks before
   /// commit so any mismatch rolls the entire restore back.
@@ -476,12 +579,17 @@ class FullBackup {
     final rawTables = decoded['tables'] as Map;
     // Older v1/v2 payloads predate tasks, checklist and case-draft tables.
     // Missing optional tables are restored as empty collections.
-    final requiredTables = _tables.where((table) =>
-        table != 'pairvi_tasks' &&
-        table != 'case_checklist_items' &&
-        table != 'case_drafts' &&
-        table != 'case_related_cases' &&
-        (payloadVersion == 2 || table != AuditTrailService.tableName));
+    final requiredTables = _tables.where(
+      (table) =>
+          table != 'pairvi_tasks' &&
+          table != 'case_checklist_items' &&
+          table != 'case_drafts' &&
+          table != 'case_related_cases' &&
+          table != 'dak_records' &&
+          table != 'dak_attachments' &&
+          table != 'dak_sequences' &&
+          (payloadVersion == 2 || table != AuditTrailService.tableName),
+    );
     for (final table in requiredTables) {
       if (rawTables[table] is! List) {
         throw FormatException('बैकअप में $table डेटा उपलब्ध नहीं है।');
@@ -490,12 +598,19 @@ class FullBackup {
 
     final rowsByTable = <String, List<Map<String, dynamic>>>{};
     for (final table in _tables) {
-      final rawRows = (payloadVersion == 1 && table == AuditTrailService.tableName) ||
-              ((table == 'pairvi_tasks' || table == 'case_checklist_items' || table == 'case_drafts' || table == 'case_related_cases') && rawTables[table] == null)
+      final rawRows =
+          (payloadVersion == 1 && table == AuditTrailService.tableName) ||
+              ((table == 'pairvi_tasks' ||
+                      table == 'case_checklist_items' ||
+                      table == 'case_drafts' ||
+                      table == 'case_related_cases' ||
+                      table.startsWith('dak_')) &&
+                  rawTables[table] == null)
           ? const <dynamic>[]
           : rawTables[table] as List;
       rowsByTable[table] = rawRows.map((raw) {
-        if (raw is! Map) throw const FormatException('बैकअप रिकॉर्ड अमान्य है।');
+        if (raw is! Map)
+          throw const FormatException('बैकअप रिकॉर्ड अमान्य है।');
         return Map<String, dynamic>.from(raw);
       }).toList();
     }
@@ -507,7 +622,9 @@ class FullBackup {
             rowsByTable[AuditTrailService.tableName]!,
             encodedKey: backupAuditKey,
           )) {
-        throw const FormatException('बैकअप की audit history सत्यापित नहीं हुई।');
+        throw const FormatException(
+          'बैकअप की audit history सत्यापित नहीं हुई।',
+        );
       }
     }
 
@@ -518,7 +635,10 @@ class FullBackup {
       }
     }
     const relatedTables = [
-      'hearing_history', 'witnesses', 'accused', 'case_attachments',
+      'hearing_history',
+      'witnesses',
+      'accused',
+      'case_attachments',
       'case_checklist_items',
     ];
     for (final table in relatedTables) {
@@ -528,6 +648,8 @@ class FullBackup {
         }
       }
     }
+    validateDakBackupRows(rowsByTable, caseIds);
+
     final witnessHearings = <int, int>{
       for (final row in rowsByTable['hearing_history']!)
         row['id'] as int: row['case_id'] as int,
@@ -537,15 +659,24 @@ class FullBackup {
         row['id'] as int: row['case_id'] as int,
     };
     for (final row in rowsByTable['witnesses']!) {
-      WitnessEvent.validateLinks(WitnessEvent.decode(row['event_history_json']),
-          row['case_id'] as int, witnessHearings, witnessDocuments);
+      WitnessEvent.validateLinks(
+        WitnessEvent.decode(row['event_history_json']),
+        row['case_id'] as int,
+        witnessHearings,
+        witnessDocuments,
+      );
     }
     for (final row in rowsByTable['case_related_cases']!) {
       final firstId = row['case_id'];
       final secondId = row['related_case_id'];
-      if (firstId is! int || secondId is! int || firstId >= secondId ||
-          !caseIds.contains(firstId) || !caseIds.contains(secondId)) {
-        throw const FormatException('बैकअप में संबंधित मुकदमे का लिंक अमान्य है।');
+      if (firstId is! int ||
+          secondId is! int ||
+          firstId >= secondId ||
+          !caseIds.contains(firstId) ||
+          !caseIds.contains(secondId)) {
+        throw const FormatException(
+          'बैकअप में संबंधित मुकदमे का लिंक अमान्य है।',
+        );
       }
     }
 
@@ -554,13 +685,20 @@ class FullBackup {
     for (final row in rowsByTable['case_drafts']!) {
       final title = row['title'];
       final encoded = row['payload_json'];
-      if (title is! String || title.trim().isEmpty || title.length > 120 ||
-          encoded is! String || encoded.length > 131072) {
+      if (title is! String ||
+          title.trim().isEmpty ||
+          title.length > 120 ||
+          encoded is! String ||
+          encoded.length > 131072) {
         throw const FormatException('बैकअप में केस ड्राफ्ट अमान्य है।');
       }
       final payload = jsonDecode(encoded);
-      if (payload is! Map || payload['version'] != 1 || payload['fields'] is! Map) {
-        throw const FormatException('बैकअप में केस ड्राफ्ट का प्रारूप अमान्य है।');
+      if (payload is! Map ||
+          payload['version'] != 1 ||
+          payload['fields'] is! Map) {
+        throw const FormatException(
+          'बैकअप में केस ड्राफ्ट का प्रारूप अमान्य है।',
+        );
       }
     }
 
@@ -571,7 +709,9 @@ class FullBackup {
       columns: ['vault_id', 'status'],
     );
     if (unresolvedWrites.isNotEmpty) {
-      throw StateError('पहले पिछली interrupted attachment recovery पूरी करें; फिर restore करें।');
+      throw StateError(
+        'पहले पिछली interrupted attachment recovery पूरी करें; फिर restore करें।',
+      );
     }
     // Preflight before creating any restored ciphertext. The transaction below
     // repeats this check to protect against concurrent writes during staging.
@@ -582,7 +722,10 @@ class FullBackup {
     }
 
     var totalAttachmentBytes = 0;
-    final attachmentRows = rowsByTable['case_attachments']!;
+    final attachmentRows = [
+      ...rowsByTable['case_attachments']!,
+      ...rowsByTable['dak_attachments']!,
+    ];
     for (final row in attachmentRows) {
       final encoded = row.remove('content');
       if (encoded is! String) {
@@ -607,6 +750,9 @@ class FullBackup {
         fileName: fileName,
         fileType: fileType,
       );
+      // Legacy names may contain surrounding whitespace; use the exact
+      // canonical metadata recorded by staging when consuming its journal.
+      row['file_name'] = staged.fileName;
       row['file_path'] = staged.filePath;
       row['storage_kind'] = 'vault';
       row['vault_id'] = staged.vaultId;
@@ -626,32 +772,41 @@ class FullBackup {
       for (final table in _tables) {
         for (final row in rowsByTable[table]!) {
           await txn.insert(table, row);
-          if (table == 'case_attachments') {
+          if (table == 'case_attachments' || table == 'dak_attachments') {
             await helper.commitStagedAttachmentJournal(
               txn,
               vaultId: (row['vault_id'] ?? '').toString(),
               filePath: (row['file_path'] ?? '').toString(),
               fileName: (row['file_name'] ?? '').toString(),
               fileType: (row['file_type'] ?? 'image').toString(),
-              caseId: row['case_id'] as int,
+              caseId: table == 'dak_attachments' ? 0 : row['case_id'] as int,
             );
           }
         }
       }
+      await DatabaseHelper.restoreAuditedRecordIdWatermarks(txn);
       await AuditTrailService.append(
         txn,
         eventType: 'backup.restored',
         entityType: 'backup',
-        details: {'case_count': rowsByTable['cases']!.length},
+        details: {
+          'case_count': rowsByTable['cases']!.length,
+          'dak_count': rowsByTable['dak_records']!.length,
+        },
       );
 
       for (final table in _tables) {
-        final countRows = await txn.rawQuery('SELECT COUNT(*) AS count FROM $table');
+        final countRows = await txn.rawQuery(
+          'SELECT COUNT(*) AS count FROM $table',
+        );
         final actualCount = (countRows.first['count'] as num?)?.toInt() ?? -1;
-        final expectedCount = rowsByTable[table]!.length +
+        final expectedCount =
+            rowsByTable[table]!.length +
             (table == AuditTrailService.tableName ? 1 : 0);
         if (actualCount != expectedCount) {
-          throw StateError('Restore के बाद $table रिकॉर्ड संख्या सत्यापित नहीं हुई।');
+          throw StateError(
+            'Restore के बाद $table रिकॉर्ड संख्या सत्यापित नहीं हुई।',
+          );
         }
       }
 
@@ -678,6 +833,20 @@ class FullBackup {
         }
       }
 
+      final dakIssues = await txn.rawQuery(
+        'SELECT COUNT(*) AS count FROM dak_attachments child '
+        'LEFT JOIN dak_records parent ON parent.id = child.dak_id WHERE parent.id IS NULL',
+      );
+      final dakCaseIssues = await txn.rawQuery(
+        'SELECT COUNT(*) AS count FROM dak_records child '
+        'LEFT JOIN cases parent ON parent.id = child.case_id '
+        'WHERE child.case_id IS NOT NULL AND parent.id IS NULL',
+      );
+      if ((dakIssues.single['count'] as num).toInt() != 0 ||
+          (dakCaseIssues.single['count'] as num).toInt() != 0) {
+        throw StateError('Restore के बाद डाक लिंक सत्यापित नहीं हुए।');
+      }
+
       final relatedIssues = await txn.rawQuery(
         'SELECT COUNT(*) AS count FROM case_related_cases link '
         'LEFT JOIN cases first_case ON first_case.id = link.case_id '
@@ -685,7 +854,9 @@ class FullBackup {
         'WHERE first_case.id IS NULL OR second_case.id IS NULL',
       );
       if (((relatedIssues.first['count'] as num?)?.toInt() ?? 0) != 0) {
-        throw StateError('Restore के बाद संबंधित मुकदमों के लिंक सत्यापित नहीं हुए।');
+        throw StateError(
+          'Restore के बाद संबंधित मुकदमों के लिंक सत्यापित नहीं हुए।',
+        );
       }
 
       if (backupAuditKey is String) {

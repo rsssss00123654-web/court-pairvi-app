@@ -7,6 +7,8 @@ import 'models/case_model.dart';
 import 'database/database_helper.dart';
 import 'screens/backup_screen.dart';
 import 'screens/calendar_screen.dart';
+import 'screens/dak_screen.dart';
+import 'screens/dak_form_screen.dart';
 import 'screens/case_form_screen.dart';
 import 'screens/case_detail_screen.dart';
 import 'screens/home_screen.dart';
@@ -18,6 +20,7 @@ import 'screens/pending_summons_screen.dart';
 import 'screens/pairvi_ai_screen.dart';
 import 'services/pairvi_ai.dart';
 import 'services/witness_reminder_service.dart';
+import 'services/dak_reminder_service.dart';
 import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/diagnostics_service.dart';
@@ -37,6 +40,19 @@ Future<void> _runStartupRecovery() async {
   }
 }
 
+Future<void> _initializeOptionalReminders() async {
+  try {
+    await NotificationHelper.init();
+  } catch (_) {
+    return;
+  }
+  // Failure in one optional reminder group must not prevent the other group.
+  await Future.wait([
+    WitnessReminderService.reconcile().catchError((Object _) {}),
+    DakReminderService.reconcile().catchError((Object _) {}),
+  ]);
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   DiagnosticsService.instance.installGlobalHandlers();
@@ -52,12 +68,7 @@ Future<void> main() async {
     _initializeDiagnosticsAfterFirstFrame();
     return;
   }
-  try {
-    await NotificationHelper.init();
-    await WitnessReminderService.reconcile();
-  } catch (_) {
-    // Notifications are optional; database/vault recovery is not.
-  }
+  await _initializeOptionalReminders();
   runApp(const CourtPairviApp());
   _initializeDiagnosticsAfterFirstFrame();
 }
@@ -84,6 +95,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
     setState(() => _retrying = true);
     try {
       await _runStartupRecovery();
+      await _initializeOptionalReminders();
       runApp(const CourtPairviApp());
       _initializeDiagnosticsAfterFirstFrame();
     } catch (_) {
@@ -179,13 +191,33 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   int _tabIndex = 0;
   RegisterFilter _registerFilter = const RegisterFilter();
   bool _registerMissingOnly = false;
   int _registerOpenToken = 0;
   int _refreshToken = 0;
   bool _aiOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Reconcile after notification permission changes without prompting.
+      unawaited(DakReminderService.reconcile().catchError((Object _) {}));
+    }
+  }
 
   void _triggerRefresh() {
     if (!mounted) return;
@@ -195,6 +227,17 @@ class _MainShellState extends State<MainShell> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('साक्षी रिमाइंडर अपडेट नहीं हो सके।')),
+          );
+        }
+      }),
+    );
+    unawaited(
+      DakReminderService.reconcile().catchError((Object _) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('डाक सुरक्षित है; रिमाइंडर अपडेट नहीं हो सके।'),
+            ),
           );
         }
       }),
@@ -372,6 +415,8 @@ class _MainShellState extends State<MainShell> {
     final destinations = <String, VoidCallback>{
       'home.open': () => setState(() => _tabIndex = 0),
       'register.open': () => _openRegisterWithFilter(const RegisterFilter()),
+      'dak.open': _openDak,
+      'dak.create': _openDakForm,
       'hearing.today': () =>
           _openRegisterWithFilter(const RegisterFilter(preset: 'today')),
       'case.incomplete': () =>
@@ -409,7 +454,18 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
-  void _openCalendar() => setState(() => _tabIndex = 3);
+  void _openCalendar() => setState(() => _tabIndex = 4);
+
+  void _openDak() => setState(() => _tabIndex = 2);
+
+  Future<void> _openDakForm() async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DakFormScreen(onDataChanged: _triggerRefresh),
+      ),
+    );
+  }
 
   Future<void> _openUtilityPage(String title, Widget body) async {
     await Navigator.of(context).push<void>(
@@ -455,7 +511,7 @@ class _MainShellState extends State<MainShell> {
   );
 
   void _selectDestination(int index) {
-    if (index == 2) {
+    if (index == 3) {
       _openPairviAi();
       return;
     }
@@ -500,6 +556,7 @@ class _MainShellState extends State<MainShell> {
     final titles = [
       'कोर्ट पैरवी',
       'मुकदमों का रजिस्टर',
+      'डाक रजिस्टर',
       'AI सहायक',
       'पेशी कैलेंडर',
       'और काम',
@@ -530,7 +587,12 @@ class _MainShellState extends State<MainShell> {
         initialMissingOnly: _registerMissingOnly,
         onDataChanged: _triggerRefresh,
       ),
-      3 => CalendarScreen(embedded: true, onDataChanged: _triggerRefresh),
+      2 => DakScreen(
+        key: ValueKey('dak_$_refreshToken'),
+        embedded: true,
+        onDataChanged: _triggerRefresh,
+      ),
+      4 => CalendarScreen(embedded: true, onDataChanged: _triggerRefresh),
       _ => _moreActions(),
     };
     final bottomLabelHeight = MediaQuery.textScalerOf(context).scale(12) * 1.4;
@@ -562,7 +624,7 @@ class _MainShellState extends State<MainShell> {
             )
           : null,
       bottomNavigationBar: NavigationBar(
-        height: 48 + bottomLabelHeight,
+        height: 48 + bottomLabelHeight * 2,
         selectedIndex: _tabIndex,
         onDestinationSelected: _selectDestination,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
@@ -578,6 +640,12 @@ class _MainShellState extends State<MainShell> {
             icon: Icon(Icons.list_alt_outlined),
             selectedIcon: Icon(Icons.list_alt),
             label: 'रजिस्टर',
+          ),
+          NavigationDestination(
+            key: ValueKey('nav-dak'),
+            icon: Icon(Icons.markunread_mailbox_outlined),
+            selectedIcon: Icon(Icons.markunread_mailbox),
+            label: 'डाक',
           ),
           NavigationDestination(
             key: ValueKey('nav-ai'),

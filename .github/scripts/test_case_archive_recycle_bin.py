@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """C05 archive/recycle-bin migration and lifecycle regression checks."""
 from pathlib import Path
+import re
 import sqlite3
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,7 +12,7 @@ detail = (ROOT / "app/lib/screens/case_detail_screen.dart").read_text(encoding="
 backup = (ROOT / "app/lib/utils/full_backup.dart").read_text(encoding="utf-8")
 timeline = (ROOT / "app/lib/models/case_audit_timeline_item.dart").read_text(encoding="utf-8")
 
-assert "_dbVersion = 18" in db_code
+assert int(re.search(r"_dbVersion = (\d+)", db_code).group(1)) >= 19
 assert "'archived_at_utc': 'TEXT'" in db_code and "'deleted_at_utc': 'TEXT'" in db_code
 assert "idx_cases_archive_delete" in db_code
 for method in ("archiveCase(", "unarchiveCase(", "restoreCase(", "purgeCase("):

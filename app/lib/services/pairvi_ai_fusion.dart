@@ -237,10 +237,20 @@ class PairviAiFusion {
     c.fields.map(_fieldFingerprint).toList()..sort(),
     c.people.map(_personFingerprint).toList()..sort(),
   ]);
-  static bool compareRecheck(PairviAiPlan a, PairviAiPlan b) {
+  static String _dakFingerprint(PairviAiCase item) => jsonEncode([
+    _recordFingerprint(item),
+    item.fields.map((field) => jsonEncode([
+      field.key, field.page, PairviAiCase.compact(field.evidence),
+    ])).toList()..sort(),
+  ]);
+
+  static bool compareRecheck(PairviAiPlan a, PairviAiPlan b, {
+    PairviAiForm form = PairviAiForm.caseDraft,
+  }) {
     if (a.action != b.action || a.query != b.query) return false;
-    final left = a.cases.map(_recordFingerprint).toList()..sort();
-    final right = b.cases.map(_recordFingerprint).toList()..sort();
+    final fingerprint = form == PairviAiForm.dak ? _dakFingerprint : _recordFingerprint;
+    final left = a.cases.map(fingerprint).toList()..sort();
+    final right = b.cases.map(fingerprint).toList()..sort();
     return jsonEncode(left) == jsonEncode(right);
   }
 
@@ -286,6 +296,12 @@ class PairviAiFusion {
   }
 
   static bool _matches(PairviAiCase a, PairviAiCase b, PairviAiForm form) {
+    if (form == PairviAiForm.dak) {
+      // Identical text on separate source pages can be separate letters.
+      // Preserve source-page provenance as well as values when comparing AI
+      // providers; never combine correspondence solely on matching case IDs.
+      return _dakFingerprint(a) == _dakFingerprint(b);
+    }
     if (form != PairviAiForm.caseDraft) {
       return _recordFingerprint(a) == _recordFingerprint(b);
     }

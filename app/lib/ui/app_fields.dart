@@ -1,3 +1,5 @@
+import '../models/dak_record.dart';
+
 /// Field IDs and stored values are not translated or changed by a UI label.
 /// The AI form allowlist and database validators remain the enforcement layer.
 enum AppFieldType { text, date, choice, number, phone }
@@ -89,6 +91,25 @@ class AppFieldRegistry {
     AppFieldSpec('phone', 'मोबाइल नंबर', AppFieldType.phone),
     AppFieldSpec('pno', 'पुलिस PNO', AppFieldType.text),
     AppFieldSpec('role', 'साक्षी का क्रम / भूमिका', AppFieldType.text),
+    // DAK-specific keys remain separate from case/person fields. Existing
+    // shared IDs retain their original display labels and storage semantics.
+    AppFieldSpec('dak_category', 'डाक श्रेणी', AppFieldType.choice),
+    AppFieldSpec('applicant_name', 'आवेदक का नाम', AppFieldType.text),
+    AppFieldSpec('court_name', 'न्यायालय का नाम', AppFieldType.text),
+    AppFieldSpec('appeal_no', 'अपील नंबर', AppFieldType.text),
+    AppFieldSpec('opponent_name', 'विपक्षी का नाम', AppFieldType.text),
+    AppFieldSpec('opponent_address', 'विपक्षी का पता', AppFieldType.text),
+    AppFieldSpec(
+      'recipient_name',
+      'प्राप्तकर्ता / साक्षी का नाम',
+      AppFieldType.text,
+    ),
+    AppFieldSpec('father_name', 'पिता का नाम', AppFieldType.text),
+    AppFieldSpec('address', 'पता', AppFieldType.text),
+    AppFieldSpec('accused_name', 'अभियुक्त का नाम', AppFieldType.text),
+    AppFieldSpec('surety_name', 'जमानतदार का नाम', AppFieldType.text),
+    AppFieldSpec('vehicle_no', 'वाहन संख्या', AppFieldType.text),
+    AppFieldSpec('subject', 'विषय', AppFieldType.text),
   ];
 
   static AppFieldSpec? byId(String id) {
@@ -101,6 +122,12 @@ class AppFieldRegistry {
   static String label(String id) => byId(id)?.label ?? id;
 
   static String optionLabel(String id, String value) => switch (id) {
+    'dak_category' =>
+      DakCategory.values
+              .where((category) => category.name == value)
+              .firstOrNull
+              ?.label ??
+          value,
     'stage' =>
       const {
             'हाज़िरी': 'हाजिरी',

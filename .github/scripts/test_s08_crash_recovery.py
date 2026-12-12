@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static contract checks for S08 crash-recovery wiring."""
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -15,7 +16,7 @@ detail = read("app/lib/screens/case_detail_screen.dart")
 backup = read("app/lib/utils/full_backup.dart")
 tests = read("app/test/document_vault_storage_test.dart")
 
-assert "static const int _dbVersion = 18;" in db
+assert int(re.search(r"_dbVersion = (\d+)", db).group(1)) >= 19
 assert "CREATE TABLE IF NOT EXISTS $tableAttachmentWriteJournal" in db
 assert db.count("await _createAttachmentWriteJournal(db);") >= 2
 

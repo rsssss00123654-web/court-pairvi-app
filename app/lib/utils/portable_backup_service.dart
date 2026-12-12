@@ -539,6 +539,8 @@ class PortableBackupService {
       witnessCount: rows('witnesses').length,
       accusedCount: rows('accused').length,
       attachmentCount: attachmentCount,
+      dakCount: rows('dak_records').length,
+      dakAttachmentCount: rows('dak_attachments').length,
       taskCount: rows('pairvi_tasks').length,
       auditEventCount: rows('audit_trail').length,
     );
@@ -551,7 +553,11 @@ class PortableBackupService {
     if (tables is! Map || tables['case_attachments'] is! List) {
       throw const FormatException('पुराने backup में attachment सूची उपलब्ध नहीं है।');
     }
-    final attachments = tables['case_attachments'] as List;
+    if (tables['dak_attachments'] != null && tables['dak_attachments'] is! List) {
+      throw const FormatException('पुराने backup में डाक attachment सूची अमान्य है।');
+    }
+    final attachments = [...tables['case_attachments'] as List,
+      ...?(tables['dak_attachments'] as List?)];
     var totalBytes = 0;
     for (final attachment in attachments) {
       if (attachment is! Map || attachment['content'] is! String) {

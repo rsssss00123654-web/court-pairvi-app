@@ -274,7 +274,9 @@ class _BackupScreenState extends State<BackupScreen> {
               'सुनवाई: ${inspection.hearingCount}\n'
               'गवाह: ${inspection.witnessCount}\n'
               'अभियुक्त: ${inspection.accusedCount}\n'
-              'अटैचमेंट: ${inspection.attachmentCount}\n'
+              'अटैचमेंट (कुल): ${inspection.attachmentCount}\n'
+              'डाक: ${inspection.dakCount}\n'
+              'डाक दस्तावेज: ${inspection.dakAttachmentCount}\n'
               'कार्य: ${inspection.taskCount}\n'
               'Audit events: ${inspection.auditEventCount}\n\n'
               'यह Restore केवल खाली रजिस्टर में होगा। आगे बढ़ने पर डेटा इस डिवाइस में जोड़ा जाएगा।',

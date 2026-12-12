@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../database/database_helper.dart';
+import '../database/dak_repository.dart';
 import '../services/attachment_vault_service.dart';
 import 'diagnostics_service.dart';
 import 'secure_settings.dart';
@@ -36,24 +37,24 @@ class HealthCheckService {
     BackupTimestampProbe? backupTimestampProbe,
     FreeSpaceProbe? freeSpaceProbe,
     CountProbe? legacyAttachmentCountProbe,
-  })  : _integrityProbe = integrityProbe ?? _readIntegrity,
-        _foreignKeyViolationProbe =
-            foreignKeyViolationProbe ?? _countForeignKeyViolations,
-        _missingVaultFileProbe =
-            missingVaultFileProbe ?? _countMissingVaultFiles,
-        _backupTimestampProbe =
-            backupTimestampProbe ?? _readLastBackupTimestamp,
-        _freeSpaceProbe = freeSpaceProbe ?? _readAvailableStorageBytes,
-        _legacyAttachmentCountProbe =
-            legacyAttachmentCountProbe ?? _countLegacyAttachments;
+  }) : _integrityProbe = integrityProbe ?? _readIntegrity,
+       _foreignKeyViolationProbe =
+           foreignKeyViolationProbe ?? _countForeignKeyViolations,
+       _missingVaultFileProbe =
+           missingVaultFileProbe ?? _countMissingVaultFiles,
+       _backupTimestampProbe = backupTimestampProbe ?? _readLastBackupTimestamp,
+       _freeSpaceProbe = freeSpaceProbe ?? _readAvailableStorageBytes,
+       _legacyAttachmentCountProbe =
+           legacyAttachmentCountProbe ?? _countLegacyAttachments;
 
   static final HealthCheckService instance = HealthCheckService();
 
   static const Duration backupWarningAge = Duration(days: 30);
   static const int lowStorageWarningBytes = 100 * 1024 * 1024;
   static const String lastBackupStorageKey = 'health_last_full_backup_utc';
-  static const MethodChannel _platform =
-      MethodChannel('com.pairvi.register/health');
+  static const MethodChannel _platform = MethodChannel(
+    'com.pairvi.register/health',
+  );
 
   final IntegrityProbe _integrityProbe;
   final CountProbe _foreignKeyViolationProbe;
@@ -66,7 +67,11 @@ class HealthCheckService {
     final checkedAt = (now ?? DateTime.now()).toUtc();
     return <HealthCheckItem>[
       await _safelyRun('database', 'डेटाबेस की अखंडता', _checkDatabase),
-      await _safelyRun('relations', 'Foreign-key / केस लिंक जाँच', _checkRelations),
+      await _safelyRun(
+        'relations',
+        'Foreign-key / केस लिंक जाँच',
+        _checkRelations,
+      ),
       await _safelyRun('vault', 'Encrypted Vault फ़ाइलें', _checkVaultFiles),
       await _safelyRun(
         'backup',
@@ -115,8 +120,8 @@ class HealthCheckService {
 
   Future<HealthCheckItem> _checkDatabase() async {
     final results = await _integrityProbe();
-    final healthy = results.length == 1 &&
-        results.single.trim().toLowerCase() == 'ok';
+    final healthy =
+        results.length == 1 && results.single.trim().toLowerCase() == 'ok';
     return HealthCheckItem(
       id: 'database',
       title: 'डेटाबेस की अखंडता',
@@ -124,9 +129,7 @@ class HealthCheckService {
       detail: healthy
           ? 'SQLite integrity_check सफल रहा।'
           : 'डेटाबेस अखंडता जाँच में समस्या मिली।',
-      action: healthy
-          ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।'
-          : 'ऐप में बदलाव रोकें और उपलब्ध सुरक्षित बैकअप को अलग सुरक्षित स्थान पर रखें। डेटा को स्वतः repair न करें।',
+      action: healthy ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।' : 'ऐप में बदलाव रोकें और उपलब्ध सुरक्षित बैकअप को अलग सुरक्षित स्थान पर रखें। डेटा को स्वतः repair न करें।',
     );
   }
 
@@ -140,9 +143,7 @@ class HealthCheckService {
       detail: healthy
           ? 'डेटाबेस constraints और ऐप के केस-संबंधित रिकॉर्ड में कोई orphan link नहीं मिला।'
           : '$violations रिकॉर्ड लिंक जाँच में असंगत मिले।',
-      action: healthy
-          ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।'
-          : 'संबंधित रिकॉर्ड में बदलाव रोकें। सुरक्षित बैकअप बनाकर तकनीकी समीक्षा कराएँ; ऐप इन्हें स्वतः नहीं हटाएगा।',
+      action: healthy ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।' : 'संबंधित रिकॉर्ड में बदलाव रोकें। सुरक्षित बैकअप बनाकर तकनीकी समीक्षा कराएँ; ऐप इन्हें स्वतः नहीं हटाएगा।',
     );
   }
 
@@ -156,9 +157,7 @@ class HealthCheckService {
       detail: healthy
           ? 'सभी दर्ज encrypted attachments उपलब्ध हैं।'
           : '$missing encrypted attachment फ़ाइलें उपलब्ध नहीं मिलीं।',
-      action: healthy
-          ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।'
-          : 'फ़ाइलें दोबारा import या verified backup से restore करने से पहले मूल फ़ाइलें/बैकअप जाँचें।',
+      action: healthy ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।' : 'फ़ाइलें दोबारा import या verified backup से restore करने से पहले मूल फ़ाइलें/बैकअप जाँचें।',
     );
   }
 
@@ -200,7 +199,8 @@ class HealthCheckService {
         title: 'अंतिम पूर्ण बैकअप',
         status: HealthCheckStatus.warning,
         detail: 'बैकअप समय रिकॉर्ड मान्य नहीं है।',
-        action: 'नया पूर्ण encrypted backup बनाएँ और उसे सुरक्षित स्थान पर सहेजें।',
+        action:
+            'नया पूर्ण encrypted backup बनाएँ और उसे सुरक्षित स्थान पर सहेजें।',
       );
     }
 
@@ -211,9 +211,7 @@ class HealthCheckService {
       title: 'अंतिम पूर्ण बैकअप',
       status: fresh ? HealthCheckStatus.healthy : HealthCheckStatus.warning,
       detail: 'अंतिम backup generation लगभग $days दिन पहले दर्ज हुई।',
-      action: fresh
-          ? 'नवीनतम backup की कॉपी डिवाइस से अलग सुरक्षित रखें।'
-          : 'बैकअप 30 दिन से पुराना है। नया पूर्ण encrypted backup बनाएँ और restore योग्य कॉपी अलग सुरक्षित रखें।',
+      action: fresh ? 'नवीनतम backup की कॉपी डिवाइस से अलग सुरक्षित रखें।' : 'बैकअप 30 दिन से पुराना है। नया पूर्ण encrypted backup बनाएँ और restore योग्य कॉपी अलग सुरक्षित रखें।',
     );
   }
 
@@ -236,9 +234,7 @@ class HealthCheckService {
       title: 'डिवाइस में खाली जगह',
       status: enough ? HealthCheckStatus.healthy : HealthCheckStatus.warning,
       detail: 'लगभग $freeMb MB जगह उपलब्ध है।',
-      action: enough
-          ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।'
-          : 'खाली जगह 100 MB से कम है। अनावश्यक फ़ाइलें सुरक्षित रूप से हटाएँ या दूसरे storage में स्थान खाली करें।',
+      action: enough ? 'अभी किसी कार्रवाई की आवश्यकता नहीं है।' : 'खाली जगह 100 MB से कम है। अनावश्यक फ़ाइलें सुरक्षित रूप से हटाएँ या दूसरे storage में स्थान खाली करें।',
     );
   }
 
@@ -283,12 +279,18 @@ class HealthCheckService {
 
   static Future<int> _countMissingVaultFiles() async {
     final db = await DatabaseHelper.instance.database;
-    final rows = await db.query(
-      DatabaseHelper.tableAttachments,
-      columns: const ['file_path'],
-      where: 'storage_kind = ?',
-      whereArgs: const ['vault'],
-    );
+    final rows = <Map<String, Object?>>[
+      ...await db.query(
+        DatabaseHelper.tableAttachments,
+        columns: const ['file_path'],
+        where: 'storage_kind = ?',
+        whereArgs: const ['vault'],
+      ),
+      ...await db.query(
+        DakRepository.tableAttachments,
+        columns: const ['file_path'],
+      ),
+    ];
     var missing = 0;
     for (final row in rows) {
       final path = (row['file_path'] ?? '').toString();
