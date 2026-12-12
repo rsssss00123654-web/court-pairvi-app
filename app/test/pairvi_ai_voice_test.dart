@@ -26,8 +26,10 @@ void main() {
     await tester.pump();
   }
 
-  String instruction(WidgetTester tester) =>
-      tester.widget<TextField>(find.byType(TextField)).controller!.text;
+  String instruction(WidgetTester tester) => tester
+      .widget<TextField>(find.byKey(const ValueKey('pairvi-ai-input')))
+      .controller!
+      .text;
 
   testWidgets('Stop cancels native dictation and rejects a late transcript', (
     tester,
@@ -41,17 +43,22 @@ void main() {
     await open(tester);
     await tester.tap(find.byKey(voiceButton));
     await tester.pump();
-    expect(find.text('सुनना बंद करें'), findsOneWidget);
+    expect(find.byTooltip('सुनना बंद करें'), findsOneWidget);
 
     await tester.tap(find.byKey(voiceButton));
     await tester.pumpAndSettle();
     expect(calls, ['listen', 'cancel']);
-    expect(find.text('बोलकर लिखें'), findsOneWidget);
+    expect(find.byTooltip('बोलकर लिखें'), findsOneWidget);
 
     response.complete('पुराना देर से आया परिणाम');
     await tester.pumpAndSettle();
     expect(instruction(tester), 'मौजूदा निर्देश');
-    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('pairvi-ai-input')))
+          .enabled,
+      isTrue,
+    );
   });
 
   testWidgets('Successful dictation appends editable text without running it', (
@@ -86,7 +93,12 @@ void main() {
     await tester.tap(find.byKey(voiceButton));
     await tester.pumpAndSettle();
     expect(instruction(tester), 'मौजूदा निर्देश');
-    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('pairvi-ai-input')))
+          .enabled,
+      isTrue,
+    );
     expect(find.textContaining('माइक्रोफोन अनुमति नहीं मिली'), findsOneWidget);
   });
 

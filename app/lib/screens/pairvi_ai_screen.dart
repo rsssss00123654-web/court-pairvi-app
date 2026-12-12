@@ -9,8 +9,8 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../models/person_details.dart';
 import '../services/pairvi_ai.dart';
+import '../services/pairvi_ai_context.dart';
 import '../ui/app_actions.dart';
-import '../ui/app_choices.dart';
 import '../utils/pdf_ocr_document.dart';
 import 'ocr_photo_review.dart';
 import 'pairvi_ai_settings_screen.dart';
@@ -30,15 +30,39 @@ class PairviAiScreenResult {
   final PairviAiSelection? selection;
 }
 
-class _AiDocument {
-  const _AiDocument(this.bytes, this.mime, this.pages);
-  final Uint8List bytes;
-  final String mime;
-  final int pages;
+enum _TurnStatus { waiting, complete, failed, stopped }
+
+/// Retries and source review always use this snapshot, never the live composer.
+class _AiRequest {
+  _AiRequest({
+    required this.instruction,
+    required this.cloud,
+    required this.segment,
+    required List<PairviAiAttachment> attachments,
+    required List<PairviAiHistoryTurn> history,
+    this.localPlan,
+  }) : attachments = List.unmodifiable(attachments),
+       history = List.unmodifiable(history);
+  final String instruction;
+  final bool cloud;
+  final int segment;
+  final List<PairviAiAttachment> attachments;
+  final List<PairviAiHistoryTurn> history;
+  final PairviAiPlan? localPlan;
 }
 
-/// Shared command workspace. It never reads the database or uploads current
-/// form contents. Only the explicitly entered text and selected file are sent.
+class _AiTurn {
+  _AiTurn(this.id, this.request);
+  final int id;
+  final _AiRequest request;
+  PairviAiPlan? plan;
+  _TurnStatus status = _TurnStatus.waiting;
+  String message = '';
+  final opened = <int>{};
+}
+
+/// A session-only conversation. Form context stays on the phone; only explicit
+/// operator messages and the displayed attachment set enter a cloud request.
 class PairviAiScreen extends StatefulWidget {
   const PairviAiScreen({
     super.key,
@@ -49,6 +73,10 @@ class PairviAiScreen extends StatefulWidget {
     this.initialInstruction = '',
     this.form = PairviAiForm.caseDraft,
     this.eventKind,
+    this.aiContext,
+    this.settingsStore,
+    this.transport,
+    this.initialAttachments = const [],
   });
   final bool caseOnly;
   final Future<bool> Function(PairviAiSelection selection)? onOpenCase;
@@ -57,6 +85,10 @@ class PairviAiScreen extends StatefulWidget {
   final String initialInstruction;
   final PairviAiForm form;
   final String? eventKind;
+  final PairviAiContext? aiContext;
+  final PairviAiSettingsStore? settingsStore;
+  final PairviAiTransport? transport;
+  final List<PairviAiAttachment> initialAttachments;
 
   @override
   State<PairviAiScreen> createState() => _PairviAiScreenState();
@@ -64,38 +96,95 @@ class PairviAiScreen extends StatefulWidget {
 
 class _PairviAiScreenState extends State<PairviAiScreen> {
   static const _voice = MethodChannel('court_pairvi/voice');
+  static const _maxVisibleTurns = 12;
   late final TextEditingController _instruction;
-  _AiDocument? _document;
-  PairviAiPlan? _plan;
-  final _opened = <int>{};
-  bool _busy = false, _listening = false, _cloud = false;
-  int _voiceGeneration = 0;
-  String _message = '', _language = 'hi-IN';
+  final _scroll = ScrollController();
+  final _inputFocus = FocusNode();
+  final _documents = <PairviAiAttachment>[];
+  final _turns = <_AiTurn>[];
+  bool _busy = false, _listening = false;
+  int _voiceGeneration = 0, _requestGeneration = 0, _segment = 0, _nextId = 1;
+  int _nextDocumentNumber = 1;
+  String _notice = '', _language = 'hi-IN';
+  PairviAiCancellation? _cancellation;
+  _AiTurn? _activeTurn;
+
+  bool get _disabled => _busy || _listening;
+  PairviAiContext get _context =>
+      widget.aiContext ??
+      PairviAiContext(
+        form: widget.form,
+        allowedFields: widget.allowedFields,
+        eventKind: widget.eventKind,
+      );
+
+  List<PairviAiHistoryTurn> get _history => [
+    for (final turn in _turns)
+      if (turn.request.segment == _segment &&
+          turn.status == _TurnStatus.complete &&
+          turn.plan?.action == PairviAiAction.caseDraft)
+        PairviAiHistoryTurn(
+          instruction: turn.request.instruction,
+          plan: turn.plan!,
+        ),
+  ];
 
   @override
   void initState() {
     super.initState();
     _instruction = TextEditingController(text: widget.initialInstruction);
+    try {
+      PairviAiClient.validateAttachments(widget.initialAttachments);
+      _documents.addAll(widget.initialAttachments);
+      _nextDocumentNumber = _documents.length + 1;
+    } on PairviAiException catch (error) {
+      _notice = error.message;
+    }
   }
 
   @override
   void dispose() {
-    if (_listening)
+    _requestGeneration++;
+    _cancellation?.cancel();
+    if (_listening) {
       unawaited(_voice.invokeMethod<void>('cancel').catchError((Object _) {}));
+    }
     _instruction.dispose();
+    _inputFocus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
-  void _invalidate() {
-    _plan = null;
-    _opened.clear();
-    _message = '';
+  void _scrollToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      unawaited(
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        ),
+      );
+    });
+  }
+
+  void _putPrompt(String prompt) {
+    if (_disabled) return;
+    setState(() {
+      _instruction.text = prompt;
+      _instruction.selection = TextSelection.collapsed(offset: prompt.length);
+      _notice = 'ज़रूरी जानकारी लिखें या दस्तावेज़ जोड़ें, फिर भेजें।';
+    });
+    _inputFocus.requestFocus();
   }
 
   Future<void> _dictate() async {
-    if (_busy || _listening) return;
+    if (_disabled) return;
     final generation = ++_voiceGeneration;
-    setState(() => _listening = true);
+    setState(() {
+      _listening = true;
+      _notice = '';
+    });
     try {
       final text = await _voice.invokeMethod<String>('listen', {
         'language': _language,
@@ -114,16 +203,17 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       }
       setState(() {
         _instruction.text = next;
-        _invalidate();
+        _instruction.selection = TextSelection.collapsed(offset: next.length);
       });
     } on PairviAiException catch (e) {
       if (mounted && generation == _voiceGeneration)
-        setState(() => _message = e.message);
+        setState(() => _notice = e.message);
     } catch (_) {
-      if (mounted && generation == _voiceGeneration)
+      if (mounted && generation == _voiceGeneration) {
         setState(
-          () => _message = 'फोन में स्थानीय speech recognition या भाषा उपलब्ध नहीं है, अथवा माइक्रोफोन अनुमति नहीं मिली। टेक्स्ट लिखें।',
+          () => _notice = 'फोन में speech recognition या भाषा उपलब्ध नहीं है, अथवा माइक्रोफोन अनुमति नहीं मिली। टेक्स्ट लिखें।',
         );
+      }
     } finally {
       if (mounted && generation == _voiceGeneration)
         setState(() => _listening = false);
@@ -132,7 +222,6 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
 
   Future<void> _stopDictation() async {
     if (_busy || !_listening) return;
-    // Ignore a late transcription even if the platform delivers it after Stop.
     _voiceGeneration++;
     setState(() => _busy = true);
     try {
@@ -143,7 +232,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     } catch (_) {
       if (mounted)
         setState(
-          () => _message = 'आवाज़ रोकने की पुष्टि नहीं मिली। फिर रोकें या स्क्रीन से बाहर जाएँ।',
+          () => _notice = 'आवाज़ रोकने की पुष्टि नहीं मिली। फिर रोकें या स्क्रीन से बाहर जाएँ।',
         );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -159,95 +248,219 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       }[key] ??
       key;
 
+  void _addDocument(PairviAiAttachment attachment) {
+    PairviAiClient.validateAttachments([..._documents, attachment]);
+    // All old replies retain their own document order. Changed attachments
+    // start a new history segment, avoiding cross-document page references.
+    setState(() {
+      _documents.add(attachment);
+      _segment++;
+      _notice =
+          '${_documents.length} दस्तावेज़ जुड़े हैं। भेजने से पहले देख सकते हैं।';
+    });
+  }
+
   Future<void> _choosePhoto(ImageSource source) async {
-    if (_busy || _listening) return;
+    if (_disabled) return;
     setState(() => _busy = true);
     try {
-      final photo = await ImagePicker().pickImage(
-        source: source,
-        maxWidth: 3200,
-        maxHeight: 3200,
-        imageQuality: 95,
-      );
-      if (!mounted || photo == null) return;
-      if (await photo.length() > 20000000)
-        throw const PairviAiException('फोटो 20 MB से बड़ी है।');
-      final bytes = await photo.readAsBytes();
-      if (!mounted) return;
-      final cropped = await reviewOcrPhoto(context, bytes);
-      if (!mounted || cropped == null) return;
-      if (cropped.length > PairviAiClient.maxFileBytes) {
-        throw const PairviAiException(
-          'चुना भाग 7 MB से बड़ा है। छोटा crop चुनें।',
+      final picker = ImagePicker();
+      final List<XFile> photos;
+      if (source == ImageSource.gallery) {
+        photos = await picker.pickMultiImage(
+          maxWidth: 3200,
+          maxHeight: 3200,
+          imageQuality: 95,
+        );
+      } else {
+        final photo = await picker.pickImage(
+          source: source,
+          maxWidth: 3200,
+          maxHeight: 3200,
+          imageQuality: 95,
+        );
+        photos = photo == null ? [] : [photo];
+      }
+      if (!mounted || photos.isEmpty) return;
+      if (photos.length + _documents.length > PairviAiClient.maxAttachments) {
+        throw const PairviAiException('एक साथ अधिकतम 6 फोटो या PDF जोड़ें।');
+      }
+      for (final photo in photos) {
+        if (await photo.length() > 20000000)
+          throw const PairviAiException('फोटो 20 MB से बड़ी है।');
+        final bytes = await photo.readAsBytes();
+        if (!mounted) return;
+        final cropped = await reviewOcrPhoto(context, bytes);
+        if (!mounted) return;
+        if (cropped == null) continue;
+        // Re-encoding the selected pixels preserves the existing photo review.
+        _addDocument(
+          PairviAiAttachment(
+            name: 'फोटो ${_nextDocumentNumber++}',
+            bytes: cropped,
+            mimeType: 'image/png',
+            pages: 1,
+          ),
         );
       }
-      // reviewOcrPhoto re-encodes selected pixels as PNG; no original EXIF.
-      setState(() {
-        _document = _AiDocument(cropped, 'image/png', 1);
-        _invalidate();
-      });
     } on PairviAiException catch (e) {
-      if (mounted) setState(() => _message = e.message);
+      if (mounted) setState(() => _notice = e.message);
     } catch (_) {
-      if (mounted) setState(() => _message = 'फोटो नहीं पढ़ी जा सकी।');
+      if (mounted) setState(() => _notice = 'फोटो नहीं पढ़ी जा सकी।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _choosePdf() async {
-    if (_busy || _listening) return;
+    if (_disabled) return;
     setState(() => _busy = true);
-    PdfDocument? pdf;
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
+        allowMultiple: true,
         withData: false,
       );
-      final path = picked?.files.single.path;
-      if (!mounted || path == null) return;
-      final file = File(path);
-      final length = await file.length();
-      if (length < 5 || length > PairviAiClient.maxFileBytes) {
-        throw const PairviAiException('AI PDF 7 MB तक होनी चाहिए।');
+      if (!mounted || picked == null || picked.files.isEmpty) return;
+      if (picked.files.length + _documents.length >
+          PairviAiClient.maxAttachments) {
+        throw const PairviAiException('एक साथ अधिकतम 6 फोटो या PDF जोड़ें।');
       }
-      final bytes = await file.readAsBytes();
-      if (bytes.length < 5 ||
-          bytes.length > PairviAiClient.maxFileBytes ||
-          String.fromCharCodes(bytes.take(5)) != '%PDF-') {
-        throw const PairviAiException('मान्य PDF चुनें।');
+      for (final pickedFile in picked.files) {
+        final path = pickedFile.path;
+        if (path == null)
+          throw const PairviAiException('चुनी PDF उपलब्ध नहीं है।');
+        final file = File(path);
+        final length = await file.length();
+        if (length < 5 || length > PairviAiClient.maxFileBytes) {
+          throw const PairviAiException(
+            'सभी दस्तावेज़ मिलाकर अधिकतम 7 MB जोड़ें।',
+          );
+        }
+        final bytes = await file.readAsBytes();
+        if (bytes.length < 5 ||
+            bytes.length > PairviAiClient.maxFileBytes ||
+            String.fromCharCodes(bytes.take(5)) != '%PDF-') {
+          throw const PairviAiException('मान्य PDF चुनें।');
+        }
+        if (!mounted) return;
+        await pdfrxFlutterInitialize();
+        PdfDocument? pdf;
+        try {
+          pdf = await PdfDocument.openData(bytes);
+          if (pdf.isEncrypted ||
+              pdf.pages.isEmpty ||
+              pdf.pages.length > PairviAiClient.maxDocumentPages) {
+            throw const PairviAiException(
+              'बिना पासवर्ड वाली 1–20 पृष्ठ की PDF चुनें।',
+            );
+          }
+          if (!mounted) return;
+          _addDocument(
+            PairviAiAttachment(
+              name: 'PDF ${_nextDocumentNumber++}',
+              bytes: bytes,
+              mimeType: 'application/pdf',
+              pages: pdf.pages.length,
+            ),
+          );
+        } finally {
+          await pdf?.dispose();
+        }
       }
-      await pdfrxFlutterInitialize();
-      pdf = await PdfDocument.openData(bytes);
-      if (pdf.isEncrypted || pdf.pages.isEmpty || pdf.pages.length > 20) {
-        throw const PairviAiException(
-          'बिना पासवर्ड वाली 1–20 पृष्ठ की PDF चुनें।',
-        );
-      }
-      if (mounted)
-        setState(() {
-          _document = _AiDocument(bytes, 'application/pdf', pdf!.pages.length);
-          _invalidate();
-        });
     } on PairviAiException catch (e) {
-      if (mounted) setState(() => _message = e.message);
+      if (mounted) setState(() => _notice = e.message);
     } catch (_) {
       if (mounted)
-        setState(() => _message = 'PDF नहीं खुली या पासवर्ड सुरक्षित है।');
+        setState(() => _notice = 'PDF नहीं खुली या पासवर्ड सुरक्षित है।');
     } finally {
-      await pdf?.dispose();
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _preview(int page) async {
-    final doc = _document;
-    if (doc == null || page < 1 || page > doc.pages) return;
+  Future<void> _chooseAttachments() async {
+    if (_disabled) return;
+    final kind = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: Text('अधिकतम 6 फाइल · कुल 7 MB · कुल 20 पृष्ठ'),
+              ),
+              ListTile(
+                key: const ValueKey('ai.document.camera'),
+                leading: const Icon(Icons.camera_alt_outlined),
+                title: const Text('फोटो लें'),
+                onTap: () => Navigator.pop(ctx, 'camera'),
+              ),
+              ListTile(
+                key: const ValueKey('ai.document.photo'),
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('फोटो चुनें'),
+                subtitle: const Text('एक साथ कई फोटो चुन सकते हैं'),
+                onTap: () => Navigator.pop(ctx, 'photo'),
+              ),
+              ListTile(
+                key: const ValueKey('ai.document.pdf'),
+                leading: const Icon(Icons.picture_as_pdf_outlined),
+                title: const Text('PDF चुनें'),
+                onTap: () => Navigator.pop(ctx, 'pdf'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || kind == null) return;
+    if (kind == 'pdf') {
+      await _choosePdf();
+    } else {
+      await _choosePhoto(
+        kind == 'camera' ? ImageSource.camera : ImageSource.gallery,
+      );
+    }
+  }
+
+  static (PairviAiAttachment, int)? _source(
+    List<PairviAiAttachment> documents,
+    int globalPage,
+  ) {
+    var page = globalPage;
+    for (final doc in documents) {
+      if (page >= 1 && page <= doc.pages) return (doc, page);
+      page -= doc.pages;
+    }
+    return null;
+  }
+
+  static String _sourceLabel(List<PairviAiAttachment> documents, int page) {
+    final source = _source(documents, page);
+    return source == null
+        ? 'मूल पृष्ठ $page'
+        : '${source.$1.name} · पृष्ठ ${source.$2}';
+  }
+
+  Future<void> _previewSource(
+    List<PairviAiAttachment> documents,
+    int page,
+  ) async {
+    final source = _source(documents, page);
+    if (source == null) return;
+    await _previewDocument(source.$1, source.$2);
+  }
+
+  Future<void> _previewDocument(PairviAiAttachment doc, [int page = 1]) async {
     Uint8List? bytes;
     PdfDocument? pdf;
     try {
-      if (doc.mime == 'application/pdf') {
+      if (doc.mimeType == 'application/pdf') {
+        await pdfrxFlutterInitialize();
         pdf = await PdfDocument.openData(doc.bytes);
         bytes = await PdfOcrDocument.renderPage(
           pdf.pages[page - 1],
@@ -260,10 +473,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('मूल पृष्ठ $page'),
+          title: Text('${doc.name} · पृष्ठ $page'),
           content: SizedBox(
             width: 600,
-            height: 420,
+            height: MediaQuery.sizeOf(ctx).height * .5,
             child: InteractiveViewer(maxScale: 6, child: Image.memory(bytes!)),
           ),
           actions: [
@@ -275,13 +488,13 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         ),
       );
     } catch (_) {
-      if (mounted) setState(() => _message = 'स्रोत पृष्ठ नहीं खुला।');
+      if (mounted) setState(() => _notice = 'स्रोत पृष्ठ नहीं खुला।');
     } finally {
       await pdf?.dispose();
     }
   }
 
-  Future<bool> _consent() async {
+  Future<bool> _consent(_AiRequest request) async {
     var checked = false;
     return await showDialog<bool>(
           context: context,
@@ -291,15 +504,25 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
                       'चुना निर्देश और दस्तावेज सीधे Google के सर्वर पर जाएँगे। Free API पर इनका उपयोग सेवा सुधार में हो सकता है। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।',
                     ),
-                    if (_document?.mime == 'application/pdf')
+                    if (request.history.isNotEmpty)
+                      Text(
+                        'इसी बातचीत के ${request.history.length} पिछले संदेश भी संदर्भ में जाएँगे।',
+                      ),
+                    for (final doc in request.attachments)
+                      Text('${doc.name} · ${doc.pages} पृष्ठ'),
+                    if (request.attachments.any(
+                      (d) => d.mimeType == 'application/pdf',
+                    ))
                       const Text(
                         'पूरी PDF (छिपे हुए टेक्स्ट, मेटाडेटा और annotations सहित) भेजी जाएगी। केवल पूरी तरह पहचान-रहित PDF चुनें।',
                       ),
                     CheckboxListTile(
+                      key: const ValueKey('pairvi-ai-upload-consent'),
                       value: checked,
                       onChanged: (v) => update(() => checked = v == true),
                       title: const Text(
@@ -315,6 +538,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   child: const Text('रद्द'),
                 ),
                 FilledButton(
+                  key: const ValueKey('pairvi-ai-upload-confirm'),
                   onPressed: checked ? () => Navigator.pop(ctx, true) : null,
                   child: const Text('भेजें'),
                 ),
@@ -325,72 +549,240 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         true;
   }
 
-  Future<void> _send({required bool cloud}) async {
-    if (_busy || _listening) return;
+  Future<void> _send() async {
+    if (_disabled) return;
     final instruction = _instruction.text.trim();
-    if (instruction.isEmpty && _document == null) {
-      setState(() => _message = 'निर्देश लिखें, बोलें या दस्तावेज चुनें।');
+    if (instruction.isEmpty && _documents.isEmpty) {
+      setState(() => _notice = 'निर्देश लिखें, बोलें या दस्तावेज चुनें।');
       return;
     }
-    if (!cloud && _document != null) {
+    if (_turns.length >= _maxVisibleTurns) {
       setState(
-        () => _message = 'स्थानीय निर्देश में फोटो/PDF नहीं पढ़े जाते। Cloud Vision या Gemini चुनें।',
+        () =>
+            _notice = 'इस बातचीत की सीमा पूरी हुई। ऊपर से नई बातचीत शुरू करें।',
       );
       return;
     }
+    final local = _documents.isEmpty
+        ? PairviLocalCommands.interpret(
+            instruction,
+            caseOnly: widget.caseOnly,
+            form: widget.form,
+            eventKind: widget.eventKind,
+          )
+        : null;
+    final navigation =
+        local != null &&
+        local.action != PairviAiAction.caseDraft &&
+        local.action != PairviAiAction.unsupported;
+    // A fresh blank-form command is also independent of the previous draft.
+    final blankDraft =
+        local?.action == PairviAiAction.caseDraft &&
+        local!.cases.every((c) => c.fields.isEmpty && c.people.isEmpty);
+    if (blankDraft) _segment++;
+    final history = navigation || blankDraft
+        ? <PairviAiHistoryTurn>[]
+        : _history;
+    final needsReasoning = RegExp(
+      r'पिछल|इसमें|इसको|उसमें|बदल|सुधार|मिलाकर|जोड़कर|तुलना|previous|change|correct|replace|compare',
+      caseSensitive: false,
+    ).hasMatch(instruction);
+    final cloud =
+        !navigation &&
+        !blankDraft &&
+        (_documents.isNotEmpty ||
+            local == null ||
+            history.isNotEmpty ||
+            needsReasoning);
+    final request = _AiRequest(
+      instruction: instruction,
+      cloud: cloud,
+      segment: _segment,
+      attachments: _documents,
+      history: history,
+      localPlan: cloud ? null : local,
+    );
+    final turn = _AiTurn(_nextId++, request);
+    setState(() {
+      _turns.add(turn);
+      _instruction.clear();
+      _notice = '';
+    });
+    _inputFocus.unfocus();
+    _scrollToLatest();
+    await _run(turn);
+  }
+
+  Future<void> _run(_AiTurn turn) async {
+    if (_disabled) return;
+    final generation = ++_requestGeneration;
+    final token = PairviAiCancellation();
+    _cancellation = token;
     setState(() {
       _busy = true;
-      _invalidate();
+      _activeTurn = turn;
+      turn.status = _TurnStatus.waiting;
+      turn.message = '';
+      turn.plan = null;
     });
+    bool current() =>
+        mounted && generation == _requestGeneration && !token.isCancelled;
     try {
+      final request = turn.request;
       PairviAiPlan? plan;
-      if (cloud) {
-        final key = await PairviAiSettings.readKey();
+      if (request.cloud) {
+        // Validate the bounded payload before prompting or reserving usage.
+        PairviAiClient.requestBody(
+          request.instruction,
+          attachments: request.attachments,
+          history: request.history,
+          caseOnly: widget.caseOnly,
+          form: widget.form,
+          eventKind: widget.eventKind,
+        );
+        final key = await PairviAiSettings.readKey(store: widget.settingsStore);
+        if (!current()) return;
         if (key == null)
           throw const PairviAiException(
-            'सेटिंग्स में पहले Gemini Key सुरक्षित करें।',
+            'AI सेटिंग्स में पहले Gemini Key सुरक्षित करें और मॉडल जाँचें।',
+            code: PairviAiErrorCode.missingKey,
           );
-        if (!mounted || !await _consent()) return;
-        if (!mounted) return;
-        final doc = _document;
+        if (!await _consent(request)) {
+          if (current())
+            setState(() {
+              turn.status = _TurnStatus.stopped;
+              turn.message = 'भेजना रद्द किया गया।';
+            });
+          return;
+        }
+        if (!current()) return;
         plan = await PairviAiClient.propose(
           apiKey: key,
-          instruction: instruction,
-          file: doc?.bytes,
-          mimeType: doc?.mime,
+          instruction: request.instruction,
+          attachments: request.attachments,
+          history: request.history,
+          cancellation: token,
           caseOnly: widget.caseOnly,
-          documentPages: doc?.pages ?? 0,
           form: widget.form,
           eventKind: widget.eventKind,
+          store: widget.settingsStore,
+          transport: widget.transport,
         );
       } else {
-        plan = PairviLocalCommands.interpret(
-          instruction,
-          caseOnly: widget.caseOnly,
-          form: widget.form,
-          eventKind: widget.eventKind,
-        );
+        plan = request.localPlan;
       }
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
-        _plan = plan;
-        _cloud = cloud;
-        _message = plan == null || plan.action == PairviAiAction.unsupported
-            ? 'निर्देश स्पष्ट नहीं है या यह काम अभी समर्थित नहीं है। फॉर्म स्वयं भर सकते हैं।'
+        turn.plan = plan;
+        turn.status = _TurnStatus.complete;
+        turn.message = plan == null || plan.action == PairviAiAction.unsupported
+            ? 'यह निर्देश स्पष्ट नहीं हुआ। पूरा विवरण लिखें या फॉर्म खोलकर भरें।'
             : plan.action == PairviAiAction.caseDraft
-            ? '${plan.cases.length} अलग प्रस्ताव मिले। मूल सामग्री से मिलाकर फ़ील्ड चुनें।'
+            ? plan.cases.isEmpty
+                  ? 'भरने योग्य स्पष्ट जानकारी नहीं मिली। साफ़ स्रोत या पूरा विवरण दें।'
+                  : '${plan.cases.length} प्रस्ताव मिले। सही जानकारी पर टिक लगाकर फॉर्म में भरें।'
             : 'प्रस्तावित कार्य की पुष्टि करें।';
       });
     } on PairviAiException catch (e) {
-      if (mounted) setState(() => _message = e.message);
+      if (current())
+        setState(() {
+          turn.status = e.code == PairviAiErrorCode.cancelled
+              ? _TurnStatus.stopped
+              : _TurnStatus.failed;
+          turn.message = e.message;
+        });
     } catch (_) {
-      if (mounted) setState(() => _message = 'AI अनुरोध पूरा नहीं हुआ।');
+      if (current())
+        setState(() {
+          turn.status = _TurnStatus.failed;
+          turn.message =
+              'AI अनुरोध पूरा नहीं हुआ। नेटवर्क जाँचकर फिर कोशिश करें।';
+        });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && generation == _requestGeneration) {
+        setState(() {
+          _busy = false;
+          _activeTurn = null;
+          _cancellation = null;
+        });
+        _scrollToLatest();
+      }
     }
   }
 
-  Future<void> _review(int index, PairviAiCase item) async {
+  void _stopRequest() {
+    final turn = _activeTurn;
+    if (turn == null) return;
+    _requestGeneration++;
+    _cancellation?.cancel();
+    setState(() {
+      turn.status = _TurnStatus.stopped;
+      turn.message = 'अनुरोध रोक दिया गया। भेजा जा चुका अनुरोध दैनिक सीमा में गिना जा सकता है।';
+      _busy = false;
+      _activeTurn = null;
+      _cancellation = null;
+    });
+  }
+
+  void _quickAction(String id) {
+    if (_disabled) return;
+    final action = PairviAiRegistry.actionIds.entries
+        .where((e) => e.value == id)
+        .firstOrNull
+        ?.key;
+    if (action == null) return;
+    // A labelled quick-action tap is explicit navigation. It never saves data.
+    if (action == PairviAiAction.caseDraft) {
+      const empty = PairviAiCase([], []);
+      Navigator.pop(
+        context,
+        const PairviAiScreenResult(
+          PairviAiPlan(PairviAiAction.caseDraft, cases: [empty]),
+          selection: PairviAiSelection(empty, empty, cloud: false),
+        ),
+      );
+    } else {
+      Navigator.pop(context, PairviAiScreenResult(PairviAiPlan(action)));
+    }
+  }
+
+  Future<void> _newConversation() async {
+    if (_disabled) return;
+    if (_turns.isNotEmpty ||
+        _documents.isNotEmpty ||
+        _instruction.text.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('नई बातचीत शुरू करें?'),
+          content: const Text(
+            'इस स्क्रीन के संदेश और चुने दस्तावेज़ हट जाएँगे। सुरक्षित केस और फॉर्म की जानकारी बनी रहेगी।',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('वापस'),
+            ),
+            FilledButton(
+              key: const ValueKey('pairvi-ai-new-chat-confirm'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('नई बातचीत'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    setState(() {
+      _turns.clear();
+      _documents.clear();
+      _instruction.clear();
+      _segment++;
+      _notice = '';
+    });
+  }
+
+  Future<void> _review(_AiTurn turn, int index, PairviAiCase item) async {
     final fields = item.fields
         .where(
           (v) =>
@@ -439,6 +831,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   if (empty) const Text('भरने योग्य फ़ील्ड नहीं हैं।'),
                   for (var i = 0; i < fields.length; i++) ...[
                     CheckboxListTile(
+                      key: ValueKey('pairvi-ai-review-field-$i'),
                       value: selectedFields.contains(i),
                       title: Text(
                         '${PairviAiRegistry.label(fields[i].key)}: ${PairviAiRegistry.display(fields[i].key, fields[i].value)}',
@@ -454,12 +847,22 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     ),
                     if (fields[i].page > 0)
                       TextButton(
-                        onPressed: () => _preview(fields[i].page),
-                        child: Text('मूल पृष्ठ ${fields[i].page}'),
+                        key: ValueKey('pairvi-ai-source-field-$i'),
+                        onPressed: () => _previewSource(
+                          turn.request.attachments,
+                          fields[i].page,
+                        ),
+                        child: Text(
+                          _sourceLabel(
+                            turn.request.attachments,
+                            fields[i].page,
+                          ),
+                        ),
                       ),
                   ],
                   for (var i = 0; i < people.length; i++) ...[
                     CheckboxListTile(
+                      key: ValueKey('pairvi-ai-review-person-$i'),
                       value: selectedPeople.contains(i),
                       title: Text(
                         '${people[i].kind == 'accused' ? 'अभियुक्त' : 'साक्षी'}: ${people[i].name.value}',
@@ -487,8 +890,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     })
                       if (page > 0)
                         TextButton(
-                          onPressed: () => _preview(page),
-                          child: Text('मूल पृष्ठ $page'),
+                          onPressed: () =>
+                              _previewSource(turn.request.attachments, page),
+                          child: Text(
+                            _sourceLabel(turn.request.attachments, page),
+                          ),
                         ),
                   ],
                 ],
@@ -501,10 +907,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               child: const Text('रद्द'),
             ),
             FilledButton(
+              key: const ValueKey('pairvi-ai-review-confirm'),
               onPressed:
                   (selectedFields.isNotEmpty ||
                       selectedPeople.isNotEmpty ||
-                      (empty && !_cloud && !widget.caseOnly))
+                      (empty && !turn.request.cloud && !widget.caseOnly))
                   ? () => Navigator.pop(
                       ctx,
                       PairviAiSelection(
@@ -513,7 +920,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                           [for (final i in selectedFields) fields[i]],
                           [for (final i in selectedPeople) people[i]],
                         ),
-                        cloud: _cloud,
+                        cloud: turn.request.cloud,
                       ),
                     )
                   : null,
@@ -529,225 +936,486 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       setState(() => _busy = true);
       try {
         if (await callback(reviewed) && mounted)
-          setState(() => _opened.add(index));
+          setState(() => turn.opened.add(index));
       } catch (_) {
-        if (mounted) setState(() => _message = 'केस फॉर्म नहीं खुल सका।');
+        if (mounted) setState(() => _notice = 'केस फॉर्म नहीं खुल सका।');
       } finally {
         if (mounted) setState(() => _busy = false);
       }
     } else {
-      Navigator.pop(context, PairviAiScreenResult(_plan!, selection: reviewed));
+      Navigator.pop(
+        context,
+        PairviAiScreenResult(turn.plan!, selection: reviewed),
+      );
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final plan = _plan;
-    final disabled = _busy || _listening;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Pairvi AI सहायक'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings),
-            tooltip: 'Gemini सेटिंग्स',
-            onPressed: disabled
-                ? null
-                : () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(
-                      builder: (_) => const PairviAiSettingsScreen(),
-                    ),
-                  ),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+  Widget _quickChip(String id) => ActionChip(
+    key: ValueKey('ai.command.$id'),
+    avatar: const Icon(Icons.arrow_forward, size: 18),
+    label: Text(AppActionRegistry.label(id)),
+    onPressed: _disabled ? null : () => _quickAction(id),
+  );
+
+  Widget _welcome() {
+    final contextInfo = _context;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_turns.isEmpty) ...[
           Text(
             widget.caseOnly
-                ? '${PairviAiRegistry.formLabels[widget.form]} फॉर्म के लिए जानकारी दें।'
-                : 'निर्देश देकर ऐप का काम शुरू करें।',
+                ? '${PairviAiRegistry.formLabels[widget.form]} की जानकारी भरने में मदद'
+                : 'आप क्या करना चाहते हैं?',
+            style: Theme.of(context).textTheme.titleMedium,
           ),
+          const SizedBox(height: 4),
           const Text(
-            'स्थानीय निर्देश फोन पर रहते हैं। Gemini विकल्प में केवल चुनी सामग्री Google को भेजी जाती है।',
-          ),
-          if (widget.form == PairviAiForm.task)
-            const Text(
-              'लेबल अलग पंक्ति में लिखें: कार्य: …, प्राथमिकता: उच्च / सामान्य / निम्न, नियत तारीख: दिन/माह/वर्ष। रिमाइंडर स्वयं चुनें।',
-            ),
-          if (widget.form == PairviAiForm.hearing)
-            const Text(
-              'सुनवाई की तारीख, स्टेज, अगली तारीख और कार्यवाही विवरण स्पष्ट लिखें। प्रत्येक लेबल के बाद : लगाएँ।',
-            ),
-          if (widget.form == PairviAiForm.witnessEvent)
-            const Text(
-              'संबंधित साक्षी, विवरण का प्रकार (जैसे मुख्य परीक्षा या समन), स्थिति, कारण और विवरण की तारीख अलग पंक्तियों में लेबल सहित लिखें। सुनवाई और दस्तावेज़ का लिंक फॉर्म में चुनें।',
-            ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _instruction,
-            enabled: !disabled,
-            minLines: 3,
-            maxLines: 7,
-            maxLength: PairviAiClient.maxInstructionChars,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              labelText: 'क्या करना है? यहाँ लिखें या बोलें',
-            ),
-            onChanged: (_) => setState(_invalidate),
-          ),
-          AppChoiceGroup<String>(
-            id: 'ai.voice.language',
-            label: 'बोलने की भाषा',
-            value: _language,
-            options: const [
-              AppChoiceOption(value: 'hi-IN', label: 'हिंदी'),
-              AppChoiceOption(value: 'en-IN', label: 'English'),
-            ],
-            onChanged: disabled
-                ? null
-                : (value) {
-                    if (value != null) setState(() => _language = value);
-                  },
+            'लिखें, बोलें या फोटो / PDF जोड़ें। सामान्य काम फोन पर होंगे; ज़रूरत पर Gemini की अनुमति ली जाएगी।',
           ),
           const SizedBox(height: 8),
+        ],
+        if (widget.aiContext != null || widget.caseOnly)
+          ExpansionTile(
+            key: const ValueKey('pairvi-ai-context'),
+            tilePadding: EdgeInsets.zero,
+            title: Text('खुला फॉर्म: ${contextInfo.title}'),
+            subtitle: Text(
+              [
+                if (contextInfo.summaryLines.isNotEmpty)
+                  contextInfo.summaryLines.first,
+                if (contextInfo.missingLabels.isNotEmpty)
+                  'खाली: ${contextInfo.missingLabels.join(', ')}',
+              ].join('\n'),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final line in contextInfo.summaryLines) Text(line),
+              const Text(
+                'यह फॉर्म संदर्भ फोन पर है। भेजे जाने वाले संदेश में अपना स्रोत लिखें या जोड़ें।',
+              ),
+            ],
+          ),
+        if (widget.caseOnly && _turns.isEmpty)
           Wrap(
             spacing: 6,
-            runSpacing: 6,
+            runSpacing: 4,
             children: [
-              OutlinedButton.icon(
-                key: const ValueKey('pairvi-ai-voice'),
-                onPressed: _busy
-                    ? null
-                    : _listening
-                    ? _stopDictation
-                    : _dictate,
-                icon: Icon(_listening ? Icons.stop : Icons.mic),
-                label: Text(_listening ? 'सुनना बंद करें' : 'बोलकर लिखें'),
-              ),
-              OutlinedButton.icon(
-                key: const ValueKey('ai.document.camera'),
-                onPressed: disabled
-                    ? null
-                    : () => _choosePhoto(ImageSource.camera),
-                icon: const Icon(Icons.camera_alt),
-                label: const Text('फोटो लें'),
-              ),
-              OutlinedButton.icon(
-                key: const ValueKey('ai.document.photo'),
-                onPressed: disabled
-                    ? null
-                    : () => _choosePhoto(ImageSource.gallery),
-                icon: const Icon(Icons.photo),
-                label: const Text('फोटो चुनें'),
-              ),
-              OutlinedButton.icon(
-                key: const ValueKey('ai.document.pdf'),
-                onPressed: disabled ? null : _choosePdf,
-                icon: const Icon(Icons.picture_as_pdf),
-                label: const Text('PDF चुनें'),
+              for (var i = 0; i < contextInfo.suggestions.length; i++)
+                ActionChip(
+                  key: ValueKey('pairvi-ai-suggestion-$i'),
+                  label: Text(contextInfo.suggestions[i].label),
+                  onPressed: _disabled
+                      ? null
+                      : () =>
+                            _putPrompt(contextInfo.suggestions[i].instruction),
+                ),
+            ],
+          ),
+        if (!widget.caseOnly && _turns.isEmpty) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final id in [
+                'case.create',
+                'hearing.today',
+                'case.incomplete',
+                'witness.add',
+              ])
+                _quickChip(id),
+            ],
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('सभी काम'),
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final id in [
+                      'register.open',
+                      'calendar.open',
+                      'report.open',
+                      'statistics.open',
+                      'witness.list',
+                      'witness.missing_phone',
+                      'summons.pending',
+                      'hearing.add',
+                    ])
+                      _quickChip(id),
+                  ],
+                ),
               ),
             ],
           ),
-          if (_document case final doc?)
-            ListTile(
-              title: Text('चुना दस्तावेज · ${doc.pages} पृष्ठ'),
-              subtitle: Text(
-                '${(doc.bytes.length / 1000000).toStringAsFixed(2)} MB',
-              ),
-              onTap: disabled ? null : () => _preview(1),
-              trailing: IconButton(
-                icon: const Icon(Icons.close),
-                tooltip: 'चुना दस्तावेज हटाएँ',
-                onPressed: disabled
-                    ? null
-                    : () => setState(() {
-                        _document = null;
-                        _invalidate();
-                      }),
-              ),
+        ],
+        if (_turns.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 4, bottom: 12),
+            child: Text(
+              'AI की जानकारी जाँचकर टिक लगाएँ। फॉर्म में “सुरक्षित करें” दबाने पर ही रिकॉर्ड सुरक्षित होगा।',
             ),
-          if (!widget.caseOnly && _document == null)
-            Wrap(
-              spacing: 6,
-              children: [
-                for (final id in [
-                  'case.create',
-                  'hearing.today',
-                  'case.incomplete',
-                  'witness.missing_phone',
-                  'report.open',
-                  'witness.add',
-                  'hearing.add',
-                  'backup.open',
-                ])
-                  ActionChip(
-                    key: ValueKey('ai.command.$id'),
-                    label: Text(AppActionRegistry.label(id)),
-                    onPressed: disabled
-                        ? null
-                        : () {
-                            setState(
-                              () => _instruction.text = AppActionRegistry.label(
-                                id,
+          ),
+      ],
+    );
+  }
+
+  Widget _turnView(_AiTurn turn) {
+    final plan = turn.plan;
+    final isLatest = identical(turn, _turns.last);
+    return Padding(
+      key: ValueKey('pairvi-ai-turn-${turn.id}'),
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (turn.request.instruction.isNotEmpty)
+                        SelectableText(turn.request.instruction),
+                      if (turn.request.attachments.isNotEmpty) ...[
+                        if (turn.request.instruction.isNotEmpty)
+                          const SizedBox(height: 4),
+                        Text(
+                          '${turn.request.attachments.length} दस्तावेज़ · ${turn.request.attachments.fold<int>(0, (n, d) => n + d.pages)} पृष्ठ',
+                        ),
+                        Wrap(
+                          spacing: 4,
+                          children: [
+                            for (
+                              var i = 0;
+                              i < turn.request.attachments.length;
+                              i++
+                            )
+                              TextButton.icon(
+                                key: ValueKey(
+                                  'pairvi-ai-turn-${turn.id}-attachment-$i',
+                                ),
+                                onPressed: _disabled
+                                    ? null
+                                    : () => _previewDocument(
+                                        turn.request.attachments[i],
+                                      ),
+                                icon: Icon(
+                                  turn.request.attachments[i].mimeType ==
+                                          'application/pdf'
+                                      ? Icons.picture_as_pdf_outlined
+                                      : Icons.image_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(turn.request.attachments[i].name),
                               ),
-                            );
-                            unawaited(_send(cloud: false));
-                          },
+                          ],
+                        ),
+                      ],
+                    ],
                   ),
-              ],
+                ),
+              ),
             ),
+          ),
           const SizedBox(height: 8),
-          OutlinedButton(
-            key: const ValueKey('pairvi-ai-local-submit'),
-            onPressed: disabled || _document != null
-                ? null
-                : () => _send(cloud: false),
-            child: const Text('फोन पर निर्देश समझें'),
+          Row(
+            children: [
+              Icon(
+                turn.request.cloud
+                    ? Icons.auto_awesome_outlined
+                    : Icons.phone_android,
+                size: 18,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                turn.request.cloud ? 'Gemini' : 'फोन पर',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              if (turn.request.history.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                const Flexible(child: Text('पिछले संदर्भ के साथ')),
+              ],
+            ],
           ),
-          FilledButton.icon(
-            key: const ValueKey('pairvi-ai-cloud-submit'),
-            onPressed: disabled ? null : () => _send(cloud: true),
-            icon: const Icon(Icons.auto_awesome),
-            label: const Text('Gemini AI से समझें'),
-          ),
-          if (_busy || _listening) const LinearProgressIndicator(),
-          if (_message.isNotEmpty)
-            Padding(padding: const EdgeInsets.all(8), child: Text(_message)),
-          if (plan != null && plan.action == PairviAiAction.caseDraft)
-            for (var i = 0; i < plan.cases.length; i++)
+          const SizedBox(height: 4),
+          if (turn.status == _TurnStatus.waiting) ...[
+            const LinearProgressIndicator(),
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('जानकारी समझ रहे हैं…'),
+            ),
+          ] else
+            Semantics(liveRegion: true, child: Text(turn.message)),
+          if (plan?.action == PairviAiAction.caseDraft)
+            for (var i = 0; i < plan!.cases.length; i++)
               Card(
+                margin: const EdgeInsets.only(top: 8),
                 child: ListTile(
+                  key: ValueKey('pairvi-ai-proposal-${turn.id}-$i'),
                   title: Text(
                     plan.cases[i].label.isEmpty
                         ? '${PairviAiRegistry.formLabels[widget.form]} ${i + 1}'
                         : plan.cases[i].label,
                   ),
                   subtitle: Text(
-                    '${plan.cases[i].fields.length} फ़ील्ड · ${plan.cases[i].people.length} व्यक्ति',
+                    '${plan.cases[i].fields.length} फ़ील्ड · ${plan.cases[i].people.length} व्यक्ति · जाँचें और चुनें',
                   ),
                   trailing: Icon(
-                    _opened.contains(i)
+                    turn.opened.contains(i)
                         ? Icons.check_circle
                         : Icons.chevron_right,
                   ),
-                  enabled: !disabled && !_opened.contains(i),
-                  onTap: () => _review(i, plan.cases[i]),
+                  enabled: !_disabled && !turn.opened.contains(i),
+                  onTap: _disabled || turn.opened.contains(i)
+                      ? null
+                      : () => _review(turn, i, plan.cases[i]),
                 ),
               ),
           if (plan != null &&
               plan.action != PairviAiAction.caseDraft &&
               plan.action != PairviAiAction.unsupported)
-            FilledButton(
-              key: const ValueKey('pairvi-ai-confirm-action'),
-              onPressed: disabled
-                  ? null
-                  : () => Navigator.pop(context, PairviAiScreenResult(plan)),
-              child: Text(
-                '${PairviAiRegistry.actions[plan.action]} ${plan.query}',
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: FilledButton(
+                key: ValueKey(
+                  isLatest
+                      ? 'pairvi-ai-confirm-action'
+                      : 'pairvi-ai-confirm-action-${turn.id}',
+                ),
+                onPressed: _disabled
+                    ? null
+                    : () => Navigator.pop(context, PairviAiScreenResult(plan)),
+                child: Text(
+                  '${PairviAiRegistry.actions[plan.action]} ${plan.query}'
+                      .trim(),
+                ),
               ),
             ),
+          if (turn.request.cloud &&
+              (turn.status == _TurnStatus.failed ||
+                  turn.status == _TurnStatus.stopped))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: ValueKey('pairvi-ai-retry-${turn.id}'),
+                onPressed: _disabled ? null : () => _run(turn),
+                icon: const Icon(Icons.refresh),
+                label: const Text('फिर कोशिश करें'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _composer() {
+    return Material(
+      elevation: 3,
+      color: Theme.of(context).colorScheme.surface,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_documents.isNotEmpty)
+                SizedBox(
+                  height: 56,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _documents.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (_, i) => InputChip(
+                      label: Text(
+                        '${_documents[i].name} · ${_documents[i].pages} पृ.',
+                      ),
+                      tooltip: 'दस्तावेज़ देखें',
+                      onPressed: _disabled
+                          ? null
+                          : () => _previewDocument(_documents[i]),
+                      onDeleted: _disabled
+                          ? null
+                          : () => setState(() {
+                              _documents.removeAt(i);
+                              _segment++;
+                              _notice = 'दस्तावेज़ बदले गए। अगले संदेश में पुराने दस्तावेज़ों का संदर्भ नहीं जुड़ेगा।';
+                            }),
+                      deleteIcon: Icon(
+                        Icons.close,
+                        key: ValueKey('pairvi-ai-remove-attachment-$i'),
+                      ),
+                      deleteButtonTooltipMessage: 'दस्तावेज़ हटाएँ',
+                    ),
+                  ),
+                ),
+              TextField(
+                key: const ValueKey('pairvi-ai-input'),
+                controller: _instruction,
+                focusNode: _inputFocus,
+                enabled: !_disabled,
+                minLines: 1,
+                maxLines: 3,
+                maxLength: PairviAiClient.maxInstructionChars,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  hintText: 'संदेश लिखें…',
+                  labelText: 'क्या करना है?',
+                  counterText: '',
+                  border: OutlineInputBorder(),
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  IconButton(
+                    key: const ValueKey('pairvi-ai-attach'),
+                    tooltip: 'फोटो या PDF जोड़ें',
+                    icon: const Icon(Icons.attach_file),
+                    onPressed: _disabled ? null : _chooseAttachments,
+                  ),
+                  IconButton(
+                    key: const ValueKey('pairvi-ai-voice'),
+                    tooltip: _listening ? 'सुनना बंद करें' : 'बोलकर लिखें',
+                    icon: Icon(
+                      _listening ? Icons.stop_circle_outlined : Icons.mic_none,
+                    ),
+                    onPressed: _busy
+                        ? null
+                        : _listening
+                        ? _stopDictation
+                        : _dictate,
+                  ),
+                  PopupMenuButton<String>(
+                    key: const ValueKey('pairvi-ai-voice-language'),
+                    tooltip: 'बोलने की भाषा',
+                    enabled: !_disabled,
+                    icon: const Icon(Icons.translate),
+                    onSelected: (value) => setState(() => _language = value),
+                    itemBuilder: (_) => [
+                      CheckedPopupMenuItem(
+                        value: 'hi-IN',
+                        checked: _language == 'hi-IN',
+                        child: const Text('हिंदी'),
+                      ),
+                      CheckedPopupMenuItem(
+                        value: 'en-IN',
+                        checked: _language == 'en-IN',
+                        child: const Text('English'),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  if (_activeTurn != null)
+                    FilledButton.icon(
+                      key: const ValueKey('pairvi-ai-stop'),
+                      onPressed: _stopRequest,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(88, 48),
+                      ),
+                      icon: const Icon(Icons.stop, size: 20),
+                      label: const Text('रोकें'),
+                    )
+                  else
+                    FilledButton.icon(
+                      key: const ValueKey('pairvi-ai-send'),
+                      onPressed: _disabled ? null : _send,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(88, 48),
+                      ),
+                      icon: const Icon(Icons.send_outlined, size: 20),
+                      label: const Text('भेजें'),
+                    ),
+                ],
+              ),
+              if (_listening) const LinearProgressIndicator(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Pairvi AI'),
+        actions: [
+          IconButton(
+            key: const ValueKey('pairvi-ai-new-chat'),
+            tooltip: 'नई बातचीत',
+            icon: const Icon(Icons.edit_square),
+            onPressed: _disabled ? null : _newConversation,
+          ),
+          IconButton(
+            key: const ValueKey('pairvi-ai-settings'),
+            tooltip: 'Gemini सेटिंग्स',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: _disabled
+                ? null
+                : () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => PairviAiSettingsScreen(
+                        store: widget.settingsStore,
+                        transport: widget.transport,
+                      ),
+                    ),
+                  ),
+          ),
+          if (!widget.caseOnly)
+            PopupMenuButton<String>(
+              tooltip: 'अन्य विकल्प',
+              enabled: !_disabled,
+              onSelected: _quickAction,
+              itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'backup.open',
+                  child: Text('बैकअप खोलें'),
+                ),
+              ],
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              key: const ValueKey('pairvi-ai-messages'),
+              controller: _scroll,
+              padding: const EdgeInsets.all(12),
+              children: [
+                _welcome(),
+                for (final turn in _turns) _turnView(turn),
+                if (_notice.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Semantics(liveRegion: true, child: Text(_notice)),
+                  ),
+              ],
+            ),
+          ),
+          _composer(),
         ],
       ),
     );

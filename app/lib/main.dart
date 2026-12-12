@@ -251,7 +251,7 @@ class _MainShellState extends State<MainShell> {
         ),
       );
       if (!mounted || result == null) return;
-      // Navigation is dispatched only after the operator confirms the plan.
+      // The operator confirms a typed plan or taps a labelled quick action.
       // The model cannot call the database, export, restore, or save records.
       switch (result.plan.action) {
         case PairviAiAction.caseDraft:

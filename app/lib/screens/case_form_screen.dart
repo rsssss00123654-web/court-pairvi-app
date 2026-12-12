@@ -21,6 +21,7 @@ import 'cloud_ocr_settings_screen.dart';
 import '../utils/pdf_ocr_document.dart';
 import 'pairvi_ai_screen.dart';
 import '../services/pairvi_ai.dart';
+import '../services/pairvi_ai_context.dart';
 import 'ocr_photo_review.dart';
 import '../utils/ocr_image_tools.dart';
 import '../utils/printed_ocr_parser.dart';
@@ -760,7 +761,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     setState(() => _scanning = true);
     try {
       final result = await Navigator.of(context).push<PairviAiScreenResult>(
-        MaterialPageRoute(builder: (_) => const PairviAiScreen(caseOnly: true)));
+        MaterialPageRoute(builder: (_) => PairviAiScreen(
+          caseOnly: true,
+          aiContext: PairviAiContext(
+            form: PairviAiForm.caseDraft,
+            currentValues: {
+              for (final key in PairviAiRegistry.fields.keys) key: _aiCurrent(key),
+            },
+            caseIdentity: {
+              for (final key in PairviAiRegistry.identityFields) key: _aiCurrent(key),
+            },
+          ),
+        )));
       if (mounted && result?.selection != null) await _applyPairviAi(result!.selection!);
     } finally {
       if (mounted) setState(() => _scanning = false);
