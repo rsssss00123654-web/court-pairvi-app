@@ -49,12 +49,14 @@ class PairviAiPolicy {
     this.order = PairviAiProvider.values,
     this.combined = PairviAiProvider.values,
     this.deepVerify = false,
+    this.parallel = false,
   });
   final PairviAiMode mode;
   final PairviAiProvider single;
   final List<PairviAiProvider> order;
   final List<PairviAiProvider> combined;
   final bool deepVerify;
+  final bool parallel;
 
   List<PairviAiProvider> get providers => switch (mode) {
     PairviAiMode.single => [single],
@@ -65,12 +67,13 @@ class PairviAiPolicy {
   PairviAiPolicy copyWith({
     PairviAiMode? mode, PairviAiProvider? single,
     List<PairviAiProvider>? order, List<PairviAiProvider>? combined,
-    bool? deepVerify,
+    bool? deepVerify, bool? parallel,
   }) => PairviAiPolicy(
     mode: mode ?? this.mode, single: single ?? this.single,
     order: List.unmodifiable(order ?? this.order),
     combined: List.unmodifiable(combined ?? this.combined),
     deepVerify: deepVerify ?? this.deepVerify,
+    parallel: parallel ?? this.parallel,
   );
 
   Map<String, Object> toJson() => {
@@ -78,6 +81,7 @@ class PairviAiPolicy {
     'order': order.map((p) => p.name).toList(),
     'combined': combined.map((p) => p.name).toList(),
     'deepVerify': deepVerify,
+    'parallel': parallel,
   };
 
   static PairviAiPolicy fromJson(Object? raw) {
@@ -124,6 +128,7 @@ class PairviAiPolicy {
       single: PairviAiProvider.values.byName(raw['single'] as String),
       order: order, combined: combined,
       deepVerify: raw['deepVerify'] == true,
+      parallel: raw['parallel'] == true,
     );
   }
 }
@@ -149,6 +154,37 @@ class PairviAiPolicySettings {
       throw const PairviAiException('AI मोड सुरक्षित नहीं हुआ।',
         code: PairviAiErrorCode.storage);
     }
+  }
+}
+
+/// Parallel waves keep memory and concurrent uploads bounded. Results are
+/// emitted in input order, not completion order, so fusion is deterministic.
+class PairviAiParallel {
+  static const maxConcurrent = 3;
+
+  static Future<List<({T item, PairviAiPlan? plan, PairviAiException? error})>> run<T>(
+    List<T> items, Future<PairviAiPlan> Function(T) invoke, {
+    required bool Function() active,
+  }) async {
+    final results = <({T item, PairviAiPlan? plan, PairviAiException? error})>[];
+    for (var i = 0; i < items.length && active(); i += maxConcurrent) {
+      final end = i + maxConcurrent < items.length ? i + maxConcurrent : items.length;
+      final batch = await Future.wait(items.sublist(i, end).map((item) async {
+        try {
+          final plan = await invoke(item);
+          return (item: item, plan: plan as PairviAiPlan?, error: null as PairviAiException?);
+        } on PairviAiException catch (e) {
+          return (item: item, plan: null as PairviAiPlan?, error: e as PairviAiException?);
+        } catch (_) {
+          return (item: item, plan: null as PairviAiPlan?,
+            error: const PairviAiException('AI अनुरोध असफल।') as PairviAiException?);
+        }
+      }));
+      if (!active()) break;
+      results.addAll(batch);
+      if (batch.any((r) => r.error != null && !PairviFallbackSettings.eligible(r.error!.code))) break;
+    }
+    return results;
   }
 }
 
