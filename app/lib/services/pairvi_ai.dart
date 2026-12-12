@@ -378,6 +378,12 @@ class PairviAiCancellation {
     return () => _listeners.remove(callback);
   }
 
+  /// Shared cancellation boundary for alternative AI transports.
+  Future<T> waitFor<T>(Future<T> pending) => _wait(pending);
+
+  /// Registers a listener and returns a cleanup callback.
+  void Function() onCancel(void Function() listener) => _listen(listener);
+
   Future<T> _wait<T>(Future<T> pending) async {
     // Attach handlers even if cancellation happened while the supplied async
     // operation was being created, so a later transport error is still consumed.
@@ -523,7 +529,7 @@ class PairviAiSettings {
           : 0;
       if (count < 0 || count >= maxRequestsPerDay)
         throw const PairviAiException(
-          'फोन की दैनिक Gemini सीमा पूरी हुई। फॉर्म स्वयं भरें या स्थानीय टेक्स्ट निर्देश प्रयोग करें।',
+          'फोन की दैनिक AI सीमा पूरी हुई। फॉर्म स्वयं भरें या स्थानीय टेक्स्ट निर्देश प्रयोग करें।',
           code: PairviAiErrorCode.localLimit,
         );
       await target.write(_usageKey, '$day:${count + 1}');
