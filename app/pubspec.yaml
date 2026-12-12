@@ -25,6 +25,7 @@ dependencies:
   share_plus: ^10.0.2
   file_picker: 10.3.10
   image_picker: ^1.1.2
+  image: ^4.5.4
   flutter_local_notifications: ^17.2.2
   timezone: ^0.9.4
   pdf: ^3.13.1
