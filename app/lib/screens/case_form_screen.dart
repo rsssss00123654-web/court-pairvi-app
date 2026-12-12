@@ -1832,21 +1832,21 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   );
 
   Widget _sectionHeading(String title, String help) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(title, style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 4), Text(help),
+      const SizedBox(height: 4), Text(help, style: Theme.of(context).textTheme.bodySmall),
     ]),
   );
 
   Widget _formSection({Key? sectionKey, required String title, String? help, required List<Widget> children}) => Card(
-    key: sectionKey, margin: const EdgeInsets.only(bottom: 12),
+    key: sectionKey, margin: const EdgeInsets.only(bottom: 8),
     child: Padding(padding: const EdgeInsets.all(12), child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(title, style: Theme.of(context).textTheme.titleMedium),
-        if (help != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(help)),
-        const SizedBox(height: 12), ...children,
+        if (help != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(help, style: Theme.of(context).textTheme.bodySmall)),
+        const SizedBox(height: 8), ...children,
       ],
     )),
   );
@@ -1862,7 +1862,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         top: false,
         child: Padding(padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
           child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 56),
+              constraints: const BoxConstraints(minHeight: 48),
               child: FilledButton(
                 key: const ValueKey('case-save'),
                 onPressed: _saving || _draftRestoreError || _recoveringCameraData || (widget.existingCase != null && _loadedWitnessIds == null) ? null : _save,
@@ -1878,7 +1878,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(12),
           children: [
             if (_ocrProgress case final progress?)
               ListTile(
@@ -2274,7 +2274,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 ),
               ),
               ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 56),
+                constraints: const BoxConstraints(minHeight: 48),
                 child: OutlinedButton.icon(
                   onPressed: _saving || _recoveringCameraData || _pendingAttachments.isNotEmpty ? null : _saveDraft,
                   icon: const Icon(Icons.save_as_outlined),

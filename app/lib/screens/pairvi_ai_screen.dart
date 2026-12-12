@@ -13,6 +13,9 @@ import '../ui/app_actions.dart';
 import '../ui/app_choices.dart';
 import '../utils/pdf_ocr_document.dart';
 import 'ocr_photo_review.dart';
+import 'pairvi_ai_settings_screen.dart';
+
+export 'pairvi_ai_settings_screen.dart';
 
 /// A reviewed subset, retaining the full proposal for case-identity checks.
 class PairviAiSelection {
@@ -25,122 +28,6 @@ class PairviAiScreenResult {
   const PairviAiScreenResult(this.plan, {this.selection});
   final PairviAiPlan plan;
   final PairviAiSelection? selection;
-}
-
-class PairviAiSettingsScreen extends StatefulWidget {
-  const PairviAiSettingsScreen({super.key});
-
-  @override
-  State<PairviAiSettingsScreen> createState() => _PairviAiSettingsScreenState();
-}
-
-class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
-  final _key = TextEditingController();
-  bool _busy = true, _saved = false;
-  String _status = '';
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    try {
-      _saved = await PairviAiSettings.readKey() != null;
-    } catch (_) {
-      _status = 'सुरक्षित स्टोरेज उपलब्ध नहीं है।';
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _operation(String operation) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _status = '';
-    });
-    try {
-      switch (operation) {
-        case 'save':
-          await PairviAiSettings.saveKey(_key.text);
-          _key.clear();
-          _saved = true;
-          _status = 'Gemini Key फोन में सुरक्षित है।';
-          break;
-        case 'test':
-          final key = await PairviAiSettings.readKey();
-          if (key == null)
-            throw const PairviAiException('पहले Key सुरक्षित करें।');
-          await PairviAiClient.testConnection(key);
-          _status = 'Gemini से कनेक्शन और JSON परीक्षण सफल हुआ।';
-          break;
-        case 'remove':
-          await PairviAiSettings.removeKey();
-          _key.clear();
-          _saved = false;
-          _status = 'Gemini Key हटा दी गई।';
-          break;
-      }
-    } on PairviAiException catch (e) {
-      _status = e.message;
-    } catch (_) {
-      _status = 'सेटिंग या कनेक्शन पूरा नहीं हो सका।';
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _key.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Pairvi AI सेटिंग्स')),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Text('Gemini Developer API · gemini-3.8-flash'),
-        const SizedBox(height: 8),
-        const Text(
-          'अपनी निजी Free Tier Key इस्तेमाल करें। मुफ्त project पर billing सक्षम न करें। ऐप भुगतान स्तर की पुष्टि नहीं कर सकता। Key फोन में सुरक्षित होती है, लेकिन compromised device से पूरी तरह चोरी-रोधी नहीं है।',
-        ),
-        const SizedBox(height: 12),
-        Text(_saved ? 'API Key सुरक्षित है।' : 'API Key दर्ज करें।'),
-        TextField(
-          controller: _key,
-          enabled: !_busy,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          maxLength: 128,
-          decoration: const InputDecoration(labelText: 'Gemini API Key'),
-        ),
-        FilledButton(
-          onPressed: _busy ? null : () => _operation('save'),
-          child: const Text('Key सुरक्षित करें'),
-        ),
-        OutlinedButton(
-          onPressed: _busy || !_saved ? null : () => _operation('test'),
-          child: const Text('कनेक्शन जाँचें (काल्पनिक उदाहरण)'),
-        ),
-        OutlinedButton(
-          onPressed: _busy || !_saved ? null : () => _operation('remove'),
-          child: const Text('Key हटाएँ'),
-        ),
-        if (_busy) const LinearProgressIndicator(),
-        if (_status.isNotEmpty)
-          Padding(padding: const EdgeInsets.all(8), child: Text(_status)),
-        const Text(
-          'Free Gemini पर व्यक्तिगत या गोपनीय न्यायालय रिकॉर्ड न भेजें। केवल काल्पनिक / पूरी तरह पहचान-रहित दस्तावेज। स्थानीय सीमा 10 अनुरोध/UTC दिन है, जिसमें परीक्षण भी शामिल है।',
-        ),
-      ],
-    ),
-  );
 }
 
 class _AiDocument {

@@ -121,7 +121,7 @@ class _StatsScreenState extends State<StatsScreen> {
                   Text(
                     '$rate%',
                     style: TextStyle(
-                      fontSize: 32,
+                      fontSize: 24,
                       fontWeight: FontWeight.bold,
                       color: colors.onPrimaryContainer,
                     ),

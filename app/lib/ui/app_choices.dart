@@ -36,24 +36,72 @@ class AppChoiceGroup<T> extends StatelessWidget {
   final bool allowClear;
   final String? helperText, errorText;
 
+  bool _fitsTwoColumns(BuildContext context, double width) {
+    if (options.length < 2 || width < 320 || !width.isFinite) return false;
+    final style = _choiceLabelStyle(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    if (scaler.scale(style.fontSize ?? 14) > 18) return false;
+    final textWidth = (width - 8) / 2 - 48;
+    for (final option in options) {
+      // Explanations keep a full row; a compact choice must fit on one line.
+      if ((option.description?.trim().isNotEmpty ?? false) ||
+          option.label.contains('\n'))
+        return false;
+      final painter = TextPainter(
+        text: TextSpan(text: option.label, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        locale: Localizations.maybeLocaleOf(context),
+      )..layout();
+      final fits = painter.width <= textWidth;
+      painter.dispose();
+      if (!fits) return false;
+    }
+    return true;
+  }
+
+  Widget _option(AppChoiceOption<T> option) => _ChoiceTile<T>(
+    id: id,
+    groupLabel: label,
+    option: option,
+    selected: value == option.value,
+    exclusive: true,
+    onTap: onChanged == null || !option.enabled
+        ? null
+        : () => onChanged!(
+            allowClear && value == option.value ? null : option.value,
+          ),
+  );
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _ChoiceHeading(label: label, helperText: helperText ?? 'एक विकल्प चुनें'),
-      for (final option in options)
-        _ChoiceTile<T>(
-          id: id,
-          groupLabel: label,
-          option: option,
-          selected: value == option.value,
-          exclusive: true,
-          onTap: onChanged == null || !option.enabled
-              ? null
-              : () => onChanged!(
-                  allowClear && value == option.value ? null : option.value,
-                ),
+      // The finite preferred width supports AlertDialog intrinsic measurement;
+      // incoming constraints still determine the actual option column width.
+      SizedBox(
+        width: MediaQuery.sizeOf(context).width,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (!_fitsTwoColumns(context, constraints.maxWidth)) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [for (final option in options) _option(option)],
+              );
+            }
+            final width = (constraints.maxWidth - 8) / 2;
+            return Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final option in options)
+                  SizedBox(width: width, child: _option(option)),
+              ],
+            );
+          },
         ),
+      ),
       if (errorText != null) _ChoiceError(errorText!),
     ],
   );
@@ -170,12 +218,10 @@ class AppChoiceField<T> extends StatelessWidget {
           identifier: id,
           child: OutlinedButton.icon(
             key: ValueKey('$id.open'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
             onPressed: onChanged == null ? null : () => _choose(context),
             icon: Icon(value == null ? Icons.checklist : Icons.check_circle),
-            label: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text('$current · बदलें / चुनें'),
-            ),
+            label: Text('$current · बदलें / चुनें'),
           ),
         ),
         if (errorText != null) _ChoiceError(errorText!),
@@ -300,7 +346,7 @@ class _ChoiceHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 12, bottom: 6),
+    padding: const EdgeInsets.only(top: 8, bottom: 4),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -311,6 +357,10 @@ class _ChoiceHeading extends StatelessWidget {
     ),
   );
 }
+
+TextStyle _choiceLabelStyle(BuildContext context) =>
+    Theme.of(context).textTheme.bodyMedium!
+        .copyWith(fontWeight: FontWeight.w600);
 
 class _ChoiceError extends StatelessWidget {
   const _ChoiceError(this.message);
@@ -347,7 +397,7 @@ class _ChoiceTile<T> extends StatelessWidget {
         ? colors.onSurfaceVariant
         : colors.onSurface;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Semantics(
         key: ValueKey('$id.option.${option.value}'),
         identifier: '$id.option.${option.value}',
@@ -371,11 +421,11 @@ class _ChoiceTile<T> extends StatelessWidget {
             child: InkWell(
               onTap: onTap,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 52),
+                constraints: const BoxConstraints(minHeight: 48),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
+                    horizontal: 10,
+                    vertical: 8,
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
@@ -384,21 +434,20 @@ class _ChoiceTile<T> extends StatelessWidget {
                         selected
                             ? Icons.check_box
                             : Icons.check_box_outline_blank,
+                        size: 20,
                         color: selected
                             ? colors.primary
                             : colors.onSurfaceVariant,
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               option.label,
-                              style: TextStyle(
-                                color: foreground,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              style: _choiceLabelStyle(context)
+                                  .copyWith(color: foreground),
                             ),
                             if (option.description != null)
                               Text(

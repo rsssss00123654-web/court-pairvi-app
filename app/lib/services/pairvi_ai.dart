@@ -7,6 +7,7 @@ import '../models/witness_event.dart';
 import '../ui/app_actions.dart';
 import '../ui/app_fields.dart';
 import '../utils/constants.dart';
+import '../utils/google_api_key.dart';
 import '../utils/legal_alias_parser.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/secure_settings.dart';
@@ -301,52 +302,238 @@ class PairviAiPlan {
   final String query;
 }
 
+enum PairviAiErrorCode {
+  invalidKeyFormat,
+  missingKey,
+  invalidKey,
+  keyRestricted,
+  quotaExceeded,
+  modelUnavailable,
+  modelNotSelected,
+  settingsChanged,
+  projectPrerequisite,
+  requestRejected,
+  network,
+  timeout,
+  serviceUnavailable,
+  invalidResponse,
+  localLimit,
+  storage,
+}
+
 class PairviAiException implements Exception {
-  const PairviAiException(this.message);
+  const PairviAiException(
+    this.message, {
+    this.code = PairviAiErrorCode.invalidResponse,
+  });
   final String message;
+  final PairviAiErrorCode code;
+
+  @override
+  String toString() => 'PairviAiException(${code.name}): $message';
+}
+
+/// A fake can exercise key lifecycle and local limits without platform storage.
+abstract interface class PairviAiSettingsStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
+class _PairviAiSecureStore implements PairviAiSettingsStore {
+  const _PairviAiSecureStore();
+
+  @override
+  Future<String?> read(String key) => SecureSettings.read(key);
+  @override
+  Future<void> write(String key, String value) =>
+      SecureSettings.write(key, value);
+  @override
+  Future<void> delete(String key) => SecureSettings.delete(key);
+}
+
+/// Keep a request's credential and chosen model from the same saved snapshot.
+/// Default object formatting deliberately does not expose the credential.
+class PairviAiSavedSelection {
+  const PairviAiSavedSelection({required this.apiKey, required this.model});
+  final String apiKey;
+  final String model;
 }
 
 class PairviAiSettings {
+  // Keep the original secure-store name so existing legacy keys survive.
   static const _key = 'pairvi_gemini_personal_key_v1';
-  static const model = 'gemini-3.8-flash';
+  static const _modelKey = 'pairvi_gemini_selected_model_v1';
+  static const preferredModelId = 'gemini-3.8-flash';
+  static const maxKeyLength = GoogleApiKey.maxLength;
   static const maxRequestsPerDay = 10;
   static const _usageKey = 'pairvi_ai_daily_count_v1';
+  static const _defaultStore = _PairviAiSecureStore();
   static bool _reserving = false;
+  static Future<void> _configurationTail = Future<void>.value();
+  static const _storageError = PairviAiException(
+    'सुरक्षित स्टोरेज उपलब्ध नहीं है। Key और मॉडल की सेटिंग दोबारा जाँचें।',
+    code: PairviAiErrorCode.storage,
+  );
+  static const _changedError = PairviAiException(
+    'API Key बदल चुकी है। उपलब्ध मॉडल की सूची दोबारा लाएँ और फिर जाँचें।',
+    code: PairviAiErrorCode.settingsChanged,
+  );
+
+  // Serialize only local configuration operations, never provider requests.
+  // Queue completion stays successful even when an operation fails, so later
+  // reads and changes are not poisoned by an earlier storage error.
+  static Future<T> _configuration<T>(Future<T> Function() operation) async {
+    final previous = _configurationTail;
+    final complete = Completer<void>();
+    _configurationTail = complete.future;
+    await previous;
+    try {
+      return await operation();
+    } on PairviAiException {
+      rethrow;
+    } catch (_) {
+      throw _storageError;
+    } finally {
+      complete.complete();
+    }
+  }
+
+  // These helpers are called only while the configuration lock is held.
+  static Future<String?> _readKey(PairviAiSettingsStore target) async {
+    final key = await target.read(_key);
+    return key != null && validKey(key) ? normalizeKey(key) : null;
+  }
+
+  static Future<String?> _readModel(PairviAiSettingsStore target) async {
+    final model = await target.read(_modelKey);
+    return model != null && PairviAiModel.validId(model) ? model : null;
+  }
+
   // A local safety limit, not a provider-side billing guarantee.
-  static Future<void> reserveRequest() async {
+  static Future<void> reserveRequest({
+    PairviAiSettingsStore? store,
+    DateTime? now,
+  }) async {
     if (_reserving)
       throw const PairviAiException('एक अनुरोध पहले से चल रहा है।');
     _reserving = true;
     try {
-      final day = DateTime.now().toUtc().toIso8601String().substring(0, 10);
-      final previous = (await SecureSettings.read(_usageKey) ?? '').split(':');
+      final target = store ?? _defaultStore;
+      final day = (now ?? DateTime.now()).toUtc().toIso8601String().substring(
+        0,
+        10,
+      );
+      final previous = (await target.read(_usageKey) ?? '').split(':');
       final count = previous.length == 2 && previous.first == day
           ? int.tryParse(previous.last) ?? maxRequestsPerDay
           : 0;
       if (count < 0 || count >= maxRequestsPerDay)
         throw const PairviAiException(
           'फोन की दैनिक Gemini सीमा पूरी हुई। फॉर्म स्वयं भरें या स्थानीय टेक्स्ट निर्देश प्रयोग करें।',
+          code: PairviAiErrorCode.localLimit,
         );
-      await SecureSettings.write(_usageKey, '$day:${count + 1}');
+      await target.write(_usageKey, '$day:${count + 1}');
+    } on PairviAiException {
+      rethrow;
+    } catch (_) {
+      throw _storageError;
     } finally {
       _reserving = false;
     }
   }
 
-  static bool validKey(String key) =>
-      RegExp(r'^[A-Za-z0-9_-]{20,128}$').hasMatch(key);
-  static Future<String?> readKey() async {
-    final key = await SecureSettings.read(_key);
-    return key != null && validKey(key) ? key : null;
+  static String normalizeKey(String key) => GoogleApiKey.normalize(key);
+  static bool validKey(String key) => GoogleApiKey.valid(key);
+
+  static Future<String?> readKey({PairviAiSettingsStore? store}) =>
+      _configuration(() => _readKey(store ?? _defaultStore));
+
+  /// Saving is offline. A list or generation request never gates persistence.
+  static Future<void> saveKey(
+    String key, {
+    PairviAiSettingsStore? store,
+  }) async {
+    final normalized = normalizeKey(key);
+    if (!validKey(normalized)) {
+      throw const PairviAiException(
+        'API Key खाली है, बहुत लंबी है या उसके बीच खाली जगह / अदृश्य अक्षर हैं। Key फिर से कॉपी करें।',
+        code: PairviAiErrorCode.invalidKeyFormat,
+      );
+    }
+    await _configuration(() async {
+      final target = store ?? _defaultStore;
+      final previous = await target.read(_key);
+      if (previous == null || normalizeKey(previous) != normalized) {
+        // A model selected using a different key is not an access guarantee.
+        await target.delete(_modelKey);
+      }
+      await target.write(_key, normalized);
+    });
   }
 
-  static Future<void> saveKey(String key) async {
-    if (!validKey(key.trim()))
-      throw const PairviAiException('Gemini API Key का प्रारूप गलत है।');
-    await SecureSettings.write(_key, key.trim());
+  static Future<String?> readModel({PairviAiSettingsStore? store}) =>
+      _configuration(() => _readModel(store ?? _defaultStore));
+
+  static Future<void> saveModel(
+    String id, {
+    required String expectedKey,
+    required List<PairviAiModel> availableModels,
+    PairviAiSettingsStore? store,
+  }) async {
+    if (!PairviAiModel.validId(id) ||
+        !availableModels.any((model) => model.id == id)) {
+      throw const PairviAiException(
+        'उपलब्ध मॉडल की सूची से मॉडल चुनें।',
+        code: PairviAiErrorCode.modelNotSelected,
+      );
+    }
+    await _configuration(() async {
+      final target = store ?? _defaultStore;
+      await _requireMatchingKey(target, expectedKey);
+      await target.write(_modelKey, id);
+    });
   }
 
-  static Future<void> removeKey() => SecureSettings.delete(_key);
+  static Future<String> _requireMatchingKey(
+    PairviAiSettingsStore target,
+    String expectedKey,
+  ) async {
+    final key = await _readKey(target);
+    if (key == null) {
+      throw const PairviAiException(
+        'पहले API Key सुरक्षित करें।',
+        code: PairviAiErrorCode.missingKey,
+      );
+    }
+    if (!validKey(expectedKey) || key != normalizeKey(expectedKey)) {
+      throw _changedError;
+    }
+    return key;
+  }
+
+  static Future<PairviAiSavedSelection> readSelection({
+    required String expectedKey,
+    PairviAiSettingsStore? store,
+  }) => _configuration(() async {
+    final target = store ?? _defaultStore;
+    final key = await _requireMatchingKey(target, expectedKey);
+    final model = await _readModel(target);
+    if (model == null) {
+      throw const PairviAiException(
+        'AI सेटिंग्स में उपलब्ध मॉडल की सूची लाकर मॉडल चुनें और सुरक्षित करें।',
+        code: PairviAiErrorCode.modelNotSelected,
+      );
+    }
+    return PairviAiSavedSelection(apiKey: key, model: model);
+  });
+
+  static Future<void> removeKey({PairviAiSettingsStore? store}) =>
+      _configuration(() async {
+        final target = store ?? _defaultStore;
+        await target.delete(_key);
+        await target.delete(_modelKey);
+      });
 }
 
 /// Treat model output as untrusted data, never executable commands.
@@ -559,14 +746,201 @@ class PairviAiDecoder {
   }
 }
 
+class PairviAiModel {
+  const PairviAiModel({required this.id, required this.displayName});
+  final String id;
+  final String displayName;
+
+  /// Only a resource ID is stored. Server-provided URLs are never followed.
+  static bool validId(String id) =>
+      id.length <= 160 &&
+      RegExp(r'^gemini-[a-z0-9][a-z0-9._-]*$').hasMatch(id) &&
+      !RegExp(
+        r'(?:^|-)(?:embedding|tts|image|imagen|audio|live|robotics|computer-use|decision)(?:-|$)',
+      ).hasMatch(id);
+}
+
+class PairviAiHttpResponse {
+  const PairviAiHttpResponse(this.statusCode, this.bytes);
+  final int statusCode;
+  final List<int> bytes;
+}
+
+/// Transport injection prevents unit tests from needing live credentials.
+abstract interface class PairviAiTransport {
+  Future<PairviAiHttpResponse> send({
+    required String method,
+    required Uri uri,
+    required Map<String, String> headers,
+    List<int>? body,
+    required Duration timeout,
+    required int maxResponseBytes,
+  });
+}
+
+class _PairviAiHttpTransport implements PairviAiTransport {
+  const _PairviAiHttpTransport();
+
+  @override
+  Future<PairviAiHttpResponse> send({
+    required String method,
+    required Uri uri,
+    required Map<String, String> headers,
+    List<int>? body,
+    required Duration timeout,
+    required int maxResponseBytes,
+  }) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      return await (() async {
+        final request = await client.openUrl(method, uri);
+        request.followRedirects = false;
+        headers.forEach(request.headers.set);
+        if (body != null) {
+          request.headers.contentType = ContentType.json;
+          request.contentLength = body.length;
+          request.add(body);
+        }
+        final response = await request.close();
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in response) {
+          if (bytes.length + chunk.length > maxResponseBytes) {
+            throw const PairviAiException('Gemini उत्तर बहुत बड़ा है।');
+          }
+          bytes.add(chunk);
+        }
+        return PairviAiHttpResponse(response.statusCode, bytes.takeBytes());
+      })().timeout(timeout);
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
+
 class PairviAiClient {
   static const maxFileBytes = 7000000;
   static const maxInstructionChars = 12000;
   static const _maxResponse = 1000000;
-  static final endpoint = Uri.https(
-    'generativelanguage.googleapis.com',
-    '/v1beta/models/${PairviAiSettings.model}:generateContent',
-  );
+  static const _host = 'generativelanguage.googleapis.com';
+  static const _transport = _PairviAiHttpTransport();
+  static const _modelPageBytes = 256000;
+  static const _maxModelPages = 5;
+  static const _modelPageSize = 100;
+  static const _listTimeout = Duration(seconds: 60);
+
+  /// A suggestion only; the UI must still let the user choose and save it.
+  /// No replacement (paid or otherwise) is silently selected when absent.
+  static String? preferredModel(List<PairviAiModel> models) =>
+      models.any((m) => m.id == PairviAiSettings.preferredModelId)
+      ? PairviAiSettings.preferredModelId
+      : null;
+
+  static String _validatedKey(String value) {
+    if (!PairviAiSettings.validKey(value)) {
+      throw const PairviAiException(
+        'मान्य API Key सुरक्षित करें। बीच में खाली जगह या अदृश्य अक्षर न हों।',
+        code: PairviAiErrorCode.invalidKeyFormat,
+      );
+    }
+    return PairviAiSettings.normalizeKey(value);
+  }
+
+  static Future<List<PairviAiModel>> listModels(
+    String apiKey, {
+    PairviAiTransport? transport,
+  }) async {
+    final key = _validatedKey(apiKey);
+    final models = <String, PairviAiModel>{};
+    final seenTokens = <String>{};
+    String? token;
+    var totalBytes = 0;
+    final clock = Stopwatch()..start();
+    for (var page = 0; page < _maxModelPages; page++) {
+      final remaining = _listTimeout - clock.elapsed;
+      if (remaining <= Duration.zero) {
+        throw const PairviAiException(
+          'मॉडल सूची मिलने में समय पूरा हुआ। नेटवर्क जाँचकर फिर प्रयास करें।',
+          code: PairviAiErrorCode.timeout,
+        );
+      }
+      final bytes = await _send(
+        method: 'GET',
+        uri: Uri.https(_host, '/v1beta/models', {
+          'pageSize': '$_modelPageSize',
+          if (token != null) 'pageToken': token,
+        }),
+        apiKey: key,
+        timeout: remaining < const Duration(seconds: 20)
+            ? remaining
+            : const Duration(seconds: 20),
+        maxResponseBytes: _modelPageBytes,
+        transport: transport,
+      );
+      totalBytes += bytes.length;
+      if (totalBytes > _maxResponse) {
+        throw const PairviAiException('मॉडल सूची बहुत बड़ी है।');
+      }
+      final root = _jsonObject(bytes);
+      final entries = root['models'] ?? const <Object?>[];
+      if (entries is! List || entries.length > _modelPageSize) {
+        throw const PairviAiException('मॉडल सूची का उत्तर अमान्य है।');
+      }
+      for (final entry in entries) {
+        if (entry is! Map ||
+            entry['name'] is! String ||
+            entry['supportedGenerationMethods'] is! List ||
+            !(entry['supportedGenerationMethods'] as List).contains(
+              'generateContent',
+            )) {
+          continue;
+        }
+        final name = entry['name'] as String;
+        if (!name.startsWith('models/')) continue;
+        final id = name.substring('models/'.length);
+        if (!PairviAiModel.validId(id) || id.contains(key)) continue;
+        final display = entry['displayName'];
+        final label =
+            display is String &&
+                display.trim().isNotEmpty &&
+                display.length <= 128 &&
+                !RegExp(r'[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]')
+                    .hasMatch(display) &&
+                !display.contains(key)
+            ? display.trim()
+            : id;
+        models.putIfAbsent(id, () => PairviAiModel(id: id, displayName: label));
+      }
+      final next = root['nextPageToken'];
+      if (next == null || next == '') {
+        final result = models.values.toList()
+          ..sort((a, b) => a.id.compareTo(b.id));
+        return List<PairviAiModel>.unmodifiable(result);
+      }
+      if (next is! String ||
+          next.length > 2048 ||
+          RegExp(r'[\x00-\x20\x7F]').hasMatch(next) ||
+          !seenTokens.add(next)) {
+        throw const PairviAiException('मॉडल सूची का पृष्ठ संकेत अमान्य है।');
+      }
+      // An opaque token is encoded only as a query value on our fixed host.
+      token = next;
+    }
+    throw const PairviAiException(
+      'मॉडल सूची तय सीमा में पूरी नहीं मिली। बाद में दोबारा सूची लाएँ।',
+    );
+  }
+
+  static Map<String, dynamic> _jsonObject(List<int> bytes) {
+    try {
+      final root = jsonDecode(utf8.decode(bytes));
+      if (root is Map<String, dynamic>) return root;
+    } catch (_) {
+      // Provider bodies can contain credentials; never attach the raw error.
+    }
+    throw const PairviAiException('Gemini का संरचित उत्तर अमान्य है।');
+  }
+
   static Map<String, Object> get _valueSchema => {
     'type': 'object',
     'properties': {
@@ -711,30 +1085,30 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
     int documentPages = 1,
     PairviAiForm form = PairviAiForm.caseDraft,
     String? eventKind,
+    PairviAiSettingsStore? store,
+    PairviAiTransport? transport,
   }) async {
-    if (!PairviAiSettings.validKey(apiKey))
-      throw const PairviAiException('पहले Gemini API Key सुरक्षित करें।');
-    final body = utf8.encode(
-      jsonEncode(
-        requestBody(
-          instruction,
-          file: file,
-          mimeType: mimeType,
-          caseOnly: caseOnly,
-          form: form,
-          eventKind: eventKind,
-        ),
-      ),
+    final key = _validatedKey(apiKey);
+    final body = requestBody(
+      instruction,
+      file: file,
+      mimeType: mimeType,
+      caseOnly: caseOnly,
+      form: form,
+      eventKind: eventKind,
     );
-    await PairviAiSettings.reserveRequest();
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15);
+    final selection = await PairviAiSettings.readSelection(
+      expectedKey: key,
+      store: store,
+    );
     try {
-      final result = await _request(
-        client,
-        apiKey,
-        body,
-      ).timeout(const Duration(seconds: 90));
+      final result = await _generate(
+        key: selection.apiKey,
+        model: selection.model,
+        body: body,
+        store: store,
+        transport: transport,
+      );
       return PairviAiDecoder.decode(
         result,
         instruction: instruction,
@@ -746,67 +1120,123 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
       );
     } on PairviAiException {
       rethrow;
-    } on TimeoutException {
-      throw const PairviAiException('Gemini अनुरोध का समय पूरा हुआ।');
     } catch (_) {
-      throw const PairviAiException(
-        'Gemini कनेक्शन या संरचित उत्तर अमान्य है।',
-      );
-    } finally {
-      client.close(force: true);
+      throw const PairviAiException('Gemini का संरचित उत्तर अमान्य है।');
     }
   }
 
-  static Future<void> testConnection(String apiKey) async {
-    final result = await propose(
-      apiKey: apiKey,
+  /// A successful model-list request is not a generation/schema test. This
+  /// deliberately sends no court data and uses the real app response schema.
+  static Future<void> testConnection(
+    String apiKey, {
+    String? model,
+    PairviAiSettingsStore? store,
+    PairviAiTransport? transport,
+  }) async {
+    final key = _validatedKey(apiKey);
+    final selected = await _selectedModel(
+      apiKey: key,
+      model: model,
+      store: store,
+    );
+    final result = await _generate(
+      key: key,
+      model: selected,
+      body: {
+        'systemInstruction': {
+          'parts': [
+            {
+              'text':
+                  'This is a non-sensitive connectivity test. Return JSON '
+                  'with action "register", query "", and cases []. '
+                  'Do not generate any case or personal data.',
+            },
+          ],
+        },
+        'contents': [
+          {
+            'role': 'user',
+            'parts': [
+              {'text': 'Open register.'},
+            ],
+          },
+        ],
+        'generationConfig': {
+          'responseMimeType': 'application/json',
+          'responseJsonSchema': responseSchema,
+          'maxOutputTokens': 8192,
+        },
+      },
+      store: store,
+      transport: transport,
+    );
+    final decoded = _jsonObject(utf8.encode(result));
+    if (decoded['action'] != 'register' ||
+        decoded['query'] != '' ||
+        decoded['cases'] is! List ||
+        (decoded['cases'] as List).isNotEmpty) {
+      throw const PairviAiException(
+        'कनेक्शन मिला, लेकिन मॉडल ने ऐप के JSON परीक्षण का सही जवाब नहीं दिया।',
+      );
+    }
+    PairviAiDecoder.decode(
+      result,
       instruction: 'Open register.',
+      hasDocument: false,
       caseOnly: false,
     );
-    if (result.action != PairviAiAction.register)
-      throw const PairviAiException(
-        'कनेक्शन मिला लेकिन परीक्षण निर्देश सही नहीं समझा।',
-      );
   }
 
-  static Future<String> _request(
-    HttpClient client,
-    String key,
-    List<int> body,
-  ) async {
-    final request = await client.postUrl(endpoint);
-    request.followRedirects = false;
-    request.headers.set('x-goog-api-key', key);
-    request.headers.contentType = ContentType.json;
-    request.contentLength = body.length;
-    request.add(body);
-    final response = await request.close();
-    if (response.statusCode == 429)
-      throw const PairviAiException(
-        'Gemini quota या दर सीमा पूरी हुई। स्वतः retry नहीं हुआ।',
-      );
-    if (response.statusCode != 200)
-      throw const PairviAiException(
-        'Gemini API उपलब्ध नहीं है। Key, model और project settings जाँचें।',
-      );
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response) {
-      if (bytes.length + chunk.length > _maxResponse)
-        throw const PairviAiException('Gemini उत्तर बहुत बड़ा है।');
-      bytes.add(chunk);
+  static Future<String> _selectedModel({
+    required String apiKey,
+    String? model,
+    PairviAiSettingsStore? store,
+  }) async {
+    if (model == null) {
+      return (await PairviAiSettings.readSelection(
+        expectedKey: apiKey,
+        store: store,
+      )).model;
     }
-    final root = jsonDecode(utf8.decode(bytes.takeBytes()));
-    if (root is! Map ||
-        root['candidates'] is! List ||
+    if (!PairviAiModel.validId(model)) {
+      throw const PairviAiException(
+        'AI सेटिंग्स में उपलब्ध मॉडल की सूची लाकर मॉडल चुनें और सुरक्षित करें।',
+        code: PairviAiErrorCode.modelNotSelected,
+      );
+    }
+    return model;
+  }
+
+  static Future<String> _generate({
+    required String key,
+    required String model,
+    required Map<String, Object> body,
+    PairviAiSettingsStore? store,
+    PairviAiTransport? transport,
+  }) async {
+    await PairviAiSettings.reserveRequest(store: store);
+    final bytes = await _send(
+      method: 'POST',
+      uri: Uri.https(_host, '/v1beta/models/$model:generateContent'),
+      apiKey: key,
+      body: utf8.encode(jsonEncode(body)),
+      timeout: const Duration(seconds: 90),
+      maxResponseBytes: _maxResponse,
+      transport: transport,
+    );
+    final root = _jsonObject(bytes);
+    if (root['candidates'] is! List ||
         (root['candidates'] as List).length != 1) {
       throw const PairviAiException('Gemini का पूर्ण उत्तर नहीं मिला।');
     }
     final candidate = (root['candidates'] as List).single;
-    if (candidate is! Map || candidate['finishReason'] != 'STOP')
+    if (candidate is! Map || candidate['finishReason'] != 'STOP') {
       throw const PairviAiException('Gemini उत्तर अधूरा या अवरुद्ध है।');
+    }
     final content = candidate['content'];
-    if (content is! Map || content['parts'] is! List)
+    if (content is! Map || content['parts'] is! List) {
       throw const PairviAiException('Gemini उत्तर अमान्य है।');
+    }
     final output = (content['parts'] as List)
         .whereType<Map>()
         .where((p) => p['thought'] != true && p['text'] is String)
@@ -814,6 +1244,149 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
         .join();
     if (output.isEmpty) throw const PairviAiException('Gemini उत्तर खाली है।');
     return output;
+  }
+
+  static Future<List<int>> _send({
+    required String method,
+    required Uri uri,
+    required String apiKey,
+    List<int>? body,
+    required Duration timeout,
+    required int maxResponseBytes,
+    PairviAiTransport? transport,
+  }) async {
+    try {
+      final response = await (transport ?? _transport)
+          .send(
+            method: method,
+            uri: uri,
+            headers: {'x-goog-api-key': apiKey},
+            body: body,
+            timeout: timeout,
+            maxResponseBytes: maxResponseBytes,
+          )
+          .timeout(timeout);
+      if (response.bytes.length > maxResponseBytes) {
+        throw const PairviAiException('Gemini उत्तर बहुत बड़ा है।');
+      }
+      if (response.statusCode != 200) {
+        throw _httpError(response);
+      }
+      return response.bytes;
+    } on PairviAiException {
+      rethrow;
+    } on TimeoutException {
+      throw const PairviAiException(
+        'Gemini अनुरोध का समय पूरा हुआ। नेटवर्क जाँचकर फिर प्रयास करें।',
+        code: PairviAiErrorCode.timeout,
+      );
+    } on SocketException {
+      throw const PairviAiException(
+        'Gemini से नेटवर्क कनेक्शन नहीं बना। इंटरनेट जाँचें।',
+        code: PairviAiErrorCode.network,
+      );
+    } on HandshakeException {
+      throw const PairviAiException(
+        'Gemini का सुरक्षित कनेक्शन नहीं बना। नेटवर्क और फोन का समय जाँचें।',
+        code: PairviAiErrorCode.network,
+      );
+    } catch (_) {
+      throw const PairviAiException(
+        'Gemini से कनेक्शन पूरा नहीं हुआ। नेटवर्क जाँचकर फिर प्रयास करें।',
+        code: PairviAiErrorCode.network,
+      );
+    }
+  }
+
+  /// Classify known provider codes; never return its body, metadata or message.
+  static PairviAiException _httpError(PairviAiHttpResponse response) {
+    final codes = <String>{};
+    var invalidKeyMessage = false;
+    try {
+      final root = _jsonObject(response.bytes);
+      final error = root['error'];
+      if (error is Map) {
+        for (final field in ['status', 'code']) {
+          if (error[field] is String) codes.add(error[field] as String);
+        }
+        final details = error['details'];
+        if (details is List) {
+          for (final detail in details.whereType<Map>()) {
+            if (detail['reason'] is String) {
+              codes.add(detail['reason'] as String);
+            }
+          }
+        }
+        final message = error['message'];
+        if (message is String) {
+          final lower = message.toLowerCase();
+          invalidKeyMessage = const [
+            'api key not valid',
+            'api key expired',
+            'api key has expired',
+            'api key has been revoked',
+            'api key was reported as leaked',
+            'api key is invalid',
+          ].any(lower.contains);
+        }
+      }
+    } catch (_) {
+      // Non-JSON failures are mapped by HTTP status only, without body text.
+    }
+    if (response.statusCode == 402 ||
+        (response.statusCode == 400 &&
+            codes.any(const {
+              'FAILED_PRECONDITION',
+              'failed_precondition',
+            }.contains))) {
+      return const PairviAiException(
+        'प्रोजेक्ट / खाते की ज़रूरी शर्त पूरी नहीं है। Google AI Studio में प्रोजेक्ट की स्थिति, सत्यापन और billing की स्थिति जाँचें।',
+        code: PairviAiErrorCode.projectPrerequisite,
+      );
+    }
+    if (response.statusCode == 401 ||
+        invalidKeyMessage ||
+        codes.any(
+          const {
+            'API_KEY_INVALID',
+            'API_KEY_EXPIRED',
+            'API_KEY_REVOKED',
+            'API_KEY_NOT_FOUND',
+            'UNAUTHENTICATED',
+            'authentication',
+          }.contains,
+        )) {
+      return const PairviAiException(
+        'API Key स्वीकार नहीं हुई या रद्द / समाप्त हो चुकी है। Google AI Studio से Key जाँचें।',
+        code: PairviAiErrorCode.invalidKey,
+      );
+    }
+    return switch (response.statusCode) {
+      403 => const PairviAiException(
+        'इस Key या प्रोजेक्ट को Gemini की अनुमति नहीं है (403)। API, ऐप / IP प्रतिबंध और प्रोजेक्ट की अनुमति जाँचें।',
+        code: PairviAiErrorCode.keyRestricted,
+      ),
+      429 => const PairviAiException(
+        'Gemini quota या दर सीमा पूरी हुई (429)। अपने प्रोजेक्ट की सीमा जाँचें। स्वतः retry नहीं हुआ।',
+        code: PairviAiErrorCode.quotaExceeded,
+      ),
+      404 => const PairviAiException(
+        'चुना मॉडल उपलब्ध नहीं है या इस Key को उसकी पहुँच नहीं है (404)। मॉडल सूची फिर लाकर चुनें।',
+        code: PairviAiErrorCode.modelUnavailable,
+      ),
+      400 || 422 => const PairviAiException(
+        'चुने मॉडल ने ऐप का अनुरोध / JSON प्रारूप स्वीकार नहीं किया। मॉडल की अनुकूलता जाँचें।',
+        code: PairviAiErrorCode.requestRejected,
+      ),
+      408 || 504 => const PairviAiException(
+        'Gemini अनुरोध का समय पूरा हुआ। बाद में फिर प्रयास करें।',
+        code: PairviAiErrorCode.timeout,
+      ),
+      _ => const PairviAiException(
+        'Gemini सेवा अभी अनुरोध पूरा नहीं कर सकी। बाद में फिर प्रयास करें। स्वतः retry नहीं हुआ।',
+        code: PairviAiErrorCode.serviceUnavailable,
+      ),
+    };
   }
 }
 
