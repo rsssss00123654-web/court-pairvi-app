@@ -521,28 +521,24 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(fallback == null
-                      ? 'चुना निर्देश और दस्तावेज सीधे Google के सर्वर पर जाएँगे। Free API पर इनका उपयोग सेवा सुधार में हो सकता है। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।'
-                      : 'चुना निर्देश, दस्तावेज़ों के चित्र और बातचीत का संदर्भ ${fallback.label} को भेजा जाएगा। अलग डेटा नीति और quota लागू हैं। केवल पूरी तरह पहचान-रहित सामग्री भेजें। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।'),
-                    if (verification) const Text('यह एक स्वतंत्र पुनःजाँच है, अलग अनुरोध गिना जाएगा। पुराने AI परिणाम को प्रमाण नहीं माना जाएगा।'),
+                    Text('चुना संदेश और संलग्न सामग्री ${fallback?.label ?? 'Google Gemini'} को भेजें।'),
+                    if (verification) const Text('अतिरिक्त जाँच · 1 अनुरोध'),
                     if (request.history.isNotEmpty)
-                      Text(
-                        'इसी बातचीत के ${request.history.length} पिछले संदेश भी संदर्भ में जाएँगे।',
-                      ),
+                      Text('संदर्भ: ${request.history.length} पिछले संदेश'),
                     for (final doc in request.attachments)
                       Text('${doc.name} · ${doc.pages} पृष्ठ'),
                     if (request.attachments.any(
                       (d) => d.mimeType == 'application/pdf',
                     ))
                       Text(fallback == PairviFallbackProvider.groq
-                        ? 'PDF के सभी पृष्ठ फोन पर फोटो में बदलेंगे। केवल पृष्ठों के चित्र भेजे जाएँगे, मूल PDF नहीं। कुल तीन फोटो/पृष्ठ की सीमा है।'
-                        : 'पूरी PDF (छिपे हुए टेक्स्ट, मेटाडेटा और annotations सहित) भेजी जाएगी। केवल पूरी तरह पहचान-रहित PDF चुनें।'),
+                        ? 'PDF के पृष्ठों के चित्र भेजे जाएँगे।'
+                        : 'मूल PDF (मेटाडेटा सहित) भेजी जाएगी।'),
                     CheckboxListTile(
                       key: const ValueKey('pairvi-ai-upload-consent'),
                       value: checked,
                       onChanged: (v) => update(() => checked = v == true),
                       title: const Text(
-                        'मैं पुष्टि करता हूँ कि यह काल्पनिक/गैर-संवेदनशील या पूरी तरह पहचान-रहित सामग्री है और मेरे पास इसे भेजने की अनुमति है।',
+                        'सामग्री पहचान-रहित/गैर-संवेदनशील है और भेजने की अनुमति है।',
                       ),
                     ),
                   ],
@@ -942,7 +938,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'AI के उद्धरण स्वतंत्र रूप से प्रमाणित नहीं हैं। केवल सही जानकारी चुनें। पुराने डेटा पर लागू होने से पहले फॉर्म जाँच करेगा।',
+                    'मूल स्रोत से सही जानकारी चुनें।',
                   ),
                   if (widget.form == PairviAiForm.witness)
                     const Text(
@@ -1097,7 +1093,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           ),
           const SizedBox(height: 4),
           const Text(
-            'लिखें, बोलें या फोटो / PDF जोड़ें। सामान्य काम फोन पर होंगे; जरूरत पर चुनी AI सेवा को भेजने की अनुमति ली जाएगी।',
+            'लिखें, बोलें या फोटो / PDF जोड़ें।',
           ),
           const SizedBox(height: 8),
         ],
@@ -1120,9 +1116,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (final line in contextInfo.summaryLines) Text(line),
-              const Text(
-                'यह फॉर्म संदर्भ फोन पर है। भेजे जाने वाले संदेश में अपना स्रोत लिखें या जोड़ें।',
-              ),
+              const Text('स्थानीय फॉर्म संदर्भ'),
             ],
           ),
         if (widget.caseOnly && _turns.isEmpty)
