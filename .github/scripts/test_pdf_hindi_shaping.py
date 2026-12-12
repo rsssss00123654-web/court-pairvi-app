@@ -5,7 +5,10 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 typography = (root / "app/lib/utils/pdf_typography.dart").read_text(encoding="utf-8")
-officer = (root / "app/lib/screens/officer_report_screen.dart").read_text(encoding="utf-8")
+officer = (root / "app/lib/utils/officer_report_pdf.dart").read_text(encoding="utf-8")
+officer_screen = (root / "app/lib/screens/officer_report_screen.dart").read_text(encoding="utf-8")
+if "OfficerReportPdf.build(" not in officer_screen:
+    raise SystemExit("Officer report screen must use the shared custom PDF builder")
 report = (root / "app/lib/utils/pdf_report_helper.dart").read_text(encoding="utf-8")
 pubspec = (root / "app/pubspec.yaml").read_text(encoding="utf-8")
 workflow = (root / ".github/workflows/main.yml").read_text(encoding="utf-8")
@@ -25,7 +28,7 @@ for token in (
         raise SystemExit(f"Shared PDF typography is missing required shaping behavior: {token}")
 
 for path, source in (
-    ("officer_report_screen.dart", officer),
+    ("officer_report_pdf.dart", officer),
     ("pdf_report_helper.dart", report),
     ("pending_summons_pdf.dart", (root / "app/lib/utils/pending_summons_pdf.dart").read_text(encoding="utf-8")),
 ):
