@@ -370,7 +370,7 @@ class PairviAiSettings {
   static const _usageKey = 'pairvi_ai_daily_count_v1';
   static const _defaultStore = _PairviAiSecureStore();
   static bool _reserving = false;
-  static Future<void> _configurationTail = Future<void>.value();
+  static Future<void>? _configurationTail;
   static const _storageError = PairviAiException(
     'सुरक्षित स्टोरेज उपलब्ध नहीं है। Key और मॉडल की सेटिंग दोबारा जाँचें।',
     code: PairviAiErrorCode.storage,
@@ -386,8 +386,9 @@ class PairviAiSettings {
   static Future<T> _configuration<T>(Future<T> Function() operation) async {
     final previous = _configurationTail;
     final complete = Completer<void>();
-    _configurationTail = complete.future;
-    await previous;
+    final pending = complete.future;
+    _configurationTail = pending;
+    if (previous != null) await previous;
     try {
       return await operation();
     } on PairviAiException {
@@ -395,6 +396,9 @@ class PairviAiSettings {
     } catch (_) {
       throw _storageError;
     } finally {
+      // Do not retain a completed future from a disposed async context. A
+      // queued operation owns the tail already, so only clear our own tail.
+      if (identical(_configurationTail, pending)) _configurationTail = null;
       complete.complete();
     }
   }

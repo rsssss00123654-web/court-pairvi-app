@@ -1,4 +1,6 @@
+import 'package:court_pairvi_register/models/pairvi_task.dart';
 import 'package:court_pairvi_register/screens/home_screen.dart';
+import 'package:court_pairvi_register/screens/pairvi_task_editor_dialog.dart';
 import 'package:court_pairvi_register/ui/app_action_tile.dart';
 import 'package:court_pairvi_register/ui/app_choices.dart';
 import 'package:court_pairvi_register/ui/app_theme.dart';
@@ -173,6 +175,19 @@ void main() {
       expect(yes.right, lessThan(no.left));
       expect(yes.height, greaterThanOrEqualTo(48));
       expect(no.height, greaterThanOrEqualTo(48));
+      final group = tester.renderObject<RenderBox>(
+        find.byType(AppChoiceGroup<bool>),
+      );
+      final width = group.size.width;
+      // Dialogs ask for height as well as width. A finite-width wrapper around
+      // LayoutBuilder would still fail these intrinsic-height queries.
+      expect(group.getMinIntrinsicWidth(double.infinity).isFinite, isTrue);
+      expect(group.getMaxIntrinsicWidth(double.infinity).isFinite, isTrue);
+      expect(group.getMinIntrinsicHeight(width).isFinite, isTrue);
+      expect(group.getMaxIntrinsicHeight(width).isFinite, isTrue);
+      final drySize = group.getDryLayout(BoxConstraints(maxWidth: width));
+      expect(drySize.height, group.getMaxIntrinsicHeight(width));
+      expect(drySize.width, width);
       await tester.tap(answer(true));
       await tester.pump();
       await tester.tap(answer(false));
@@ -241,45 +256,72 @@ void main() {
     });
   }
 
-  testWidgets('responsive choices still lay out inside an intrinsic dialog', (
-    tester,
-  ) async {
-    bool? selected;
-    await pumpSurface(
-      tester,
-      Builder(
-        builder: (context) => TextButton(
-          onPressed: () => showDialog<void>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: const Text('समन की स्थिति'),
-              content: SingleChildScrollView(
-                child: AppChoiceGroup<bool>(
-                  id: 'compact-answer',
-                  label: 'समन मिला?',
-                  options: short,
-                  value: null,
-                  onChanged: (value) {
-                    selected = value;
-                    Navigator.pop(context);
-                  },
+  testWidgets(
+    'real scrollable task dialog measures choices and saves only explicitly',
+    (tester) async {
+      PairviTaskDraft? saved;
+      await pumpSurface(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              saved = await showDialog<PairviTaskDraft>(
+                context: context,
+                builder: (_) => PairviTaskEditorDialog(
+                  task: PairviTask(
+                    title: 'सुनवाई की तैयारी',
+                    priority: 'normal',
+                    dueDate: '2026-12-16',
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
+            child: const Text('विकल्प खोलें'),
           ),
-          child: const Text('विकल्प खोलें'),
         ),
-      ),
-      width: 320,
-    );
-    await tester.tap(find.text('विकल्प खोलें'));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    expect(answer(true).hitTestable(), findsOneWidget);
-    await tester.tap(answer(true));
-    await tester.pumpAndSettle();
-    expect(selected, isTrue);
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+        width: 800,
+      );
+      await tester.tap(find.text('विकल्प खोलें'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final priority = tester.renderObject<RenderBox>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is AppChoiceGroup<String> && widget.id == 'task.priority',
+        ),
+      );
+      final intrinsicHeight = priority.getMaxIntrinsicHeight(
+        priority.size.width,
+      );
+      expect(intrinsicHeight.isFinite, isTrue);
+      expect(intrinsicHeight, greaterThanOrEqualTo(48));
+      expect(
+        priority
+            .getDryLayout(BoxConstraints(maxWidth: priority.size.width))
+            .height,
+        intrinsicHeight,
+      );
+      final high = find.byKey(const ValueKey('task.priority.option.high'));
+      final normal = find.byKey(const ValueKey('task.priority.option.normal'));
+      expect(tester.getTopLeft(high).dy, tester.getTopLeft(normal).dy);
+      final low = find.byKey(const ValueKey('task.priority.option.low'));
+      await Scrollable.ensureVisible(tester.element(low), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(low.hitTestable(), findsOneWidget);
+      await tester.tap(low);
+      await tester.pump();
+      expect(tester.widget<Semantics>(low).properties.checked, isTrue);
+      expect(saved, isNull);
+      expect(find.byType(PairviTaskEditorDialog), findsOneWidget);
+      final save = find.byKey(const ValueKey('task-save'));
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saved!.priority, 'low');
+      expect(saved!.title, 'सुनवाई की तैयारी');
+      expect(saved!.dueDate, '2026-12-16');
+      expect(saved!.reminderAtUtc, isNull);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

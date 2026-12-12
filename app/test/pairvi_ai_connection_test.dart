@@ -315,6 +315,42 @@ void main() {
   group('configuration interleaving', () {
     const replacementKey = 'different.opaque.auth.key';
 
+    test('idle configuration queue does not retain a closed async context', () {
+      final store = _MemoryStore()..values[_keyName] = _secret;
+      for (var context = 0; context < 2; context++) {
+        final pending = <void Function()>[];
+        Object? failure;
+        var completed = false;
+        runZonedGuarded(
+          () {
+            PairviAiSettings.readKey(store: store).then(
+              (value) {
+                expect(value, _secret);
+                completed = true;
+              },
+              onError: (Object error, StackTrace stack) {
+                failure = error;
+              },
+            );
+          },
+          (error, stack) => failure = error,
+          zoneSpecification: ZoneSpecification(
+            scheduleMicrotask: (self, parent, zone, callback) {
+              pending.add(() => zone.runGuarded(callback));
+            },
+          ),
+        );
+        // Finish only this context's work. Previous contexts are closed and
+        // must not be needed for a new, otherwise idle configuration read.
+        for (var step = 0; pending.isNotEmpty && step < 100; step++) {
+          pending.removeAt(0)();
+        }
+        expect(failure, isNull);
+        expect(completed, isTrue, reason: 'fresh async context $context');
+        expect(pending, isEmpty);
+      }
+    });
+
     test(
       'a list verified with an old key cannot select a model for a new key',
       () async {

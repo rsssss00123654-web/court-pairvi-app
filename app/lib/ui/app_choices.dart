@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 /// Labels may change; values and field identifiers remain stable for saved data,
 /// accessibility and the reviewed AI form contract.
@@ -36,28 +39,28 @@ class AppChoiceGroup<T> extends StatelessWidget {
   final bool allowClear;
   final String? helperText, errorText;
 
-  bool _fitsTwoColumns(BuildContext context, double width) {
-    if (options.length < 2 || width < 320 || !width.isFinite) return false;
+  double? _twoColumnMinimumWidth(BuildContext context) {
+    if (options.length < 2) return null;
     final style = _choiceLabelStyle(context);
     final scaler = MediaQuery.textScalerOf(context);
-    if (scaler.scale(style.fontSize ?? 14) > 18) return false;
-    final textWidth = (width - 8) / 2 - 48;
+    if (scaler.scale(style.fontSize ?? 14) > 18) return null;
+    var widestLabel = 0.0;
     for (final option in options) {
       // Explanations keep a full row; a compact choice must fit on one line.
       if ((option.description?.trim().isNotEmpty ?? false) ||
           option.label.contains('\n'))
-        return false;
+        return null;
       final painter = TextPainter(
         text: TextSpan(text: option.label, style: style),
         textDirection: Directionality.of(context),
         textScaler: scaler,
         locale: Localizations.maybeLocaleOf(context),
       )..layout();
-      final fits = painter.width <= textWidth;
+      widestLabel = math.max(widestLabel, painter.width);
       painter.dispose();
-      if (!fits) return false;
     }
-    return true;
+    // Each tile needs 48 pixels for its horizontal padding, icon and gap.
+    return math.max(320, (widestLabel + 48) * 2 + 8);
   }
 
   Widget _option(AppChoiceOption<T> option) => _ChoiceTile<T>(
@@ -78,33 +81,170 @@ class AppChoiceGroup<T> extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _ChoiceHeading(label: label, helperText: helperText ?? 'एक विकल्प चुनें'),
-      // The finite preferred width supports AlertDialog intrinsic measurement;
-      // incoming constraints still determine the actual option column width.
-      SizedBox(
-        width: MediaQuery.sizeOf(context).width,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            if (!_fitsTwoColumns(context, constraints.maxWidth)) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [for (final option in options) _option(option)],
-              );
-            }
-            final width = (constraints.maxWidth - 8) / 2;
-            return Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final option in options)
-                  SizedBox(width: width, child: _option(option)),
-              ],
-            );
-          },
-        ),
+      _ChoiceRows(
+        twoColumnMinimumWidth: _twoColumnMinimumWidth(context),
+        textDirection: Directionality.of(context),
+        children: [for (final option in options) _option(option)],
       ),
       if (errorText != null) _ChoiceError(errorText!),
     ],
   );
+}
+
+/// Responsive option rows also participate in AlertDialog's intrinsic width
+/// and height measurement. LayoutBuilder cannot answer either intrinsic query.
+class _ChoiceRows extends MultiChildRenderObjectWidget {
+  const _ChoiceRows({
+    required this.twoColumnMinimumWidth,
+    required this.textDirection,
+    required super.children,
+  });
+
+  final double? twoColumnMinimumWidth;
+  final TextDirection textDirection;
+
+  @override
+  _RenderChoiceRows createRenderObject(BuildContext context) =>
+      _RenderChoiceRows(twoColumnMinimumWidth, textDirection);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderChoiceRows renderObject,
+  ) {
+    renderObject
+      ..twoColumnMinimumWidth = twoColumnMinimumWidth
+      ..textDirection = textDirection;
+  }
+}
+
+class _ChoiceRowsParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderChoiceRows extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _ChoiceRowsParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _ChoiceRowsParentData> {
+  _RenderChoiceRows(this._twoColumnMinimumWidth, this._textDirection);
+
+  double? _twoColumnMinimumWidth;
+  TextDirection _textDirection;
+
+  set twoColumnMinimumWidth(double? value) {
+    if (_twoColumnMinimumWidth == value) return;
+    _twoColumnMinimumWidth = value;
+    markNeedsLayout();
+  }
+
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _ChoiceRowsParentData) {
+      child.parentData = _ChoiceRowsParentData();
+    }
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    var width = 0.0;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      width = math.max(width, child.getMinIntrinsicWidth(double.infinity));
+    }
+    return width;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    var width = 0.0;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      width = math.max(width, child.getMaxIntrinsicWidth(double.infinity));
+    }
+    final minimum = _twoColumnMinimumWidth;
+    return minimum != null && childCount > 1
+        ? math.max(minimum, width * 2 + 8)
+        : width;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      getDryLayout(BoxConstraints(maxWidth: width)).height;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      getDryLayout(BoxConstraints(maxWidth: width)).height;
+
+  // The same measurement handles both intrinsic/dry queries and real layout,
+  // so a dialog's preferred height agrees with the final responsive rows.
+  Size _layoutRows(BoxConstraints constraints, {required bool dry}) {
+    if (firstChild == null) return constraints.constrain(Size.zero);
+    final width = constraints.hasBoundedWidth
+        ? constraints.maxWidth
+        : constraints.constrainWidth(computeMaxIntrinsicWidth(double.infinity));
+    final minimum = _twoColumnMinimumWidth;
+    final columns = minimum != null && childCount > 1 && width >= minimum
+        ? 2
+        : 1;
+    final childWidth = (width - (columns - 1) * 8) / columns;
+    final childConstraints = BoxConstraints.tightFor(width: childWidth);
+    var top = 0.0, rowHeight = 0.0;
+    var column = 0;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      final Size childSize;
+      if (dry) {
+        childSize = child.getDryLayout(childConstraints);
+      } else {
+        child.layout(childConstraints, parentUsesSize: true);
+        childSize = child.size;
+        final left = column * (childWidth + 8);
+        (child.parentData! as _ChoiceRowsParentData).offset = Offset(
+          _textDirection == TextDirection.ltr
+              ? left
+              : width - childWidth - left,
+          top,
+        );
+      }
+      rowHeight = math.max(rowHeight, childSize.height);
+      column++;
+      if (column == columns) {
+        top += rowHeight;
+        if (columns == 2 && childAfter(child) != null) top += 4;
+        rowHeight = 0;
+        column = 0;
+      }
+    }
+    return constraints.constrain(Size(width, top + rowHeight));
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _layoutRows(constraints, dry: true);
+
+  @override
+  void performLayout() => size = _layoutRows(constraints, dry: false);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
 }
 
 class AppMultiChoiceGroup<T> extends StatelessWidget {
