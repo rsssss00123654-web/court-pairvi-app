@@ -46,7 +46,7 @@ void main() {
     await tester.tap(find.byKey(voiceButton));
     await tester.pumpAndSettle();
     expect(calls, ['listen', 'cancel']);
-    expect(find.text('बोलें (फोन पर)'), findsOneWidget);
+    expect(find.text('बोलकर लिखें'), findsOneWidget);
 
     response.complete('पुराना देर से आया परिणाम');
     await tester.pumpAndSettle();

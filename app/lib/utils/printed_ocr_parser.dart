@@ -160,6 +160,10 @@ class PrintedOcrParser {
     'next_action': 'अगली कार्यवाही',
     'remarks': 'टिप्पणी',
     'disposal_note': 'निस्तारण विवरण',
+    'summon_status': 'मुकदमे के समन की स्थिति',
+    'custody_status': 'अभियुक्त की स्थिति',
+    'disposal_status': 'मुकदमे के निस्तारण की स्थिति',
+    'pending_since_date': 'मुकदमा कब से लंबित है',
     'district': 'जनपद (मैन्युअल जाँच)',
     'complainant': 'वादी (मैन्युअल जाँच)',
     'investigator': 'विवेचक (मैन्युअल जाँच)',
@@ -175,6 +179,35 @@ class PrintedOcrParser {
     'warrant_no': 'वारंट संख्या (मैन्युअल जाँच)',
     'warrant_date': 'वारंट जारी होने की तारीख (मैन्युअल जाँच)',
     'service_date': 'तामील की तारीख (मैन्युअल जाँच)',
+  };
+
+  // These are exact display aliases for existing stored options, not inferred
+  // states. Apply them only after a complete, anchored field label is matched;
+  // preserve the original evidence and document/page context below.
+  static const _displayOptionAliases = <String, Map<String, String>>{
+    'stage': {
+      'हाजिरी': 'हाज़िरी',
+      'आरोप निर्धारण': 'आरोप',
+      'साक्ष्य / गवाही': 'साक्ष्य',
+    },
+    'file_category': {
+      'सामान्य': 'General',
+      'ऑपरेशन कन्विक्शन': 'Operation Conviction',
+      'ऑपरेशन कन्विक्शन में प्रतीक्षारत': 'Waiting OC',
+      'कार्ययोजना': 'Action Plan',
+      'मॉनिटरिंग सेल': 'Monitoring Cell',
+    },
+    'summon_status': {
+      'समन जारी नहीं हुआ': 'Not Issued',
+      'समन जारी हुआ': 'Issued',
+      'पीठासीन अधिकारी अवकाश पर': 'P.O. on Leave',
+      'VC जारी': 'VC Issued',
+      'कार्यवाही पूरी': 'Completed',
+    },
+    'disposal_status': {
+      'सज़ा': 'सज़ा (Conviction)',
+      'दोषमुक्ति': 'दोषमुक्ति (Acquittal)',
+    },
   };
   static String digits(String text) => text.replaceAllMapped(
     RegExp(r'[०-९]'),
@@ -691,35 +724,39 @@ class PrintedOcrParser {
 
     final fields = <String, String>{
       'case_no': r'मुकदमा\s*(?:संख्या|सं\.?)|वाद\s*(?:संख्या|सं\.?)|मु[०0.]?\s*(?:नं[०0.]?|सं[०0.]?)|case\s*(?:no\.?|number)',
-      'crime_no': r'अपराध\s*(?:संख्या|सं[०0.]?)|(?:मु[०0.]?\s*)?अ[०0.]?\s*सं[०0.]?|crime\s*(?:no\.?|number)|fir\s*(?:no\.?|number)',
+      'crime_no': r'अपराध\s*(?:संख्या|सं[०0.]?)(?:\s*\(FIR\))?|(?:मु[०0.]?\s*)?अ[०0.]?\s*सं[०0.]?|crime\s*(?:no\.?|number)|fir\s*(?:no\.?|number)',
       'year': r'अपराध\s*वर्ष|वर्ष|(?:fir\s*)?year',
-      'cnr': r'cnr(?:\s*(?:no\.?|number))?',
+      'cnr': r'cnr(?:\s*(?:no\.?|number|नंबर|नम्बर))?',
       'thana': r'थाना|police\s*station|p/s|ps',
-      'sections': r'धारा(?:एँ|एं|यें)?|धाराएँ|u/s|sections?',
+      'sections': r'अधिनियम\s*और\s*धाराएँ|धारा(?:एँ|एं|यें)?|धाराएँ|u/s|sections?',
       'parties': r'पक्षकार|parties',
       'court': r'न्यायालय|court(?:\s*name)?',
-      'next_date': r'अग्रिम\s*(?:तिथि|तारीख)|अगली\s*(?:तिथि|तारीख)|(?:तारीख|दिनांक)\s*पेशी|पेशी\s*(?:तिथि|तारीख|दिनांक)|next\s*(?:hearing\s*)?date',
-      'officer': r'अभियोजन\s*अधिकारी|पैरोकार|prosecution\s*officer',
-      'chargesheet_date': r'आरोपपत्र\s*(?:दिनांक|तिथि)|charge\s*sheet\s*date',
-      'cognizance_date': r'संज्ञान\s*(?:दिनांक|तिथि)|cognizance\s*date',
+      'next_date': r'अगली\s*पेशी\s*की\s*तारीख|अग्रिम\s*(?:तिथि|तारीख)|अगली\s*(?:तिथि|तारीख)|(?:तारीख|दिनांक)\s*पेशी|पेशी\s*(?:तिथि|तारीख|दिनांक)|next\s*(?:hearing\s*)?date',
+      'officer': r'अभियोजन\s*अधिकारी(?:\s*/\s*पैरोकार)?|पैरोकार|prosecution\s*officer',
+      'chargesheet_date': r'आरोप\s*पत्र\s*(?:दिनांक|तिथि|भेजने\s*की\s*तारीख)|charge\s*sheet\s*date',
+      'cognizance_date': r'संज्ञान\s*(?:दिनांक|तिथि|की\s*तारीख)|cognizance\s*date',
       'charge_date':
-          r'आरोप\s*गठन\s*(?:दिनांक|तिथि)|charge\s*fram(?:e|ing)\s*date',
-      'stage': r'केस\s*स्टेज|case\s*stage',
-      'file_category': r'फाइल\s*श्रेणी|फ़ाइल\s*श्रेणी|file\s*category',
+          r'आरोप\s*(?:गठन\s*(?:दिनांक|तिथि)|तय\s*होने\s*की\s*तारीख)|charge\s*fram(?:e|ing)\s*date',
+      'stage': r'कार्यवाही\s*की\s*स्थिति|केस\s*स्टेज|case\s*stage',
+      'file_category': r'(?:फाइल|फ़ाइल)\s*(?:की\s*)?श्रेणी|file\s*category',
       'witness':
           r'साक्षी(?:\s*का\s*नाम)?|गवाह(?:\s*का\s*नाम)?|witness(?:\s*name)?',
       'accused': r'अभियुक्त(?:\s*का\s*नाम)?|accused(?:\s*name)?',
       'chief_exam': r'मुख्य\s*परीक्षा|chief\s*examination',
       'cross_exam': r'जिरह|प्रति\s*परीक्षा|cross\s*examination',
       're_exam': r'पुनः\s*परीक्षा|re[- ]?examination',
-      'remaining_witnesses': r'शेष\s*(?:साक्षी|गवाह)|remaining\s*witnesses',
+      'remaining_witnesses': r'(?:शेष|बाकी)\s*(?:साक्षी|गवाह)|remaining\s*witnesses',
       'next_action': r'(?:अगली|अग्रिम)\s*कार्यवाही|next\s*action',
-      'remarks': r'टिप्पणी|remarks',
-      'disposal_note': r'निस्तारण\s*विवरण|disposal\s*note',
+      'remarks': r'(?:पैरवी\s*की\s*)?टिप्पणी|remarks',
+      'disposal_note': r'निस्तारण\s*(?:का\s*)?विवरण|disposal\s*note',
+      'summon_status': r'मुकदमे\s*के\s*समन\s*की\s*स्थिति|case\s*summon\s*status',
+      'custody_status': r'अभियुक्त\s*की\s*स्थिति|case\s*custody\s*status',
+      'disposal_status': r'मुकदमे\s*के\s*निस्तारण\s*की\s*स्थिति|case\s*disposal\s*status',
+      'pending_since_date': r'मुकदमा\s*कब\s*से\s*लंबित\s*है|pending\s*since\s*date',
       'district': r'जनपद|जिला|district',
       'complainant': r'वादी|शिकायतकर्ता|complainant',
       'investigator': r'विवेचक|investigating\s*officer',
-      'hearing_date': r'सुनवाई\s*(?:दिनांक|तिथि)|hearing\s*date',
+      'hearing_date': r'कार्यवाही\s*की\s*तारीख|सुनवाई\s*(?:दिनांक|तिथि)|hearing\s*date',
       'order_no': r'आदेश\s*(?:संख्या|सं\.?)|order\s*(?:no\.?|number)',
       'order_date': r'आदेश\s*(?:दिनांक|तिथि|तारीख)|order\s*date',
       'summons_no': r'समन\s*(?:संख्या|सं\.?)|summons\s*(?:no\.?|number)',
@@ -999,7 +1036,7 @@ class PrintedOcrParser {
             key,
             key == 'district'
                 ? LegalAliasParser.districtName(original) ?? original
-                : original,
+                : _displayOptionAliases[key]?[original] ?? original,
             raw,
             i + 1,
           );

@@ -9,6 +9,8 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../models/person_details.dart';
 import '../services/pairvi_ai.dart';
+import '../ui/app_actions.dart';
+import '../ui/app_choices.dart';
 import '../utils/pdf_ocr_document.dart';
 import 'ocr_photo_review.dart';
 
@@ -124,7 +126,7 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
         ),
         OutlinedButton(
           onPressed: _busy || !_saved ? null : () => _operation('test'),
-          child: const Text('API Connection Test (काल्पनिक निर्देश)'),
+          child: const Text('कनेक्शन जाँचें (काल्पनिक उदाहरण)'),
         ),
         OutlinedButton(
           onPressed: _busy || !_saved ? null : () => _operation('remove'),
@@ -657,7 +659,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final disabled = _busy || _listening;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Pairvi AI'),
+        title: const Text('Pairvi AI सहायक'),
         actions: [
           IconButton(
             icon: const Icon(Icons.settings),
@@ -704,10 +706,25 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             maxLength: PairviAiClient.maxInstructionChars,
             decoration: const InputDecoration(
               border: OutlineInputBorder(),
-              labelText: 'निर्देश / लेबल सहित जानकारी',
+              labelText: 'क्या करना है? यहाँ लिखें या बोलें',
             ),
             onChanged: (_) => setState(_invalidate),
           ),
+          AppChoiceGroup<String>(
+            id: 'ai.voice.language',
+            label: 'बोलने की भाषा',
+            value: _language,
+            options: const [
+              AppChoiceOption(value: 'hi-IN', label: 'हिंदी'),
+              AppChoiceOption(value: 'en-IN', label: 'English'),
+            ],
+            onChanged: disabled
+                ? null
+                : (value) {
+                    if (value != null) setState(() => _language = value);
+                  },
+          ),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -720,38 +737,29 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     ? _stopDictation
                     : _dictate,
                 icon: Icon(_listening ? Icons.stop : Icons.mic),
-                label: Text(_listening ? 'सुनना बंद करें' : 'बोलें (फोन पर)'),
-              ),
-              DropdownButton<String>(
-                value: _language,
-                onChanged: disabled
-                    ? null
-                    : (v) {
-                        if (v != null) setState(() => _language = v);
-                      },
-                items: const [
-                  DropdownMenuItem(value: 'hi-IN', child: Text('हिंदी')),
-                  DropdownMenuItem(value: 'en-IN', child: Text('English')),
-                ],
+                label: Text(_listening ? 'सुनना बंद करें' : 'बोलकर लिखें'),
               ),
               OutlinedButton.icon(
+                key: const ValueKey('ai.document.camera'),
                 onPressed: disabled
                     ? null
                     : () => _choosePhoto(ImageSource.camera),
                 icon: const Icon(Icons.camera_alt),
-                label: const Text('कैमरा'),
+                label: const Text('फोटो लें'),
               ),
               OutlinedButton.icon(
+                key: const ValueKey('ai.document.photo'),
                 onPressed: disabled
                     ? null
                     : () => _choosePhoto(ImageSource.gallery),
                 icon: const Icon(Icons.photo),
-                label: const Text('फोटो'),
+                label: const Text('फोटो चुनें'),
               ),
               OutlinedButton.icon(
+                key: const ValueKey('ai.document.pdf'),
                 onPressed: disabled ? null : _choosePdf,
                 icon: const Icon(Icons.picture_as_pdf),
-                label: const Text('PDF'),
+                label: const Text('PDF चुनें'),
               ),
             ],
           ),
@@ -764,6 +772,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               onTap: disabled ? null : () => _preview(1),
               trailing: IconButton(
                 icon: const Icon(Icons.close),
+                tooltip: 'चुना दस्तावेज हटाएँ',
                 onPressed: disabled
                     ? null
                     : () => setState(() {
@@ -776,22 +785,27 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             Wrap(
               spacing: 6,
               children: [
-                for (final command in [
-                  'नया केस जोड़ें',
-                  'आज की पेशियाँ',
-                  'अधूरे रिकॉर्ड',
-                  'बिना मोबाइल वाले साक्षी',
-                  'रिपोर्ट खोलें',
-                  'साक्षी जोड़ें',
-                  'कार्यवाही दर्ज करें',
-                  'बैकअप',
+                for (final id in [
+                  'case.create',
+                  'hearing.today',
+                  'case.incomplete',
+                  'witness.missing_phone',
+                  'report.open',
+                  'witness.add',
+                  'hearing.add',
+                  'backup.open',
                 ])
                   ActionChip(
-                    label: Text(command),
+                    key: ValueKey('ai.command.$id'),
+                    label: Text(AppActionRegistry.label(id)),
                     onPressed: disabled
                         ? null
                         : () {
-                            setState(() => _instruction.text = command);
+                            setState(
+                              () => _instruction.text = AppActionRegistry.label(
+                                id,
+                              ),
+                            );
                             unawaited(_send(cloud: false));
                           },
                   ),
@@ -799,12 +813,14 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             ),
           const SizedBox(height: 8),
           OutlinedButton(
+            key: const ValueKey('pairvi-ai-local-submit'),
             onPressed: disabled || _document != null
                 ? null
                 : () => _send(cloud: false),
-            child: const Text('स्थानीय निर्देश समझें'),
+            child: const Text('फोन पर निर्देश समझें'),
           ),
           FilledButton.icon(
+            key: const ValueKey('pairvi-ai-cloud-submit'),
             onPressed: disabled ? null : () => _send(cloud: true),
             icon: const Icon(Icons.auto_awesome),
             label: const Text('Gemini AI से समझें'),
@@ -837,6 +853,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               plan.action != PairviAiAction.caseDraft &&
               plan.action != PairviAiAction.unsupported)
             FilledButton(
+              key: const ValueKey('pairvi-ai-confirm-action'),
               onPressed: disabled
                   ? null
                   : () => Navigator.pop(context, PairviAiScreenResult(plan)),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../services/cloud_vision_ocr.dart';
 
 class CloudOcrSettingsScreen extends StatefulWidget {
@@ -30,7 +31,9 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
   }
 
   void _message(String value) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
+    if (mounted)
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(value)));
   }
 
   Future<void> _save() async {
@@ -39,7 +42,10 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
       await CloudVisionSettings.saveKey(_key.text);
       if (mounted) {
         _key.clear();
-        setState(() { _saved = true; _visible = false; });
+        setState(() {
+          _saved = true;
+          _visible = false;
+        });
         _message('API Key सुरक्षित हुई। वास्तविक स्कैन से API कनेक्शन जाँचें।');
       }
     } on CloudOcrException catch (e) {
@@ -57,7 +63,10 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
       await CloudVisionSettings.removeKey();
       if (mounted) {
         _key.clear();
-        setState(() { _saved = false; _visible = false; });
+        setState(() {
+          _saved = false;
+          _visible = false;
+        });
         _message('API Key हटा दी गई।');
       }
     } catch (_) {
@@ -75,22 +84,48 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Cloud OCR सेटिंग्स')),
-    body: ListView(padding: const EdgeInsets.all(16), children: [
-      const Text('Google Cloud Vision API (वैकल्पिक)। अपने Google Cloud project में Vision API और billing सक्षम करें। Key को केवल Vision API तक सीमित रखें तथा quota और खर्च की निगरानी करें।'),
-      const SizedBox(height: 12),
-      Text(_saved ? 'API Key सुरक्षित है।' : 'API Key अभी सुरक्षित नहीं है।'),
-      const SizedBox(height: 12),
-      TextField(controller: _key, enabled: !_busy, obscureText: !_visible,
-        autocorrect: false, enableSuggestions: false, maxLength: 128,
-        keyboardType: TextInputType.visiblePassword,
-        decoration: InputDecoration(labelText: 'नई Google Cloud API Key',
-          suffixIcon: IconButton(onPressed: _busy ? null : () => setState(() => _visible = !_visible),
-            icon: Icon(_visible ? Icons.visibility_off : Icons.visibility)))),
-      ElevatedButton(onPressed: _busy ? null : _save, child: const Text('API Key सुरक्षित करें')),
-      OutlinedButton(onPressed: _busy || !_saved ? null : _remove, child: const Text('API Key हटाएँ')),
-      const SizedBox(height: 16),
-      const Text('दस्तावेज़ पहचान के लिए इंटरनेट और Cloud OCR की अनुमति आवश्यक है। चुने हुए पृष्ठ Google के सर्वर पर जाते हैं और शुल्क लग सकता है। विभागीय अनुमति के बिना संवेदनशील रिकॉर्ड न भेजें। फोन में रखी API Key भी पूरी तरह चोरी-रोधी नहीं है।'),
-    ]),
+    appBar: AppBar(title: const Text('दस्तावेज पहचान की सेटिंग्स')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text(
+          'Google Cloud Vision API (वैकल्पिक)। अपने Google Cloud project में Vision API और billing सक्षम करें। Key को केवल Vision API तक सीमित रखें तथा quota और खर्च की निगरानी करें।',
+        ),
+        const SizedBox(height: 12),
+        Text(_saved ? 'API Key सुरक्षित है।' : 'API Key अभी सुरक्षित नहीं है।'),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _key,
+          enabled: !_busy,
+          obscureText: !_visible,
+          autocorrect: false,
+          enableSuggestions: false,
+          maxLength: 128,
+          keyboardType: TextInputType.visiblePassword,
+          decoration: InputDecoration(
+            labelText: 'नई Google Cloud API Key',
+            suffixIcon: IconButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() => _visible = !_visible),
+              tooltip: _visible ? 'API Key छिपाएँ' : 'API Key दिखाएँ',
+              icon: Icon(_visible ? Icons.visibility_off : Icons.visibility),
+            ),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: _busy ? null : _save,
+          child: const Text('API Key सुरक्षित करें'),
+        ),
+        OutlinedButton(
+          onPressed: _busy || !_saved ? null : _remove,
+          child: const Text('API Key हटाएँ'),
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'दस्तावेज़ पहचान के लिए इंटरनेट और Cloud OCR की अनुमति आवश्यक है। चुने हुए पृष्ठ Google के सर्वर पर जाते हैं और शुल्क लग सकता है। विभागीय अनुमति के बिना संवेदनशील रिकॉर्ड न भेजें। फोन में रखी API Key भी पूरी तरह चोरी-रोधी नहीं है।',
+        ),
+      ],
+    ),
   );
 }

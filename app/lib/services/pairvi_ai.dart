@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../models/witness_event.dart';
+import '../ui/app_actions.dart';
+import '../ui/app_fields.dart';
 import '../utils/constants.dart';
 import '../utils/legal_alias_parser.dart';
 import '../utils/printed_ocr_parser.dart';
@@ -41,62 +43,72 @@ class PairviAiRegistry {
     PairviAiForm.task: 'पैरवी कार्य',
     PairviAiForm.witnessEvent: 'साक्षी इतिहास',
   };
-  static const actions = <PairviAiAction, String>{
-    PairviAiAction.caseDraft: 'नया केस तैयार करें',
-    PairviAiAction.register: 'रजिस्टर खोलें',
-    PairviAiAction.calendar: 'कैलेंडर खोलें',
-    PairviAiAction.reports: 'अधिकारी सूचना खोलें',
-    PairviAiAction.statistics: 'सांख्यिकी खोलें',
-    PairviAiAction.witnesses: 'साक्षी सूची खोलें',
-    PairviAiAction.pendingSummons: 'लंबित समन खोलें',
-    PairviAiAction.backup: 'बैकअप स्क्रीन खोलें',
-    PairviAiAction.addWitness: 'साक्षी जोड़ने का फॉर्म खोलें',
-    PairviAiAction.addHearing: 'कार्यवाही का फॉर्म खोलें',
-    PairviAiAction.search: 'रजिस्टर में खोजें',
-    PairviAiAction.dataCheck: 'अधूरे रिकॉर्ड की जाँच',
-    PairviAiAction.today: 'आज की पेशियाँ',
-    PairviAiAction.missingPhones: 'बिना मोबाइल वाले साक्षी',
-    PairviAiAction.unsupported: 'असमर्थित निर्देश',
+  static const actionIds = <PairviAiAction, String>{
+    PairviAiAction.caseDraft: 'case.create',
+    PairviAiAction.register: 'register.open',
+    PairviAiAction.calendar: 'calendar.open',
+    PairviAiAction.reports: 'report.open',
+    PairviAiAction.statistics: 'statistics.open',
+    PairviAiAction.witnesses: 'witness.list',
+    PairviAiAction.pendingSummons: 'summons.pending',
+    PairviAiAction.backup: 'backup.open',
+    PairviAiAction.addWitness: 'witness.add',
+    PairviAiAction.addHearing: 'hearing.add',
+    PairviAiAction.search: 'case.search',
+    PairviAiAction.dataCheck: 'case.incomplete',
+    PairviAiAction.today: 'hearing.today',
+    PairviAiAction.missingPhones: 'witness.missing_phone',
   };
-  static const fields = <String, String>{
-    'case_no': 'मुकदमा संख्या',
-    'crime_no': 'अपराध संख्या (FIR)',
-    'year': 'अपराध वर्ष (चार अंक)',
-    'cnr': 'CNR',
-    'thana': 'केस का थाना',
-    'sections': 'अधिनियम और धाराएँ',
-    'parties': 'पक्षकार',
-    'court': 'न्यायालय',
-    'next_date': 'स्पष्ट अगली नियत पेशी, पुरानी सुनवाई नहीं',
-    'officer': 'अभियोजन अधिकारी / पैरोकार',
-    'chargesheet_date': 'आरोपपत्र प्रेषित दिनांक',
-    'cognizance_date': 'संज्ञान दिनांक',
-    'charge_date': 'आरोप गठन दिनांक',
-    'stage': 'केस स्टेज',
-    'file_category': 'फ़ाइल श्रेणी',
-    'chief_exam': 'मुख्य परीक्षा',
-    'cross_exam': 'प्रति परीक्षा',
-    're_exam': 'पुनः परीक्षा',
-    'remaining_witnesses': 'शेष गवाह',
-    'next_action': 'अग्रिम कार्यवाही',
-    'remarks': 'पैरवी टिप्पणी',
-    'disposal_note': 'निस्तारण विवरण',
-    'summon_status': 'केस समन स्थिति',
-    'custody_status': 'केस अभियुक्त स्थिति',
-    'disposal_status': 'केस निस्तारण स्थिति',
-    'pending_since_date': 'लंबित अवधि की आधार तारीख',
+  static final actions = <PairviAiAction, String>{
+    for (final entry in actionIds.entries)
+      entry.key: AppActionRegistry.label(entry.value),
+    PairviAiAction.unsupported: 'निर्देश समझ नहीं आया',
   };
-  static const extraFields = <String, String>{
-    'hearing_date': 'सुनवाई की तारीख',
-    'order_note': 'कार्यवाही विवरण',
-    'task_title': 'कार्य का शीर्षक',
-    'task_priority': 'कार्य की प्राथमिकता',
-    'task_due_date': 'कार्य की नियत तारीख',
-    'event_date': 'साक्षी विवरण की तारीख',
-    'event_status': 'साक्षी विवरण की स्थिति',
-    'event_reason': 'कारण / टिप्पणी',
-    'event_witness_name': 'संबंधित साक्षी का नाम',
-    'event_kind': 'साक्षी विवरण का प्रकार',
+  static final fields = <String, String>{
+    for (final key in const <String>[
+      'case_no',
+      'crime_no',
+      'year',
+      'cnr',
+      'thana',
+      'sections',
+      'parties',
+      'court',
+      'next_date',
+      'officer',
+      'chargesheet_date',
+      'cognizance_date',
+      'charge_date',
+      'stage',
+      'file_category',
+      'chief_exam',
+      'cross_exam',
+      're_exam',
+      'remaining_witnesses',
+      'next_action',
+      'remarks',
+      'disposal_note',
+      'summon_status',
+      'custody_status',
+      'disposal_status',
+      'pending_since_date',
+    ])
+      key: AppFieldRegistry.label(key),
+  };
+  static final extraFields = <String, String>{
+    for (final key in const <String>[
+      'hearing_date',
+      'order_note',
+      'task_title',
+      'task_priority',
+      'task_due_date',
+      'event_date',
+      'event_status',
+      'event_reason',
+      'event_witness_name',
+      'event_kind',
+    ])
+      key: AppFieldRegistry.label(key),
   };
   static String label(String key) => fields[key] ?? extraFields[key] ?? key;
   static Set<String> editableFields(PairviAiForm form) => switch (form) {
@@ -139,7 +151,7 @@ class PairviAiRegistry {
     'task_priority' => priorityLabels[value] ?? value,
     'event_status' => WitnessEvent.statusLabels[value] ?? value,
     'event_kind' => WitnessEvent.kindLabels[value] ?? value,
-    _ => value,
+    _ => AppFieldRegistry.optionLabel(key, value),
   };
   static bool missing(String value) => const {
     '',
@@ -162,7 +174,17 @@ class PairviAiRegistry {
     if ((key == 'task_title' || key == 'event_witness_name') && v.length > 120)
       return null;
     final allowed = options[key];
-    if (allowed != null) return allowed.contains(v) ? v : null;
+    if (allowed != null) {
+      if (allowed.contains(v)) return v;
+      final displayed = allowed
+          .where(
+            (option) =>
+                AppFieldRegistry.optionLabel(key, option) == v ||
+                display(key, option) == v,
+          )
+          .toList();
+      return displayed.length == 1 ? displayed.single : null;
+    }
     final d = PrintedOcrParser.digits(v);
     if (key == 'case_no' || key == 'crime_no') {
       final id = d.replaceAll(RegExp(r'\s+'), '');
@@ -192,7 +214,11 @@ class PairviAiRegistry {
 
   /// Categorical suggestions still need an explicit matching source phrase.
   static bool optionInEvidence(String key, String value, String evidence) {
-    final aliases = <String>{value, display(key, value)};
+    final aliases = <String>{
+      value,
+      display(key, value),
+      AppFieldRegistry.optionLabel(key, value),
+    };
     if (key == 'task_priority' && value == 'low') aliases.add('कम');
     return aliases.any(
       (alias) => RegExp(
@@ -812,33 +838,21 @@ class PairviLocalCommands {
           query: search.group(1)!.trim(),
         );
       }
-      const commands = <String, PairviAiAction>{
-        'रजिस्टर खोलें': PairviAiAction.register,
-        'कैलेंडर खोलें': PairviAiAction.calendar,
-        'सूचना खोलें': PairviAiAction.reports,
-        'रिपोर्ट खोलें': PairviAiAction.reports,
-        'सांख्यिकी खोलें': PairviAiAction.statistics,
-        'साक्षी सूची': PairviAiAction.witnesses,
-        'लंबित समन': PairviAiAction.pendingSummons,
-        'बैकअप': PairviAiAction.backup,
-        'साक्षी जोड़ें': PairviAiAction.addWitness,
-        'कार्यवाही दर्ज करें': PairviAiAction.addHearing,
-        'अधूरे रिकॉर्ड': PairviAiAction.dataCheck,
-        'आज की पेशियाँ': PairviAiAction.today,
-        'बिना मोबाइल वाले साक्षी': PairviAiAction.missingPhones,
-        'open register': PairviAiAction.register,
-      };
-      final commandText = text
-          .toLowerCase()
-          .replaceFirst(RegExp(r'[.!?।]+$'), '')
-          .trim();
-      final action = commands[commandText];
-      if (action != null) return PairviAiPlan(action);
-      if (commandText == 'नया केस जोड़ें')
-        return const PairviAiPlan(
-          PairviAiAction.caseDraft,
-          cases: [PairviAiCase([], [])],
+      final registered = AppActionRegistry.matchCommand(text);
+      if (registered != null) {
+        final matches = PairviAiAction.values.where(
+          (value) => value.name == registered.aiActionName,
         );
+        if (matches.isNotEmpty) {
+          final action = matches.first;
+          return action == PairviAiAction.caseDraft
+              ? const PairviAiPlan(
+                  PairviAiAction.caseDraft,
+                  cases: [PairviAiCase([], [])],
+                )
+              : PairviAiPlan(action);
+        }
+      }
     }
     final parsed = PrintedOcrParser.parse(text);
     if (['case_no', 'crime_no', 'year', 'cnr', 'thana'].any(parsed.hasConflict))
@@ -938,11 +952,15 @@ class PairviLocalCommands {
       'event kind': 'event_kind',
     };
     final fields = <PairviAiValue>[];
+    final displayedLabels = {
+      for (final field in AppFieldRegistry.all)
+        field.label.toLowerCase(): field.id,
+    };
     for (final line in text.split(RegExp(r'[\r\n]+'))) {
       final match = RegExp(r'^\s*([^:：]+)\s*[:：]\s*(.+?)\s*$').firstMatch(line);
       if (match == null) continue;
       final label = match.group(1)!.trim().toLowerCase();
-      final key = aliases[label] ?? label;
+      final key = aliases[label] ?? displayedLabels[label] ?? label;
       var raw = match.group(2)!.trim();
       if (key == 'task_priority') {
         raw =

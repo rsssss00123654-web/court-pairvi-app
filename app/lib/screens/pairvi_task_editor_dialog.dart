@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/pairvi_task.dart';
 import '../services/pairvi_ai.dart';
+import '../ui/app_choices.dart';
+import '../ui/app_fields.dart';
 import '../utils/constants.dart';
 import 'pairvi_ai_form.dart';
 
@@ -178,14 +180,15 @@ class _PairviTaskEditorDialogState extends State<PairviTaskEditorDialog> {
             key: const ValueKey('task-ai-fill'),
             onPressed: _aiBusy ? null : _fillWithAi,
             icon: const Icon(Icons.auto_awesome),
-            label: const Text('AI से कार्य भरें'),
+            label: const Text('AI से भरें'),
           ),
           const Text(
-            'AI से कार्य का नाम, प्राथमिकता और नियत तारीख भरें। रिमाइंडर की तारीख और समय स्वयं चुनें।',
+            'कार्य लिखें या AI की मदद लें। याद दिलाने का समय नीचे चुनें।',
           ),
           if (_aiBusy) const LinearProgressIndicator(),
           const SizedBox(height: 8),
           TextField(
+            key: const ValueKey('task.title'),
             enabled: !_aiBusy,
             controller: _titleController,
             maxLength: 120,
@@ -196,14 +199,18 @@ class _PairviTaskEditorDialogState extends State<PairviTaskEditorDialog> {
             ),
           ),
           const SizedBox(height: 8),
-          DropdownButtonFormField<String>(
+          AppChoiceGroup<String>(
+            id: 'task.priority',
+            label: 'कितना ज़रूरी है?',
             value: _priority,
-            decoration: const InputDecoration(labelText: 'प्राथमिकता'),
-            items: PairviAiRegistry.priorityLabels.entries
+            options: PairviAiRegistry.priorityLabels.entries
                 .map(
-                  (entry) => DropdownMenuItem(
+                  (entry) => AppChoiceOption(
                     value: entry.key,
-                    child: Text(entry.value),
+                    label: AppFieldRegistry.optionLabel(
+                      'task_priority',
+                      entry.key,
+                    ),
                   ),
                 )
                 .toList(),
@@ -215,19 +222,28 @@ class _PairviTaskEditorDialogState extends State<PairviTaskEditorDialog> {
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(
+            key: const ValueKey('task.due_date'),
             onPressed: _aiBusy ? null : _pickDueDate,
             icon: const Icon(Icons.event),
             label: Text(
-              'नियत तारीख़: ${AppConstants.formatDisplayDate(AppConstants.toYmd(_dueDate))}',
+              'कब तक करना है: ${AppConstants.formatDisplayDate(AppConstants.toYmd(_dueDate))}',
             ),
           ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('इस कार्य का रिमाइंडर लगाएँ'),
-            value: _reminderEnabled,
+          AppMultiChoiceGroup<String>(
+            id: 'task.reminder',
+            label: 'याद दिलाएँ',
+            options: const [
+              AppChoiceOption(
+                value: 'enabled',
+                label: 'इस कार्य की याद दिलाएँ',
+              ),
+            ],
+            values: _reminderEnabled ? const {'enabled'} : const {},
             onChanged: _aiBusy
                 ? null
-                : (value) => setState(() => _reminderEnabled = value),
+                : (values) => setState(
+                    () => _reminderEnabled = values.contains('enabled'),
+                  ),
           ),
           if (_reminderEnabled)
             Wrap(
@@ -235,19 +251,19 @@ class _PairviTaskEditorDialogState extends State<PairviTaskEditorDialog> {
               runSpacing: 4,
               children: [
                 OutlinedButton.icon(
+                  key: const ValueKey('task.reminder_date'),
                   onPressed: _aiBusy ? null : _pickReminderDate,
                   icon: const Icon(Icons.calendar_today),
                   label: Text(
-                    AppConstants.formatDisplayDate(
-                      AppConstants.toYmd(_reminderDateTime),
-                    ),
+                    'तारीख: ${AppConstants.formatDisplayDate(AppConstants.toYmd(_reminderDateTime))}',
                   ),
                 ),
                 OutlinedButton.icon(
+                  key: const ValueKey('task.reminder_time'),
                   onPressed: _aiBusy ? null : _pickReminderTime,
                   icon: const Icon(Icons.access_time),
                   label: Text(
-                    TimeOfDay.fromDateTime(_reminderDateTime).format(context),
+                    'समय: ${TimeOfDay.fromDateTime(_reminderDateTime).format(context)}',
                   ),
                 ),
               ],
@@ -260,8 +276,9 @@ class _PairviTaskEditorDialogState extends State<PairviTaskEditorDialog> {
           child: const Text('रद्द करें'),
         ),
         FilledButton(
+          key: const ValueKey('task-save'),
           onPressed: _aiBusy ? null : _save,
-          child: const Text('सहेजें'),
+          child: const Text('सुरक्षित करें'),
         ),
       ],
     );

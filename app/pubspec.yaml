@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   cupertino_icons: ^1.0.8
   cryptography: ^2.7.0
   crypto: ^3.0.6
@@ -39,6 +41,12 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Hind
+      fonts:
+        - asset: assets/fonts/Hind-Regular.ttf
+        - asset: assets/fonts/Hind-SemiBold.ttf
+          weight: 600
   assets:
     - assets/fonts/Hind-Regular.ttf
     - assets/fonts/Hind-SemiBold.ttf

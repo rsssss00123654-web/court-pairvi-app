@@ -25,6 +25,9 @@ import 'ocr_photo_review.dart';
 import '../utils/ocr_image_tools.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/legal_alias_parser.dart';
+import '../ui/app_choices.dart';
+import '../ui/app_fields.dart';
+import '../ui/app_actions.dart';
 
 class _AccusedDraft {
   final TextEditingController nameCtrl;
@@ -70,6 +73,8 @@ class CaseFormScreen extends StatefulWidget {
 
 class _CaseFormScreenState extends State<CaseFormScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _identitySectionKey = GlobalKey();
+  bool _showOcrTools = false;
   final _thanaCtrl = TextEditingController();
   final _customCourtCtrl = TextEditingController();
   final _cnrCtrl = TextEditingController();
@@ -165,7 +170,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     } else {
       _yearCtrl.text = '';
       _accusedDrafts.add(_AccusedDraft());
-      _witnessDrafts.add(_WitnessDraft(role: 'PW-1 (वादी)'));
+      _witnessDrafts.add(_WitnessDraft(role: 'PW-1'));
     }
     final selection = widget.initialAiSelection;
     if (selection != null && c == null && widget.initialDraft == null) {
@@ -968,12 +973,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           StatefulBuilder(builder: (editContext, redraw) => AlertDialog(
             title: Text(index == null ? 'छूटी जानकारी भरें' : 'OCR जानकारी सुधारें'),
             content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (index == null) DropdownButtonFormField<String>(
-                value: key, items: keys.map((k) => DropdownMenuItem(value: k, child: Text(PrintedOcrParser.labels[k] ?? k))).toList(),
+              if (index == null) AppChoiceField<String>(
+                id: 'case.ocr.missing_field', label: 'कौन सी जानकारी भरनी है?',
+                value: key, options: keys.map((k) => AppChoiceOption(value: k, label: PrintedOcrParser.labels[k] ?? k)).toList(),
                 onChanged: (v) { if (v != null) redraw(() => key = v); }),
-              if (index == null && result.pageCount > 1) DropdownButtonFormField<int>(
-                value: page, decoration: const InputDecoration(labelText: 'स्रोत पृष्ठ'),
-                items: List.generate(result.pageCount, (i) => DropdownMenuItem(value: i + 1, child: Text('पृष्ठ ' + (i + 1).toString()))),
+              if (index == null && result.pageCount > 1) AppChoiceField<int>(
+                id: 'case.ocr.source_page', label: 'स्रोत पृष्ठ', value: page,
+                options: List.generate(result.pageCount, (i) => AppChoiceOption(value: i + 1, label: 'पृष्ठ ' + (i + 1).toString())),
                 onChanged: (v) { if (v != null) redraw(() => page = v); }),
               if (result.previews[page] case final preview?)
                 SizedBox(height: 160, child: InteractiveViewer(child: Image.memory(preview.bytes))),
@@ -990,7 +996,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               if (key == 'witness') TextFormField(initialValue: phone, keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(labelText: 'मोबाइल नंबर (अलग)'),
                 onChanged: (v) => phone = v),
-              if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
+              if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ])),
             actions: [
               TextButton(onPressed: () => Navigator.pop(editContext), child: const Text('रद्द')),
@@ -1242,49 +1248,44 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   Future<String?> _askAttachmentName(String currentName) async {
     final extension = p.extension(currentName);
-    final controller = TextEditingController(
-      text: p.basenameWithoutExtension(currentName),
-    );
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('फ़ाइल का नाम बदलें'),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              labelText: 'नया नाम',
-              suffixText: extension.isEmpty ? null : extension,
-              border: const OutlineInputBorder(),
-            ),
+    var enteredName = p.basenameWithoutExtension(currentName);
+    return await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('फ़ाइल का नाम बदलें'),
+        content: TextFormField(
+          initialValue: enteredName,
+          onChanged: (value) => enteredName = value,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(
+            labelText: 'नया नाम',
+            suffixText: extension.isEmpty ? null : extension,
+            border: const OutlineInputBorder(),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('रद्द करें'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final value = controller.text.trim();
-                if (value.isEmpty ||
-                    value.contains('/') ||
-                    value.contains(String.fromCharCode(92)) ||
-                    value == '.' ||
-                    value == '..') {
-                  return;
-                }
-                Navigator.pop(ctx, '$value$extension');
-              },
-              child: const Text('सुरक्षित करें'),
-            ),
-          ],
         ),
-      );
-    } finally {
-      controller.dispose();
-    }
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = enteredName.trim();
+              if (value.isEmpty ||
+                  value.contains('/') ||
+                  value.contains(String.fromCharCode(92)) ||
+                  value == '.' ||
+                  value == '..') {
+                return;
+              }
+              Navigator.pop(ctx, '$value$extension');
+            },
+            child: const Text('सुरक्षित करें'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _renamePendingAttachment(Map<String, String> attachment) async {
@@ -1741,14 +1742,138 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       setState(() => _pendingSinceDate = DateTime(picked.year, picked.month, picked.day));
     }
   }
+  Widget _entryTools() => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('जानकारी भरें', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          FilledButton.icon(
+            key: const ValueKey('case.ai.fill'),
+            onPressed: _scanning || _saving ? null : _runPairviAi,
+            icon: const Icon(Icons.auto_awesome), label: const Text('AI से भरें'),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('case.ocr.open'),
+            onPressed: _scanning || _saving ? null : () => setState(() => _showOcrTools = !_showOcrTools),
+            icon: const Icon(Icons.document_scanner_outlined), label: const Text('फोटो / PDF पढ़ें'),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('case.manual.fill'),
+            onPressed: _scanning || _saving ? null : () {
+              setState(() => _showOcrTools = false);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                final target = _identitySectionKey.currentContext;
+                if (mounted && target != null) {
+                  unawaited(Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250)));
+                }
+              });
+            },
+            icon: const Icon(Icons.edit_outlined), label: const Text('खुद भरें'),
+          ),
+        ]),
+        const Padding(padding: EdgeInsets.only(top: 8),
+          child: Text('AI या फोटो से मिली जानकारी पहले जाँचें, फिर सुरक्षित करें।')),
+        if (_showOcrTools) ...[
+          const Divider(height: 24),
+          Text('Google Vision से दस्तावेज़ पढ़ें', style: Theme.of(context).textTheme.titleSmall),
+          AppChoiceGroup<OcrDocumentHint>(
+            id: 'case.ocr.document_hint', label: 'किस तरह का पन्ना है?', value: _ocrDocumentHint,
+            options: const [
+              AppChoiceOption(value: OcrDocumentHint.automatic, label: 'अपने-आप पहचानें'),
+              AppChoiceOption(value: OcrDocumentHint.witnessList, label: 'साक्षी सूची'),
+              AppChoiceOption(value: OcrDocumentHint.accusedList, label: 'अभियुक्त सूची'),
+            ],
+            onChanged: _scanning || _saving ? null : (value) {
+              if (value != null) setState(() => _ocrDocumentHint = value);
+            },
+            helperText: 'FIR और आरोपपत्र साथ हों तो अपने-आप पहचानें चुनें।',
+          ),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            OutlinedButton.icon(
+              key: const ValueKey('case.ocr.camera'),
+              onPressed: _scanning || _saving ? null : () => _runOcr(ImageSource.camera),
+              icon: const Icon(Icons.camera_alt), label: const Text('फोटो लें'),
+            ),
+            OutlinedButton.icon(
+              key: const ValueKey('case.ocr.photos'),
+              onPressed: _scanning || _saving ? null : () {
+                final hint = _ocrDocumentHint;
+                unawaited(_runOcrJob(() async {
+                  final cloud = await _authorizeCloud();
+                  return OcrHelper.scanPhotos(hint: hint, cloud: cloud, onProgress: _reportOcrProgress, review: (bytes) => reviewOcrPhoto(context, bytes));
+                }));
+              },
+              icon: const Icon(Icons.photo_library_outlined), label: const Text('फोटो चुनें'),
+            ),
+            OutlinedButton.icon(
+              key: const ValueKey('case.ocr.pdf'),
+              onPressed: _scanning || _saving ? null : () {
+                final hint = _ocrDocumentHint;
+                unawaited(_runOcrJob(() async {
+                  final cloud = await _authorizeCloud();
+                  return OcrHelper.scanPdf(hint: hint, cloud: cloud, onProgress: _reportOcrProgress);
+                }));
+              },
+              icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('PDF चुनें'),
+            ),
+            TextButton.icon(
+              key: const ValueKey('case.ocr.settings'),
+              onPressed: _scanning || _saving ? null : () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(builder: (_) => const CloudOcrSettingsScreen())),
+              icon: const Icon(Icons.settings_outlined), label: const Text('स्कैन सेटिंग्स'),
+            ),
+          ]),
+        ],
+      ]),
+    ),
+  );
+
+  Widget _sectionHeading(String title, String help) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 4), Text(help),
+    ]),
+  );
+
+  Widget _formSection({Key? sectionKey, required String title, String? help, required List<Widget> children}) => Card(
+    key: sectionKey, margin: const EdgeInsets.only(bottom: 12),
+    child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        if (help != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(help)),
+        const SizedBox(height: 12), ...children,
+      ],
+    )),
+  );
+
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existingCase != null;
     return Scaffold(
       appBar: AppBar(
-        title: Text(isEdit ? 'केस संपादित करें' : 'नया केस जोड़ें'),
-        backgroundColor: AppConstants.primaryColor,
-        foregroundColor: Colors.white,
+        title: Text(AppActionRegistry.label(isEdit ? 'case.edit' : 'case.create')),
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+          child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: FilledButton(
+                key: const ValueKey('case-save'),
+                onPressed: _saving || _draftRestoreError || _recoveringCameraData || (widget.existingCase != null && _loadedWitnessIds == null) ? null : _save,
+                child: Text(isEdit
+                    ? 'बदलाव सुरक्षित करें'
+                    : widget.initialDraft == null
+                        ? 'केस सुरक्षित करें'
+                        : 'ड्राफ्ट को सक्रिय मुकदमा बनाएं'),
+              ),
+            ),
+        ),
       ),
       body: Form(
         key: _formKey,
@@ -1765,213 +1890,133 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   child: const Text('रोकें'),
                 ),
               ),
-            Card(
-              color: Colors.blue.shade50,
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _scanning || _saving ? null : _runPairviAi,
-                      icon: const Icon(Icons.auto_awesome),
-                      label: const Text('Pairvi AI से भरें · बोलें / फोटो / PDF'),
-                    ),
-                    const Text('Google Vision OCR (अलग विकल्प)'),
-                    OutlinedButton.icon(
-                      onPressed: _scanning || _saving ? null : () => Navigator.of(context).push<void>(
-                        MaterialPageRoute<void>(builder: (_) => const CloudOcrSettingsScreen())),
-                      icon: const Icon(Icons.settings),
-                      label: const Text('Cloud OCR सेटिंग्स'),
-                    ),
-                    DropdownButtonFormField<OcrDocumentHint>(
-                      value: _ocrDocumentHint,
-                      decoration: const InputDecoration(labelText: 'इस स्कैन में दस्तावेज़'),
-                      items: const [
-                        DropdownMenuItem(value: OcrDocumentHint.automatic, child: Text('अपने-आप')),
-                        DropdownMenuItem(value: OcrDocumentHint.witnessList, child: Text('साक्षी सूची')),
-                        DropdownMenuItem(value: OcrDocumentHint.accusedList, child: Text('अभियुक्त सूची')),
-                      ],
-                      onChanged: _scanning || _saving ? null : (value) {
-                        if (value != null) setState(() => _ocrDocumentHint = value);
-                      },
-                    ),
-                    const Text('केवल सूची का पन्ना हो और शीर्षक न दिखे, तो सूची का प्रकार चुनें। FIR और आरोपपत्र साथ हों तो अपने-आप रखें।'),
-                    const SizedBox(height: 8),
-                    Wrap(spacing: 8, runSpacing: 4, children: [
-                    ElevatedButton.icon(onPressed: _scanning || _saving ? null : () => _runOcr(ImageSource.camera), icon: const Icon(Icons.camera_alt, size: 18), label: const Text('OCR स्कैन')),
-                    OutlinedButton.icon(onPressed: _scanning || _saving ? null : () {
-                      final hint = _ocrDocumentHint;
-                      unawaited(_runOcrJob(() async {
-                        final cloud = await _authorizeCloud();
-                        return OcrHelper.scanPhotos(hint: hint, cloud: cloud, onProgress: _reportOcrProgress, review: (bytes) => reviewOcrPhoto(context, bytes));
-                      }));
-                    }, icon: const Icon(Icons.photo_library, size: 18), label: const Text('फोटो')),
-                    OutlinedButton.icon(
-                      onPressed: _scanning || _saving ? null : () {
-                        final hint = _ocrDocumentHint;
-                        unawaited(_runOcrJob(() async {
-                          final cloud = await _authorizeCloud();
-                          return OcrHelper.scanPdf(hint: hint, cloud: cloud, onProgress: _reportOcrProgress);
-                        }));
-                      },
-                      icon: const Icon(Icons.picture_as_pdf),
-                      label: const Text('Vision PDF'),
-                    ),
-                    ]),
-                  ],
-                ),
-              ),
+            _entryTools(),
+            _formSection(
+              sectionKey: _identitySectionKey,
+              title: '1. मुकदमे की जानकारी',
+              help: '* वाली जानकारी सुरक्षित करने के लिए जरूरी है।',
+              children: [
+                _field(_mukadmaCtrl, 'मुकदमा संख्या *', required: true),
+                _field(_crimeCtrl, 'अपराध संख्या (FIR) *', required: true),
+                _field(_yearCtrl, 'अपराध वर्ष *', required: true, keyboard: TextInputType.number),
+                _field(_thanaCtrl, 'थाना'),
+                _field(_sectionsCtrl, 'अधिनियम और धाराएँ *', required: true),
+                _field(_partiesCtrl, 'पक्षकार (राज्य बनाम अभियुक्त)'),
+                _field(_cnrCtrl, 'CNR नंबर (वैकल्पिक)'),
+              ],
             ),
-            const SizedBox(height: 12),
-            _field(_thanaCtrl, 'थाना (जैसे: कल्याणपुर / कोतवाली)'),
-            _field(_cnrCtrl, 'eCourts CNR नंबर (16 अंक — वैकल्पिक)'),
-            _field(_mukadmaCtrl, 'मुकदमा संख्या *', required: true),
-            _field(_crimeCtrl, 'अपराध संख्या (मु0अ0सं0) *', required: true),
-            _field(_yearCtrl, 'वर्ष *', required: true, keyboard: TextInputType.number),
-            _field(_sectionsCtrl, 'धाराएँ (IPC / BNS) *', required: true),
-            _field(_partiesCtrl, 'पक्षकार (राज्य बनाम अभियुक्त)'),
+            _sectionHeading('2. अभियुक्त और साक्षी', 'नाम के साथ पिता / संबंधी और पूरा पता लिखें।'),
 
-            // अभियुक्त 1, 2, 3...
             Card(
-              color: Colors.orange.shade50,
               margin: const EdgeInsets.only(bottom: 12),
               child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('अभियुक्तगण (1, 2, 3...)', style: TextStyle(fontWeight: FontWeight.bold)),
-                        TextButton.icon(
-                          onPressed: () => setState(() => _accusedDrafts.add(_AccusedDraft())),
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('अभियुक्त जोड़ें'),
-                        ),
-                      ],
+                padding: const EdgeInsets.all(12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Text('अभियुक्त (${_accusedDrafts.length})', style: Theme.of(context).textTheme.titleMedium),
+                    OutlinedButton.icon(
+                      key: const ValueKey('case.accused.add'),
+                      onPressed: _saving || _scanning ? null : () => setState(() => _accusedDrafts.add(_AccusedDraft())),
+                      icon: const Icon(Icons.person_add_alt_1), label: const Text('अभियुक्त जोड़ें'),
                     ),
-                    ...List.generate(_accusedDrafts.length, (i) {
-                      final a = _accusedDrafts[i];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: TextField(
-                                controller: a.nameCtrl,
-                                minLines: 2, maxLines: 5,
-                                decoration: InputDecoration(labelText: 'अभियुक्त ${i + 1} नाम व पूरा पता', isDense: true, border: const OutlineInputBorder()),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              flex: 2,
-                              child: DropdownButtonFormField<String>(
-                                value: AppConstants.custodyOptions.contains(a.custody) ? a.custody : AppConstants.custodyOptions.first,
-                                isDense: true,
-                                decoration: const InputDecoration(border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8)),
-                                items: AppConstants.custodyOptions.map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontSize: 12)))).toList(),
-                                onChanged: (v) => setState(() => a.custody = v ?? a.custody),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.close, color: Colors.red, size: 18),
-                              onPressed: () => setState(() { _accusedDrafts.removeAt(i).nameCtrl.dispose(); }),
-                            ),
-                          ],
-                        ),
+                  ]),
+                  ...List.generate(_accusedDrafts.length, (i) {
+                    final a = _accusedDrafts[i];
+                    return Padding(
+                      key: ObjectKey(a), padding: const EdgeInsets.only(top: 12, bottom: 12),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Row(children: [
+                          Expanded(child: Text('अभियुक्त ${i + 1}', style: Theme.of(context).textTheme.titleSmall)),
+                          IconButton(
+                            tooltip: 'अभियुक्त ${i + 1} हटाएँ', icon: const Icon(Icons.delete_outline),
+                            onPressed: _saving || _scanning ? null : () => setState(() { _accusedDrafts.removeAt(i).nameCtrl.dispose(); }),
+                          ),
                         ]),
-                      );
-                    }),
-                  ],
-                ),
+                        TextField(
+                          key: ValueKey('case.accused.$i.name'),
+                          enabled: !_saving && !_scanning,
+                          controller: a.nameCtrl, minLines: 2, maxLines: 5,
+                          decoration: const InputDecoration(labelText: 'नाम, पिता / संबंधी और पूरा पता', border: OutlineInputBorder()),
+                        ),
+                        AppChoiceGroup<String>(
+                          id: 'case.accused.$i.custody_status', label: 'इस अभियुक्त की स्थिति',
+                          value: AppConstants.custodyOptions.contains(a.custody) ? a.custody : AppConstants.custodyOptions.first,
+                          options: AppConstants.custodyOptions.map((value) => AppChoiceOption(value: value, label: value)).toList(),
+                          onChanged: _saving || _scanning ? null : (value) { if (value != null) setState(() => a.custody = value); },
+                        ),
+                        if (i < _accusedDrafts.length - 1) const Divider(),
+                      ]),
+                    );
+                  }),
+                ]),
               ),
             ),
-
-            // साक्षी 1, 2, 3... (परीक्षित / अपरीक्षित / जिरह जारी)
             Card(
-              color: Colors.green.shade50,
               margin: const EdgeInsets.only(bottom: 12),
               child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('साक्षीगण (परीक्षित / अपरीक्षित / जिरह जारी)', style: TextStyle(fontWeight: FontWeight.bold)),
-                        TextButton.icon(
-                          onPressed: () => setState(() => _witnessDrafts.add(_WitnessDraft(role: 'PW-${_witnessDrafts.length + 1}'))),
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('साक्षी जोड़ें'),
-                        ),
-                      ],
+                padding: const EdgeInsets.all(12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Text('साक्षी (${_witnessDrafts.length})', style: Theme.of(context).textTheme.titleMedium),
+                    OutlinedButton.icon(
+                      key: const ValueKey('case.witness.add'),
+                      onPressed: _saving || _scanning ? null : () => setState(() => _witnessDrafts.add(_WitnessDraft(role: 'PW-${_witnessDrafts.length + 1}'))),
+                      icon: const Icon(Icons.person_add_alt_1), label: Text(AppActionRegistry.label('witness.add')),
                     ),
-                    ...List.generate(_witnessDrafts.length, (i) {
-                      final w = _witnessDrafts[i];
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.green.shade200)),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: w.nameCtrl,
-                                    minLines: 2, maxLines: 5,
-                                    decoration: InputDecoration(labelText: 'साक्षी ${i + 1} नाम व पूरा पता', isDense: true, border: const OutlineInputBorder()),
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.close, color: Colors.red, size: 18),
-                                  onPressed: () => setState(() {
-                                final removed = _witnessDrafts.removeAt(i);
-                                removed.nameCtrl.dispose();
-                                removed.roleCtrl.dispose();
-                                removed.phoneCtrl.dispose();
-                              }),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: DropdownButtonFormField<String>(
-                                    value: w.examStatus,
-                                    isDense: true,
-                                    decoration: const InputDecoration(labelText: 'साक्ष्य स्थिति', border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
-                                    items: AppConstants.examStatuses.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-                                    onChanged: (v) => setState(() => w.examStatus = v ?? w.examStatus),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: TextField(
-                                    controller: w.phoneCtrl,
-                                    keyboardType: TextInputType.phone,
-                                    decoration: const InputDecoration(labelText: 'फ़ोन (वैकल्पिक)', isDense: true, border: OutlineInputBorder()),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
+                  ]),
+                  ...List.generate(_witnessDrafts.length, (i) {
+                    final w = _witnessDrafts[i];
+                    return Padding(
+                      key: ObjectKey(w), padding: const EdgeInsets.only(top: 12, bottom: 12),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Row(children: [
+                          Expanded(child: Text('साक्षी ${i + 1}', style: Theme.of(context).textTheme.titleSmall)),
+                          IconButton(
+                            tooltip: 'साक्षी ${i + 1} हटाएँ', icon: const Icon(Icons.delete_outline),
+                            onPressed: _saving || _scanning ? null : () => setState(() {
+                              final removed = _witnessDrafts.removeAt(i);
+                              removed.nameCtrl.dispose(); removed.roleCtrl.dispose(); removed.phoneCtrl.dispose();
+                            }),
+                          ),
+                        ]),
+                        TextField(
+                          key: ValueKey('case.witness.$i.name'),
+                          enabled: !_saving && !_scanning,
+                          controller: w.nameCtrl, minLines: 2, maxLines: 5,
+                          decoration: const InputDecoration(labelText: 'नाम, पिता / संबंधी और पूरा पता', border: OutlineInputBorder()),
                         ),
-                      );
-                    }),
-                  ],
-                ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          key: ValueKey('case.witness.$i.phone'),
+                          enabled: !_saving && !_scanning,
+                          controller: w.phoneCtrl, keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(labelText: 'मोबाइल नंबर (वैकल्पिक)', border: OutlineInputBorder()),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          key: ValueKey('case.witness.$i.role'),
+                          enabled: !_saving && !_scanning,
+                          controller: w.roleCtrl,
+                          decoration: const InputDecoration(labelText: 'साक्षी का क्रम / भूमिका', border: OutlineInputBorder()),
+                        ),
+                        AppChoiceGroup<String>(
+                          id: 'case.witness.$i.exam_status', label: 'साक्षी की परीक्षा की स्थिति',
+                          value: w.examStatus,
+                          options: AppConstants.examStatuses.map((value) => AppChoiceOption(value: value, label: value)).toList(),
+                          helperText: 'रिकॉर्ड के अनुसार एक स्थिति चुनें।',
+                          onChanged: _saving || _scanning ? null : (value) { if (value != null) setState(() => w.examStatus = value); },
+                        ),
+                        if (i < _witnessDrafts.length - 1) const Divider(),
+                      ]),
+                    );
+                  }),
+                ]),
               ),
             ),
 
+            _formSection(title: '3. न्यायालय और अगली पेशी', children: [
             _drop(
+              'case.court',
               'न्यायालय *',
               _courtName,
               AppConstants.courts,
@@ -1990,27 +2035,31 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 padding: EdgeInsets.only(bottom: 10),
                 child: Text(
                   'मौजूदा मुकदमे का न्यायालय बदलने के लिए इतिहास में स्थानांतरण दर्ज करें।',
-                  style: TextStyle(fontSize: 12, color: Colors.black54),
                 ),
               ),
-            _drop('केस स्टेज *', _caseStage, AppConstants.stages, (v) => setState(() => _caseStage = v)),
+            _drop('case.stage', AppFieldRegistry.label('stage'), _caseStage, AppConstants.stages, (v) => setState(() => _caseStage = v)),
             ListTile(
+              key: const ValueKey('case.next_date'),
               shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(6)),
               title: const Text('अगली नियत तारीख़ (अग्रिम तिथि)'),
               subtitle: Text(_nextDate == null ? 'अज्ञात / निर्धारित नहीं' : AppConstants.formatDisplayDate(AppConstants.toYmd(_nextDate!))),
               trailing: const Icon(Icons.calendar_month),
-              onTap: () async {
-                final picked = await showDatePicker(context: context, initialDate: _nextDate ?? DateTime.now(), firstDate: DateTime(1900), lastDate: DateTime(2100));
+              onTap: _saving || _scanning ? null : () async {
+                final first = DateTime(1900), last = DateTime(2100, 12, 31);
+                final value = _nextDate ?? DateTime.now();
+                final initial = value.isBefore(first) ? first : value.isAfter(last) ? last : value;
+                final picked = await showDatePicker(context: context, initialDate: initial, firstDate: first, lastDate: last);
                 if (picked != null && mounted) setState(() => _nextDate = picked);
               },
             ),
-            if (_nextDate != null) TextButton(onPressed: () => setState(() => _nextDate = null), child: const Text('अग्रिम तिथि अज्ञात रखें')),
+            if (_nextDate != null) TextButton(onPressed: _saving || _scanning ? null : () => setState(() => _nextDate = null), child: const Text('तारीख अभी तय नहीं है')),
             const SizedBox(height: 12),
-            _drop('फ़ाइल श्रेणी *', _fileCategory, AppConstants.fileCategories, (v) => setState(() => _fileCategory = v)),
-            _drop('समन स्टेटस', _summonStatus, AppConstants.caseSummonStatuses, (v) => setState(() => _summonStatus = v)),
-            _drop('अभियुक्त स्थिति (Custody)', _custodyStatus, AppConstants.custodyOptions, (v) => setState(() => _custodyStatus = v)),
+            _drop('case.file_category', AppFieldRegistry.label('file_category'), _fileCategory, AppConstants.fileCategories, (v) => setState(() => _fileCategory = v)),
+            _drop('case.summon_status', AppFieldRegistry.label('summon_status'), _summonStatus, AppConstants.caseSummonStatuses, (v) => setState(() => _summonStatus = v)),
+            _drop('case.custody_status', AppFieldRegistry.label('custody_status'), _custodyStatus, AppConstants.custodyOptions, (v) => setState(() => _custodyStatus = v)),
             _drop(
-              'निस्तारण स्थिति (Disposal)',
+              'case.disposal_status',
+              AppFieldRegistry.label('disposal_status'),
               _disposalStatus,
               widget.existingCase != null &&
                       AppConstants.disposalOptions.contains(widget.existingCase!.disposalStatus) &&
@@ -2029,40 +2078,39 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 padding: EdgeInsets.only(bottom: 10),
                 child: Text(
                   'पूर्व निस्तारण और उसका विवरण सुरक्षित है। बदलाव के लिए पहले कारण सहित मुकदमा फिर खोलें।',
-                  style: TextStyle(fontSize: 12, color: Colors.black54),
                 ),
               ),
-            DropdownButtonFormField<String>(
+            AppChoiceGroup<String>(
+              id: 'case.priority', label: 'मुकदमे की प्राथमिकता',
               value: _priority,
-              decoration: const InputDecoration(
-                labelText: 'मुकदमे की प्राथमिकता',
-                border: OutlineInputBorder(),
-              ),
-              items: const [
-                DropdownMenuItem(value: 'high', child: Text('उच्च')),
-                DropdownMenuItem(value: 'normal', child: Text('सामान्य')),
-                DropdownMenuItem(value: 'low', child: Text('कम')),
+              options: const [
+                AppChoiceOption(value: 'high', label: 'जरूरी'),
+                AppChoiceOption(value: 'normal', label: 'सामान्य'),
+                AppChoiceOption(value: 'low', label: 'कम प्राथमिकता'),
               ],
-              onChanged: (value) {
+              onChanged: _saving || _scanning ? null : (value) {
                 if (value != null) setState(() => _priority = value);
               },
             ),
             const SizedBox(height: 10),
             TextFormField(
+              key: const ValueKey('case.priority_reason'),
+              enabled: !_saving && !_scanning,
               initialValue: _priorityReason,
               maxLines: 2,
               decoration: const InputDecoration(
-                labelText: 'प्राथमिकता का कारण (उच्च / कम के लिए अनिवार्य)',
+                labelText: 'प्राथमिकता का कारण (जरूरी / कम के लिए अनिवार्य)',
                 border: OutlineInputBorder(),
               ),
               onChanged: (value) => _priorityReason = value,
               validator: (value) => _priority != 'normal' &&
                       (value == null || value.trim().isEmpty)
-                  ? 'उच्च या कम प्राथमिकता का कारण लिखें'
+                  ? 'जरूरी या कम प्राथमिकता का कारण लिखें'
                   : null,
             ),
             const SizedBox(height: 10),
             ListTile(
+              key: const ValueKey('case.pending_since_date'),
               contentPadding: EdgeInsets.zero,
               title: const Text('लंबित अवधि की आधार तारीख़ (वैकल्पिक)'),
               subtitle: Text(
@@ -2071,13 +2119,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                     : AppConstants.formatDisplayDate(AppConstants.toYmd(_pendingSinceDate!)),
               ),
               trailing: const Icon(Icons.calendar_month),
-              onTap: _pickPendingSinceDate,
+              onTap: _saving || _scanning ? null : _pickPendingSinceDate,
             ),
             if (_pendingSinceDate != null)
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
-                  onPressed: () => setState(() => _pendingSinceDate = null),
+                  onPressed: _saving || _scanning ? null : () => setState(() => _pendingSinceDate = null),
                   icon: const Icon(Icons.clear),
                   label: const Text('आधार तारीख़ अज्ञात रखें'),
                 ),
@@ -2089,6 +2137,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   !AppConstants.disposalOptions.contains(widget.existingCase!.disposalStatus) ||
                   widget.existingCase!.disposalStatus == 'लंबित',
             ),
+            ]),
+            _formSection(title: '4. पैरवी की टिप्पणी', children: [
             _field(_officerCtrl, 'अभियोजन अधिकारी / पैरोकार'),
             Wrap(
               spacing: 6,
@@ -2100,19 +2150,21 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 'पीठासीन अधिकारी अवकाश पर',
                 'अंतिम बहस नियत',
               ].map((txt) => ActionChip(
-                    label: Text(txt, style: const TextStyle(fontSize: 11)),
-                    onPressed: () {
+                    label: Text(txt),
+                    onPressed: _saving || _scanning ? null : () {
                       final cur = _remarksCtrl.text.trim();
                       _remarksCtrl.text = cur.isEmpty ? txt : '$cur; $txt';
                     },
                   )).toList(),
             ),
             const SizedBox(height: 6),
-            _field(_remarksCtrl, 'कार्यवाही / पैरवी टिप्पणी (कीबोर्ड के माइक से बोलकर भी लिखें)', maxLines: 3),
+            _field(_remarksCtrl, 'पैरवी की टिप्पणी', maxLines: 3),
+            ]),
 
             // अधिकारी सूचना प्रारूप (13-कॉलम विवरण)
             ExpansionTile(
-              title: const Text('अधिकारी सूचना प्रारूप विवरण (संज्ञान / आरोप दिनांक)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              title: const Text('अधिक विवरण (वैकल्पिक)'),
+              subtitle: const Text('आरोपपत्र, संज्ञान और गवाही का विवरण'),
               childrenPadding: const EdgeInsets.symmetric(vertical: 8),
               children: [
                 _dateTile('आरोप पत्र प्रेषित दिनांक', _csDateCtrl),
@@ -2128,20 +2180,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
             // सीधा पत्रावली फ़ोटो / PDF अटैचमेंट
             Card(
-              color: Colors.indigo.shade50,
               margin: const EdgeInsets.symmetric(vertical: 10),
               child: Padding(
                 padding: const EdgeInsets.all(10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('पत्रावली फ़ोटो / PDF अटैचमेंट', style: TextStyle(fontWeight: FontWeight.bold)),
+                    const Text('5. फोटो और दस्तावेज़', style: TextStyle(fontWeight: FontWeight.bold)),
                     const SizedBox(height: 6),
-                    Row(
+                    Wrap(
+                      spacing: 8, runSpacing: 8,
                       children: [
-                        ElevatedButton.icon(onPressed: () => _pickAttachment(true), icon: const Icon(Icons.camera_alt, size: 16), label: const Text('फ़ोटो खींचें')),
-                        const SizedBox(width: 8),
-                        OutlinedButton.icon(onPressed: () => _pickAttachment(false), icon: const Icon(Icons.attach_file, size: 16), label: const Text('PDF / फ़ोटो चुनें')),
+                        OutlinedButton.icon(onPressed: _saving || _scanning ? null : () => _pickAttachment(true), icon: const Icon(Icons.camera_alt), label: const Text('फोटो लें')),
+                        OutlinedButton.icon(onPressed: _saving || _scanning ? null : () => _pickAttachment(false), icon: const Icon(Icons.attach_file), label: const Text('दस्तावेज़ चुनें')),
                       ],
                     ),
                     if (_savedAttachments.isNotEmpty) ...[
@@ -2150,29 +2201,26 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                       const SizedBox(height: 4),
                       ..._savedAttachments.map((a) => Card(
                             margin: const EdgeInsets.only(top: 4),
-                            child: ListTile(
-                              dense: true,
-                              leading: Icon(a.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
-                              title: Text(a.fileName),
-                              subtitle: const Text('देखने / खोलने के लिए टैप करें'),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    tooltip: 'नाम बदलें',
-                                    icon: const Icon(Icons.edit_outlined),
-                                    onPressed: () => _renameSavedAttachment(a),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                              ListTile(
+                                leading: Icon(a.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
+                                title: Text(a.fileName, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                subtitle: const Text('खोलने के लिए टैप करें'),
+                                onTap: _saving || _scanning ? null : () => _openSavedAttachment(a),
+                              ),
+                              Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Wrap(
+                                spacing: 8, runSpacing: 4, children: [
+                                  TextButton.icon(
+                                    icon: const Icon(Icons.edit_outlined), label: const Text('नाम बदलें'),
+                                    onPressed: _saving || _scanning ? null : () => _renameSavedAttachment(a),
                                   ),
-                                  const Icon(Icons.open_in_new, size: 18),
-                                  IconButton(
-                                    tooltip: 'अटैचमेंट हटाएँ',
-                                    icon: const Icon(Icons.delete_outline, color: Colors.red),
-                                    onPressed: () => _removeSavedAttachment(a),
+                                  TextButton.icon(
+                                    icon: const Icon(Icons.delete_outline), label: const Text('हटाएँ'),
+                                    onPressed: _saving || _scanning ? null : () => _removeSavedAttachment(a),
                                   ),
                                 ],
-                              ),
-                              onTap: () => _openSavedAttachment(a),
-                            ),
+                              )),
+                            ]),
                           )),
                     ],
                     if (_pendingAttachments.isNotEmpty)
@@ -2182,7 +2230,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                           spacing: 6,
                           children: _pendingAttachments
                               .map((a) => InputChip(
-                                    label: Text(a['name']!, style: const TextStyle(fontSize: 11)),
+                                    label: Text(a['name']!, maxLines: 2, overflow: TextOverflow.ellipsis),
                                     onPressed: () => _renamePendingAttachment(a),
                                     onDeleted: () {
                                       final messenger = ScaffoldMessenger.of(context);
@@ -2208,11 +2256,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             ),
 
             if (_draftRestoreError)
-              const Card(
-                color: Color(0xFFFFEBEE),
+              Card(
+                color: Theme.of(context).colorScheme.errorContainer,
                 child: Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('इस ड्राफ्ट का डेटा पढ़ा नहीं जा सका। इसे सुरक्षित रखने के लिए अभी overwrite या activate नहीं किया जा सकता।'),
+                  padding: const EdgeInsets.all(12),
+                  child: Text('इस ड्राफ्ट का डेटा पढ़ा नहीं जा सका। इसे सुरक्षित रखने के लिए अभी overwrite या activate नहीं किया जा सकता।',
+                    style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
                 ),
               ),
             if (!isEdit && !_draftRestoreError) ...[
@@ -2221,12 +2270,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   padding: EdgeInsets.all(10),
                   child: Text(
                     'अधूरी जानकारी को ड्राफ्ट में सुरक्षित किया जा सकता है। ड्राफ्ट सक्रिय मुकदमा/डैशबोर्ड की गिनती में शामिल नहीं होगा। नई फ़ोटो/PDF ड्राफ्ट में शामिल नहीं होतीं; केस सक्रिय करने के बाद जोड़ें।',
-                    style: TextStyle(fontSize: 12, color: Colors.black87),
                   ),
                 ),
               ),
-              SizedBox(
-                height: 46,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
                 child: OutlinedButton.icon(
                   onPressed: _saving || _recoveringCameraData || _pendingAttachments.isNotEmpty ? null : _saveDraft,
                   icon: const Icon(Icons.save_as_outlined),
@@ -2235,18 +2283,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               ),
               const SizedBox(height: 8),
             ],
-            const SizedBox(height: 4),
-            SizedBox(
-              height: 48,
-              child: FilledButton(
-                onPressed: _saving || _draftRestoreError || _recoveringCameraData || (widget.existingCase != null && _loadedWitnessIds == null) ? null : _save,
-                child: Text(isEdit
-                    ? 'बदलाव सुरक्षित करें'
-                    : widget.initialDraft == null
-                        ? 'केस सुरक्षित करें'
-                        : 'ड्राफ्ट को सक्रिय मुकदमा बनाएं'),
-              ),
-            ),
           ],
         ),
       ),
@@ -2256,16 +2292,16 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   Widget _dateTile(String label, TextEditingController ctrl) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: ListTile(
-          dense: true,
           shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(6)),
           title: Text(label),
           subtitle: Text(ctrl.text.isEmpty ? 'तारीख़ चुनें' : AppConstants.formatDisplayDate(ctrl.text)),
-          trailing: const Icon(Icons.calendar_today, size: 18),
-          onTap: () => _pickProformaDate(ctrl),
+          trailing: const Icon(Icons.calendar_today),
+          onTap: _saving || _scanning ? null : () => _pickProformaDate(ctrl),
         ),
       );
 
   Widget _drop(
+    String id,
     String label,
     String val,
     List<String> items,
@@ -2273,11 +2309,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     bool enabled = true,
   }) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: DropdownButtonFormField<String>(
+        child: AppChoiceField<String>(
+          id: id, label: label,
           value: val,
-          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-          items: items.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-          onChanged: enabled ? (v) { if (v != null) onChanged(v); } : null,
+          options: items.map((value) => AppChoiceOption(value: value,
+            label: AppFieldRegistry.optionLabel(id.split('.').last, value))).toList(),
+          onChanged: enabled && !_saving && !_scanning ? (v) { if (v != null) onChanged(v); } : null,
         ),
       );
 
@@ -2291,10 +2328,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   }) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: TextFormField(
+          key: ValueKey('case.${_ocrTextFields.entries.where((entry) => identical(entry.value, ctrl)).firstOrNull?.key ?? 'custom_court'}'),
           controller: ctrl,
           keyboardType: keyboard,
           maxLines: maxLines,
-          enabled: enabled,
+          enabled: enabled && !_saving && !_scanning,
           decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
           validator: required ? (v) => (v == null || v.trim().isEmpty) ? 'अनिवार्य फ़ील्ड' : null : null,
         ),

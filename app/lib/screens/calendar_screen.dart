@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../utils/constants.dart';
@@ -6,23 +7,50 @@ import 'case_detail_screen.dart';
 
 class CalendarScreen extends StatefulWidget {
   final VoidCallback onDataChanged;
-  const CalendarScreen({super.key, required this.onDataChanged});
+  final bool embedded;
+  const CalendarScreen({
+    super.key,
+    required this.onDataChanged,
+    this.embedded = false,
+  });
 
   @override
   State<CalendarScreen> createState() => _CalendarScreenState();
 }
 
 class _CalendarScreenState extends State<CalendarScreen> {
-  static const List<String> _monthsHi = [
-    'जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून',
-    'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर',
+  static const _months = [
+    'जनवरी',
+    'फ़रवरी',
+    'मार्च',
+    'अप्रैल',
+    'मई',
+    'जून',
+    'जुलाई',
+    'अगस्त',
+    'सितंबर',
+    'अक्टूबर',
+    'नवंबर',
+    'दिसंबर',
   ];
-  static const List<String> _weekdaysHi = ['सोम', 'मंगल', 'बुध', 'गुरु', 'शुक्र', 'शनि', 'रवि'];
-
-  DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  static const _weekdays = [
+    'सोम',
+    'मंगल',
+    'बुध',
+    'गुरु',
+    'शुक्र',
+    'शनि',
+    'रवि',
+  ];
+  DateTime _focusedMonth = DateTime(
+    DateTime.now().year,
+    DateTime.now().month,
+    1,
+  );
   String _selectedYmd = AppConstants.todayYmd();
   List<CaseModel> _monthCases = [];
-  bool _loading = true;
+  bool _loading = true, _failed = false;
+  int _request = 0;
 
   @override
   void initState() {
@@ -31,182 +59,288 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Future<void> _loadMonth() async {
-    setState(() => _loading = true);
-    final list = await DatabaseHelper.instance.getCasesByMonth(_focusedMonth.year, _focusedMonth.month);
-    if (!mounted) return;
+    final request = ++_request;
+    final month = _focusedMonth;
     setState(() {
-      _monthCases = list;
-      _loading = false;
+      _loading = true;
+      _failed = false;
     });
+    try {
+      final cases = await DatabaseHelper.instance.getCasesByMonth(
+        month.year,
+        month.month,
+      );
+      if (mounted && request == _request)
+        setState(() {
+          _monthCases = cases;
+          _loading = false;
+        });
+    } catch (_) {
+      if (mounted && request == _request)
+        setState(() {
+          _monthCases = [];
+          _loading = false;
+          _failed = true;
+        });
+    }
   }
 
   void _changeMonth(int delta) {
     setState(() {
-      _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + delta, 1);
+      _focusedMonth = DateTime(
+        _focusedMonth.year,
+        _focusedMonth.month + delta,
+        1,
+      );
+      _selectedYmd = AppConstants.toYmd(_focusedMonth);
     });
     _loadMonth();
   }
 
+  Future<void> _pickDate() async {
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: DateTime.parse(_selectedYmd),
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2100, 12, 31),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      _focusedMonth = DateTime(selected.year, selected.month, 1);
+      _selectedYmd = AppConstants.toYmd(selected);
+    });
+    await _loadMonth();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final daysInMonth = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0).day;
-    final firstWeekday = DateTime(_focusedMonth.year, _focusedMonth.month, 1).weekday; // 1=Mon..7=Sun
-    final leadingEmpty = firstWeekday - 1;
-
-    final Map<String, int> countByDate = {};
-    for (final c in _monthCases) {
-      countByDate[c.nextDate] = (countByDate[c.nextDate] ?? 0) + 1;
+    final colors = Theme.of(context).colorScheme;
+    final days = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0).day;
+    final firstWeekday = _focusedMonth.weekday;
+    final counts = <String, int>{};
+    for (final item in _monthCases) {
+      counts.update(item.nextDate, (v) => v + 1, ifAbsent: () => 1);
     }
-
-    final selectedCases = _monthCases.where((c) => c.nextDate == _selectedYmd).toList();
-    final todayYmd = AppConstants.todayYmd();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('मासिक सुनवाई कैलेंडर'),
-        backgroundColor: AppConstants.primaryColor,
-        foregroundColor: Colors.white,
-      ),
-      body: Column(
-        children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Column(
+    final selected = _monthCases
+        .where((c) => c.nextDate == _selectedYmd)
+        .toList();
+    final body = ListView(
+      key: const ValueKey('screen-calendar'),
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          'पेशी की तारीख चुनें',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            IconButton(
+              key: const ValueKey('calendar-previous-month'),
+              tooltip: 'पिछला महीना',
+              icon: const Icon(Icons.chevron_left),
+              onPressed: () => _changeMonth(-1),
+            ),
+            Expanded(
+              child: Text(
+                '${_months[_focusedMonth.month - 1]} ${_focusedMonth.year}',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            IconButton(
+              key: const ValueKey('calendar-next-month'),
+              tooltip: 'अगला महीना',
+              icon: const Icon(Icons.chevron_right),
+              onPressed: () => _changeMonth(1),
+            ),
+          ],
+        ),
+        OutlinedButton.icon(
+          key: const ValueKey('calendar-pick-date'),
+          onPressed: _pickDate,
+          icon: const Icon(Icons.event),
+          label: const Text('सीधे तारीख चुनें'),
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final columns = constraints.maxWidth >= 360 && scale <= 1.4 ? 7 : 3;
+            final leading = columns == 7 ? firstWeekday - 1 : 0;
+            return Column(
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(icon: const Icon(Icons.chevron_left), onPressed: () => _changeMonth(-1)),
-                    Text(
-                      '${_monthsHi[_focusedMonth.month - 1]} ${_focusedMonth.year}',
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                    ),
-                    IconButton(icon: const Icon(Icons.chevron_right), onPressed: () => _changeMonth(1)),
-                  ],
-                ),
-                Row(
-                  children: _weekdaysHi
-                      .map((w) => Expanded(
-                            child: Center(
-                              child: Text(w, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey.shade700)),
-                            ),
-                          ))
-                      .toList(),
-                ),
-                const SizedBox(height: 6),
+                if (columns == 7)
+                  Row(
+                    children: [
+                      for (final day in _weekdays)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Text(day, textAlign: TextAlign.center),
+                          ),
+                        ),
+                    ],
+                  ),
                 GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  itemCount: leadingEmpty + daysInMonth,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 7,
-                    mainAxisSpacing: 4,
-                    crossAxisSpacing: 4,
-                    childAspectRatio: 1.0,
+                  itemCount: leading + days,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    mainAxisExtent: columns == 7 ? 80 * scale : 110 * scale,
                   ),
-                  itemBuilder: (_, idx) {
-                    if (idx < leadingEmpty) return const SizedBox.shrink();
-                    final day = idx - leadingEmpty + 1;
-                    final ymd = '${_focusedMonth.year}-${_focusedMonth.month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
-                    final count = countByDate[ymd] ?? 0;
-                    final isSelected = ymd == _selectedYmd;
-                    final isToday = ymd == todayYmd;
-
-                    return InkWell(
-                      onTap: () => setState(() => _selectedYmd = ymd),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? AppConstants.accentColor
-                              : (isToday ? Colors.red.shade50 : Colors.grey.shade50),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: isToday ? Colors.red.shade400 : Colors.grey.shade300,
-                          ),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              '$day',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                                color: isSelected ? Colors.white : Colors.black87,
-                              ),
-                            ),
-                            if (count > 0)
-                              Container(
-                                margin: const EdgeInsets.only(top: 2),
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: isSelected ? Colors.white : Colors.red.shade600,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  '$count',
+                  itemBuilder: (_, index) {
+                    if (index < leading) return const SizedBox.shrink();
+                    final date = DateTime(
+                      _focusedMonth.year,
+                      _focusedMonth.month,
+                      index - leading + 1,
+                    );
+                    final ymd = AppConstants.toYmd(date);
+                    final selected = ymd == _selectedYmd,
+                        today = ymd == AppConstants.todayYmd();
+                    final count = counts[ymd] ?? 0;
+                    return Semantics(
+                      button: true,
+                      selected: selected,
+                      label:
+                          '${AppConstants.formatDisplayDate(ymd)}, $count मुकदमे${today ? ', आज' : ''}',
+                      child: Material(
+                        color: selected
+                            ? colors.primary
+                            : today
+                            ? colors.secondaryContainer
+                            : colors.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
+                          key: ValueKey('calendar-day-$ymd'),
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => setState(() => _selectedYmd = ymd),
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (columns != 7)
+                                  Text(
+                                    _weekdays[date.weekday - 1],
+                                    style: TextStyle(
+                                      color: selected
+                                          ? colors.onPrimary
+                                          : colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                Text(
+                                  '${date.day}',
                                   style: TextStyle(
-                                    fontSize: 10,
+                                    fontSize: 18,
                                     fontWeight: FontWeight.bold,
-                                    color: isSelected ? AppConstants.accentColor : Colors.white,
+                                    color: selected
+                                        ? colors.onPrimary
+                                        : colors.onSurface,
                                   ),
                                 ),
-                              ),
-                          ],
+                                if (count > 0)
+                                  Text(
+                                    '$count केस',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: selected
+                                          ? colors.onPrimary
+                                          : colors.primary,
+                                    ),
+                                  ),
+                                if (selected)
+                                  Icon(
+                                    Icons.check,
+                                    size: 18,
+                                    color: colors.onPrimary,
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     );
                   },
                 ),
               ],
+            );
+          },
+        ),
+        const SizedBox(height: 20),
+        Text(
+          '${AppConstants.formatDisplayDate(_selectedYmd)} की पेशियाँ',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 8),
+        if (_loading)
+          const LinearProgressIndicator(
+            semanticsLabel: 'पेशियाँ लोड हो रही हैं',
+          )
+        else if (_failed)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  const Text('इस महीने की सूची नहीं खुली।'),
+                  OutlinedButton.icon(
+                    onPressed: _loadMonth,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('फिर कोशिश करें'),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'दिनांक ${AppConstants.formatDisplayDate(_selectedYmd)} के मुकदमे (${selectedCases.length})',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+          )
+        else if (selected.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('इस तारीख पर कोई पेशी तय नहीं है।'),
+            ),
+          )
+        else
+          ...selected.map(
+            (item) => Card(
+              child: ListTile(
+                key: ValueKey('calendar-case-${item.id}'),
+                minVerticalPadding: 16,
+                title: Text(
+                  item.parties,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  '${item.courtName}\nमुकदमा ${item.mukadmaNo} · ${item.sections}',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => CaseDetailScreen(
+                      caseItem: item,
+                      onUpdated: () {
+                        widget.onDataChanged();
+                        _loadMonth();
+                      },
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : selectedCases.isEmpty
-                    ? const Center(child: Text('इस तारीख़ पर कोई मुकदमा नियत नहीं है।'))
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(10),
-                        itemCount: selectedCases.length,
-                        itemBuilder: (_, i) {
-                          final c = selectedCases[i];
-                          return Card(
-                            child: ListTile(
-                              title: Text(c.parties, style: const TextStyle(fontWeight: FontWeight.bold)),
-                              subtitle: Text('${c.courtName} • मु.सं. ${c.mukadmaNo} • ${c.sections}'),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => CaseDetailScreen(
-                                    caseItem: c,
-                                    onUpdated: () {
-                                      widget.onDataChanged();
-                                      _loadMonth();
-                                    },
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-          ),
-        ],
-      ),
+      ],
     );
+    return widget.embedded
+        ? body
+        : Scaffold(
+            appBar: AppBar(title: const Text('पेशी कैलेंडर')),
+            body: body,
+          );
   }
 }

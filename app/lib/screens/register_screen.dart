@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../models/case_register_tools.dart';
@@ -7,6 +9,8 @@ import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import 'case_detail_screen.dart';
 import 'case_form_screen.dart';
+import '../ui/app_choices.dart';
+import '../ui/app_fields.dart';
 
 class RegisterFilter {
   final String search;
@@ -24,42 +28,63 @@ class RegisterFilter {
   final bool ascending;
 
   const RegisterFilter({
-    this.search = '', this.preset = 'all', this.dateFrom, this.dateTo,
-    this.courtName, this.thana, this.caseStage, this.fileCategory,
-    this.custodyStatus, this.disposalStatus, this.summonStatus,
-    this.year, this.ascending = true,
+    this.search = '',
+    this.preset = 'all',
+    this.dateFrom,
+    this.dateTo,
+    this.courtName,
+    this.thana,
+    this.caseStage,
+    this.fileCategory,
+    this.custodyStatus,
+    this.disposalStatus,
+    this.summonStatus,
+    this.year,
+    this.ascending = true,
   });
 
   RegisterFilter copyWith({
-    String? search, String? preset, String? dateFrom, String? dateTo,
-    String? courtName, String? thana, String? caseStage, String? fileCategory,
-    String? custodyStatus, String? disposalStatus, String? summonStatus,
-    int? year, bool? ascending,
+    String? search,
+    String? preset,
+    String? dateFrom,
+    String? dateTo,
+    String? courtName,
+    String? thana,
+    String? caseStage,
+    String? fileCategory,
+    String? custodyStatus,
+    String? disposalStatus,
+    String? summonStatus,
+    int? year,
+    bool? ascending,
     bool clearDates = false,
-  }) =>
-      RegisterFilter(
-        search: search ?? this.search,
-        preset: preset ?? this.preset,
-        dateFrom: clearDates ? null : (dateFrom ?? this.dateFrom),
-        dateTo: clearDates ? null : (dateTo ?? this.dateTo),
-        courtName: courtName ?? this.courtName,
-        thana: thana ?? this.thana,
-        caseStage: caseStage ?? this.caseStage,
-        fileCategory: fileCategory ?? this.fileCategory,
-        custodyStatus: custodyStatus ?? this.custodyStatus,
-        disposalStatus: disposalStatus ?? this.disposalStatus,
-        summonStatus: summonStatus ?? this.summonStatus,
-        year: year ?? this.year,
-        ascending: ascending ?? this.ascending,
-      );
+  }) => RegisterFilter(
+    search: search ?? this.search,
+    preset: preset ?? this.preset,
+    dateFrom: clearDates ? null : (dateFrom ?? this.dateFrom),
+    dateTo: clearDates ? null : (dateTo ?? this.dateTo),
+    courtName: courtName ?? this.courtName,
+    thana: thana ?? this.thana,
+    caseStage: caseStage ?? this.caseStage,
+    fileCategory: fileCategory ?? this.fileCategory,
+    custodyStatus: custodyStatus ?? this.custodyStatus,
+    disposalStatus: disposalStatus ?? this.disposalStatus,
+    summonStatus: summonStatus ?? this.summonStatus,
+    year: year ?? this.year,
+    ascending: ascending ?? this.ascending,
+  );
 }
 
 class RegisterScreen extends StatefulWidget {
   final RegisterFilter initialFilter;
   final bool initialMissingOnly;
   final VoidCallback onDataChanged;
-  const RegisterScreen({super.key, required this.initialFilter, required this.onDataChanged,
-    this.initialMissingOnly = false});
+  const RegisterScreen({
+    super.key,
+    required this.initialFilter,
+    required this.onDataChanged,
+    this.initialMissingOnly = false,
+  });
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -127,38 +152,69 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
     if (!mounted) return;
     final request = ++_loadRequest;
-    setState(() { _loading = true; _caseLoadError = false; });
+    setState(() {
+      _loading = true;
+      _caseLoadError = false;
+    });
     try {
-    final db = DatabaseHelper.instance;
-    final List<CaseModel> results;
-    if (_archivedMode) {
-      results = await db.getArchivedCases(query: _filter.search, ascending: _filter.ascending);
-    } else if (_recycleBinMode) {
-      results = await db.getDeletedCases(query: _filter.search, ascending: _filter.ascending);
-    } else {
-      String? from = _filter.dateFrom, to = _filter.dateTo;
-      var overdueOnly = false;
-      if (_filter.preset == 'today') { from = AppConstants.todayYmd(); to = from; }
-      else if (_filter.preset == 'week') { from = AppConstants.addDaysYmd(1); to = AppConstants.addDaysYmd(7); }
-      else if (_filter.preset == 'days15') { from = AppConstants.todayYmd(); to = AppConstants.addDaysYmd(15); }
-      else if (_filter.preset == 'overdue') { overdueOnly = true; }
-      results = await db.getFilteredCases(
-        query: _filter.search, dateFrom: from, dateTo: to, overdueOnly: overdueOnly,
-        courtName: _filter.courtName, thana: _filter.thana, caseStage: _filter.caseStage,
-        fileCategory: _filter.fileCategory, custodyStatus: _filter.custodyStatus,
-        disposalStatus: _filter.disposalStatus, summonStatus: _filter.summonStatus,
-        year: _filter.year, ascending: _filter.ascending,
-      );
-    }
-    if (!mounted || request != _loadRequest) return;
-    setState(() { _cases = results; _loading = false; });
+      final db = DatabaseHelper.instance;
+      final List<CaseModel> results;
+      if (_archivedMode) {
+        results = await db.getArchivedCases(
+          query: _filter.search,
+          ascending: _filter.ascending,
+        );
+      } else if (_recycleBinMode) {
+        results = await db.getDeletedCases(
+          query: _filter.search,
+          ascending: _filter.ascending,
+        );
+      } else {
+        String? from = _filter.dateFrom, to = _filter.dateTo;
+        var overdueOnly = false;
+        if (_filter.preset == 'today') {
+          from = AppConstants.todayYmd();
+          to = from;
+        } else if (_filter.preset == 'week') {
+          from = AppConstants.addDaysYmd(1);
+          to = AppConstants.addDaysYmd(7);
+        } else if (_filter.preset == 'days15') {
+          from = AppConstants.todayYmd();
+          to = AppConstants.addDaysYmd(15);
+        } else if (_filter.preset == 'overdue') {
+          overdueOnly = true;
+        }
+        results = await db.getFilteredCases(
+          query: _filter.search,
+          dateFrom: from,
+          dateTo: to,
+          overdueOnly: overdueOnly,
+          courtName: _filter.courtName,
+          thana: _filter.thana,
+          caseStage: _filter.caseStage,
+          fileCategory: _filter.fileCategory,
+          custodyStatus: _filter.custodyStatus,
+          disposalStatus: _filter.disposalStatus,
+          summonStatus: _filter.summonStatus,
+          year: _filter.year,
+          ascending: _filter.ascending,
+        );
+      }
+      if (!mounted || request != _loadRequest) return;
+      setState(() {
+        _cases = results;
+        _loading = false;
+      });
     } catch (_) {
       if (mounted && request == _loadRequest) {
-        setState(() { _cases = []; _loading = false; _caseLoadError = true; });
+        setState(() {
+          _cases = [];
+          _loading = false;
+          _caseLoadError = true;
+        });
       }
     }
   }
-
 
   Future<void> _loadDraftCount() async {
     try {
@@ -210,7 +266,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   void _showDrafts() {
     if (_draftsMode) return;
     setState(() {
-      _draftsMode = true; _archivedMode = false; _recycleBinMode = false;
+      _draftsMode = true;
+      _archivedMode = false;
+      _recycleBinMode = false;
       _filter = _filter.copyWith(preset: 'all', clearDates: true);
     });
     _loadData();
@@ -219,7 +277,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   void _showCases() {
     if (!_draftsMode && !_archivedMode && !_recycleBinMode) return;
     setState(() {
-      _draftsMode = false; _archivedMode = false; _recycleBinMode = false;
+      _draftsMode = false;
+      _archivedMode = false;
+      _recycleBinMode = false;
       _filter = _filter.copyWith(preset: 'all', clearDates: true);
     });
     _loadData();
@@ -228,7 +288,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   void _showArchived() {
     if (_archivedMode) return;
     setState(() {
-      _draftsMode = false; _archivedMode = true; _recycleBinMode = false;
+      _draftsMode = false;
+      _archivedMode = true;
+      _recycleBinMode = false;
       _filter = _filter.copyWith(preset: 'all', clearDates: true);
     });
     _loadData();
@@ -237,7 +299,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   void _showRecycleBin() {
     if (_recycleBinMode) return;
     setState(() {
-      _draftsMode = false; _archivedMode = false; _recycleBinMode = true;
+      _draftsMode = false;
+      _archivedMode = false;
+      _recycleBinMode = true;
       _filter = _filter.copyWith(preset: 'all', clearDates: true);
     });
     _loadData();
@@ -270,9 +334,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('ड्राफ्ट हटाएँ?'),
-        content: Text('"${draft.title}" ड्राफ्ट स्थायी रूप से हट जाएगा। कोई सक्रिय मुकदमा नहीं हटेगा।'),
+        content: Text(
+          '"${draft.title}" ड्राफ्ट स्थायी रूप से हट जाएगा। कोई सक्रिय मुकदमा नहीं हटेगा।',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('रद्द करें'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('ड्राफ्ट हटाएँ'),
@@ -287,9 +356,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (deleted != 1) throw StateError('ड्राफ्ट रिकॉर्ड नहीं मिला।');
       await _loadData();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ड्राफ्ट हटा दिया गया।')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('ड्राफ्ट हटा दिया गया।')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -312,53 +380,62 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _draftCard(CaseDraft draft) => Card(
-        margin: const EdgeInsets.only(bottom: 10),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    margin: const EdgeInsets.only(bottom: 10),
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.edit_note, color: AppConstants.primaryColor),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      draft.title,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  const Chip(
-                    label: Text('ड्राफ्ट'),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
+              Icon(
+                Icons.edit_note,
+                color: Theme.of(context).colorScheme.primary,
               ),
-              const SizedBox(height: 4),
-              Text(
-                'अंतिम सुरक्षित: ${_formatDraftDate(draft.updatedAtUtc)}',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  draft.title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: () => _resumeDraft(draft),
-                    icon: const Icon(Icons.play_arrow, size: 18),
-                    label: const Text('जारी रखें'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => _deleteDraft(draft),
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    label: const Text('हटाएँ'),
-                  ),
-                ],
+              const Chip(
+                label: Text('ड्राफ्ट'),
+                visualDensity: VisualDensity.compact,
               ),
             ],
           ),
-        ),
-      );
+          const SizedBox(height: 4),
+          Text(
+            'अंतिम सुरक्षित: ${_formatDraftDate(draft.updatedAtUtc)}',
+            style: TextStyle(
+              fontSize: 14,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: () => _resumeDraft(draft),
+                icon: const Icon(Icons.play_arrow, size: 18),
+                label: const Text('जारी रखें'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _deleteDraft(draft),
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('हटाएँ'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
 
   Future<void> _openSuchnaPicker(CaseModel c) async {
     if (c.id == null) return;
@@ -366,45 +443,53 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final chosen = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
       builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.of(ctx).viewInsets.bottom + 16,
+        ),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('किस प्रकार की सूचना में जोड़ें?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              Text('मु.अ.सं. ${c.crimeNo} • ${c.parties}', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700)),
+              Text(
+                'मु.अ.सं. ${c.crimeNo} • ${c.parties}',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: AppConstants.suchnaTypes.map((type) {
-                  final active = c.suchnaTag == type;
-                  return ChoiceChip(
-                    label: Text(type),
-                    selected: active,
-                    onSelected: (_) => Navigator.pop(ctx, type),
-                  );
-                }).toList(),
+              AppChoiceGroup<String>(
+                id: 'register-suchna-${c.id}',
+                label: 'किस प्रकार की सूचना में जोड़ें?',
+                value: c.suchnaTag,
+                options: AppConstants.suchnaTypes
+                    .map((type) => AppChoiceOption(value: type, label: type))
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) Navigator.pop(ctx, value);
+                },
               ),
               const SizedBox(height: 14),
-              Row(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: customCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'या नई सूचना श्रेणी लिखें',
-                        hintText: 'जैसे: हाईकोर्ट संदर्भ / विशेष अभियान',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
+                  TextField(
+                    controller: customCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'या नई सूचना श्रेणी लिखें',
+                      hintText: 'जैसे: हाईकोर्ट संदर्भ / विशेष अभियान',
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(height: 8),
                   FilledButton(
                     onPressed: () {
                       final txt = customCtrl.text.trim();
@@ -418,8 +503,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const SizedBox(height: 10),
                 TextButton.icon(
                   onPressed: () => Navigator.pop(ctx, '__CLEAR__'),
-                  icon: const Icon(Icons.remove_circle_outline, color: Colors.red),
-                  label: Text('"${c.suchnaTag}" सूचना से हटाएँ', style: const TextStyle(color: Colors.red)),
+                  icon: Icon(
+                    Icons.remove_circle_outline,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  label: Text(
+                    '"${c.suchnaTag}" सूचना से हटाएँ',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 ),
               ],
             ],
@@ -432,20 +525,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (chosen == null) return;
     final newTag = chosen == '__CLEAR__' ? '' : chosen;
     try {
-      final updated = await DatabaseHelper.instance.updateSuchnaTag(c.id!, newTag);
+      final updated = await DatabaseHelper.instance.updateSuchnaTag(
+        c.id!,
+        newTag,
+      );
       if (!mounted) return;
       if (updated != 1) throw StateError('मुकदमा रिकॉर्ड नहीं मिला');
       widget.onDataChanged();
       await _loadData();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(newTag.isEmpty
-          ? 'मुकदमा सूचना फ़ाइल से हटा दिया गया'
-          : 'मुकदमा "$newTag" सूचना फ़ाइल में जुड़ गया')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            newTag.isEmpty
+                ? 'मुकदमा सूचना फ़ाइल से हटा दिया गया'
+                : 'मुकदमा "$newTag" सूचना फ़ाइल में जुड़ गया',
+          ),
+        ),
+      );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('सूचना अपडेट नहीं हुई: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('सूचना अपडेट नहीं हुई: $e')));
       }
     }
   }
@@ -465,73 +566,49 @@ class _RegisterScreenState extends State<RegisterScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('सूचना नहीं हटाई जा सकी: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('सूचना नहीं हटाई जा सकी: $e')));
       }
     }
   }
 
-  List<CaseModel> get _visibleCases => _missingOnly && !_archivedMode && !_recycleBinMode
-      ? _cases.where((c) => CaseRegisterTools.missingFields(c).isNotEmpty).toList()
+  List<CaseModel> get _visibleCases =>
+      _missingOnly && !_archivedMode && !_recycleBinMode
+      ? _cases
+            .where((c) => CaseRegisterTools.missingFields(c).isNotEmpty)
+            .toList()
       : _cases;
 
   Future<void> _advancedFilters() async {
-    final thana = TextEditingController(text: _filter.thana ?? '');
-    final court = TextEditingController(text: _filter.courtName ?? '');
-    final stage = TextEditingController(text: _filter.caseStage ?? '');
-    final year = TextEditingController(text: _filter.year?.toString() ?? '');
-    final from = TextEditingController(text: _filter.dateFrom ?? '');
-    final to = TextEditingController(text: _filter.dateTo ?? '');
-    final key = GlobalKey<FormState>();
-    try {
-      final result = await showDialog<RegisterFilter>(context: context, builder: (ctx) => AlertDialog(
-        title: const Text('विस्तृत खोज / फ़िल्टर'),
-        content: SingleChildScrollView(child: Form(key: key, child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextFormField(controller: thana, decoration: const InputDecoration(labelText: 'थाना (पूरा नाम)')),
-          TextFormField(controller: court, decoration: const InputDecoration(labelText: 'न्यायालय (पूरा नाम)')),
-          TextFormField(controller: stage, decoration: const InputDecoration(labelText: 'केस स्टेज (पूरा नाम)')),
-          TextFormField(controller: year, keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'वर्ष'),
-              validator: (v) => v == null || v.trim().isEmpty || CaseRegisterTools.validYear(int.tryParse(v.trim())) ? null : 'वैध वर्ष लिखें'),
-          for (final entry in {'तिथि से (YYYY-MM-DD)': from, 'तिथि तक (YYYY-MM-DD)': to}.entries)
-            TextFormField(controller: entry.value, decoration: InputDecoration(labelText: entry.key),
-                validator: (v) {
-                  if (v != null && v.trim().isNotEmpty && !CaseRegisterTools.validDate(v.trim())) return 'वैध तारीख लिखें';
-                  if (from.text.trim().isNotEmpty && to.text.trim().isNotEmpty &&
-                      from.text.trim().compareTo(to.text.trim()) > 0) return 'तिथि क्रम गलत है';
-                  return null;
-                }),
-        ]))),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
-          FilledButton(onPressed: () {
-            if (!key.currentState!.validate()) return;
-            Navigator.pop(ctx, RegisterFilter(search: _filter.search, thana: thana.text.trim(),
-                courtName: court.text.trim(), caseStage: stage.text.trim(), year: int.tryParse(year.text.trim()),
-                dateFrom: from.text.trim(), dateTo: to.text.trim(), ascending: _filter.ascending,
-                fileCategory: _filter.fileCategory, custodyStatus: _filter.custodyStatus,
-                disposalStatus: _filter.disposalStatus, summonStatus: _filter.summonStatus));
-          }, child: const Text('लागू करें')),
-        ],
-      ));
-      if (result != null && mounted) {
-        setState(() => _filter = result);
-        await _loadData();
-      }
-    } finally {
-      for (final c in [thana, court, stage, year, from, to]) {
-        c.dispose();
-      }
+    final result = await showDialog<RegisterFilter>(
+      context: context,
+      builder: (_) => _RegisterFiltersDialog(initialFilter: _filter),
+    );
+    if (result != null && mounted) {
+      setState(() => _filter = result);
+      await _loadData();
     }
   }
 
   Future<void> _bulkEdit() async {
-    if (_bulkBusy || _loading || _caseLoadError || _draftsMode || _archivedMode || _recycleBinMode) return;
-    final candidates = _visibleCases.where((c) => c.id != null).toList(growable: false);
+    if (_bulkBusy ||
+        _loading ||
+        _caseLoadError ||
+        _draftsMode ||
+        _archivedMode ||
+        _recycleBinMode)
+      return;
+    final candidates = _visibleCases
+        .where((c) => c.id != null)
+        .toList(growable: false);
     if (candidates.isEmpty) return;
     if (candidates.length > CaseRegisterTools.maxBulk) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('पहले फ़िल्टर लगाकर अधिकतम 200 मुकदमे चुनें।')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('पहले फ़िल्टर लगाकर अधिकतम 200 मुकदमे चुनें।'),
+        ),
+      );
       return;
     }
     setState(() => _bulkBusy = true);
@@ -539,56 +616,153 @@ class _RegisterScreenState extends State<RegisterScreen> {
       final selected = <int>{};
       var field = 'file_category';
       var value = AppConstants.fileCategories.first;
-      final confirmed = await showDialog<bool>(context: context, builder: (ctx) =>
-          StatefulBuilder(builder: (ctx, setDlg) {
-        final values = field == 'file_category' ? AppConstants.fileCategories : ['', ...AppConstants.suchnaTypes];
-        final affected = candidates.where((c) => selected.contains(c.id) && CaseRegisterTools.fieldValue(c, field) != value).length;
-        return AlertDialog(
-          title: const Text('समूह संपादन — चयन व पूर्वावलोकन'),
-          content: SizedBox(width: 500, child: Column(mainAxisSize: MainAxisSize.min, children: [
-            DropdownButtonFormField<String>(value: field, decoration: const InputDecoration(labelText: 'बदलने वाला फ़ील्ड'),
-                items: const [
-                  DropdownMenuItem(value: 'file_category', child: Text('फाइल श्रेणी')),
-                  DropdownMenuItem(value: 'suchna_tag', child: Text('सूचना टैग')),
-                ], onChanged: (v) => setDlg(() { field = v!; value = field == 'file_category' ? AppConstants.fileCategories.first : ''; })),
-            DropdownButtonFormField<String>(key: ValueKey(field), value: value, isExpanded: true,
-                items: values.map((v) => DropdownMenuItem(value: v, child: Text(v.isEmpty ? 'सूचना हटाएँ' : v))).toList(),
-                onChanged: (v) => setDlg(() => value = v!)),
-            TextButton(onPressed: () => setDlg(() {
-              if (selected.length == candidates.length) { selected.clear(); }
-              else { selected.addAll(candidates.map((c) => c.id!)); }
-            }), child: Text(selected.length == candidates.length ? 'सभी हटाएँ' : 'दिख रहे सभी चुनें')),
-            Text('चयनित: ${selected.length} | बदलेंगे: $affected'),
-            Flexible(child: ListView.builder(shrinkWrap: true, itemCount: candidates.length, itemBuilder: (_, i) {
-              final c = candidates[i];
-              final old = CaseRegisterTools.fieldValue(c, field);
-              return CheckboxListTile(value: selected.contains(c.id),
-                  title: Text('${c.mukadmaNo} | ${c.crimeNo} | ${c.parties}'),
-                  subtitle: Text('${old.isEmpty ? "दर्ज नहीं" : old} → ${value.isEmpty ? "दर्ज नहीं" : value}'),
-                  onChanged: (v) => setDlg(() {
-                    if (v == true) { selected.add(c.id!); }
-                    else { selected.remove(c.id); }
-                  }));
-            })),
-          ])),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-            FilledButton(onPressed: affected == 0 ? null : () => Navigator.pop(ctx, true), child: const Text('पुष्टि व लागू करें')),
-          ],
-        );
-      }));
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) {
+            final values = field == 'file_category'
+                ? AppConstants.fileCategories
+                : ['', ...AppConstants.suchnaTypes];
+            final affected = candidates
+                .where(
+                  (c) =>
+                      selected.contains(c.id) &&
+                      CaseRegisterTools.fieldValue(c, field) != value,
+                )
+                .length;
+            return AlertDialog(
+              title: const Text('समूह संपादन — चयन व पूर्वावलोकन'),
+              content: SizedBox(
+                width: 500,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AppChoiceGroup<String>(
+                        id: 'bulk-field',
+                        label: 'क्या बदलना है?',
+                        value: field,
+                        options: const [
+                          AppChoiceOption(
+                            value: 'file_category',
+                            label: 'फाइल श्रेणी',
+                          ),
+                          AppChoiceOption(
+                            value: 'suchna_tag',
+                            label: 'सूचना का प्रकार',
+                          ),
+                        ],
+                        onChanged: (next) {
+                          if (next != null)
+                            setDlg(() {
+                              field = next;
+                              value = field == 'file_category'
+                                  ? AppConstants.fileCategories.first
+                                  : '';
+                            });
+                        },
+                      ),
+                      AppChoiceField<String>(
+                        id: 'bulk-value-$field',
+                        label: 'नया मान चुनें',
+                        value: value,
+                        options: values
+                            .map(
+                              (entry) => AppChoiceOption(
+                                value: entry,
+                                label: entry.isEmpty
+                                    ? 'सूचना हटाएँ'
+                                    : AppFieldRegistry.optionLabel(
+                                        field,
+                                        entry,
+                                      ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (next) {
+                          if (next != null) setDlg(() => value = next);
+                        },
+                      ),
+                      TextButton(
+                        onPressed: () => setDlg(() {
+                          if (selected.length == candidates.length) {
+                            selected.clear();
+                          } else {
+                            selected.addAll(candidates.map((c) => c.id!));
+                          }
+                        }),
+                        child: Text(
+                          selected.length == candidates.length
+                              ? 'सभी हटाएँ'
+                              : 'दिख रहे सभी चुनें',
+                        ),
+                      ),
+                      Text('चयनित: ${selected.length} | बदलेंगे: $affected'),
+                      ...List.generate(candidates.length, (i) {
+                        final c = candidates[i];
+                        final old = CaseRegisterTools.fieldValue(c, field);
+                        return CheckboxListTile(
+                          value: selected.contains(c.id),
+                          title: Text(
+                            '${c.mukadmaNo} | ${c.crimeNo} | ${c.parties}',
+                          ),
+                          subtitle: Text(
+                            '${old.isEmpty ? "दर्ज नहीं" : old} → ${value.isEmpty ? "दर्ज नहीं" : value}',
+                          ),
+                          onChanged: (v) => setDlg(() {
+                            if (v == true) {
+                              selected.add(c.id!);
+                            } else {
+                              selected.remove(c.id);
+                            }
+                          }),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('रद्द'),
+                ),
+                FilledButton(
+                  onPressed: affected == 0
+                      ? null
+                      : () => Navigator.pop(ctx, true),
+                  child: const Text('पुष्टि व लागू करें'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
       if (confirmed != true || !mounted) return;
-      final changed = await DatabaseHelper.instance.bulkEditCaseMetadata(field: field, value: value,
-          expectedValues: {for (final c in candidates) if (selected.contains(c.id)) c.id!: CaseRegisterTools.fieldValue(c, field)});
+      final changed = await DatabaseHelper.instance.bulkEditCaseMetadata(
+        field: field,
+        value: value,
+        expectedValues: {
+          for (final c in candidates)
+            if (selected.contains(c.id))
+              c.id!: CaseRegisterTools.fieldValue(c, field),
+        },
+      );
       if (!mounted) return;
       widget.onDataChanged();
       await _loadData();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$changed मुकदमों में बदलाव सुरक्षित हुआ।')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$changed मुकदमों में बदलाव सुरक्षित हुआ।')),
+        );
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('समूह बदलाव विफल। सूची ताज़ा करके पुनः प्रयास करें।')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('समूह बदलाव विफल। सूची ताज़ा करके पुनः प्रयास करें।'),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _bulkBusy = false);
@@ -597,132 +771,278 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _searchCtrl,
-                      decoration: InputDecoration(
-                        hintText: _draftsMode ? 'ड्राफ्ट का नाम, मुकदमा संख्या या पक्षकार खोजें...' : 'क्राइम नं., धारा, अभियुक्त या साक्षी खोजें...',
-                        prefixIcon: const Icon(Icons.search),
-                        isDense: true,
-                        border: const OutlineInputBorder(),
+    final active = !_draftsMode && !_archivedMode && !_recycleBinMode;
+    final count = _draftsMode ? _drafts.length : _visibleCases.length;
+    return CustomScrollView(
+      key: const ValueKey('screen-register'),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('register-search'),
+                        controller: _searchCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'मुकदमा खोजें',
+                          hintText: _draftsMode
+                              ? 'ड्राफ्ट, मुकदमा या पक्षकार'
+                              : 'नाम, अपराध संख्या या धारा',
+                          prefixIcon: const Icon(Icons.search),
+                        ),
+                        onChanged: (value) {
+                          _filter = _filter.copyWith(search: value);
+                          _scheduleSearchLoad();
+                        },
                       ),
-                      onChanged: (v) { _filter = _filter.copyWith(search: v); _scheduleSearchLoad(); },
                     ),
-                  ),
-                  if (!_draftsMode)
-                    IconButton(
-                      icon: Icon(_filter.ascending ? Icons.arrow_upward : Icons.arrow_downward),
-                      onPressed: () { setState(() => _filter = _filter.copyWith(ascending: !_filter.ascending)); _loadData(); },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
+                    if (!_draftsMode)
+                      IconButton(
+                        key: const ValueKey('register-sort'),
+                        tooltip: _filter.ascending
+                            ? 'नई तारीख पहले दिखाएँ'
+                            : 'पुरानी तारीख पहले दिखाएँ',
+                        icon: Icon(
+                          _filter.ascending
+                              ? Icons.arrow_upward
+                              : Icons.arrow_downward,
+                        ),
+                        onPressed: () {
+                          setState(
+                            () => _filter = _filter.copyWith(
+                              ascending: !_filter.ascending,
+                            ),
+                          );
+                          _loadData();
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'कौन-सी सूची?',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     ChoiceChip(
-                      label: const Text('मुकदमे'),
-                      selected: !_draftsMode && !_archivedMode && !_recycleBinMode,
+                      key: const ValueKey('register-view-active'),
+                      label: const Text('चालू मुकदमे'),
+                      showCheckmark: true,
+                      selected: active,
                       onSelected: (_) => _showCases(),
                     ),
                     ChoiceChip(
+                      key: const ValueKey('register-view-drafts'),
                       label: Text('ड्राफ्ट ($_draftCount)'),
+                      showCheckmark: true,
                       selected: _draftsMode,
                       onSelected: (_) => _showDrafts(),
                     ),
                     ChoiceChip(
-                      label: Text('आर्काइव ($_archivedCount)'),
+                      key: const ValueKey('register-view-archive'),
+                      label: Text('संग्रह ($_archivedCount)'),
+                      showCheckmark: true,
                       selected: _archivedMode,
                       onSelected: (_) => _showArchived(),
                     ),
                     ChoiceChip(
-                      label: Text('रीसायकल बिन ($_recycleBinCount)'),
+                      key: const ValueKey('register-view-deleted'),
+                      label: Text('हटाए हुए ($_recycleBinCount)'),
+                      showCheckmark: true,
                       selected: _recycleBinMode,
                       onSelected: (_) => _showRecycleBin(),
                     ),
-                    if (!_draftsMode && !_archivedMode && !_recycleBinMode) ...[
-                      _chip('सभी', 'all'), _chip('आज', 'today'), _chip('7 दिन', 'week'),
-                      _chip('15 दिन', 'days15'), _chip('पिछली तारीख़', 'overdue'),
-                      ActionChip(label: const Text('फ़िल्टर'), onPressed: _advancedFilters),
-                      FilterChip(label: const Text('अधूरी जानकारी'), selected: _missingOnly,
-                          onSelected: (v) => setState(() => _missingOnly = v)),
-                      ActionChip(label: const Text('Bulk Edit'), onPressed: _loading || _caseLoadError || _bulkBusy ? null : _bulkEdit),
-                      ActionChip(label: const Text('रीसेट'), onPressed: () { _searchCtrl.clear(); setState(() { _filter = const RegisterFilter(); _missingOnly = false; }); _loadData(); }),
-                    ],
                   ],
                 ),
-              ),
-            ],
+                if (active) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'पेशी की तारीख',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _chip('सभी', 'all'),
+                      _chip('आज', 'today'),
+                      _chip('7 दिन', 'week'),
+                      _chip('15 दिन', 'days15'),
+                      _chip('पिछली तारीख', 'overdue'),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  FilterChip(
+                    key: const ValueKey('register-missing-only'),
+                    label: const Text('अधूरी जानकारी'),
+                    showCheckmark: true,
+                    selected: _missingOnly,
+                    onSelected: (value) => setState(() => _missingOnly = value),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey('register-filters'),
+                        onPressed: _advancedFilters,
+                        icon: const Icon(Icons.filter_list),
+                        label: const Text('और फ़िल्टर'),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('register-reset'),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() {
+                            _filter = const RegisterFilter();
+                            _missingOnly = false;
+                          });
+                          _loadData();
+                        },
+                        icon: const Icon(Icons.restart_alt),
+                        label: const Text('फ़िल्टर हटाएँ'),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('register-bulk-edit'),
+                        onPressed: _loading || _caseLoadError || _bulkBusy
+                            ? null
+                            : _bulkEdit,
+                        icon: const Icon(Icons.checklist),
+                        label: const Text('कई मुकदमे बदलें'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 16),
+                if (!_loading && !_caseLoadError && !_draftLoadError)
+                  Text(
+                    '$count ${_draftsMode ? 'ड्राफ्ट' : 'मुकदमे'} मिले',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+              ],
+            ),
           ),
         ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _draftsMode
-                  ? _draftLoadError
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text('ड्राफ्ट लोड नहीं हो सके।'),
-                              TextButton(onPressed: _loadData, child: const Text('दोबारा प्रयास करें')),
-                            ],
-                          ),
-                        )
-                      : _drafts.isEmpty
-                          ? const Center(child: Text('अभी कोई ड्राफ्ट सुरक्षित नहीं है।'))
-                          : ListView.builder(
-                              padding: const EdgeInsets.all(12),
-                              itemCount: _drafts.length,
-                              itemBuilder: (_, i) => _draftCard(_drafts[i]),
-                            )
-                  : _caseLoadError
-                      ? Center(child: TextButton(onPressed: _loadData, child: const Text('सूची लोड नहीं हुई — पुनः प्रयास करें')))
-                      : _visibleCases.isEmpty
-                      ? const Center(child: Text('कोई मुकदमा नहीं मिला।'))
-                      : ListView.builder(
-                          padding: const EdgeInsets.all(12),
-                          itemCount: _visibleCases.length,
-                          itemBuilder: (_, i) => _card(_visibleCases[i]),
-                        ),
-        ),
+        if (_loading)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          )
+        else if (_draftsMode && _draftLoadError ||
+            !_draftsMode && _caseLoadError)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  const Text('सूची नहीं खुली।'),
+                  OutlinedButton.icon(
+                    onPressed: _loadData,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('फिर कोशिश करें'),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (count == 0)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                _draftsMode ? 'अभी कोई ड्राफ्ट नहीं है।' : 'इस खोज में कोई मुकदमा नहीं मिला। नाम या फ़िल्टर बदलकर देखें।',
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+            sliver: SliverList.builder(
+              itemCount: count,
+              itemBuilder: (_, index) => _draftsMode
+                  ? _draftCard(_drafts[index])
+                  : _card(_visibleCases[index]),
+            ),
+          ),
       ],
     );
   }
 
   Widget _chip(String label, String val) => Padding(
-        padding: const EdgeInsets.only(right: 6),
-        child: ChoiceChip(
-          label: Text(label), selected: _filter.preset == val,
-          onSelected: (_) { setState(() => _filter = _filter.copyWith(preset: val, clearDates: true)); _loadData(); },
-        ),
-      );
+    padding: const EdgeInsets.only(right: 6),
+    child: ChoiceChip(
+      key: ValueKey('register-date-$val'),
+      showCheckmark: true,
+      label: Text(label),
+      selected: _filter.preset == val,
+      onSelected: (_) {
+        setState(
+          () => _filter = _filter.copyWith(preset: val, clearDates: true),
+        );
+        _loadData();
+      },
+    ),
+  );
 
-  Future<String?> _askReason({required String title, required String label}) async {
+  Future<String?> _askReason({
+    required String title,
+    required String label,
+  }) async {
     final controller = TextEditingController();
+    String? error;
     final result = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(controller: controller, autofocus: true, maxLength: 1000, maxLines: 3,
-          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder())),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द करें')),
-          FilledButton(onPressed: () {
-            final value = controller.text.trim();
-            if (value.isNotEmpty && value.length <= 1000) Navigator.pop(ctx, value);
-          }, child: const Text('जारी रखें')),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(
+            child: TextField(
+              key: const ValueKey('register-change-reason'),
+              controller: controller,
+              autofocus: true,
+              maxLength: 1000,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: label,
+                errorText: error,
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (_) {
+                if (error != null) update(() => error = null);
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द करें'),
+            ),
+            FilledButton(
+              key: const ValueKey('register-confirm-change'),
+              onPressed: () {
+                final value = controller.text.trim();
+                if (value.isEmpty || value.length > 1000) {
+                  update(() => error = 'कारण लिखें। अधिकतम 1000 अक्षर रखें।');
+                  return;
+                }
+                Navigator.pop(ctx, value);
+              },
+              child: const Text('जारी रखें'),
+            ),
+          ],
+        ),
       ),
     );
     controller.dispose();
@@ -731,49 +1051,91 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   Future<void> _archiveCase(CaseModel c) async {
     if (c.id == null) return;
-    final reason = await _askReason(title: 'निस्तारित मुकदमा आर्काइव करें', label: 'आर्काइव का कारण *');
+    final reason = await _askReason(
+      title: 'निस्तारित मुकदमा संग्रह में रखें',
+      label: 'संग्रह में रखने का कारण *',
+    );
     if (reason == null || !mounted) return;
     try {
       await DatabaseHelper.instance.archiveCase(c.id!, reason: reason);
-      widget.onDataChanged(); await _loadData(); await _loadDraftCount();
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('मुकदमा आर्काइव नहीं हुआ: $e')));
+      widget.onDataChanged();
+      await _loadData();
+      await _loadDraftCount();
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('मुकदमा संग्रह में नहीं रखा जा सका। फिर कोशिश करें।'),
+          ),
+        );
     }
   }
 
   Future<void> _unarchiveCase(CaseModel c) async {
     if (c.id == null) return;
-    final reason = await _askReason(title: 'आर्काइव से वापस लाएँ', label: 'वापस लाने का कारण *');
+    final reason = await _askReason(
+      title: 'संग्रह से वापस लाएँ',
+      label: 'वापस लाने का कारण *',
+    );
     if (reason == null || !mounted) return;
     try {
       await DatabaseHelper.instance.unarchiveCase(c.id!, reason: reason);
-      widget.onDataChanged(); await _loadData(); await _loadDraftCount();
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('आर्काइव से वापस नहीं आया: $e')));
+      widget.onDataChanged();
+      await _loadData();
+      await _loadDraftCount();
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('मुकदमा संग्रह से वापस नहीं आया। फिर कोशिश करें।'),
+          ),
+        );
     }
   }
 
   Future<void> _moveCaseToRecycleBin(CaseModel c) async {
     if (c.id == null) return;
-    final reason = await _askReason(title: 'मुकदमा रीसायकल बिन में भेजें', label: 'हटाने का कारण *');
+    final reason = await _askReason(
+      title: 'मुकदमा हटाए हुए में रखें',
+      label: 'हटाने का कारण *',
+    );
     if (reason == null || !mounted) return;
     try {
       await DatabaseHelper.instance.deleteCase(c.id!, reason: reason);
-      widget.onDataChanged(); await _loadData(); await _loadDraftCount();
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('मुकदमा रीसायकल बिन में नहीं गया: $e')));
+      widget.onDataChanged();
+      await _loadData();
+      await _loadDraftCount();
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'मुकदमा हटाए हुए में नहीं रखा जा सका। फिर कोशिश करें।',
+            ),
+          ),
+        );
     }
   }
 
   Future<void> _restoreCase(CaseModel c) async {
     if (c.id == null) return;
-    final reason = await _askReason(title: 'रीसायकल बिन से Restore करें', label: 'Restore का कारण *');
+    final reason = await _askReason(
+      title: 'हटाया हुआ मुकदमा वापस लाएँ',
+      label: 'वापस लाने का कारण *',
+    );
     if (reason == null || !mounted) return;
     try {
       await DatabaseHelper.instance.restoreCase(c.id!, reason: reason);
-      widget.onDataChanged(); await _loadData(); await _loadDraftCount();
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Restore नहीं हुआ: $e')));
+      widget.onDataChanged();
+      await _loadData();
+      await _loadDraftCount();
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('मुकदमा वापस नहीं आया। फिर कोशिश करें।'),
+          ),
+        );
     }
   }
 
@@ -787,23 +1149,49 @@ class _RegisterScreenState extends State<RegisterScreen> {
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('मुकदमा स्थायी रूप से हटाएँ?'),
           content: SingleChildScrollView(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              const Text('यह क्रिया वापस नहीं होगी। केस, सुनवाई, गवाह, आरोपी और अटैचमेंट स्थायी रूप से हटेंगे। Audit रिकॉर्ड बना रहेगा।'),
-              const SizedBox(height: 10),
-              TextField(controller: phraseCtrl,
-                decoration: const InputDecoration(labelText: 'पुष्टि के लिए PERMANENTLY DELETE लिखें', border: OutlineInputBorder()),
-                onChanged: (_) => setDlg(() {})),
-              const SizedBox(height: 10),
-              TextField(controller: reasonCtrl, maxLength: 1000, maxLines: 2,
-                decoration: const InputDecoration(labelText: 'स्थायी हटाने का कारण *', border: OutlineInputBorder()),
-                onChanged: (_) => setDlg(() {})),
-            ]),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'यह बदलाव वापस नहीं होगा। मुकदमा, कार्यवाही, साक्षी, अभियुक्त और जुड़े दस्तावेज स्थायी रूप से हटेंगे। बदलावों का इतिहास सुरक्षित रहेगा।',
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phraseCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'पुष्टि के लिए PERMANENTLY DELETE लिखें',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setDlg(() {}),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: reasonCtrl,
+                  maxLength: 1000,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'स्थायी हटाने का कारण *',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setDlg(() {}),
+                ),
+              ],
+            ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द करें')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द करें'),
+            ),
             FilledButton(
-              onPressed: phraseCtrl.text.trim() == 'PERMANENTLY DELETE' && reasonCtrl.text.trim().isNotEmpty
-                  ? () => Navigator.pop(ctx, {'phrase': phraseCtrl.text.trim(), 'reason': reasonCtrl.text.trim()})
+              onPressed:
+                  phraseCtrl.text.trim() == 'PERMANENTLY DELETE' &&
+                      reasonCtrl.text.trim().isNotEmpty
+                  ? () => Navigator.pop(ctx, {
+                      'phrase': phraseCtrl.text.trim(),
+                      'reason': reasonCtrl.text.trim(),
+                    })
                   : null,
               child: const Text('स्थायी रूप से हटाएँ'),
             ),
@@ -811,17 +1199,27 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ),
       ),
     );
-    phraseCtrl.dispose(); reasonCtrl.dispose();
+    phraseCtrl.dispose();
+    reasonCtrl.dispose();
     if (result == null || !mounted) {
       return;
     }
     try {
-      await DatabaseHelper.instance.purgeCase(c.id!,
-        confirmationPhrase: result['phrase']!, reason: result['reason']!);
-      widget.onDataChanged(); await _loadData(); await _loadDraftCount();
+      await DatabaseHelper.instance.purgeCase(
+        c.id!,
+        confirmationPhrase: result['phrase']!,
+        reason: result['reason']!,
+      );
+      widget.onDataChanged();
+      await _loadData();
+      await _loadDraftCount();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('मुकदमा और संबंधित फ़ाइलें स्थायी रूप से हटा दी गईं।')),
+          const SnackBar(
+            content: Text(
+              'मुकदमा और संबंधित फ़ाइलें स्थायी रूप से हटा दी गईं।',
+            ),
+          ),
         );
       }
     } catch (e) {
@@ -837,89 +1235,340 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final inSuchna = c.suchnaTag.isNotEmpty;
     final missing = CaseRegisterTools.missingFields(c);
     final isLiveList = !_draftsMode && !_archivedMode && !_recycleBinMode;
-    final canArchive = AppConstants.disposalOptions.contains(c.disposalStatus) && c.disposalStatus != 'लंबित';
+    final canArchive =
+        AppConstants.disposalOptions.contains(c.disposalStatus) &&
+        c.disposalStatus != 'लंबित';
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Chip(label: Text(c.courtName), visualDensity: VisualDensity.compact),
-            const SizedBox(width: 6),
-            Chip(label: Text(c.custodyStatus), visualDensity: VisualDensity.compact),
-            if (_archivedMode) const Chip(label: Text('आर्काइव')),
-            if (_recycleBinMode) const Chip(label: Text('रीसायकल बिन')),
-            const Spacer(),
-            Text(CaseRegisterTools.validDate(c.nextDate) ? AppConstants.formatDisplayDate(c.nextDate) : 'तिथि अज्ञात',
-              style: const TextStyle(fontWeight: FontWeight.bold, color: AppConstants.accentColor)),
-          ]),
-          if (inSuchna) Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Chip(
-              avatar: const Icon(Icons.check_circle, size: 16, color: Colors.green),
-              label: Text('सूचना: ${c.suchnaTag}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-              backgroundColor: Colors.green.shade50, visualDensity: VisualDensity.compact),
-          ),
-          if (c.parties.isNotEmpty) Text(c.parties, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-          Text('मु.सं. ${c.mukadmaNo} | अ.सं. ${c.crimeNo} (${c.year}) | ${c.sections}'),
-          Text('स्टेज: ${c.caseStage} | स्थिति: ${c.disposalStatus}'),
-          if (missing.isNotEmpty) Text('अधूरी जानकारी: ${missing.join(', ')}', style: const TextStyle(color: Colors.deepOrange)),
-          Wrap(spacing: 6, runSpacing: 4, children: [
-            Chip(label: Text('प्राथमिकता: ${c.priorityLabel}'), visualDensity: VisualDensity.compact),
-            if (c.disposalStatus == 'लंबित') Chip(label: Text('लंबित अवधि: ${c.pendingAgeLabel()}'), visualDensity: VisualDensity.compact),
-          ]),
-          if (c.priorityReason.isNotEmpty) Text('प्राथमिकता का कारण: ${c.priorityReason}', maxLines: 2, overflow: TextOverflow.ellipsis),
-          const Divider(),
-          Wrap(spacing: 8, runSpacing: 6, children: [
-            FilledButton.tonal(
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CaseDetailScreen(
-                caseItem: c, onUpdated: () { widget.onDataChanged(); _loadData(); },
-              ))),
-              child: const Text('पत्रावली / गवाह')),
-            if (isLiveList) ...[
-              FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: inSuchna ? Colors.green.shade100 : Colors.amber.shade100,
-                  foregroundColor: inSuchna ? Colors.green.shade900 : Colors.brown.shade900),
-                onPressed: () => _openSuchnaPicker(c),
-                icon: Icon(inSuchna ? Icons.check : Icons.assignment_add, size: 16),
-                label: Text(inSuchna ? 'सूचना बदलें ✓' : 'सूचना जोड़ें')),
-              if (inSuchna) IconButton(
-                tooltip: 'सूचना से हटाएँ',
-                icon: const Icon(Icons.remove_circle_outline, color: Colors.red),
-                onPressed: () => _clearSuchnaTag(c)),
-              OutlinedButton(
-                onPressed: () async {
-                  final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => CaseFormScreen(existingCase: c)));
-                  if (saved == true) { widget.onDataChanged(); _loadData(); }
-                },
-                child: const Text('एडिट')),
-              if (canArchive) OutlinedButton.icon(
-                onPressed: () => _archiveCase(c),
-                icon: const Icon(Icons.archive_outlined), label: const Text('आर्काइव')),
-              OutlinedButton.icon(
-                onPressed: () => _moveCaseToRecycleBin(c),
-                icon: const Icon(Icons.delete_outline), label: const Text('रीसायकल बिन')),
-            ],
-            if (_archivedMode) ...[
-              OutlinedButton.icon(
-                onPressed: () => _unarchiveCase(c),
-                icon: const Icon(Icons.unarchive_outlined), label: const Text('आर्काइव से वापस')),
-              OutlinedButton.icon(
-                onPressed: () => _moveCaseToRecycleBin(c),
-                icon: const Icon(Icons.delete_outline), label: const Text('रीसायकल बिन')),
-            ],
-            if (_recycleBinMode) ...[
-              FilledButton.icon(
-                onPressed: () => _restoreCase(c),
-                icon: const Icon(Icons.restore), label: const Text('Restore')),
-              OutlinedButton.icon(
-                onPressed: () => _purgeCase(c),
-                icon: const Icon(Icons.delete_forever), label: const Text('स्थायी हटाएँ')),
-            ],
-          ]),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Chip(label: Text(c.courtName)),
+                const SizedBox(width: 6),
+                Chip(
+                  label: Text(c.custodyStatus),
+                  visualDensity: VisualDensity.compact,
+                ),
+                if (_archivedMode) const Chip(label: Text('संग्रह')),
+                if (_recycleBinMode) const Chip(label: Text('हटाए हुए')),
+                Text(
+                  CaseRegisterTools.validDate(c.nextDate)
+                      ? AppConstants.formatDisplayDate(c.nextDate)
+                      : 'तिथि अज्ञात',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ],
+            ),
+            if (inSuchna)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Chip(
+                  avatar: Icon(
+                    Icons.check_circle,
+                    size: 20,
+                    color: Theme.of(context).colorScheme.onSecondaryContainer,
+                  ),
+                  label: Text(
+                    'सूचना: ${c.suchnaTag}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  backgroundColor: Theme.of(context)
+                      .colorScheme
+                      .secondaryContainer,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            if (c.parties.isNotEmpty)
+              Text(
+                c.parties,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            Text(
+              'मु.सं. ${c.mukadmaNo} | अ.सं. ${c.crimeNo} (${c.year}) | ${c.sections}',
+            ),
+            Text(
+              'कार्यवाही: ${AppFieldRegistry.optionLabel('stage', c.caseStage)} | स्थिति: ${c.disposalStatus}',
+            ),
+            if (missing.isNotEmpty)
+              Text(
+                'अधूरी जानकारी: ${missing.join(', ')}',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                Chip(
+                  label: Text('प्राथमिकता: ${c.priorityLabel}'),
+                  visualDensity: VisualDensity.compact,
+                ),
+                if (c.disposalStatus == 'लंबित')
+                  Chip(
+                    label: Text('लंबित अवधि: ${c.pendingAgeLabel()}'),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+            if (c.priorityReason.isNotEmpty)
+              Text(
+                'प्राथमिकता का कारण: ${c.priorityReason}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            const Divider(),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilledButton.tonal(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CaseDetailScreen(
+                        caseItem: c,
+                        onUpdated: () {
+                          widget.onDataChanged();
+                          _loadData();
+                        },
+                      ),
+                    ),
+                  ),
+                  child: const Text('मुकदमा खोलें'),
+                ),
+                if (isLiveList) ...[
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Theme.of(context)
+                          .colorScheme
+                          .secondaryContainer,
+                      foregroundColor: Theme.of(context)
+                          .colorScheme
+                          .onSecondaryContainer,
+                    ),
+                    onPressed: () => _openSuchnaPicker(c),
+                    icon: Icon(
+                      inSuchna ? Icons.check : Icons.assignment_add,
+                      size: 16,
+                    ),
+                    label: Text(inSuchna ? 'सूचना बदलें ✓' : 'सूचना जोड़ें'),
+                  ),
+                  if (inSuchna)
+                    IconButton(
+                      tooltip: 'सूचना से हटाएँ',
+                      icon: Icon(
+                        Icons.remove_circle_outline,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      onPressed: () => _clearSuchnaTag(c),
+                    ),
+                  OutlinedButton(
+                    onPressed: () async {
+                      final saved = await Navigator.push<bool>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => CaseFormScreen(existingCase: c),
+                        ),
+                      );
+                      if (saved == true) {
+                        widget.onDataChanged();
+                        _loadData();
+                      }
+                    },
+                    child: const Text('बदलें'),
+                  ),
+                  if (canArchive)
+                    OutlinedButton.icon(
+                      onPressed: () => _archiveCase(c),
+                      icon: const Icon(Icons.archive_outlined),
+                      label: const Text('संग्रह में रखें'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: () => _moveCaseToRecycleBin(c),
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('हटाए हुए में रखें'),
+                  ),
+                ],
+                if (_archivedMode) ...[
+                  OutlinedButton.icon(
+                    onPressed: () => _unarchiveCase(c),
+                    icon: const Icon(Icons.unarchive_outlined),
+                    label: const Text('संग्रह से वापस लाएँ'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _moveCaseToRecycleBin(c),
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('हटाए हुए में रखें'),
+                  ),
+                ],
+                if (_recycleBinMode) ...[
+                  FilledButton.icon(
+                    onPressed: () => _restoreCase(c),
+                    icon: const Icon(Icons.restore),
+                    label: const Text('वापस लाएँ'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _purgeCase(c),
+                    icon: const Icon(Icons.delete_forever),
+                    label: const Text('स्थायी हटाएँ'),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _RegisterFiltersDialog extends StatefulWidget {
+  const _RegisterFiltersDialog({required this.initialFilter});
+
+  final RegisterFilter initialFilter;
+
+  @override
+  State<_RegisterFiltersDialog> createState() => _RegisterFiltersDialogState();
+}
+
+class _RegisterFiltersDialogState extends State<_RegisterFiltersDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController thana, court, year, from, to;
+  String? stage;
+
+  @override
+  void initState() {
+    super.initState();
+    final filter = widget.initialFilter;
+    thana = TextEditingController(text: filter.thana ?? '');
+    court = TextEditingController(text: filter.courtName ?? '');
+    year = TextEditingController(text: filter.year?.toString() ?? '');
+    from = TextEditingController(text: filter.dateFrom ?? '');
+    to = TextEditingController(text: filter.dateTo ?? '');
+    stage = filter.caseStage?.isNotEmpty == true ? filter.caseStage : null;
+  }
+
+  @override
+  void dispose() {
+    // Dispose with the route's widget, after all closing frames complete.
+    for (final controller in [thana, court, year, from, to]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('मुकदमे छाँटें'),
+    content: SingleChildScrollView(
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: thana,
+              decoration: const InputDecoration(labelText: 'थाना (पूरा नाम)'),
+            ),
+            TextFormField(
+              controller: court,
+              decoration: const InputDecoration(
+                labelText: 'न्यायालय (पूरा नाम)',
+              ),
+            ),
+            AppChoiceGroup<String>(
+              id: 'register-stage',
+              label: AppFieldRegistry.label('stage'),
+              value: stage,
+              allowClear: true,
+              options: AppConstants.stages
+                  .map(
+                    (value) => AppChoiceOption(
+                      value: value,
+                      label: AppFieldRegistry.optionLabel('stage', value),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) => setState(() => stage = value),
+            ),
+            TextFormField(
+              controller: year,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'वर्ष'),
+              validator: (v) =>
+                  v == null ||
+                      v.trim().isEmpty ||
+                      CaseRegisterTools.validYear(int.tryParse(v.trim()))
+                  ? null
+                  : 'वैध वर्ष लिखें',
+            ),
+            for (final entry in {
+              'तिथि से (YYYY-MM-DD)': from,
+              'तिथि तक (YYYY-MM-DD)': to,
+            }.entries)
+              TextFormField(
+                controller: entry.value,
+                decoration: InputDecoration(labelText: entry.key),
+                validator: (v) {
+                  if (v != null &&
+                      v.trim().isNotEmpty &&
+                      !CaseRegisterTools.validDate(v.trim()))
+                    return 'वैध तारीख लिखें';
+                  if (from.text.trim().isNotEmpty &&
+                      to.text.trim().isNotEmpty &&
+                      from.text.trim().compareTo(to.text.trim()) > 0)
+                    return 'तिथि क्रम गलत है';
+                  return null;
+                },
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('रद्द'),
+      ),
+      FilledButton(
+        key: const ValueKey('register-apply-filters'),
+        onPressed: () {
+          if (!_formKey.currentState!.validate()) return;
+          Navigator.pop(
+            context,
+            RegisterFilter(
+              search: widget.initialFilter.search,
+              thana: thana.text.trim(),
+              courtName: court.text.trim(),
+              caseStage: stage,
+              year: int.tryParse(year.text.trim()),
+              dateFrom: from.text.trim(),
+              dateTo: to.text.trim(),
+              ascending: widget.initialFilter.ascending,
+              fileCategory: widget.initialFilter.fileCategory,
+              custodyStatus: widget.initialFilter.custodyStatus,
+              disposalStatus: widget.initialFilter.disposalStatus,
+              summonStatus: widget.initialFilter.summonStatus,
+            ),
+          );
+        },
+        child: const Text('लागू करें'),
+      ),
+    ],
+  );
 }

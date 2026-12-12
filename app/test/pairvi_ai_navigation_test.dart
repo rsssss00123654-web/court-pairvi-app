@@ -1,4 +1,5 @@
 import 'package:court_pairvi_register/main.dart';
+import 'package:court_pairvi_register/ui/app_actions.dart';
 import 'package:court_pairvi_register/models/witness_overview.dart';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
 import 'package:court_pairvi_register/screens/register_screen.dart';
@@ -15,6 +16,7 @@ Future<void> pumpUntil(
   // Loading indicators can legitimately animate behind navigation. Wait for
   // the state being asserted, not for every animation in the app to stop.
   await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
   for (var frame = 0; frame < 40 && !ready(); frame++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
@@ -22,6 +24,10 @@ Future<void> pumpUntil(
 }
 
 Future<void> scrollToAiControl(WidgetTester tester, Finder target) async {
+  // Finish a possible route transition before finding its final viewport.
+  // A closed review dialog can stop painting before its barrier is removed.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
   if (target.evaluate().isEmpty) {
     await tester.scrollUntilVisible(
       target,
@@ -34,9 +40,10 @@ Future<void> scrollToAiControl(WidgetTester tester, Finder target) async {
           .first,
       maxScrolls: 20,
     );
-  } else {
-    await tester.ensureVisible(target);
   }
+  // Re-center after layout changes (for example a busy indicator disappearing).
+  // The default edge alignment can leave the tile under the app bar.
+  await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
   await pumpUntil(
     tester,
     () => target.hitTestable().evaluate().isNotEmpty,
@@ -57,22 +64,23 @@ Future<void> proposeLocalCommand(WidgetTester tester, String command) async {
   );
   expect(find.byType(PairviAiScreen), findsOneWidget);
   await tester.enterText(input, command);
-  final local = find.text('स्थानीय निर्देश समझें');
+  final local = find.byKey(const ValueKey('pairvi-ai-local-submit'));
   await scrollToAiControl(tester, local);
   await tester.tap(local);
-  await pumpUntil(
-    tester,
-    () => find.text('प्रस्तावित कार्य की पुष्टि करें।').evaluate().isNotEmpty,
-    reason: 'Local navigation proposal did not appear',
-  );
+  await tester.pump();
+  // Proposal controls are built lazily below the expanded voice choices.
+  final confirm = find.byKey(const ValueKey('pairvi-ai-confirm-action'));
+  await scrollToAiControl(tester, confirm);
+  expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
 }
 
 Future<void> confirmAction(WidgetTester tester, String label) async {
-  final button = find.descendant(
-    of: find.byType(FilledButton),
-    matching: find.textContaining(label),
-  );
+  final button = find.byKey(const ValueKey('pairvi-ai-confirm-action'));
   await scrollToAiControl(tester, button);
+  expect(
+    find.descendant(of: button, matching: find.textContaining(label)),
+    findsOneWidget,
+  );
   await tester.tap(button);
   await pumpUntil(
     tester,
@@ -110,7 +118,7 @@ void main() {
 
       await proposeLocalCommand(tester, 'अधूरे रिकॉर्ड');
       expect(find.byType(RegisterScreen), findsNothing);
-      await confirmAction(tester, 'अधूरे रिकॉर्ड की जाँच');
+      await confirmAction(tester, AppActionRegistry.label('case.incomplete'));
       final incomplete = tester.widget<RegisterScreen>(
         find.byType(RegisterScreen),
       );
@@ -148,12 +156,23 @@ void main() {
     );
 
     await proposeLocalCommand(tester, 'खोजें: 123/2026');
-    await confirmAction(tester, 'रजिस्टर में खोजें');
+    await confirmAction(tester, AppActionRegistry.label('case.search'));
     final filter = tester
         .widget<RegisterScreen>(find.byType(RegisterScreen))
         .initialFilter;
     expect(filter.search, '123/2026');
     expect(filter.preset, 'all');
+
+    // The displayed search action opens a clean register even without a query.
+    await proposeLocalCommand(tester, AppActionRegistry.label('case.search'));
+    await confirmAction(tester, AppActionRegistry.label('case.search'));
+    expect(
+      tester
+          .widget<RegisterScreen>(find.byType(RegisterScreen))
+          .initialFilter
+          .search,
+      isEmpty,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -191,7 +210,7 @@ void main() {
       ),
     );
     await tester.enterText(find.byType(TextField), 'नया केस जोड़ें');
-    final local = find.text('स्थानीय निर्देश समझें');
+    final local = find.byKey(const ValueKey('pairvi-ai-local-submit'));
     await scrollToAiControl(tester, local);
     await tester.tap(local);
     await tester.pump();

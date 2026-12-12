@@ -4,11 +4,13 @@
 
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+
 import '../database/database_helper.dart';
 import '../utils/portable_backup_service.dart';
 import '../services/backup_restore_file_service.dart';
@@ -20,6 +22,8 @@ import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
 import '../utils/pdf_report_helper.dart';
 import '../widgets/app_update_card.dart';
+import '../ui/app_actions.dart';
+import '../ui/app_choices.dart';
 
 class BackupScreen extends StatefulWidget {
   final VoidCallback onDataChanged;
@@ -67,7 +71,6 @@ class _BackupScreenState extends State<BackupScreen> {
     }
   }
 
-
   String _formatBackupTimestamp(String? value) {
     final parsed = DateTime.tryParse(value ?? '');
     return parsed == null
@@ -93,12 +96,16 @@ class _BackupScreenState extends State<BackupScreen> {
             width: double.maxFinite,
             height: 300,
             child: ListView(
-              children: files.map((file) => ListTile(
-                leading: const Icon(Icons.lock_outline),
-                title: Text(file.uri.pathSegments.last),
-                subtitle: const Text('Verified encrypted local copy'),
-                onTap: () => Navigator.pop(dialogContext, file),
-              )).toList(),
+              children: files
+                  .map(
+                    (file) => ListTile(
+                      leading: const Icon(Icons.lock_outline),
+                      title: Text(file.uri.pathSegments.last),
+                      subtitle: const Text('Verified encrypted local copy'),
+                      onTap: () => Navigator.pop(dialogContext, file),
+                    ),
+                  )
+                  .toList(),
             ),
           ),
           actions: [
@@ -129,23 +136,32 @@ class _BackupScreenState extends State<BackupScreen> {
     setState(() => _busy = true);
     try {
       final cases = await DatabaseHelper.instance.getAllCases();
-      if (cases.isEmpty) { _snack('कोई केस उपलब्ध नहीं है।'); return; }
+      if (cases.isEmpty) {
+        _snack('कोई केस उपलब्ध नहीं है।');
+        return;
+      }
       await DatabaseHelper.instance.recordAuditEvent(
         eventType: 'export.csv',
         entityType: 'backup',
         details: {'case_count': cases.length, 'format': 'csv'},
       );
-      final rows = <List<dynamic>>[CaseModel.csvHeaders, ...cases.map((c) => c.toCsvRow())];
+      final rows = <List<dynamic>>[
+        CaseModel.csvHeaders,
+        ...cases.map((c) => c.toCsvRow()),
+      ];
       final csvText = '\uFEFF${const ListToCsvConverter().convert(rows)}';
       final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/court_pairvi_register_${AppConstants.todayYmd()}.csv');
+      final file = File(
+        '${dir.path}/court_pairvi_register_${AppConstants.todayYmd()}.csv',
+      );
       await file.writeAsString(csvText, encoding: utf8);
-      await Share.shareXFiles([XFile(file.path)], subject: 'कोर्ट पैरवी रजिस्टर बैकअप');
+      await Share.shareXFiles([
+        XFile(file.path),
+      ], subject: 'कोर्ट पैरवी रजिस्टर बैकअप');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
-
 
   Future<List<PairviTask>> _getPendingReminderTasksForRestore() async {
     const pageSize = 500;
@@ -175,18 +191,27 @@ class _BackupScreenState extends State<BackupScreen> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(restore ? 'एन्क्रिप्टेड बैकअप Restore' : 'एन्क्रिप्टेड पूर्ण बैकअप'),
+        title: Text(
+          restore ? 'एन्क्रिप्टेड बैकअप Restore' : 'एन्क्रिप्टेड पूर्ण बैकअप',
+        ),
         content: TextField(
           obscureText: true,
           onChanged: (value) => password = value,
           decoration: const InputDecoration(
             labelText: 'पासवर्ड (कम से कम 12 अक्षर)',
-            helperText: 'Restore के लिए वही पासवर्ड डालें जो बैकअप बनाते समय रखा था।',
+            helperText:
+                'Restore के लिए वही पासवर्ड डालें जो बैकअप बनाते समय रखा था।',
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('जारी रखें')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('जारी रखें'),
+          ),
         ],
       ),
     );
@@ -230,7 +255,9 @@ class _BackupScreenState extends State<BackupScreen> {
         final selectedFile = stagedRestoreFile;
         final destinationEmpty = await FullBackup.isRegisterEmpty();
         if (!destinationEmpty) {
-          _snack('इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।');
+          _snack(
+            'इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।',
+          );
           return;
         }
         final inspection = await PortableBackupService.instance.inspect(
@@ -292,11 +319,13 @@ class _BackupScreenState extends State<BackupScreen> {
           }
         }
 
-        _snack(!remindersReady
-            ? 'बैकअप Restore हो गया। कुछ कार्य रिमाइंडर फिर से सेट नहीं हो सके; Notification अनुमति और समय जाँचें।'
-            : reminderTasks.isEmpty
-                ? 'एन्क्रिप्टेड बैकअप Restore हो गया। कोई लंबित कार्य रिमाइंडर नहीं था।'
-                : 'एन्क्रिप्टेड बैकअप Restore हो गया और कार्य रिमाइंडर फिर से सेट हो गए।');
+        _snack(
+          !remindersReady
+              ? 'बैकअप Restore हो गया। कुछ कार्य रिमाइंडर फिर से सेट नहीं हो सके; Notification अनुमति और समय जाँचें।'
+              : reminderTasks.isEmpty
+              ? 'एन्क्रिप्टेड बैकअप Restore हो गया। कोई लंबित कार्य रिमाइंडर नहीं था।'
+              : 'एन्क्रिप्टेड बैकअप Restore हो गया और कार्य रिमाइंडर फिर से सेट हो गए।',
+        );
       } else {
         final file = await PortableBackupService.instance.export(password);
         if (!mounted) return;
@@ -329,12 +358,15 @@ class _BackupScreenState extends State<BackupScreen> {
         type: FileType.custom,
         allowedExtensions: ['csv'],
       );
-      if (!mounted || picked == null || picked.files.isEmpty ||
+      if (!mounted ||
+          picked == null ||
+          picked.files.isEmpty ||
           picked.files.single.path == null) {
         return;
       }
 
-      final raw = await File(picked.files.single.path!).readAsString(encoding: utf8);
+      final raw = await File(picked.files.single.path!)
+          .readAsString(encoding: utf8);
       final clean = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
       final rows = const CsvToListConverter().convert(clean);
 
@@ -348,8 +380,15 @@ class _BackupScreenState extends State<BackupScreen> {
           .toList();
 
       const requiredHeaders = [
-        'thana', 'mukadma_no', 'crime_no', 'year', 'sections',
-        'parties', 'court_name', 'case_stage', 'next_date',
+        'thana',
+        'mukadma_no',
+        'crime_no',
+        'year',
+        'sections',
+        'parties',
+        'court_name',
+        'case_stage',
+        'next_date',
       ];
 
       if (headers.toSet().length != headers.length ||
@@ -402,13 +441,21 @@ class _BackupScreenState extends State<BackupScreen> {
       List<CaseModel> list;
       String title;
       if (mode == 'today') {
-        list = await DatabaseHelper.instance.getFilteredCases(dateFrom: AppConstants.todayYmd(), dateTo: AppConstants.todayYmd());
+        list = await DatabaseHelper.instance.getFilteredCases(
+          dateFrom: AppConstants.todayYmd(),
+          dateTo: AppConstants.todayYmd(),
+        );
         title = 'Today Cause List';
       } else if (mode == 'week') {
-        list = await DatabaseHelper.instance.getFilteredCases(dateFrom: AppConstants.todayYmd(), dateTo: AppConstants.addDaysYmd(7));
+        list = await DatabaseHelper.instance.getFilteredCases(
+          dateFrom: AppConstants.todayYmd(),
+          dateTo: AppConstants.addDaysYmd(7),
+        );
         title = 'Next 7 Days Cause List';
       } else {
-        list = await DatabaseHelper.instance.getFilteredCases(fileCategory: 'Operation Conviction');
+        list = await DatabaseHelper.instance.getFilteredCases(
+          fileCategory: 'Operation Conviction',
+        );
         title = 'Operation Conviction Progress';
       }
       await DatabaseHelper.instance.recordAuditEvent(
@@ -510,7 +557,11 @@ class _BackupScreenState extends State<BackupScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.health_and_safety_outlined),
-              label: Text(_healthCheckRunning ? 'जाँच जारी है...' : 'स्वास्थ्य जाँच चलाएँ'),
+              label: Text(
+                _healthCheckRunning
+                    ? 'जाँच जारी है...'
+                    : 'स्वास्थ्य जाँच चलाएँ',
+              ),
             ),
             if (_healthCheckResults != null) ...[
               const Divider(),
@@ -527,7 +578,8 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   void _snack(String msg) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    if (mounted)
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   @override
@@ -545,14 +597,27 @@ class _BackupScreenState extends State<BackupScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('वन-क्लिक PDF रिपोर्ट (Cause List / Progress)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const Text(
+                  'सूची की PDF बनाएँ',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 8),
                 Wrap(
-                  spacing: 8, runSpacing: 8,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    FilledButton(onPressed: _busy ? null : () => _exportPdf('today'), child: const Text('आज की कॉज़-लिस्ट PDF')),
-                    OutlinedButton(onPressed: _busy ? null : () => _exportPdf('week'), child: const Text('7 दिन की सूची PDF')),
-                    OutlinedButton(onPressed: _busy ? null : () => _exportPdf('op'), child: const Text('Operation Conviction PDF')),
+                    FilledButton(
+                      onPressed: _busy ? null : () => _exportPdf('today'),
+                      child: const Text('आज की पेशी की PDF'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _exportPdf('week'),
+                      child: const Text('7 दिन की सूची PDF'),
+                    ),
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _exportPdf('op'),
+                      child: const Text('Operation Conviction PDF'),
+                    ),
                   ],
                 ),
               ],
@@ -566,13 +631,21 @@ class _BackupScreenState extends State<BackupScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('दैनिक सुबह का अलर्ट (Local Notification)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const Text(
+                  'सुबह का रिमाइंडर',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 8),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     OutlinedButton(
                       onPressed: () async {
-                        final t = await showTimePicker(context: context, initialTime: _alertTime);
+                        final t = await showTimePicker(
+                          context: context,
+                          initialTime: _alertTime,
+                        );
                         if (!mounted) return;
                         if (t != null) setState(() => _alertTime = t);
                       },
@@ -583,13 +656,16 @@ class _BackupScreenState extends State<BackupScreen> {
                       onPressed: () async {
                         final alertTime = _alertTime;
                         final alertTimeLabel = alertTime.format(context);
-                        final sum = await DatabaseHelper.instance.getDashboardSummary();
+                        final sum = await DatabaseHelper.instance
+                            .getDashboardSummary();
                         if (!mounted) return;
                         try {
-                          final scheduled = await NotificationHelper.scheduleDailyMorningReminder(
-                            hour: alertTime.hour, minute: alertTime.minute,
-                            todayCaseCount: sum.todayCount,
-                          );
+                          final scheduled =
+                              await NotificationHelper.scheduleDailyMorningReminder(
+                                hour: alertTime.hour,
+                                minute: alertTime.minute,
+                                todayCaseCount: sum.todayCount,
+                              );
                           if (!mounted) return;
                           if (scheduled) {
                             await DatabaseHelper.instance.recordAuditEvent(
@@ -602,14 +678,16 @@ class _BackupScreenState extends State<BackupScreen> {
                               },
                             );
                           }
-                          _snack(scheduled
-                              ? 'सुबह $alertTimeLabel का दैनिक अलर्ट सेट हो गया।'
-                              : 'नोटिफ़िकेशन अनुमति नहीं मिली। फ़ोन की Settings में अनुमति दें।');
+                          _snack(
+                            scheduled
+                                ? 'सुबह $alertTimeLabel का दैनिक अलर्ट सेट हो गया।'
+                                : 'नोटिफ़िकेशन अनुमति नहीं मिली। फ़ोन की Settings में अनुमति दें।',
+                          );
                         } catch (e) {
                           if (mounted) _snack('अलर्ट सेट नहीं हुआ: $e');
                         }
                       },
-                      child: const Text('अलर्ट सेट करें'),
+                      child: const Text('रिमाइंडर चालू करें'),
                     ),
                   ],
                 ),
@@ -624,71 +702,83 @@ class _BackupScreenState extends State<BackupScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('पासवर्ड-सुरक्षित पूर्ण बैकअप', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const Text(
+                  'पूरे रजिस्टर का सुरक्षित बैकअप',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 5),
                 const Text(
-                  'इसमें केस, सुनवाई, गवाह, आरोपी, कार्य, audit history और attachments शामिल हैं। नया बैकअप Tink Streaming AEAD से एन्क्रिप्ट होता है और उसकी key आपके पासवर्ड से सुरक्षित रहती है। पुराने encrypted backup भी Restore किए जा सकते हैं। Restore से पहले integrity जाँच और डेटा preview दिखेगा; Restore केवल खाली रजिस्टर में होगा।',
+                  'मुकदमे, कार्यवाही, साक्षी, अभियुक्त, कार्य और दस्तावेजों की पूरी प्रति। इसे खोलने के लिए आपका बैकअप पासवर्ड जरूरी है। वापस लाने से पहले जानकारी जाँची और दिखाई जाएगी। डेटा केवल खाली रजिस्टर में वापस आएगा।',
                   style: TextStyle(fontSize: 12),
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Expanded(child: Text('स्थानीय verified backup copies')),
-                    DropdownButton<int>(
-                      value: _backupRetentionCount,
-                      items: const [1, 2, 3, 5, 10]
-                          .map((count) => DropdownMenuItem<int>(
-                                value: count,
-                                child: Text('$count'),
-                              ))
-                          .toList(),
-                      onChanged: _busy
-                          ? null
-                          : (value) async {
-                              if (value == null) return;
-                              try {
-                                await PortableBackupService.instance
-                                    .setRetentionCount(value);
-                                if (mounted) {
-                                  setState(() => _backupRetentionCount = value);
-                                  _snack('अब $value verified backup copies रखी जाएँगी।');
-                                }
-                              } catch (_) {
-                                _snack('Backup retention setting बदली नहीं जा सकी।');
-                              }
-                            },
-                    ),
+                AppChoiceGroup<int>(
+                  id: 'backup.retention',
+                  label: 'फोन में कितनी बैकअप प्रतियाँ रखें?',
+                  helperText:
+                      'यह आगे बनाए जाने वाले स्थानीय बैकअप पर लागू होगा',
+                  value: _backupRetentionCount,
+                  options: [
+                    for (final count in const [1, 2, 3, 5, 10])
+                      AppChoiceOption(
+                        value: count,
+                        label: '$count प्रति${count == 1 ? "" : "याँ"}',
+                      ),
                   ],
+                  onChanged: _busy
+                      ? null
+                      : (value) async {
+                          if (value == null) return;
+                          setState(() => _busy = true);
+                          try {
+                            await PortableBackupService.instance
+                                .setRetentionCount(value);
+                            if (mounted) {
+                              setState(() => _backupRetentionCount = value);
+                              _snack('अब $value बैकअप प्रतियाँ रखी जाएँगी।');
+                            }
+                          } catch (_) {
+                            _snack('बैकअप की संख्या सुरक्षित नहीं हो सकी।');
+                          } finally {
+                            if (mounted) setState(() => _busy = false);
+                          }
+                        },
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'स्थानीय copies: $_localBackupCount / $_backupRetentionCount',
+                  'फोन में रखी प्रतियाँ: $_localBackupCount / $_backupRetentionCount',
                   style: const TextStyle(fontSize: 12),
                 ),
                 Text(
-                  'अंतिम सफल backup: ${_formatBackupTimestamp(_lastBackupSuccess)}',
+                  'अंतिम सफल बैकअप: ${_formatBackupTimestamp(_lastBackupSuccess)}',
                   style: const TextStyle(fontSize: 12),
                 ),
                 if (_lastBackupError != null && _lastBackupError!.isNotEmpty)
                   Text(
-                    'अंतिम backup त्रुटि: ${_formatBackupTimestamp(_lastBackupError)}',
-                    style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
+                    'बैकअप में अंतिम समस्या: ${_formatBackupTimestamp(_lastBackupError)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
                   ),
                 const SizedBox(height: 8),
                 FilledButton.icon(
                   onPressed: _busy ? null : () => _fullBackup(false),
                   icon: const Icon(Icons.backup),
-                  label: const Text('एन्क्रिप्टेड बैकअप बनाएँ व शेयर करें'),
+                  key: const ValueKey('backup.create'),
+                  label: Text(AppActionRegistry.label('backup.create')),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _fullBackup(true),
                   icon: const Icon(Icons.restore),
-                  label: const Text('एन्क्रिप्टेड बैकअप Restore करें'),
+                  key: const ValueKey('backup.restore'),
+                  label: Text(AppActionRegistry.label('backup.restore')),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _shareExistingBackup,
                   icon: const Icon(Icons.share),
-                  label: const Text('पुरानी स्थानीय backup copy शेयर करें'),
+                  key: const ValueKey('backup.share_existing'),
+                  label: const Text('पहले से बना बैकअप साझा करें'),
                 ),
               ],
             ),
@@ -701,15 +791,26 @@ class _BackupScreenState extends State<BackupScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('केस CSV एक्सपोर्ट / इम्पोर्ट', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const Text(
+                  'मुकदमों की तालिका (CSV)',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 4),
                 const Text(
                   'इस CSV में केवल केस विवरण आते हैं। गवाह, आरोपी, सुनवाई इतिहास और अटैचमेंट शामिल नहीं होते। इम्पोर्ट पुराने डेटा को नहीं मिटाता।',
                   style: TextStyle(fontSize: 12),
                 ),
                 const SizedBox(height: 8),
-                FilledButton.icon(onPressed: _busy ? null : _exportCsv, icon: const Icon(Icons.download), label: const Text('CSV एक्सपोर्ट व शेयर करें')),
-                OutlinedButton.icon(onPressed: _busy ? null : _importCsv, icon: const Icon(Icons.upload_file), label: const Text('CSV इम्पोर्ट करें')),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _exportCsv,
+                  icon: const Icon(Icons.download),
+                  label: const Text('CSV बनाएँ और साझा करें'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _importCsv,
+                  icon: const Icon(Icons.upload_file),
+                  label: const Text('CSV से मुकदमे जोड़ें'),
+                ),
               ],
             ),
           ),

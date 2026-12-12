@@ -80,8 +80,8 @@ if "'case_checklist_items'," not in backup[backup.find("const relatedTables"):]:
 
 for required_text in (
     "length: 5",
-    "Tab(text: 'संबंधित मुकदमे')",
-    "Tab(text: 'तैयारी')",
+    "..._relatedCaseWidgets(),",
+    "ValueKey('case.tab.preparation')",
     "_buildChecklistTab()",
     "_setCaseChecklistItemDone",
     "_addCaseChecklistItem",

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../models/pairvi_task.dart';
@@ -8,6 +9,9 @@ import 'pairvi_task_editor_dialog.dart';
 import '../utils/notification_helper.dart';
 import '../utils/constants.dart';
 import 'register_screen.dart';
+import '../ui/app_actions.dart';
+import '../ui/app_action_tile.dart';
+import '../ui/app_fields.dart';
 
 class HomeScreen extends StatefulWidget {
   final ValueChanged<RegisterFilter> onOpenRegister;
@@ -20,6 +24,7 @@ class HomeScreen extends StatefulWidget {
   final VoidCallback onOpenReports;
   final VoidCallback onOpenPendingSummons;
   final VoidCallback onOpenBackup;
+  final VoidCallback? onOpenAi;
 
   const HomeScreen({
     super.key,
@@ -33,6 +38,7 @@ class HomeScreen extends StatefulWidget {
     required this.onOpenReports,
     required this.onOpenPendingSummons,
     required this.onOpenBackup,
+    this.onOpenAi,
   });
 
   @override
@@ -55,10 +61,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _load() async {
-    if (mounted) setState(() { _loading = true; _loadError = null; });
+    if (mounted)
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
     try {
       final summary = await DatabaseHelper.instance.getDashboardSummary();
-      final tasks = await DatabaseHelper.instance.getPairviTasks(limit: _taskPageSize + 1);
+      final tasks = await DatabaseHelper.instance.getPairviTasks(
+        limit: _taskPageSize + 1,
+      );
       if (!mounted) return;
       setState(() {
         _summary = summary;
@@ -113,190 +125,257 @@ class _HomeScreenState extends State<HomeScreen> {
     await Clipboard.setData(ClipboardData(text: cnr));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('CNR ($cnr) कॉपी हो गया — eCourts खुल रहा है...')),
+        SnackBar(
+          content: Text('CNR ($cnr) कॉपी हो गया — eCourts खुल रहा है...'),
+        ),
       );
     }
-    await launchUrl(Uri.parse('https://services.ecourts.gov.in/ecourtindia_v6/'), mode: LaunchMode.externalApplication);
+    await launchUrl(
+      Uri.parse('https://services.ecourts.gov.in/ecourtindia_v6/'),
+      mode: LaunchMode.externalApplication,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading && _summary == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_loadError != null && _summary == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline, size: 36),
-              const SizedBox(height: 8),
-              const Text('डैशबोर्ड डेटा लोड नहीं हो सका।'),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _load,
-                icon: const Icon(Icons.refresh),
-                label: const Text('दोबारा प्रयास करें'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    if (_summary == null) return const SizedBox.shrink();
-    final s = _summary!;
+    final s = _summary;
+    final colors = Theme.of(context).colorScheme;
     final today = AppConstants.todayYmd();
-    final doneCount = s.todayCases.where((c) => c.pairviDoneDate == today).length;
-    final progress = s.todayCases.isEmpty ? 0.0 : doneCount / s.todayCases.length;
-
+    final doneCount =
+        s?.todayCases.where((c) => c.pairviDoneDate == today).length ?? 0;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.all(14),
+        key: const ValueKey('screen-home'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
         children: [
-          if (s.todayCases.isNotEmpty)
+          Text(
+            'आज क्या करना है?',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 6),
+          const Text('काम चुनें। भरी जानकारी जाँचने के बाद ही सुरक्षित होगी।'),
+          const SizedBox(height: 12),
+          _quickActionsSection(),
+          const SizedBox(height: 16),
+          if (_loading)
+            const LinearProgressIndicator(
+              semanticsLabel: 'मुकदमों की जानकारी लोड हो रही है',
+            ),
+          if (_loadError != null)
             Card(
-              color: Colors.green.shade50,
-              margin: const EdgeInsets.only(bottom: 12),
+              color: colors.errorContainer,
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('आज की पैरवी चेकलिस्ट', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                        Text('$doneCount / ${s.todayCases.length} पूर्ण', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green.shade800)),
-                      ],
+                    Text(
+                      s == null ? 'मुकदमों की जानकारी नहीं खुली।' : 'सूची अभी ताज़ा नहीं हुई। पिछली जानकारी दिख रही है।',
+                      style: TextStyle(color: colors.onErrorContainer),
                     ),
-                    const SizedBox(height: 6),
-                    LinearProgressIndicator(value: progress, minHeight: 8, borderRadius: BorderRadius.circular(6)),
+                    TextButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('फिर कोशिश करें'),
+                    ),
                   ],
                 ),
               ),
             ),
-          _quickActionsSection(),
-          const SizedBox(height: 12),
-          _tasksSection(),
-          const SizedBox(height: 12),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
-            childAspectRatio: 1.55,
-            children: [
-              _kpiCard('कुल मुकदमे', '${s.totalCount}', AppConstants.accentColor, () => widget.onOpenRegister(const RegisterFilter())),
-              _kpiCard('आज की नियत तारीख़', '${s.todayCount}', Colors.red.shade700, () => widget.onOpenRegister(const RegisterFilter(preset: 'today'))),
-              _kpiCard('आने वाले 7 दिन', '${s.next7DaysCount}', Colors.orange.shade800, () => widget.onOpenRegister(const RegisterFilter(preset: 'week'))),
-              _kpiCard('पिछली तारीख़ (शेष)', '${s.overdueCount}', Colors.purple.shade700, () => widget.onOpenRegister(const RegisterFilter(preset: 'overdue'))),
-            ],
-          ),
-          if (s.unknownStatusCount > 0 || s.unknownDateCount > 0)
-            Card(
-              color: Theme.of(context).colorScheme.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  'जाँच आवश्यक — अनिर्दिष्ट निस्तारण स्थिति: ${s.unknownStatusCount} • '
-                  'अनिर्दिष्ट/अमान्य अगली तारीख़: ${s.unknownDateCount}',
-                  style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+          if (s != null) ...[
+            _summaryCards(s),
+            if (s.unknownStatusCount > 0 || s.unknownDateCount > 0)
+              Card(
+                color: colors.errorContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'जाँचें: ${s.unknownStatusCount} मुकदमों की स्थिति और ${s.unknownDateCount} मुकदमों की अगली तारीख स्पष्ट नहीं है।',
+                    style: TextStyle(color: colors.onErrorContainer),
+                  ),
                 ),
               ),
+            const SizedBox(height: 16),
+            _tasksSection(),
+            const SizedBox(height: 20),
+            Text(
+              'आज की पेशियाँ (${s.todayCases.length})',
+              style: Theme.of(context).textTheme.titleLarge,
             ),
-          const SizedBox(height: 12),
+            if (s.todayCases.isNotEmpty)
+              Card(
+                color: colors.secondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$doneCount / ${s.todayCases.length} मुकदमों की पैरवी पूरी',
+                        style: TextStyle(color: colors.onSecondaryContainer),
+                      ),
+                      const SizedBox(height: 10),
+                      LinearProgressIndicator(
+                        value: doneCount / s.todayCases.length,
+                        minHeight: 8,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('पैरवी हो जाए तो मुकदमे के सामने टिक करें।'),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 8),
+            if (s.todayCases.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('आज कोई पेशी तय नहीं है।'),
+                ),
+              )
+            else
+              ...s.todayCases.map((c) => _todayChecklistTile(c, today)),
+            const SizedBox(height: 20),
+            Text(
+              'अगले 7 दिन (${s.upcomingCases.length})',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            if (s.upcomingCases.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('अगले 7 दिन में कोई और पेशी तय नहीं है।'),
+                ),
+              )
+            else
+              ...s.upcomingCases.map(_miniCaseTile),
+          ],
+          const SizedBox(height: 16),
           OutlinedButton.icon(
+            key: const ValueKey('action-calendar.open'),
             onPressed: widget.onOpenCalendar,
             icon: const Icon(Icons.calendar_month),
-            label: const Text('मासिक सुनवाई कैलेंडर देखें (Monthly Calendar)'),
+            label: const Text('पूरा कैलेंडर देखें'),
           ),
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('आज के मुकदमे (${s.todayCases.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              FilledButton.icon(onPressed: widget.onAddCase, icon: const Icon(Icons.add, size: 18), label: const Text('नया केस जोड़ें')),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (s.todayCases.isEmpty)
-            const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('आज की नियत तारीख़ वाला कोई मुकदमा नहीं है।')))
-          else
-            ...s.todayCases.map((c) => _todayChecklistTile(c, today)),
-          const SizedBox(height: 16),
-          Text('आने वाले 7 दिनों के मुकदमे (${s.upcomingCases.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          if (s.upcomingCases.isEmpty)
-            const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('आने वाले 7 दिनों में कोई अन्य मुकदमा नियत नहीं है।')))
-          else
-            ...s.upcomingCases.map((c) => _miniCaseTile(c)),
+          const SizedBox(height: 24),
         ],
       ),
     );
   }
 
   Widget _quickActionsSection() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final actions = <(String, VoidCallback)>[
+      ('case.create', widget.onAddCase),
+      ('witness.add', widget.onAddWitness),
+      ('hearing.add', widget.onAddHearingEntry),
+      if (widget.onOpenAi != null) ('ai.open', widget.onOpenAi!),
+      ('case.search', widget.onSearch),
+      ('summons.pending', widget.onOpenPendingSummons),
+      ('report.open', widget.onOpenReports),
+      ('backup.open', widget.onOpenBackup),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final columns = constraints.maxWidth < 360 || scale > 1.35
+            ? 1
+            : constraints.maxWidth >= 800
+            ? 3
+            : 2;
+        final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
           children: [
-            const Text(
-              'त्वरित कार्यवाही',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            for (final (id, callback) in actions)
+              SizedBox(
+                width: width,
+                child: AppActionTile(
+                  action: AppActionRegistry.byId(id)!,
+                  onTap: callback,
+                  icon: switch (id) {
+                    'case.create' => Icons.note_add_outlined,
+                    'witness.add' => Icons.person_add_outlined,
+                    'hearing.add' => Icons.gavel_outlined,
+                    'ai.open' => Icons.auto_awesome_outlined,
+                    'case.search' => Icons.search,
+                    'summons.pending' => Icons.assignment_late_outlined,
+                    'report.open' => Icons.description_outlined,
+                    _ => Icons.backup_outlined,
+                  },
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _summaryCards(DashboardSummary summary) => LayoutBuilder(
+    builder: (context, constraints) {
+      final colors = Theme.of(context).colorScheme;
+      final columns =
+          constraints.maxWidth < 360 ||
+              MediaQuery.textScalerOf(context).scale(14) > 20
+          ? 1
+          : 2;
+      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+      return Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            SizedBox(
+              width: width,
+              child: _kpiCard(
+                'कुल मुकदमे',
+                '${summary.totalCount}',
+                colors.primary,
+                () => widget.onOpenRegister(const RegisterFilter()),
+              ),
             ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.tonalIcon(
-                  onPressed: widget.onAddCase,
-                  icon: const Icon(Icons.note_add_outlined, size: 18),
-                  label: const Text('नया मुकदमा'),
+            SizedBox(
+              width: width,
+              child: _kpiCard(
+                'आज की पेशियाँ',
+                '${summary.todayCount}',
+                colors.primary,
+                () => widget.onOpenRegister(
+                  const RegisterFilter(preset: 'today'),
                 ),
-                OutlinedButton.icon(
-                  onPressed: widget.onAddWitness,
-                  icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
-                  label: const Text('गवाह जोड़ें'),
+              ),
+            ),
+            SizedBox(
+              width: width,
+              child: _kpiCard(
+                'अगले 7 दिन',
+                '${summary.next7DaysCount}',
+                colors.primary,
+                () =>
+                    widget.onOpenRegister(const RegisterFilter(preset: 'week')),
+              ),
+            ),
+            SizedBox(
+              width: width,
+              child: _kpiCard(
+                'पिछली तारीख बाकी',
+                '${summary.overdueCount}',
+                colors.error,
+                () => widget.onOpenRegister(
+                  const RegisterFilter(preset: 'overdue'),
                 ),
-                OutlinedButton.icon(
-                  onPressed: widget.onAddHearingEntry,
-                  icon: const Icon(Icons.gavel_outlined, size: 18),
-                  label: const Text('सुनवाई दर्ज करें'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: widget.onSearch,
-                  icon: const Icon(Icons.search, size: 18),
-                  label: const Text('खोजें'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: widget.onOpenPendingSummons,
-                  icon: const Icon(Icons.assignment_late_outlined, size: 18),
-                  label: const Text('लंबित समन PDF'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: widget.onOpenReports,
-                  icon: const Icon(Icons.description_outlined, size: 18),
-                  label: const Text('रिपोर्ट'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: widget.onOpenBackup,
-                  icon: const Icon(Icons.backup_outlined, size: 18),
-                  label: const Text('बैकअप'),
-                ),
-              ],
+              ),
             ),
           ],
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
 
   Future<void> _editTask([PairviTask? task]) async {
     final draft = await showDialog<PairviTaskDraft>(
@@ -352,9 +431,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(reminderReady
-              ? 'कार्य सहेज दिया गया।'
-              : 'कार्य सहेज दिया गया, लेकिन रिमाइंडर सेट नहीं हुआ। Notification अनुमति और समय जाँचें।'),
+          content: Text(
+            reminderReady ? 'कार्य सहेज दिया गया।' : 'कार्य सहेज दिया गया, लेकिन रिमाइंडर सेट नहीं हुआ। Notification अनुमति और समय जाँचें।',
+          ),
         ),
       );
     }
@@ -365,7 +444,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (taskId == null) return;
 
     try {
-      final changed = await DatabaseHelper.instance.setPairviTaskDone(taskId, isDone);
+      final changed = await DatabaseHelper.instance.setPairviTaskDone(
+        taskId,
+        isDone,
+      );
       if (changed != 1) throw StateError('कार्य रिकॉर्ड नहीं मिला।');
     } catch (error) {
       if (mounted) {
@@ -394,7 +476,11 @@ class _HomeScreenState extends State<HomeScreen> {
     await _load();
     if (mounted && !reminderReady) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('कार्य की स्थिति बदल गई, लेकिन रिमाइंडर अपडेट नहीं हो सका।')),
+        const SnackBar(
+          content: Text(
+            'कार्य की स्थिति बदल गई, लेकिन रिमाइंडर अपडेट नहीं हो सका।',
+          ),
+        ),
       );
     }
   }
@@ -407,8 +493,14 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('कार्य हटाएँ?'),
         content: const Text('यह कार्य और इसका रिमाइंडर हट जाएगा।'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('हटाएँ')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('रद्द करें'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('हटाएँ'),
+          ),
         ],
       ),
     );
@@ -434,7 +526,11 @@ class _HomeScreenState extends State<HomeScreen> {
     await _load();
     if (mounted && !reminderCancelled) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('कार्य हट गया, लेकिन रिमाइंडर रद्द होने की पुष्टि नहीं हो सकी।')),
+        const SnackBar(
+          content: Text(
+            'कार्य हट गया, लेकिन रिमाइंडर रद्द होने की पुष्टि नहीं हो सकी।',
+          ),
+        ),
       );
     }
   }
@@ -446,25 +542,29 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Expanded(
-                  child: Text(
-                    'मेरे कार्य',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
+                Text(
+                  'मेरे कार्य',
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
                 FilledButton.tonalIcon(
+                  key: const ValueKey('action-task.add'),
                   onPressed: () => _editTask(),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('कार्य जोड़ें'),
+                  icon: const Icon(Icons.add),
+                  label: Text(AppActionRegistry.label('task.add')),
                 ),
               ],
             ),
             if (_tasks.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('अभी कोई कार्य नहीं है। प्राथमिकता और नियत तारीख़ के साथ कार्य जोड़ें।'),
+                child: Text(
+                  'अभी कोई कार्य नहीं है। प्राथमिकता और नियत तारीख़ के साथ कार्य जोड़ें।',
+                ),
               )
             else
               ..._tasks.map(_taskTile),
@@ -474,9 +574,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: TextButton.icon(
                   onPressed: _loadingMoreTasks ? null : _loadMoreTasks,
                   icon: _loadingMoreTasks
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
                       : const Icon(Icons.expand_more),
-                  label: Text(_loadingMoreTasks ? 'लोड हो रहा है...' : 'और कार्य देखें'),
+                  label: Text(
+                    _loadingMoreTasks ? 'लोड हो रहा है...' : 'और कार्य देखें',
+                  ),
                 ),
               ),
           ],
@@ -486,88 +592,125 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _taskTile(PairviTask task) {
-    final priorityLabel = switch (task.priority) {
-      'high' => 'उच्च',
-      'low' => 'सामान्य',
-      _ => 'मध्यम',
-    };
+    final priorityLabel = AppFieldRegistry.optionLabel(
+      'task_priority',
+      task.priority,
+    );
     final reminder = task.reminderAtUtc == null
         ? ''
         : ' • अलर्ट ${TimeOfDay.fromDateTime(DateTime.parse(task.reminderAtUtc!).toLocal()).format(context)}';
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Checkbox(
-        value: task.isDone,
-        onChanged: (value) => _toggleTask(task, value ?? false),
-      ),
-      title: Text(
-        task.title,
-        style: TextStyle(
-          fontWeight: FontWeight.w600,
-          decoration: task.isDone ? TextDecoration.lineThrough : null,
-          color: task.isDone ? Colors.grey : null,
-        ),
-      ),
-      subtitle: Text(
-        '$priorityLabel प्राथमिकता • नियत: ${AppConstants.formatDisplayDate(task.dueDate)}$reminder',
-      ),
-      trailing: Wrap(
-        spacing: 0,
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          IconButton(
-            tooltip: 'संपादित करें',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => _editTask(task),
-            icon: const Icon(Icons.edit_outlined, size: 19),
+          CheckboxListTile(
+            key: ValueKey('task-done-${task.id}'),
+            controlAffinity: ListTileControlAffinity.leading,
+            value: task.isDone,
+            onChanged: (value) => _toggleTask(task, value ?? false),
+            title: Text(
+              task.title,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                decoration: task.isDone ? TextDecoration.lineThrough : null,
+              ),
+            ),
+            subtitle: Text(
+              'प्राथमिकता: $priorityLabel · ${AppConstants.formatDisplayDate(task.dueDate)}$reminder',
+            ),
           ),
-          IconButton(
-            tooltip: 'हटाएँ',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => _deleteTask(task),
-            icon: const Icon(Icons.delete_outline, size: 19),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                TextButton.icon(
+                  key: ValueKey('task-edit-${task.id}'),
+                  onPressed: () => _editTask(task),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('बदलें'),
+                ),
+                TextButton.icon(
+                  key: ValueKey('task-delete-${task.id}'),
+                  onPressed: () => _deleteTask(task),
+                  icon: Icon(
+                    Icons.delete_outline,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  label: const Text('हटाएँ'),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _kpiCard(String title, String value, Color color, VoidCallback onTap) => InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(title, style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 6),
-                Text(value, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: color)),
-              ],
+  Widget _kpiCard(
+    String title,
+    String value,
+    Color color,
+    VoidCallback onTap,
+  ) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(14),
+    child: Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 16,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 
   Widget _todayChecklistTile(CaseModel c, String today) {
     final done = c.pairviDoneDate == today;
     return Card(
-      color: done ? Colors.green.shade50 : null,
+      color: done ? Theme.of(context).colorScheme.secondaryContainer : null,
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
         leading: Checkbox(value: done, onChanged: (_) => _toggleDone(c)),
         title: Text(
           c.parties,
-          style: TextStyle(fontWeight: FontWeight.bold, decoration: done ? TextDecoration.lineThrough : null),
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            decoration: done ? TextDecoration.lineThrough : null,
+          ),
         ),
-        subtitle: Text('${c.courtName} • मुकदमा ${c.mukadmaNo} • ${c.sections}\nस्टेज: ${c.caseStage}${done ? ' • ✓ पैरवी पूर्ण' : ''}'),
-        isThreeLine: true,
+        subtitle: Text(
+          '${c.courtName} • मुकदमा ${c.mukadmaNo} • ${c.sections}\nकार्यवाही: ${AppFieldRegistry.optionLabel('stage', c.caseStage)}${done ? ' • ✓ पैरवी पूर्ण' : ''}',
+        ),
         trailing: c.cnrNo.isNotEmpty
             ? IconButton(
                 tooltip: 'eCourts लाइव स्टेटस',
-                icon: const Icon(Icons.public, color: AppConstants.accentColor),
+                icon: Icon(
+                  Icons.public,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
                 onPressed: () => _openEcourts(c.cnrNo),
               )
             : const Icon(Icons.chevron_right, size: 18),
@@ -576,21 +719,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _miniCaseTile(CaseModel c) => Card(
-        margin: const EdgeInsets.only(bottom: 8),
-        child: ListTile(
-          title: Text(c.parties, style: const TextStyle(fontWeight: FontWeight.bold)),
-          subtitle: Text('${c.courtName} • मुकदमा ${c.mukadmaNo} • ${c.sections}\nस्टेज: ${c.caseStage}'),
-          isThreeLine: true,
-          trailing: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(AppConstants.formatDisplayDate(c.nextDate), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-              const SizedBox(height: 4),
-              const Icon(Icons.chevron_right, size: 18),
-            ],
-          ),
-          onTap: () => widget.onEditCase(c),
-        ),
-      );
+  Widget _miniCaseTile(CaseModel item) => Card(
+    margin: const EdgeInsets.only(bottom: 8),
+    child: ListTile(
+      key: ValueKey('home-upcoming-${item.id}'),
+      minVerticalPadding: 16,
+      title: Text(
+        item.parties,
+        style: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+      subtitle: Text(
+        '${AppConstants.formatDisplayDate(item.nextDate)} · ${item.courtName}\nमुकदमा ${item.mukadmaNo} · ${item.sections}\nकार्यवाही: ${AppFieldRegistry.optionLabel('stage', item.caseStage)}',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => widget.onEditCase(item),
+    ),
+  );
 }

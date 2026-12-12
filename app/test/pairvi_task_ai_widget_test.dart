@@ -57,7 +57,7 @@ void main() {
 
     expect(saved, isNull);
     expect(find.text('Original task'), findsOneWidget);
-    await tester.tap(find.text('सहेजें'));
+    await tester.tap(find.byKey(const ValueKey('task-save')));
     await tester.pumpAndSettle();
     expect(saved!.title, existing.title);
     expect(saved!.priority, existing.priority);
@@ -109,7 +109,7 @@ void main() {
         reason: 'AI must not save or close the task editor',
       );
       expect(find.text('Prepare witness list'), findsOneWidget);
-      await tester.tap(find.text('सहेजें'));
+      await tester.tap(find.byKey(const ValueKey('task-save')));
       await tester.pumpAndSettle();
       expect(saved!.title, 'Prepare witness list');
       expect(saved!.priority, 'high');

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models/case_model.dart';
 import 'database/database_helper.dart';
@@ -22,6 +23,9 @@ import 'utils/constants.dart';
 import 'utils/diagnostics_service.dart';
 import 'utils/notification_helper.dart';
 import 'utils/portable_backup_service.dart';
+import 'ui/app_actions.dart';
+import 'ui/app_action_tile.dart';
+import 'ui/app_theme.dart';
 
 Future<void> _runStartupRecovery() async {
   await AttachmentVaultService.instance.initialize();
@@ -36,6 +40,7 @@ Future<void> _runStartupRecovery() async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   DiagnosticsService.instance.installGlobalHandlers();
+  await AppAppearance.instance.load();
   try {
     await _runStartupRecovery();
   } catch (_) {
@@ -67,7 +72,8 @@ class StartupRecoveryBlockedApp extends StatefulWidget {
   const StartupRecoveryBlockedApp({super.key});
 
   @override
-  State<StartupRecoveryBlockedApp> createState() => _StartupRecoveryBlockedAppState();
+  State<StartupRecoveryBlockedApp> createState() =>
+      _StartupRecoveryBlockedAppState();
 }
 
 class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
@@ -92,6 +98,13 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
+    locale: const Locale('hi'),
+    supportedLocales: const [Locale('hi'), Locale('en')],
+    localizationsDelegates: const [
+      GlobalMaterialLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+    ],
     home: Scaffold(
       body: Center(
         child: Padding(
@@ -102,16 +115,20 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
               const Icon(Icons.lock_outline, size: 48),
               const SizedBox(height: 16),
               const Text(
-                'रजिस्टर की recovery पूरी नहीं हो सकी। आपका encrypted डेटा सुरक्षित रखा गया है। सुरक्षा के लिए ऐप ने रजिस्टर खोलना रोक दिया है।',
+                'सुरक्षा जाँच पूरी नहीं हुई। आपका डेटा सुरक्षित रखा गया है। रजिस्टर खोलने से पहले फिर कोशिश करें।',
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: _retrying ? null : _retry,
                 icon: _retrying
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : const Icon(Icons.refresh),
-                label: const Text('Recovery फिर चलाएँ'),
+                label: const Text('फिर कोशिश करें'),
               ),
             ],
           ),
@@ -124,15 +141,23 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
 class CourtPairviApp extends StatelessWidget {
   const CourtPairviApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'कोर्ट पैरवी रजिस्टर Pro',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: AppConstants.accentColor),
-      scaffoldBackgroundColor: AppConstants.bgColor,
+  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
+    valueListenable: AppAppearance.instance.mode,
+    builder: (context, mode, _) => MaterialApp(
+      title: 'कोर्ट पैरवी रजिस्टर',
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('hi'),
+      supportedLocales: const [Locale('hi'), Locale('en')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: mode,
+      home: const MainShell(),
     ),
-    home: const MainShell(),
   );
 }
 
@@ -153,13 +178,17 @@ class _MainShellState extends State<MainShell> {
   void _triggerRefresh() {
     if (!mounted) return;
     setState(() => _refreshToken++);
-    unawaited(WitnessReminderService.reconcile().catchError((Object _) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('साक्षी रिमाइंडर अपडेट नहीं हो सके।')));
-      }
-    }));
+    unawaited(
+      WitnessReminderService.reconcile().catchError((Object _) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('साक्षी रिमाइंडर अपडेट नहीं हो सके।')),
+          );
+        }
+      }),
+    );
   }
+
   void _openRegisterWithFilter(
     RegisterFilter filter, {
     bool missingOnly = false,
@@ -228,23 +257,18 @@ class _MainShellState extends State<MainShell> {
           break;
         case PairviAiAction.search:
           final query = result.plan.query.trim();
-          if (query.isNotEmpty && query.length <= 120) {
+          if (query.length <= 120) {
             _openRegisterWithFilter(RegisterFilter(search: query));
           }
           break;
         case PairviAiAction.calendar:
-          await Navigator.push<void>(
-            context,
-            MaterialPageRoute(
-              builder: (_) => CalendarScreen(onDataChanged: _triggerRefresh),
-            ),
-          );
+          _openCalendar();
           break;
         case PairviAiAction.reports:
           _openReports();
           break;
         case PairviAiAction.statistics:
-          setState(() => _tabIndex = 3);
+          await _openStatistics();
           break;
         case PairviAiAction.witnesses:
           await _openWitnessOverview();
@@ -284,7 +308,10 @@ class _MainShellState extends State<MainShell> {
   }
 
   Future<void> _openCaseForm([CaseModel? existing]) async {
-    final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => CaseFormScreen(existingCase: existing)));
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => CaseFormScreen(existingCase: existing)),
+    );
     if (saved == true) _triggerRefresh();
   }
 
@@ -302,9 +329,9 @@ class _MainShellState extends State<MainShell> {
     }
     if (!mounted) return;
     if (cases.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('पहले एक मुकदमा जोड़ें।')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('पहले एक मुकदमा जोड़ें।')));
       return;
     }
 
@@ -328,106 +355,348 @@ class _MainShellState extends State<MainShell> {
   }
 
   Future<void> _openSearch() async {
-    final controller = TextEditingController();
-    final query = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('रजिस्टर में खोजें'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(
-            labelText: 'मुकदमा, अपराध संख्या, नाम या धारा',
-            prefixIcon: Icon(Icons.search),
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('रद्द करें'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('खोजें'),
-          ),
-        ],
+    // Feature discovery has an explicit navigation-only allowlist. Registry
+    // entries describe labels; they never authorize saves, restores or exports.
+    final destinations = <String, VoidCallback>{
+      'home.open': () => setState(() => _tabIndex = 0),
+      'register.open': () => _openRegisterWithFilter(const RegisterFilter()),
+      'hearing.today': () =>
+          _openRegisterWithFilter(const RegisterFilter(preset: 'today')),
+      'case.incomplete': () =>
+          _openRegisterWithFilter(const RegisterFilter(), missingOnly: true),
+      'calendar.open': _openCalendar,
+      'report.open': _openReports,
+      'statistics.open': _openStatistics,
+      'witness.list': _openWitnessOverview,
+      'witness.missing_phone': () =>
+          _openWitnessOverview(missingPhoneOnly: true),
+      'summons.pending': () => Navigator.push<void>(
+        context,
+        MaterialPageRoute(builder: (_) => const PendingSummonsScreen()),
       ),
+      'backup.open': _openBackup,
+      'case.create': () => _openCaseForm(),
+      'witness.add': () =>
+          _openCaseQuickAction(CaseDetailQuickAction.addWitness),
+      'hearing.add': () =>
+          _openCaseQuickAction(CaseDetailQuickAction.addHearingEntry),
+      'ai.open': _openPairviAi,
+      'settings.open': _openAppearance,
+    };
+    final selection = await showDialog<_AppSearchSelection>(
+      context: context,
+      builder: (_) =>
+          _AppSearchDialog(allowedActionIds: destinations.keys.toSet()),
     );
-    controller.dispose();
-    if (!mounted || query == null) return;
-    if (query.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('खोजने के लिए कोई शब्द लिखें।')),
-      );
-      return;
+    if (!mounted || selection == null) return;
+    final id = selection.actionId;
+    if (id != null) {
+      destinations[id]?.call();
+    } else {
+      _openRegisterWithFilter(RegisterFilter(search: selection.query.trim()));
     }
-    _openRegisterWithFilter(RegisterFilter(search: query.trim()));
   }
 
-  void _openReports() => setState(() => _tabIndex = 2);
+  void _openCalendar() => setState(() => _tabIndex = 3);
 
-  void _openBackup() => setState(() => _tabIndex = 4);
+  Future<void> _openUtilityPage(String title, Widget body) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(title)),
+          body: SafeArea(top: false, child: body),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openReports() => _openUtilityPage(
+    'अधिकारी सूचना',
+    OfficerReportScreen(key: ValueKey('o_$_refreshToken')),
+  );
+
+  Future<void> _openBackup() => _openUtilityPage(
+    'बैकअप और रिपोर्ट',
+    BackupScreen(
+      key: ValueKey('b_$_refreshToken'),
+      onDataChanged: _triggerRefresh,
+    ),
+  );
+
+  Future<void> _openAppearance() => _openUtilityPage(
+    AppActionRegistry.label('settings.open'),
+    const SingleChildScrollView(
+      padding: EdgeInsets.all(16),
+      child: AppAppearancePicker(),
+    ),
+  );
+
+  Future<void> _openStatistics() => _openUtilityPage(
+    'मुकदमों के आँकड़े',
+    StatsScreen(
+      key: ValueKey('s_$_refreshToken'),
+      onSelectFilter: (filter) {
+        Navigator.of(context).pop();
+        _openRegisterWithFilter(filter);
+      },
+    ),
+  );
+
+  void _selectDestination(int index) {
+    if (index == 2) {
+      _openPairviAi();
+      return;
+    }
+    setState(() => _tabIndex = index);
+  }
+
+  Widget _moreActions() => ListView(
+    key: const ValueKey('screen-more'),
+    padding: const EdgeInsets.all(16),
+    children: [
+      Text('और काम', style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      const Text(
+        'सूचना, साक्षी, रिपोर्ट और अपने डेटा की सुरक्षित कॉपी यहाँ खोलें।',
+      ),
+      const SizedBox(height: 16),
+      _menuAction('report.open', Icons.description_outlined, _openReports),
+      _menuAction('statistics.open', Icons.bar_chart_outlined, _openStatistics),
+      _menuAction('witness.list', Icons.groups_outlined, _openWitnessOverview),
+      _menuAction(
+        'summons.pending',
+        Icons.assignment_late_outlined,
+        () => Navigator.push<void>(
+          context,
+          MaterialPageRoute(builder: (_) => const PendingSummonsScreen()),
+        ),
+      ),
+      _menuAction('backup.open', Icons.backup_outlined, _openBackup),
+      _menuAction('settings.open', Icons.contrast, _openAppearance),
+    ],
+  );
+
+  Widget _menuAction(String id, IconData icon, VoidCallback onTap) =>
+      AppActionTile(
+        action: AppActionRegistry.byId(id)!,
+        onTap: onTap,
+        icon: icon,
+      );
 
   @override
   Widget build(BuildContext context) {
-    final titles = ['कोर्ट पैरवी रजिस्टर', 'रजिस्टर सूची', 'अधिकारी सूचना प्रारूप', 'सांख्यिकी व सज़ा दर', 'रिपोर्ट व बैकअप'];
+    final titles = [
+      'कोर्ट पैरवी',
+      'मुकदमों का रजिस्टर',
+      'AI सहायक',
+      'पेशी कैलेंडर',
+      'और काम',
+    ];
     final Widget body = switch (_tabIndex) {
       0 => HomeScreen(
         key: ValueKey('h_$_refreshToken'),
         onOpenRegister: _openRegisterWithFilter,
         onAddCase: () => _openCaseForm(),
         onEditCase: (c) => _openCaseForm(c),
-        onOpenCalendar: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CalendarScreen(onDataChanged: _triggerRefresh))),
-        onAddWitness: () => _openCaseQuickAction(CaseDetailQuickAction.addWitness),
-        onAddHearingEntry: () => _openCaseQuickAction(CaseDetailQuickAction.addHearingEntry),
+        onOpenCalendar: _openCalendar,
+        onAddWitness: () =>
+            _openCaseQuickAction(CaseDetailQuickAction.addWitness),
+        onAddHearingEntry: () =>
+            _openCaseQuickAction(CaseDetailQuickAction.addHearingEntry),
         onSearch: _openSearch,
         onOpenReports: _openReports,
-        onOpenPendingSummons: () => Navigator.push<void>(context, MaterialPageRoute(
-            builder: (_) => const PendingSummonsScreen())),
+        onOpenPendingSummons: () => Navigator.push<void>(
+          context,
+          MaterialPageRoute(builder: (_) => const PendingSummonsScreen()),
+        ),
         onOpenBackup: _openBackup,
+        onOpenAi: _openPairviAi,
       ),
-      1 => RegisterScreen(key: ValueKey('r_${_refreshToken}_$_registerOpenToken'),
-        initialFilter: _registerFilter, initialMissingOnly: _registerMissingOnly,
-        onDataChanged: _triggerRefresh),
-      2 => OfficerReportScreen(key: ValueKey('o_$_refreshToken')),
-      3 => StatsScreen(key: ValueKey('s_$_refreshToken'), onSelectFilter: _openRegisterWithFilter),
-      _ => BackupScreen(key: ValueKey('b_$_refreshToken'), onDataChanged: _triggerRefresh),
+      1 => RegisterScreen(
+        key: ValueKey('r_${_refreshToken}_$_registerOpenToken'),
+        initialFilter: _registerFilter,
+        initialMissingOnly: _registerMissingOnly,
+        onDataChanged: _triggerRefresh,
+      ),
+      3 => CalendarScreen(embedded: true, onDataChanged: _triggerRefresh),
+      _ => _moreActions(),
     };
-
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 20;
     return Scaffold(
       appBar: AppBar(
         title: Text(titles[_tabIndex]),
-        backgroundColor: AppConstants.primaryColor,
-        foregroundColor: Colors.white,
         actions: [
-          IconButton(tooltip: 'Pairvi AI', icon: const Icon(Icons.auto_awesome),
-              onPressed: _aiOpen ? null : _openPairviAi),
-          IconButton(tooltip: 'लंबित साक्षी / रिपोर्ट', icon: const Icon(Icons.groups_outlined),
-              onPressed: _openWitnessOverview),
-          IconButton(tooltip: 'मासिक कैलेंडर', icon: const Icon(Icons.calendar_month), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CalendarScreen(onDataChanged: _triggerRefresh)))),
-          IconButton(tooltip: 'नया केस', icon: const Icon(Icons.add_circle_outline), onPressed: () => _openCaseForm()),
+          IconButton(
+            key: const ValueKey('action-ai.open'),
+            tooltip: 'Pairvi AI',
+            icon: const Icon(Icons.auto_awesome),
+            onPressed: _aiOpen ? null : _openPairviAi,
+          ),
+          IconButton(
+            key: const ValueKey('action-case.search'),
+            tooltip: 'मुकदमा या काम खोजें',
+            icon: const Icon(Icons.search),
+            onPressed: _openSearch,
+          ),
         ],
       ),
-      body: body,
-      floatingActionButton: _tabIndex <= 1
-          ? FloatingActionButton.extended(onPressed: () => _openCaseForm(), icon: const Icon(Icons.add), label: const Text('नया केस'))
+      body: SafeArea(top: false, child: body),
+      floatingActionButton: _tabIndex == 1
+          ? FloatingActionButton.extended(
+              key: const ValueKey('action-case.create'),
+              onPressed: () => _openCaseForm(),
+              icon: const Icon(Icons.add),
+              label: const Text('नया मुकदमा'),
+            )
           : null,
       bottomNavigationBar: NavigationBar(
+        height: largeText ? 100 : 80,
         selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+        onDestinationSelected: _selectDestination,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'होम'),
-          NavigationDestination(icon: Icon(Icons.list_alt_outlined), label: 'रजिस्टर'),
-          NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: 'सूचना'),
-          NavigationDestination(icon: Icon(Icons.bar_chart_outlined), label: 'सांख्यिकी'),
-          NavigationDestination(icon: Icon(Icons.backup_outlined), label: 'बैकअप'),
+          NavigationDestination(
+            key: ValueKey('nav-home'),
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: 'होम',
+          ),
+          NavigationDestination(
+            key: ValueKey('nav-register'),
+            icon: Icon(Icons.list_alt_outlined),
+            selectedIcon: Icon(Icons.list_alt),
+            label: 'रजिस्टर',
+          ),
+          NavigationDestination(
+            key: ValueKey('nav-ai'),
+            icon: Icon(Icons.auto_awesome_outlined),
+            selectedIcon: Icon(Icons.auto_awesome),
+            label: 'सहायक',
+          ),
+          NavigationDestination(
+            key: ValueKey('nav-calendar'),
+            icon: Icon(Icons.calendar_month_outlined),
+            selectedIcon: Icon(Icons.calendar_month),
+            label: 'कैलेंडर',
+          ),
+          NavigationDestination(
+            key: ValueKey('nav-more'),
+            icon: Icon(Icons.grid_view_outlined),
+            selectedIcon: Icon(Icons.grid_view),
+            label: 'और',
+          ),
         ],
       ),
     );
   }
+}
+
+class _AppSearchDialog extends StatefulWidget {
+  const _AppSearchDialog({required this.allowedActionIds});
+
+  final Set<String> allowedActionIds;
+
+  @override
+  State<_AppSearchDialog> createState() => _AppSearchDialogState();
+}
+
+class _AppSearchDialogState extends State<_AppSearchDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    // A popped route can still rebuild while its closing animation runs.
+    // Keep the field controller alive until the dialog leaves the tree.
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = AppActionRegistry.searchable(_controller.text)
+        .where((action) => widget.allowedActionIds.contains(action.id))
+        .toList();
+    return AlertDialog(
+      key: const ValueKey('global-search-dialog'),
+      title: const Text('मुकदमा या काम खोजें'),
+      scrollable: true,
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const ValueKey('global-search-input'),
+              controller: _controller,
+              autofocus: true,
+              maxLength: 120,
+              textInputAction: TextInputAction.search,
+              decoration: const InputDecoration(
+                labelText: 'नाम, संख्या या काम लिखें',
+                hintText: 'जैसे कैलेंडर, साक्षी या 123/2026',
+                prefixIcon: Icon(Icons.search),
+              ),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (value) => Navigator.pop(
+                context,
+                _AppSearchSelection.cases(value.trim()),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('काम खोलें', style: Theme.of(context).textTheme.titleMedium),
+            if (matches.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  'इस नाम का काम नहीं मिला। नीचे मुकदमों में खोज सकते हैं।',
+                ),
+              ),
+            for (final action in matches)
+              Semantics(
+                identifier: 'search.${action.id}',
+                child: Card(
+                  child: ListTile(
+                    key: ValueKey('global-search-action-${action.id}'),
+                    minVerticalPadding: 14,
+                    title: Text(action.label),
+                    subtitle: Text(action.description),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.pop(
+                      context,
+                      _AppSearchSelection.action(action.id),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('रद्द करें'),
+        ),
+        FilledButton.icon(
+          key: const ValueKey('global-search-cases'),
+          icon: const Icon(Icons.search),
+          onPressed: () => Navigator.pop(
+            context,
+            _AppSearchSelection.cases(_controller.text.trim()),
+          ),
+          label: const Text('मुकदमों में खोजें'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AppSearchSelection {
+  const _AppSearchSelection.action(String id) : actionId = id, query = '';
+  const _AppSearchSelection.cases(this.query) : actionId = null;
+
+  final String? actionId;
+  final String query;
 }
 
 class _CaseQuickActionPickerDialog extends StatefulWidget {
@@ -485,16 +754,19 @@ class _CaseQuickActionPickerDialogState
     try {
       // Reuse the register's database search so existing witness and accused
       // names are included without loading sensitive person data into the UI.
-      final databaseMatches =
-          await DatabaseHelper.instance.getFilteredCases(query: query);
+      final databaseMatches = await DatabaseHelper.instance.getFilteredCases(
+        query: query,
+      );
       if (!mounted || request != _searchGeneration) return;
 
       final matchedCaseIds = databaseMatches.map((item) => item.id).toSet();
       final normalizedQuery = query.toLowerCase();
       final matches = widget.cases.where((item) {
         // Keep the picker-specific year and court-name search as well.
-        final localFields =
-            [item.year.toString(), item.courtName].join(' ').toLowerCase();
+        final localFields = [
+          item.year.toString(),
+          item.courtName,
+        ].join(' ').toLowerCase();
         return matchedCaseIds.contains(item.id) ||
             localFields.contains(normalizedQuery);
       }).toList();
@@ -540,35 +812,32 @@ class _CaseQuickActionPickerDialogState
               child: _isSearching && cases.isEmpty
                   ? const Center(child: CircularProgressIndicator())
                   : _searchError != null
-                      ? Center(child: Text(_searchError!))
-                      : cases.isEmpty
-                          ? const Center(
-                              child: Text('इस खोज से कोई मुकदमा नहीं मिला।'),
-                            )
-                          : ListView.separated(
-                              itemCount: cases.length,
-                              separatorBuilder: (_, __) =>
-                                  const Divider(height: 1),
-                              itemBuilder: (context, index) {
-                                final item = cases[index];
-                                return ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                  ),
-                                  title: Text(
-                                    item.parties.isEmpty
-                                        ? 'मुकदमा ${item.mukadmaNo}'
-                                        : item.parties,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Text(
-                                    'मु.अ.सं. ${item.crimeNo}/${item.year} • ${item.courtName} • ${AppConstants.formatDisplayDate(item.nextDate)}',
-                                  ),
-                                  onTap: () => Navigator.pop(context, item),
-                                );
-                              },
-                            ),
+                  ? Center(child: Text(_searchError!))
+                  : cases.isEmpty
+                  ? const Center(child: Text('इस खोज से कोई मुकदमा नहीं मिला।'))
+                  : ListView.separated(
+                      itemCount: cases.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final item = cases[index];
+                        return ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                          ),
+                          title: Text(
+                            item.parties.isEmpty
+                                ? 'मुकदमा ${item.mukadmaNo}'
+                                : item.parties,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            'मु.अ.सं. ${item.crimeNo}/${item.year} • ${item.courtName} • ${AppConstants.formatDisplayDate(item.nextDate)}',
+                          ),
+                          onTap: () => Navigator.pop(context, item),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
