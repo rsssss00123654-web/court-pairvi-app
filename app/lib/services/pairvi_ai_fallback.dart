@@ -412,7 +412,7 @@ class PairviFallbackClient {
         (p as Map)['text'] as String).join('\n');
     final messages = <Map<String, Object>>[
       {'role': 'system',
-       'content': '$prompt\nJSON schema: ${jsonEncode(PairviAiClient.responseSchema)}'},
+       'content': '$prompt\nJSON schema: ${jsonEncode(PairviAiClient.responseSchemaFor(draftOnly: caseOnly || attachments.isNotEmpty || form != PairviAiForm.caseDraft))}'},
     ];
     for (final raw in source['contents'] as List) {
       final item = raw as Map;
