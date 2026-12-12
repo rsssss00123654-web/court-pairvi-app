@@ -106,6 +106,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _caseLoadError = false;
   bool _bulkBusy = false;
   bool _missingOnly = false;
+  bool _compact = false;
   Timer? _searchDebounce;
   int _loadRequest = 0;
 
@@ -581,9 +582,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
       : _cases;
 
   Future<void> _advancedFilters() async {
-    final result = await showDialog<RegisterFilter>(
+    final result = await showModalBottomSheet<RegisterFilter>(
       context: context,
-      builder: (_) => _RegisterFiltersDialog(initialFilter: _filter),
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
+        child: FractionallySizedBox(
+          heightFactor: .9,
+          child: _RegisterFiltersDialog(initialFilter: _filter),
+        ),
+      ),
     );
     if (result != null && mounted) {
       setState(() => _filter = result);
@@ -773,16 +782,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Widget build(BuildContext context) {
     final active = !_draftsMode && !_archivedMode && !_recycleBinMode;
     final count = _draftsMode ? _drafts.length : _visibleCases.length;
-    return CustomScrollView(
-      key: const ValueKey('screen-register'),
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Row(
                   children: [
                     Expanded(
                       child: TextField(
@@ -823,7 +827,35 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       ),
                   ],
                 ),
-                const SizedBox(height: 16),
+        ),
+        Expanded(
+          child: CustomScrollView(
+      key: const ValueKey('screen-register'),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      key: const ValueKey('register-compact'),
+                      label: const Text('संक्षिप्त सूची'),
+                      selected: _compact,
+                      onSelected: (_) => setState(() => _compact = true),
+                    ),
+                    ChoiceChip(
+                      key: const ValueKey('register-detailed'),
+                      label: const Text('विस्तृत सूची'),
+                      selected: !_compact,
+                      onSelected: (_) => setState(() => _compact = false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 Text(
                   'कौन-सी सूची?',
                   style: Theme.of(context).textTheme.titleMedium,
@@ -973,12 +1005,32 @@ class _RegisterScreenState extends State<RegisterScreen> {
               itemCount: count,
               itemBuilder: (_, index) => _draftsMode
                   ? _draftCard(_drafts[index])
-                  : _card(_visibleCases[index]),
+                  : _compact && active
+                      ? _compactCard(_visibleCases[index])
+                      : _card(_visibleCases[index]),
             ),
           ),
       ],
+          ),
+        ),
+      ],
     );
   }
+
+  Widget _compactCard(CaseModel item) => Card(
+    margin: const EdgeInsets.only(bottom: 8),
+    child: ExpansionTile(
+      key: ValueKey('register-compact-${item.id}'),
+      title: Text(
+        '${item.mukadmaNo} · ${AppFieldRegistry.optionLabel('stage', item.caseStage)}',
+        style: Theme.of(context).textTheme.titleSmall,
+      ),
+      subtitle: Text(
+        '${item.parties}\nअ.सं. ${item.crimeNo} · ${item.courtName}\n${CaseRegisterTools.validDate(item.nextDate) ? AppConstants.formatDisplayDate(item.nextDate) : 'तिथि अज्ञात'}',
+      ),
+      children: [_card(item)],
+    ),
+  );
 
   Widget _chip(String label, String val) => Padding(
     padding: const EdgeInsets.only(right: 6),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
@@ -124,6 +125,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   bool _draftRestoreError = false;
   bool _recoveringCameraData = true;
   int? _currentDraftId;
+  late final String _initialDraftSnapshot;
+  bool _leaving = false;
 
   @override
   void initState() {
@@ -173,6 +176,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _accusedDrafts.add(_AccusedDraft());
       _witnessDrafts.add(_WitnessDraft(role: 'PW-1'));
     }
+    _initialDraftSnapshot = jsonEncode(_buildDraftPayload());
     final selection = widget.initialAiSelection;
     if (selection != null && c == null && widget.initialDraft == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -366,6 +370,57 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final crimeNo = _crimeCtrl.text.trim();
     if (crimeNo.isNotEmpty) return 'अपराध सं. $crimeNo';
     return 'अपूर्ण मुकदमा ड्राफ्ट';
+  }
+
+  // Use the encrypted database's existing draft transaction on normal exit.
+  // Unattached documents are never silently discarded or put in preferences.
+  Future<void> _handleBack() async {
+    if (_leaving || !mounted) return;
+    if (_saving || _scanning || _recoveringCameraData) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('चल रहा काम पूरा होने दें।')),
+      );
+      return;
+    }
+    _leaving = true;
+    try {
+      final changed = widget.existingCase != null ||
+          _draftRestoreError ||
+          _pendingAttachments.isNotEmpty ||
+          jsonEncode(_buildDraftPayload()) != _initialDraftSnapshot;
+      if (!changed) {
+        Navigator.pop(context);
+        return;
+      }
+      final canDraft = widget.existingCase == null &&
+          !_draftRestoreError && _pendingAttachments.isEmpty;
+      if (canDraft) {
+        await _saveDraft();
+        return;
+      }
+      final leave = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('बदलाव सुरक्षित नहीं हैं'),
+          content: Text(_pendingAttachments.isNotEmpty
+            ? 'नई फ़ोटो/PDF ड्राफ्ट में नहीं जुड़तीं। वापस जाने से पहले मुकदमा सुरक्षित करें या इस प्रविष्टि के बिना बाहर जाएँ।'
+            : 'मुकदमे में किए असुरक्षित बदलाव खो सकते हैं। क्या बिना सुरक्षित किए बाहर जाना है?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('फॉर्म पर रहें'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('बिना सुरक्षित किए बाहर जाएँ'),
+            ),
+          ],
+        ),
+      );
+      if (leave == true && mounted) Navigator.pop(context);
+    } finally {
+      _leaving = false;
+    }
   }
 
   Future<void> _saveDraft() async {
@@ -1603,6 +1658,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       );
       return;
     }
+    // Collapsed sections may be outside the viewport; required values must
+    // still be checked directly, not only through mounted FormFields.
+    if ([_mukadmaCtrl, _crimeCtrl, _yearCtrl, _sectionsCtrl]
+            .any((field) => field.text.trim().isEmpty) ||
+        (_courtName == 'अन्य (मैन्युअल लिखें)' &&
+            _customCourtCtrl.text.trim().isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('मुकदमे की जानकारी और न्यायालय के जरूरी फ़ील्ड भरें।')),
+      );
+      return;
+    }
     if (_saving || !_formKey.currentState!.validate()) return;
     final year = int.tryParse(_yearCtrl.text.trim());
     if (!CaseRegisterTools.validYear(year)) {
@@ -1843,32 +1909,47 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     ),
   );
 
-  Widget _sectionHeading(String title, String help) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(title, style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 4), Text(help, style: Theme.of(context).textTheme.bodySmall),
-    ]),
-  );
-
-  Widget _formSection({Key? sectionKey, required String title, String? help, required List<Widget> children}) => Card(
-    key: sectionKey, margin: const EdgeInsets.only(bottom: 8),
-    child: Padding(padding: const EdgeInsets.all(12), child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _formSection({
+    Key? sectionKey,
+    required String title,
+    String? help,
+    String? status,
+    bool initiallyExpanded = false,
+    required List<Widget> children,
+  }) => Card(
+    key: sectionKey,
+    margin: const EdgeInsets.only(bottom: 8),
+    child: ExpansionTile(
+      key: PageStorageKey<String>('case-form-section-$title'),
+      maintainState: true,
+      initiallyExpanded: initiallyExpanded,
+      title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+      subtitle: status == null ? null : Text(status),
+      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(title, style: Theme.of(context).textTheme.titleMedium),
-        if (help != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(help, style: Theme.of(context).textTheme.bodySmall)),
-        const SizedBox(height: 8), ...children,
+        if (help != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(help, style: Theme.of(context).textTheme.bodySmall),
+          ),
+        ...children,
       ],
-    )),
+    ),
   );
 
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existingCase != null;
-    return Scaffold(
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_handleBack());
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(AppActionRegistry.label(isEdit ? 'case.edit' : 'case.create')),
+        leading: BackButton(onPressed: _handleBack),
       ),
       bottomNavigationBar: SafeArea(
         top: false,
@@ -1906,6 +1987,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             _formSection(
               sectionKey: _identitySectionKey,
               title: '1. मुकदमे की जानकारी',
+              initiallyExpanded: true,
               help: '* वाली जानकारी सुरक्षित करने के लिए जरूरी है।',
               children: [
                 _field(_mukadmaCtrl, 'मुकदमा संख्या *', required: true),
@@ -1917,8 +1999,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 _field(_cnrCtrl, 'CNR नंबर (वैकल्पिक)'),
               ],
             ),
-            _sectionHeading('2. अभियुक्त और साक्षी', 'नाम के साथ पिता / संबंधी और पूरा पता लिखें।'),
-
+            _formSection(
+              title: '2. अभियुक्त और साक्षी',
+              status: '${_accusedDrafts.length} अभियुक्त · ${_witnessDrafts.length} साक्षी',
+              help: 'नाम के साथ पिता / संबंधी और पूरा पता लिखें।',
+              children: [
             Card(
               margin: const EdgeInsets.only(bottom: 12),
               child: Padding(
@@ -2026,7 +2111,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               ),
             ),
 
-            _formSection(title: '3. न्यायालय और अगली पेशी', children: [
+              ],
+            ),
+            _formSection(title: '3. न्यायालय और अगली पेशी',
+              status: _nextDate == null ? 'अगली पेशी निर्धारित नहीं' : AppConstants.formatDisplayDate(AppConstants.toYmd(_nextDate!)),
+              children: [
             _drop(
               'case.court',
               'न्यायालय *',
@@ -2150,7 +2239,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   widget.existingCase!.disposalStatus == 'लंबित',
             ),
             ]),
-            _formSection(title: '4. पैरवी की टिप्पणी', children: [
+            _formSection(title: '4. पैरवी की टिप्पणी और अतिरिक्त जानकारी', children: [
             _field(_officerCtrl, 'अभियोजन अधिकारी / पैरोकार'),
             Wrap(
               spacing: 6,
@@ -2171,7 +2260,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             ),
             const SizedBox(height: 6),
             _field(_remarksCtrl, 'पैरवी की टिप्पणी', maxLines: 3),
-            ]),
 
             // अधिकारी सूचना प्रारूप (13-कॉलम विवरण)
             ExpansionTile(
@@ -2189,16 +2277,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 _field(_nextActionCtrl, 'अग्रिम कार्यवाही'),
               ],
             ),
+            ]),
 
             // सीधा पत्रावली फ़ोटो / PDF अटैचमेंट
-            Card(
-              margin: const EdgeInsets.symmetric(vertical: 10),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('5. फोटो और दस्तावेज़', style: TextStyle(fontWeight: FontWeight.bold)),
+            _formSection(
+              title: '5. फोटो और दस्तावेज़',
+              status: '${_savedAttachments.length + _pendingAttachments.length} दस्तावेज़',
+              children: [
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 8, runSpacing: 8,
@@ -2262,9 +2347,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                               .toList(),
                         ),
                       ),
-                  ],
-                ),
-              ),
+              ],
             ),
 
             if (_draftRestoreError)
@@ -2297,6 +2380,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

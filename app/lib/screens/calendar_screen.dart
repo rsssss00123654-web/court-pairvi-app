@@ -50,6 +50,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
   String _selectedYmd = AppConstants.todayYmd();
   List<CaseModel> _monthCases = [];
   bool _loading = true, _failed = false;
+  bool _listMode = false;
+
+  void _goToday() {
+    final now = DateTime.now();
+    setState(() {
+      _focusedMonth = DateTime(now.year, now.month);
+      _selectedYmd = AppConstants.todayYmd();
+    });
+    _loadMonth();
+  }
   int _request = 0;
 
   @override
@@ -121,9 +131,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
     for (final item in _monthCases) {
       counts.update(item.nextDate, (v) => v + 1, ifAbsent: () => 1);
     }
-    final selected = _monthCases
-        .where((c) => c.nextDate == _selectedYmd)
-        .toList();
+    final selected = _listMode
+        ? (_monthCases.toList()..sort((a, b) => a.nextDate.compareTo(b.nextDate)))
+        : _monthCases.where((c) => c.nextDate == _selectedYmd).toList();
     final body = ListView(
       key: const ValueKey('screen-calendar'),
       padding: const EdgeInsets.all(16),
@@ -162,8 +172,31 @@ class _CalendarScreenState extends State<CalendarScreen> {
           icon: const Icon(Icons.event),
           label: const Text('सीधे तारीख चुनें'),
         ),
+        Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton.icon(
+              key: const ValueKey('calendar-today'),
+              onPressed: _goToday,
+              icon: const Icon(Icons.today),
+              label: const Text('आज'),
+            ),
+            ChoiceChip(
+              key: const ValueKey('calendar-month-view'),
+              label: const Text('मासिक'),
+              selected: !_listMode,
+              onSelected: (_) => setState(() => _listMode = false),
+            ),
+            ChoiceChip(
+              key: const ValueKey('calendar-list-view'),
+              label: const Text('सूची'),
+              selected: _listMode,
+              onSelected: (_) => setState(() => _listMode = true),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
-        LayoutBuilder(
+        if (!_listMode) LayoutBuilder(
           builder: (context, constraints) {
             final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
             final columns = constraints.maxWidth >= 360 && scale <= 1.4 ? 7 : 3;
@@ -274,7 +307,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ),
         const SizedBox(height: 20),
         Text(
-          '${AppConstants.formatDisplayDate(_selectedYmd)} की पेशियाँ',
+          _listMode ? 'इस महीने की पेशियाँ' : '${AppConstants.formatDisplayDate(_selectedYmd)} की पेशियाँ',
           style: Theme.of(context).textTheme.titleLarge,
         ),
         const SizedBox(height: 8),
@@ -299,10 +332,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ),
           )
         else if (selected.isEmpty)
-          const Card(
+          Card(
             child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('इस तारीख पर कोई पेशी तय नहीं है।'),
+              padding: const EdgeInsets.all(16),
+              child: Text(_listMode ? 'इस महीने कोई पेशी तय नहीं है।' : 'इस तारीख पर कोई पेशी तय नहीं है।'),
             ),
           )
         else
@@ -316,7 +349,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 subtitle: Text(
-                  '${item.courtName}\nमुकदमा ${item.mukadmaNo} · ${item.sections}',
+                  '${_listMode ? '${AppConstants.formatDisplayDate(item.nextDate)} · ' : ''}${item.courtName}\nमुकदमा ${item.mukadmaNo} · ${item.sections}',
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push<void>(

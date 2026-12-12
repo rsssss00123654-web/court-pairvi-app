@@ -1160,7 +1160,25 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               child: Text('जानकारी समझ रहे हैं…'),
             ),
           ] else
-            Semantics(liveRegion: true, child: Text(turn.message)),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(liveRegion: true, child: SelectableText(turn.message)),
+                if (turn.message.trim().isNotEmpty)
+                  TextButton.icon(
+                    key: ValueKey('pairvi-ai-copy-${turn.id}'),
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: turn.message));
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('उत्तर कॉपी हो गया')),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_outlined),
+                    label: const Text('उत्तर कॉपी करें'),
+                  ),
+              ],
+            ),
           if (plan?.action == PairviAiAction.caseDraft)
             for (var i = 0; i < plan!.cases.length; i++)
               Card(

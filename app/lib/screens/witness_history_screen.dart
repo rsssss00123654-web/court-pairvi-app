@@ -546,11 +546,36 @@ class _WitnessHistoryScreenState extends State<WitnessHistoryScreen> {
                     ),
                   ),
                 for (var i = events.length - 1; i >= 0; i--)
-                  WitnessHistoryEntryCard(
-                    key: ValueKey('witness.history.$i'),
-                    event: events[i],
-                    hearings: widget.hearings,
-                    attachments: widget.attachments,
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: 24,
+                          child: Column(
+                            children: [
+                              Icon(Icons.circle, size: 12,
+                                color: Theme.of(context).colorScheme.primary),
+                              if (i > 0)
+                                Expanded(
+                                  child: VerticalDivider(
+                                    width: 12,
+                                    color: Theme.of(context).colorScheme.outlineVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          child: WitnessHistoryEntryCard(
+                            key: ValueKey('witness.history.$i'),
+                            event: events[i],
+                            hearings: widget.hearings,
+                            attachments: widget.attachments,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
               ],
             ),
