@@ -151,17 +151,12 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: const EdgeInsets.all(12),
         children: [
           Text(
-            'आज क्या करना है?',
+            'आज की पैरवी',
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          const SizedBox(height: 6),
-          Text(
-            'काम चुनें। भरी जानकारी जाँचने के बाद ही सुरक्षित होगी।',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 12),
-          _quickActionsSection(),
-          const SizedBox(height: 16),
+          Text(AppConstants.formatDisplayDate(today),
+            style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 8),
           if (_loading)
             const LinearProgressIndicator(
               semanticsLabel: 'मुकदमों की जानकारी लोड हो रही है',
@@ -189,6 +184,13 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           if (s != null) ...[
             _summaryCards(s),
+            const SizedBox(height: 8),
+          ],
+          Text('त्वरित कार्य', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          _quickActionsSection(),
+          const SizedBox(height: 8),
+          if (s != null) ...[
             if (s.unknownStatusCount > 0 || s.unknownDateCount > 0)
               Card(
                 color: colors.errorContainer,
@@ -200,9 +202,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-            const SizedBox(height: 16),
-            _tasksSection(),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Text(
               'आज की पेशियाँ (${s.todayCases.length})',
               style: Theme.of(context).textTheme.titleMedium,
@@ -241,7 +241,9 @@ class _HomeScreenState extends State<HomeScreen> {
               )
             else
               ...s.todayCases.map((c) => _todayChecklistTile(c, today)),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
+            _tasksSection(),
+            const SizedBox(height: 8),
             Text(
               'अगले 7 दिन (${s.upcomingCases.length})',
               style: Theme.of(context).textTheme.titleMedium,

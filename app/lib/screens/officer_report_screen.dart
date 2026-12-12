@@ -255,6 +255,34 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
       );
 
       final bytes = await doc.save();
+      if (!mounted) return;
+      final approved = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (previewContext) => Scaffold(
+            appBar: AppBar(title: const Text('रिपोर्ट पूर्वावलोकन')),
+            body: PdfPreview(
+              build: (_) async => bytes,
+              allowPrinting: false,
+              allowSharing: false,
+              canChangePageFormat: false,
+              canChangeOrientation: false,
+              canDebug: false,
+            ),
+            bottomNavigationBar: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: FilledButton.icon(
+                  key: const ValueKey('report-preview-confirm'),
+                  onPressed: () => Navigator.pop(previewContext, true),
+                  icon: const Icon(Icons.share),
+                  label: const Text('रिपोर्ट साझा करें'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      if (approved != true || !mounted) return;
       await DatabaseHelper.instance.recordAuditEvent(
         eventType: 'report.exported',
         entityType: 'report',
