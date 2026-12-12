@@ -66,6 +66,35 @@ Future<PairviAiPlan> _propose(_Store store, _Transport transport, {
 );
 
 void main() {
+  test('OpenRouter custom free model persists independently and routes requests', () async {
+    final store = _Store();
+    const model = 'nvidia/example-vision:free';
+    expect(await PairviFallbackSettings.readOpenRouterModel(store: store), 'openrouter/free');
+    await PairviFallbackSettings.save(PairviFallbackProvider.openRouter, _synthetic, store: store);
+    await PairviFallbackSettings.saveOpenRouterModel(model, store: store);
+    final transport = _Transport(() async => _reply());
+    await _propose(store, transport, provider: PairviFallbackProvider.openRouter);
+    expect(transport.payload!['model'], model);
+    expect(transport.payload!['provider'], containsPair('zdr', true));
+    expect(await PairviFallbackSettings.read(PairviFallbackProvider.openRouter, store: store), _synthetic);
+    await expectLater(PairviFallbackSettings.saveOpenRouterModel('nvidia/example-vision', store: store),
+      throwsA(_error(PairviAiErrorCode.modelNotSelected)));
+    expect(await PairviFallbackSettings.readOpenRouterModel(store: store), model);
+    await PairviFallbackSettings.saveOpenRouterModel('openrouter/free', store: store);
+    expect(await PairviFallbackSettings.readOpenRouterModel(store: store), 'openrouter/free');
+  });
+
+  test('custom OpenRouter model preserves photo and free routing restrictions', () {
+    final photo = PairviAiAttachment(name: 'synthetic.png', bytes: Uint8List(3),
+      mimeType: 'image/png', pages: 1);
+    final body = PairviFallbackClient.requestBody(PairviFallbackProvider.openRouter,
+      _instruction, caseOnly: true, attachments: [photo],
+      openRouterModel: 'nvidia/example-vision:free');
+    expect(body['model'], 'nvidia/example-vision:free');
+    expect(body['provider'], containsPair('data_collection', 'deny'));
+    expect((body['messages'] as List).last['content'], contains(containsPair('type', 'image_url')));
+  });
+
   test('independent key slots preserve existing Gemini configuration', () async {
     final store = _Store();
     store.values['pairvi_gemini_personal_key_v1'] = 'existing';
