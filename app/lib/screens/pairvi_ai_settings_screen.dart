@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/pairvi_ai.dart';
+import 'chatgpt_plan_settings_screen.dart';
 import 'pairvi_ai_fallback_settings.dart';
 import 'pairvi_ai_policy_editor.dart';
 import '../services/pairvi_ai_fusion.dart';
@@ -436,6 +437,20 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
                 },
               ),
               const Text('यह ऐप की सुरक्षा सीमा है, मुफ्त API quota या शुल्क की गारंटी नहीं। सीमा बदलने से आज का उपयोग रीसेट नहीं होगा।'),
+            ],
+          ),
+          _section(
+            title: 'ChatGPT प्लान (परीक्षण)',
+            children: [
+              const Text('अपने ChatGPT अकाउंट से काल्पनिक AI अनुरोध की जाँच करें। मौजूदा API Keys यथावत हैं।'),
+              OutlinedButton.icon(
+                key: const ValueKey('ai-chatgpt-plan-settings'),
+                onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => const ChatGptPlanSettingsScreen()),
+                ),
+                icon: const Icon(Icons.account_circle_outlined),
+                label: const Text('ChatGPT कनेक्शन'),
+              ),
             ],
           ),
           if (_busy) const LinearProgressIndicator(),
