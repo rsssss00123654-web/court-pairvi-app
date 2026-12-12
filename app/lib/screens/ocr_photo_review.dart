@@ -56,6 +56,7 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
     var vertical = const RangeValues(0, 1);
     var turns = 0;
     var fine = 0.0;
+    ui.Offset? dragOrigin;
     final selected = await showDialog<(ui.Rect, int, double)>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -77,7 +78,7 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Text(
-                      'पीले घेरे में पूरा कागज़ रखें। फोन की घड़ी, मेनू और Share जैसे बटन काट दें। नाम, पिता का नाम और पता वाले सभी कॉलम रखें।',
+                      'फोटो पर उँगली खींचकर पीले घेरे में पूरा कागज़ चुनें। फोन की घड़ी, मेनू और Share जैसे बटन काट दें। नाम, पिता का नाम और पता वाले सभी कॉलम रखें।',
                     ),
                     const SizedBox(height: 8),
                     AspectRatio(
@@ -89,7 +90,35 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
                           Align(
                             alignment: Alignment.topLeft,
                             child: LayoutBuilder(
-                              builder: (_, box) => Stack(
+                              builder: (_, box) => GestureDetector(
+                                key: const ValueKey('ocr-drag-crop'),
+                                behavior: HitTestBehavior.opaque,
+                                onPanStart: (details) {
+                                  dragOrigin = ui.Offset(
+                                    (details.localPosition.dx / box.maxWidth).clamp(0.0, 1.0).toDouble(),
+                                    (details.localPosition.dy / box.maxHeight).clamp(0.0, 1.0).toDouble(),
+                                  );
+                                },
+                                onPanUpdate: (details) {
+                                  final origin = dragOrigin;
+                                  if (origin == null) return;
+                                  final x = (details.localPosition.dx / box.maxWidth).clamp(0.0, 1.0).toDouble();
+                                  final y = (details.localPosition.dy / box.maxHeight).clamp(0.0, 1.0).toDouble();
+                                  final left = x < origin.dx ? x : origin.dx;
+                                  final right = x > origin.dx ? x : origin.dx;
+                                  final top = y < origin.dy ? y : origin.dy;
+                                  final bottom = y > origin.dy ? y : origin.dy;
+                                  if ((right - left) * image.width < 16 ||
+                                      (bottom - top) * image.height < 16) return;
+                                  update(() {
+                                    horizontal = RangeValues(left, right);
+                                    vertical = RangeValues(top, bottom);
+                                  });
+                                },
+                                onPanEnd: (_) => dragOrigin = null,
+                                onPanCancel: () => dragOrigin = null,
+                                child: Stack(
+                                fit: StackFit.expand,
                                 children: [
                                   Positioned.fromRect(
                                     rect: ui.Rect.fromLTRB(
@@ -110,6 +139,7 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
                                     ),
                                   ),
                                 ],
+                                ),
                               ),
                             ),
                           ),
