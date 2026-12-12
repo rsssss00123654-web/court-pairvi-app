@@ -512,6 +512,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     _AiRequest request,
     PairviAiPolicy policy,
     List<PairviAiProvider> providers,
+    Map<PairviAiProvider, PairviCustomAiConfig> customConfigs,
+    List<PairviAiProvider> textReviewers,
   ) async {
     final hasPdf = request.attachments.any((d) => d.mimeType == 'application/pdf');
     return await showDialog<bool>(
@@ -525,7 +527,15 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(policy.mode.label),
-              Text(providers.map((p) => p.labelFor(request.attachments)).join(' → ')),
+              if (policy.mode == PairviAiMode.combined)
+                Text(policy.parallel ? 'Parallel Combined (एक साथ अधिकतम 3)' : 'Sequential Combined (क्रमवार)'),
+              for (final p in providers)
+                Text(customConfigs.containsKey(p)
+                    ? '${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n${customConfigs[p]!.endpoint}'
+                    : p.labelFor(request.attachments)),
+              for (final p in textReviewers)
+                Text('${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n'
+                    '${customConfigs[p]!.endpoint}\nसिर्फ निकाला गया टेक्स्ट और उद्धरण; मूल फोटो/PDF नहीं। स्वतंत्र OCR प्रमाण नहीं।'),
               if (request.history.isNotEmpty)
                 Text('संदर्भ: ${request.history.length} पिछले संदेश'),
               for (final doc in request.attachments)
@@ -656,6 +666,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         final notes = <String>[];
         PairviAiException? failure;
         final combined = policy.mode == PairviAiMode.combined;
+        final customConfigs = <PairviAiProvider, PairviCustomAiConfig>{};
+        final textReviewers = <PairviAiProvider>[];
+        String labelFor(PairviAiProvider p) => customConfigs.containsKey(p)
+            ? '${p.label} · ${customConfigs[p]!.name}' : p.labelFor(request.attachments);
+        bool stopFurther = false;
         Future<String?> keyFor(PairviAiProvider provider) async {
           final alternate = provider.alternative;
           return alternate == null
@@ -680,6 +695,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             cancellation: token, caseOnly: widget.caseOnly, form: widget.form,
             eventKind: widget.eventKind, store: widget.settingsStore,
             transport: widget.transport,
+            expectedCustom: customConfigs[provider],
           );
         }
 
@@ -688,14 +704,33 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         final configured = <PairviAiProvider, String>{};
         for (final provider in policy.providers) {
           if (!current()) return;
-          final label = provider.labelFor(request.attachments);
+          if (provider.isCustom) {
+            final config = await PairviFallbackSettings.readCustom(provider.alternative!, store: widget.settingsStore);
+            if (!current()) return;
+            if (config == null) {
+              notes.add('${provider.label}: सेटिंग नहीं है।');
+              failure ??= const PairviAiException('Custom AI की सेटिंग जोड़ें।', code: PairviAiErrorCode.missingKey);
+              continue;
+            }
+            customConfigs[provider] = config;
+            if (!config.vision && request.attachments.isNotEmpty) {
+              if (combined) {
+                textReviewers.add(provider);
+              } else {
+                notes.add('${labelFor(provider)}: केवल टेक्स्ट समर्थित है।');
+                failure ??= const PairviAiException('चुना Custom AI केवल टेक्स्ट के लिए है।', code: PairviAiErrorCode.requestRejected);
+              }
+              continue;
+            }
+          }
+          final label = labelFor(provider);
           if (!provider.supports(request.attachments)) {
             notes.add('$label: दस्तावेज़ की सीमा समर्थित नहीं।');
             failure ??= const PairviAiException('चुना AI इस दस्तावेज़ को नहीं पढ़ सकता।',
               code: PairviAiErrorCode.requestRejected);
             continue;
           }
-          final key = await keyFor(provider);
+          final key = customConfigs[provider]?.apiKey ?? await keyFor(provider);
           if (!current()) return;
           if (key == null) {
             notes.add('$label: API Key नहीं है।');
@@ -708,7 +743,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         if (configured.isEmpty) {
           throw failure ?? const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
         }
-        if (!await _confirmCloudSend(request, policy, configured.keys.toList())) {
+        if (!await _confirmCloudSend(request, policy, configured.keys.toList(), customConfigs, textReviewers)) {
           if (current()) setState(() {
             turn.status = _TurnStatus.stopped;
             turn.message = 'भेजना रद्द किया गया।';
@@ -716,11 +751,30 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           return;
         }
         if (!current()) return;
+        if (combined && policy.parallel) {
+          setState(() => turn.providerLabel = 'Parallel Combined AI');
+          final outcomes = await PairviAiParallel.run(configured.entries.toList(),
+              (entry) => invoke(entry.key, entry.value), active: current);
+          if (!current()) return;
+          for (final outcome in outcomes) {
+            final provider = outcome.item.key;
+            final value = outcome.plan;
+            if (value != null) {
+              results.add(PairviProviderResult(provider, value));
+              notes.add('${labelFor(provider)}: परिणाम प्राप्त।');
+            } else if (outcome.error != null) {
+              final e = outcome.error!;
+              failure = e;
+              notes.add('${labelFor(provider)}: ${e.message}');
+              if (!PairviFallbackSettings.eligible(e.code)) stopFurther = true;
+            }
+          }
+        } else {
         for (final entry in configured.entries) {
           if (!current()) return;
           final provider = entry.key;
           final key = entry.value;
-          final label = provider.labelFor(request.attachments);
+          final label = labelFor(provider);
           setState(() => turn.providerLabel = label);
           try {
             final value = await invoke(provider, key);
@@ -736,6 +790,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 e.code == PairviAiErrorCode.localLimit ||
                 e.code == PairviAiErrorCode.storage ||
                 e.code == PairviAiErrorCode.settingsChanged) {
+              stopFurther = true;
               if (results.isEmpty) rethrow;
               break;
             }
@@ -743,15 +798,17 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             // automatic reroute. Combined providers were explicitly chosen,
             // but stop the remaining calls on these failures as well.
             if (!PairviFallbackSettings.eligible(e.code)) {
+              stopFurther = true;
               if (results.isEmpty) rethrow;
               break;
             }
             if (policy.mode == PairviAiMode.single) rethrow;
           }
         }
+        }
         if (combined && results.isNotEmpty) {
           var fusion = PairviAiFusion.combine(results, form: widget.form);
-          if (policy.deepVerify && fusion.hasConflict && current()) {
+          if (!stopFurther && policy.deepVerify && fusion.hasConflict && current()) {
             // An independent second read of one already selected successful
             // source. Do not send previous proposals or add a second vote.
             final verifier = results.first.provider;
@@ -772,15 +829,62 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               } on PairviAiException catch (e) {
                 if (!current()) return;
                 notes.add('अतिरिक्त जाँच: ${e.message}');
+                if (!PairviFallbackSettings.eligible(e.code)) stopFurther = true;
               }
             } else {
               notes.add('अतिरिक्त जाँच नहीं भेजी गई।');
             }
           }
+          // Text-only reviewers see only derivative extraction and quoted
+          // evidence, not raw images. Their output never becomes a fusion vote.
+          if (!stopFurther && textReviewers.isNotEmpty && current()) {
+            final reviewText = PairviAiFusion.reviewInstruction(fusion.plan);
+            if (reviewText == null) {
+              notes.add('टेक्स्ट समीक्षा: पर्याप्त या सीमा के भीतर जानकारी नहीं।');
+            } else {
+              Future<PairviAiPlan> review(PairviAiProvider p) {
+                final config = customConfigs[p]!;
+                return PairviFallbackClient.propose(provider: p.alternative!,
+                  apiKey: config.apiKey, expectedCustom: config,
+                  instruction: reviewText, caseOnly: true, form: widget.form,
+                  eventKind: widget.eventKind, cancellation: token,
+                  store: widget.settingsStore, transport: widget.transport);
+              }
+              void recordReview(PairviAiProvider p, PairviAiPlan checked) {
+                final same = PairviAiFusion.agreesWithTextReview(fusion.plan, checked);
+                notes.add('${labelFor(p)}: टेक्स्ट समीक्षा — ${same ? "समान जानकारी" : "अंतर मिला; मूल दस्तावेज़ से पुष्टि करें"}। स्वतंत्र प्रमाण नहीं।');
+              }
+              setState(() => turn.providerLabel = 'Text Verification');
+              if (policy.parallel) {
+                final reviewed = await PairviAiParallel.run(textReviewers, review, active: current);
+                if (!current()) return;
+                for (final outcome in reviewed) {
+                  if (outcome.plan != null) {
+                    recordReview(outcome.item, outcome.plan!);
+                  } else if (outcome.error != null) {
+                    notes.add('${labelFor(outcome.item)}: समीक्षा असफल — ${outcome.error!.message}');
+                  }
+                }
+              } else {
+                for (final p in textReviewers) {
+                  if (!current()) return;
+                  try {
+                    final checked = await review(p);
+                    if (!current()) return;
+                    recordReview(p, checked);
+                  } on PairviAiException catch (e) {
+                    if (!current()) return;
+                    notes.add('${labelFor(p)}: समीक्षा असफल — ${e.message}');
+                    if (!PairviFallbackSettings.eligible(e.code)) break;
+                  }
+                }
+              }
+            }
+          }
           fusion = PairviAiFusion.combine(results, form: widget.form);
           turn.fusion = fusion;
           plan = fusion.plan;
-          turn.providerLabel = 'संयुक्त AI · ${results.length}/${policy.providers.length}';
+          turn.providerLabel = '${policy.parallel ? "Parallel" : "Sequential"} संयुक्त AI · ${results.length}/${configured.length}';
         }
         turn.providerNotes = List.unmodifiable(notes);
         turn.sourceResults = List.unmodifiable(results);
@@ -1280,6 +1384,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Semantics(liveRegion: true, child: SelectableText(turn.message)),
+                if (turn.providerNotes.isNotEmpty)
+                  ExpansionTile(title: const Text('AI परिणाम और जाँच'),
+                    children: [for (final note in turn.providerNotes)
+                      Padding(padding: const EdgeInsets.all(8), child: Text(note))]),
                 if (turn.message.trim().isNotEmpty)
                   TextButton.icon(
                     key: ValueKey('pairvi-ai-copy-${turn.id}'),
