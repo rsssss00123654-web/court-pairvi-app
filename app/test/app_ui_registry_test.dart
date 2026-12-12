@@ -1,3 +1,5 @@
+import 'package:court_pairvi_register/models/dak_record.dart';
+
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
 import 'package:court_pairvi_register/ui/app_actions.dart';
 import 'package:court_pairvi_register/ui/app_fields.dart';
@@ -83,6 +85,49 @@ void main() {
         expect(AppFieldRegistry.byId(key), isNotNull, reason: key);
         expect(PairviAiRegistry.label(key), AppFieldRegistry.label(key));
       }
+    },
+  );
+
+  test(
+    'DAK display labels cover every field while retaining case form boundaries',
+    () {
+      for (final key in DakRecord.fieldLabels.keys) {
+        expect(AppFieldRegistry.byId(key), isNotNull, reason: key);
+        expect(PairviAiRegistry.label(key), AppFieldRegistry.label(key));
+      }
+      expect(AppFieldRegistry.byId('court_name')!.type, AppFieldType.text);
+      expect(AppFieldRegistry.byId('court')!.type, AppFieldType.choice);
+      expect(AppFieldRegistry.byId('next_date')!.type, AppFieldType.date);
+      expect(PairviAiRegistry.editableFields(PairviAiForm.dak), {
+        ...DakRecord.fieldLabels.keys,
+        'dak_category',
+      });
+      for (final category in DakCategory.values) {
+        expect(
+          AppFieldRegistry.optionLabel('dak_category', category.name),
+          category.label,
+        );
+        expect(
+          PairviAiRegistry.normalize(
+            'dak_category',
+            category.label,
+            form: PairviAiForm.dak,
+          ),
+          category.name,
+        );
+        expect(
+          PairviAiRegistry.normalize('dak_category', category.label),
+          isNull,
+        );
+      }
+      expect(
+        PairviAiRegistry.editableFields(PairviAiForm.caseDraft),
+        isNot(contains('applicant_name')),
+      );
+      expect(
+        PairviAiRegistry.editableFields(PairviAiForm.caseDraft),
+        isNot(contains('court_name')),
+      );
     },
   );
 

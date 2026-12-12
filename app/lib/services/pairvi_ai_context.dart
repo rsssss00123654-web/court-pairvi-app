@@ -86,6 +86,7 @@ class PairviAiContext {
       'order_note',
     ],
     PairviAiForm.task => const ['task_title', 'task_due_date', 'task_priority'],
+    PairviAiForm.dak => allowedFields ?? PairviAiRegistry.editableFields(form),
     PairviAiForm.witnessEvent => [
       'event_date',
       'event_status',
@@ -210,13 +211,43 @@ class PairviAiContext {
           'कारण / टिप्पणी',
           'दिए गए स्रोत में साक्षी की कार्यवाही का जो कारण स्पष्ट लिखा है, वही निकालें।',
         );
+      case PairviAiForm.dak:
+        addWhen(
+          {'dak_category'},
+          'डाक का प्रकार पहचानें',
+          'दस्तावेज़ के स्पष्ट शीर्षक से डाक की श्रेणी पहचानें। श्रेणी संदिग्ध हो तो उसे खाली छोड़ें।',
+        );
+        addWhen(
+          {
+            'applicant_name',
+            'recipient_name',
+            'father_name',
+            'opponent_name',
+            'accused_name',
+            'surety_name',
+            'address',
+          },
+          'नाम और पता निकालें',
+          'केवल इसी डाक में स्पष्ट आवेदक, प्राप्तकर्ता, पिता, विपक्षी और पता उनकी सही भूमिका के साथ निकालें। अलग दस्तावेज़ों के व्यक्ति न मिलाएँ।',
+        );
+        addWhen(
+          {'crime_no', 'sections', 'case_no', 'appeal_no', 'court_name'},
+          'डाक का विवरण निकालें',
+          'चुने दस्तावेज़ में स्पष्ट नंबर, धाराएँ और न्यायालय निकालें। जो लिखा नहीं है, उसे खाली रखें।',
+        );
+        addWhen(
+          {'next_date'},
+          'डाक की पेशी तारीख',
+          'डाक में स्पष्ट अगली पेशी की पूरी तारीख निकालें। पत्र जारी होने की तारीख को पेशी न मानें।',
+        );
     }
     return List<PairviAiSuggestion>.unmodifiable(result.take(4));
   }
 
   static String _label(String key) => key == 'name'
       ? 'साक्षी का नाम, पिता / संबंधी और पता'
-      : AppFieldRegistry.label(key);
+      : PairviAiRegistry.fields[key] ??
+          PairviAiRegistry.extraFields[key] ?? AppFieldRegistry.label(key);
 
   static bool _missing(String? value) =>
       value == null || PairviAiRegistry.missing(value);

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """C07 related-case link integrity and lifecycle regression checks."""
 from pathlib import Path
+import re
 import sqlite3
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -9,7 +10,7 @@ detail = (ROOT / "app/lib/screens/case_detail_screen.dart").read_text(encoding="
 audit = (ROOT / "app/lib/models/case_audit_timeline_item.dart").read_text(encoding="utf-8")
 backup = (ROOT / "app/lib/utils/full_backup.dart").read_text(encoding="utf-8")
 
-assert "_dbVersion = 18" in db_code
+assert int(re.search(r"_dbVersion = (\d+)", db_code).group(1)) >= 19
 assert "tableRelatedCases = 'case_related_cases'" in db_code
 assert "CREATE TABLE IF NOT EXISTS $tableRelatedCases" in db_code
 assert "CHECK(case_id > 0 AND related_case_id > 0 AND case_id < related_case_id)" in db_code

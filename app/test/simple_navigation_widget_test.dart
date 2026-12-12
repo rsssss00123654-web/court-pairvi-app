@@ -1,5 +1,6 @@
 import 'package:court_pairvi_register/main.dart';
 import 'package:court_pairvi_register/screens/calendar_screen.dart';
+import 'package:court_pairvi_register/screens/dak_screen.dart';
 import 'package:court_pairvi_register/screens/home_screen.dart';
 import 'package:court_pairvi_register/screens/officer_report_screen.dart';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
@@ -90,11 +91,20 @@ void main() {
   ) async {
     await pumpPhone(tester, const MainShell());
     expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.byType(NavigationDestination), findsNWidgets(5));
+    expect(find.byType(NavigationDestination), findsNWidgets(6));
     expect(
       Theme.of(tester.element(find.byType(MainShell))).brightness,
       Brightness.dark,
     );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const ValueKey('nav-dak')));
+    await waitFor(
+      tester,
+      () => find.byType(DakScreen).evaluate().isNotEmpty,
+      reason: 'Dedicated Dak destination did not open',
+    );
+    expect(tester.widget<DakScreen>(find.byType(DakScreen)).embedded, isTrue);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.byKey(const ValueKey('nav-more')));

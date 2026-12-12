@@ -26,6 +26,7 @@ class PdfOcrDocument {
     required Future<String> Function(PdfPage page) recognizePage,
     OcrPageProgress? onProgress,
     bool forceRaster = false,
+    List<int>? selectedPages,
     Future<void> Function(PdfPage page, PdfPageRawText text)? onTextPage,
   }) async {
     final size = await file.length();
@@ -56,10 +57,31 @@ class PdfOcrDocument {
       if (document.isEncrypted) {
         throw const PdfOcrException('एन्क्रिप्टेड PDF नहीं पढ़ी जा सकती।');
       }
-      final pages = document.pages;
-      if (pages.isEmpty || pages.length > PrintedOcrParser.maxPages) {
+      final allPages = document.pages;
+      if (allPages.isEmpty) {
         throw const PdfOcrException('PDF में 1 से 20 पृष्ठ होने चाहिए।');
       }
+      final selected = selectedPages == null
+          ? null
+          : List<int>.of(selectedPages);
+      if (selected != null &&
+          (selected.isEmpty ||
+              selected.length > PrintedOcrParser.maxPages ||
+              selected.toSet().length != selected.length ||
+              selected.any((page) => page < 1 || page > allPages.length))) {
+        throw const PdfOcrException(
+          'PDF के 1 से 20 अलग और उपलब्ध पृष्ठ चुनें।',
+        );
+      }
+      if (selected == null && allPages.length > PrintedOcrParser.maxPages) {
+        throw const PdfOcrException(
+          'PDF बड़ी है। OCR के लिए अधिकतम 20 पृष्ठ चुनें।',
+        );
+      }
+      selected?.sort();
+      final pages = selected == null
+          ? allPages
+          : [for (final number in selected) allPages[number - 1]];
 
       final texts = <String>[];
       var totalChars = 0;
@@ -68,7 +90,8 @@ class PdfOcrDocument {
         final rawText = await page.loadText();
         final embedded = rawText?.fullText ?? '';
         final usable =
-            !forceRaster && _letterOrNumber.hasMatch(embedded) &&
+            !forceRaster &&
+            _letterOrNumber.hasMatch(embedded) &&
             !_unmappedGlyph.hasMatch(embedded);
         if (usable && rawText != null) await onTextPage?.call(page, rawText);
         final text = usable ? embedded : await recognizePage(page);
@@ -79,7 +102,8 @@ class PdfOcrDocument {
         texts.add(text);
         onProgress?.call(texts.length, pages.length);
       }
-      return PrintedOcrParser.parsePages(texts);
+      final draft = PrintedOcrParser.parsePages(texts);
+      return selected == null ? draft : draft.withSourcePageNumbers(selected);
     } finally {
       await document.dispose();
     }

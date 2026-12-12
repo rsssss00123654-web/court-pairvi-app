@@ -3,19 +3,25 @@ import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
 class NotificationHelper {
-  static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  static final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
 
   static Future<void> init() async {
     tz.initializeTimeZones();
     // This app is intended for Indian court workflows; schedule in IST.
     tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidSettings = AndroidInitializationSettings(
+      '@mipmap/ic_launcher',
+    );
     const settings = InitializationSettings(android: androidSettings);
     await _plugin.initialize(settings);
   }
 
   static Future<bool> requestNotificationPermission() async {
-    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     if (android == null) return true;
     final requested = await android.requestNotificationsPermission();
     if (requested != null) return requested;
@@ -42,7 +48,14 @@ class NotificationHelper {
     );
 
     final now = tz.TZDateTime.now(tz.local);
-    var scheduled = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
+    var scheduled = tz.TZDateTime(
+      tz.local,
+      now.year,
+      now.month,
+      now.day,
+      hour,
+      minute,
+    );
     if (scheduled.isBefore(now)) {
       scheduled = scheduled.add(const Duration(days: 1));
     }
@@ -54,7 +67,8 @@ class NotificationHelper {
       scheduled,
       details,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
       matchDateTimeComponents: DateTimeComponents.time,
     );
     return true;
@@ -87,7 +101,8 @@ class NotificationHelper {
       android: AndroidNotificationDetails(
         'pairvi_task_channel',
         'कार्य रिमाइंडर',
-        channelDescription: 'नियत कार्य के लिए उपयोगकर्ता द्वारा तय किया गया अलर्ट',
+        channelDescription:
+            'नियत कार्य के लिए उपयोगकर्ता द्वारा तय किया गया अलर्ट',
         importance: Importance.high,
         priority: Priority.high,
       ),
@@ -100,13 +115,58 @@ class NotificationHelper {
       scheduled,
       details,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
     );
     return true;
   }
 
   static Future<void> cancelTaskReminder(int taskId) async {
     await _plugin.cancel(_taskNotificationId(taskId));
+  }
+
+  /// Separate from fixed, witness (<= 600010002) and task (>= 1000000001) IDs.
+  static int dakReminderId(int dakId) {
+    if (dakId <= 0 || dakId > 100000000) {
+      throw RangeError.range(dakId, 1, 100000000, 'dakId');
+    }
+    return 700000000 + dakId;
+  }
+
+  /// Only explicitly enabled reminders are passed here. Rebuilding does not
+  /// request permission and never includes names, case numbers or document text.
+  static Future<void> reconcileDakReminders(Map<int, DateTime> desired) async {
+    final pending = await _plugin.pendingNotificationRequests();
+    for (final request in pending) {
+      if (request.payload == 'dak-reminder-v1') {
+        await _plugin.cancel(request.id);
+      }
+    }
+    if (!await witnessNotificationsEnabled()) return;
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'pairvi_dak_channel',
+        'डाक रिमाइंडर',
+        channelDescription: 'उपयोगकर्ता द्वारा तय डाक कार्य की याद दिलाएँ',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
+    for (final entry in desired.entries) {
+      final scheduled = tz.TZDateTime.from(entry.value.toUtc(), tz.local);
+      if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) continue;
+      await _plugin.zonedSchedule(
+        entry.key,
+        'कोर्ट पैरवी डाक रिमाइंडर',
+        'निर्धारित डाक कार्य देखने के लिए ऐप खोलें।',
+        scheduled,
+        details,
+        payload: 'dak-reminder-v1',
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+    }
   }
 
   /// Reserved namespace below task notifications; fixed IDs permit replacement.
@@ -118,11 +178,16 @@ class NotificationHelper {
   }
 
   static Future<bool> witnessNotificationsEnabled() async {
-    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     return await android?.areNotificationsEnabled() ?? false;
   }
 
-  static Future<void> reconcileWitnessReminders(Map<int, DateTime> desired) async {
+  static Future<void> reconcileWitnessReminders(
+    Map<int, DateTime> desired,
+  ) async {
     final pending = await _plugin.pendingNotificationRequests();
     for (final request in pending) {
       if (request.payload == 'witness-reminder-v1') {
@@ -130,17 +195,28 @@ class NotificationHelper {
       }
     }
     if (!await witnessNotificationsEnabled()) return;
-    const details = NotificationDetails(android: AndroidNotificationDetails(
-        'pairvi_witness_channel', 'साक्षी रिमाइंडर',
-        importance: Importance.high, priority: Priority.high));
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'pairvi_witness_channel',
+        'साक्षी रिमाइंडर',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
     for (final entry in desired.entries) {
       final scheduled = tz.TZDateTime.from(entry.value, tz.local);
       if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) continue;
-      await _plugin.zonedSchedule(entry.key, 'कोर्ट पैरवी रिमाइंडर',
-          'निर्धारित साक्षी कार्य देखने के लिए ऐप खोलें।', scheduled, details,
-          payload: 'witness-reminder-v1',
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime);
+      await _plugin.zonedSchedule(
+        entry.key,
+        'कोर्ट पैरवी रिमाइंडर',
+        'निर्धारित साक्षी कार्य देखने के लिए ऐप खोलें।',
+        scheduled,
+        details,
+        payload: 'witness-reminder-v1',
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
     }
   }
 

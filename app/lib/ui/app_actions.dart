@@ -19,6 +19,14 @@ class AppActionRegistry {
   static const all = <AppActionSpec>[
     AppActionSpec('home.open', 'होम', 'आज का काम और जरूरी जानकारी'),
     AppActionSpec(
+      'dak.open', 'डाक रजिस्टर', 'प्राप्त पत्र, नोटिस और उनकी कार्यवाही देखें',
+      aliases: ['डाक', 'dak', 'mail', 'डाक खोलें'],
+    ),
+    AppActionSpec(
+      'dak.create', 'नई डाक जोड़ें', 'श्रेणी चुनें, दस्तावेज जोड़ें और जाँचकर सुरक्षित करें',
+      aliases: ['डाक जोड़ें', 'add dak'],
+    ),
+    AppActionSpec(
       'case.create',
       'नया मुकदमा जोड़ें',
       'खुद लिखें या जाँचकर AI से भरें',

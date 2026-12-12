@@ -819,7 +819,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 // Keep both passes visible if they differ. Rechecking cannot
                 // silently erase an original conflicting field or give two votes.
                 final comparison = PairviAiFusion.compareRecheck(
-                  results[index].plan, verified);
+                  results[index].plan, verified, form: widget.form);
                 notes.add('${verifier.label}: अतिरिक्त जाँच — ${comparison ? "पहले परिणाम के समान" : "अलग परिणाम; मूल प्रस्तावों की पुष्टि जरूरी"}।');
                 turn.recheck = PairviProviderResult(verifier, verified);
               } on PairviAiException catch (e) {
@@ -1038,6 +1038,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   if (widget.form == PairviAiForm.witness)
                     const Text(
                       'इस फॉर्म में एक साक्षी चुनें। अन्य साक्षियों के लिए अलग फॉर्म खोलें।',
+                    ),
+                  if (widget.form == PairviAiForm.dak)
+                    const Text(
+                      'एक पृष्ठ की एक डाक चुनें। मूल स्रोत, श्रेणी और व्यक्ति की भूमिका मिलाएँ। एक पृष्ठ में कई पत्र हों तो फोटो काटकर एक पत्र चुनें। अगले पृष्ठ की जानकारी अलग जाँचें।',
                     ),
                   if (item.value('event_witness_name').isNotEmpty)
                     Text('संबंधित साक्षी: ${item.value('event_witness_name')}'),

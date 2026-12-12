@@ -20,6 +20,7 @@ import '../utils/attachment_storage.dart';
 import '../services/document_vault_storage.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/audit_trail_service.dart';
+import 'dak_repository.dart';
 
 class DashboardSummary {
   final int totalCount;
@@ -52,7 +53,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 18;
+  static const int _dbVersion = 19;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -426,6 +427,7 @@ class DatabaseHelper {
     await _createCaseChecklistTable(db);
     await _createCaseDraftsTable(db);
     await _createRelatedCasesTable(db);
+    await DakRepository.createSchema(db);
     await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
@@ -639,6 +641,7 @@ class DatabaseHelper {
     await _createCaseChecklistTable(db);
     await _createCaseDraftsTable(db);
     await _createRelatedCasesTable(db);
+    await DakRepository.createSchema(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -1754,6 +1757,25 @@ class DatabaseHelper {
       }
 
       final status = (operation['status'] ?? '').toString();
+      final dakLinks = await db.query(DakRepository.tableAttachments,
+        where: 'vault_id = ?', whereArgs: [vaultId]);
+      if (dakLinks.isNotEmpty) {
+        // A normal DAK commit consumes its journal atomically. If an old or
+        // interrupted process left one, never discard a live document.
+        final caseLinks = await db.query(tableAttachments, columns: ['id'],
+          where: 'vault_id = ?', whereArgs: [vaultId]);
+        if (dakLinks.length != 1 || caseLinks.isNotEmpty || status == 'discard_pending' ||
+            operation['case_id'] != null ||
+            dakLinks.single['file_path'] != expectedFile ||
+            dakLinks.single['file_name'] != operation['file_name'] ||
+            dakLinks.single['file_type'] != operation['file_type'] ||
+            !await vault.isAvailableVaultFile(expectedFile)) {
+          throw StateError('डाक अटैचमेंट recovery metadata मेल नहीं खाता; डेटा सुरक्षित रखा गया।');
+        }
+        await db.delete(tableAttachmentWriteJournal,
+          where: 'vault_id = ?', whereArgs: [vaultId]);
+        continue;
+      }
       if (status == 'discard_pending') {
         await vault.deleteVaultArtifacts(vaultId);
         final removed = await db.delete(
@@ -1998,6 +2020,16 @@ class DatabaseHelper {
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
+      final linkedDak = await txn.query(DakRepository.tableRecords,
+        columns: ['id'], where: 'case_id = ?', whereArgs: [id]);
+      await txn.update(DakRepository.tableRecords,
+        {'case_id': null, 'updated_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'case_id = ?', whereArgs: [id]);
+      for (final dak in linkedDak) {
+        await AuditTrailService.append(txn, eventType: 'dak.case_unlinked',
+          entityType: 'dak', entityId: '${dak['id']}',
+          details: const {'reason': 'case_purged'});
+      }
       final deleted = await txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
       if (deleted != 1) throw StateError('रिकॉर्ड स्थायी रूप से हटाया नहीं जा सका।');
       return deleted;
@@ -2028,6 +2060,9 @@ class DatabaseHelper {
       if (unresolvedWrites.isNotEmpty) {
         throw StateError('Pending attachment recovery must finish before exporting a backup.');
       }
+      if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty) {
+        throw StateError('डाक सहित डेटा के लिए पूर्ण सुरक्षित बैकअप बनाएँ।');
+      }
       await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
         details: const {'format': 'database_snapshot'});
       final cases = await txn.query(tableCases, orderBy: 'id ASC');
@@ -2055,7 +2090,10 @@ class DatabaseHelper {
 
   Future<List<String>> getAllAttachmentPaths() async {
     final db = await database;
-    final rows = await db.query(tableAttachments, columns: ['file_path']);
+    final rows = [
+      ...await db.query(tableAttachments, columns: ['file_path']),
+      ...await db.query(DakRepository.tableAttachments, columns: ['file_path']),
+    ];
     return rows.map((row) => (row['file_path'] ?? '').toString())
         .where((path) => path.isNotEmpty).toList();
   }
@@ -2092,6 +2130,13 @@ class DatabaseHelper {
         : rows('case_related_cases');
 
     await db.transaction((txn) async {
+      if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
+          (await txn.query(DakRepository.tableAttachments, limit: 1)).isNotEmpty) {
+        throw StateError('डाक वाले रजिस्टर में पुराना overwrite restore उपलब्ध नहीं है; पूर्ण सुरक्षित बैकअप इस्तेमाल करें।');
+      }
+      if (data['dak_records'] != null || data['dak_attachments'] != null) {
+        throw const FormatException('डाक डेटा के लिए पूर्ण सुरक्षित बैकअप restore इस्तेमाल करें।');
+      }
       await txn.delete(tablePairviTasks);
       await txn.delete(tableRelatedCases);
       await txn.delete(tableCaseChecklistItems);

@@ -110,6 +110,7 @@ class OcrHelper {
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
     required CloudOcrSession cloud,
+    bool cleanupSources = true,
   }) async {
     Directory? work;
     try {
@@ -157,13 +158,15 @@ class OcrHelper {
         hint: hint,
       ).withSourceDocuments(documents, fromPhotos: true, previews: previews);
     } finally {
-        try {
-          await work?.delete(recursive: true);
-        } finally {
+      try {
+        await work?.delete(recursive: true);
+      } finally {
+        if (cleanupSources) {
           for (final photo in photos) {
             await _cleanup(photo.path);
           }
         }
+      }
     }
   }
 
@@ -183,14 +186,75 @@ class OcrHelper {
     if (path == null) {
       throw const PdfOcrException('चुनी गई PDF उपलब्ध नहीं है।');
     }
+    try {
+      return await _scanPdfFile(
+        File(path),
+        onProgress: onProgress,
+        hint: hint,
+        cloud: cloud,
+      );
+    } finally {
+      await _cleanup(path);
+    }
+  }
+
+  /// Read a caller-owned source (including a temporary vault preview) through
+  /// the same OCR/crop/compression pipeline. Only this method's work files are
+  /// deleted; the caller remains responsible for its original/preview.
+  static Future<OcrDraft> scanFile(
+    File input, {
+    required CloudOcrSession cloud,
+    Future<Uint8List?> Function(Uint8List bytes)? review,
+    OcrPageProgress? onProgress,
+    OcrDocumentHint hint = OcrDocumentHint.automatic,
+    List<int>? selectedPages,
+  }) async {
+    final length = await input.length();
+    if (length == 0 || length > _maxFileBytes) {
+      throw const PdfOcrException('दस्तावेज़ का आकार 20 MB तक होना चाहिए।');
+    }
+    final handle = await input.open();
+    late final List<int> header;
+    try {
+      header = await handle.read(5);
+    } finally {
+      await handle.close();
+    }
+    if (String.fromCharCodes(header) == '%PDF-') {
+      return _scanPdfFile(
+        input,
+        onProgress: onProgress,
+        hint: hint,
+        cloud: cloud,
+        selectedPages: selectedPages,
+      );
+    }
+    return _scanPicked(
+      [XFile(input.path)],
+      cloud: cloud,
+      review: review,
+      onProgress: onProgress,
+      hint: hint,
+      cleanupSources: false,
+    );
+  }
+
+  static Future<OcrDraft> _scanPdfFile(
+    File input, {
+    required CloudOcrSession cloud,
+    OcrPageProgress? onProgress,
+    OcrDocumentHint hint = OcrDocumentHint.automatic,
+    List<int>? selectedPages,
+  }) async {
     Directory? work;
     try {
       final previews = <int, OcrPagePreview>{};
       final alternatives = <int, List<String>>{};
       final draft = await PdfOcrDocument.read(
-        File(path),
+        input,
         onProgress: onProgress,
         forceRaster: true,
+        selectedPages: selectedPages,
         recognizePage: (page) async {
           final directory = work ??= await (await getTemporaryDirectory())
               .createTemp('court-ocr-');
@@ -206,23 +270,26 @@ class OcrHelper {
           }
         },
       );
-      final document = (await sha256.bind(File(path).openRead()).first)
-          .toString();
+      final document = (await sha256.bind(input.openRead()).first).toString();
+      final sourcePages = draft.sourcePageNumbers.isEmpty
+          ? List.generate(draft.pageCount, (index) => index + 1)
+          : draft.sourcePageNumbers;
       return PrintedOcrParser.parseAlternatives([
-        for (var page = 1; page <= draft.pageCount; page++) alternatives[page]!,
-      ], hint: hint).withSourceDocuments(
-        List.filled(draft.pageCount, document),
-        previews: previews,
-      );
+            for (final page in sourcePages) alternatives[page]!,
+          ], hint: hint)
+          .withSourceDocuments(
+            List.filled(draft.pageCount, document),
+            previews: {
+              for (var i = 0; i < sourcePages.length; i++)
+                i + 1: previews[sourcePages[i]]!,
+            },
+          )
+          .withSourcePageNumbers(sourcePages);
     } finally {
-        try {
-          final directory = work;
-          if (directory != null && await directory.exists()) {
-            await directory.delete(recursive: true);
-          }
-        } finally {
-          await _cleanup(path);
-        }
+      final directory = work;
+      if (directory != null && await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
     }
   }
 }
