@@ -1,0 +1,448 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:jose/jose.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../utils/secure_settings.dart';
+import 'pairvi_ai.dart';
+
+const _issuer = 'https://auth.openai.com';
+const _resource = 'https://api.openai.com/v1';
+const _scope = 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
+const _planScope = 'chatgpt.tokens.use.direct';
+const _key = 'pairvi_chatgpt_profiles_v1';
+const _hostKey = 'pairvi_chatgpt_host_v1';
+
+class ChatGptPlanException implements Exception {
+  const ChatGptPlanException(this.message);
+  final String message;
+}
+
+String _random([int length = 32]) {
+  final random = Random.secure();
+  return base64UrlEncode(List.generate(length, (_) => random.nextInt(256)))
+      .replaceAll('=', '');
+}
+
+String chatGptPkceChallenge(String verifier) =>
+    base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes).replaceAll('=', '');
+
+Map<String, dynamic> _json(String raw) =>
+    Map<String, dynamic>.from(jsonDecode(raw) as Map);
+
+String _required(Map<String, dynamic> map, String key) {
+  final value = map[key];
+  if (value is! String || value.isEmpty) {
+    throw const FormatException('Missing required value');
+  }
+  return value;
+}
+
+bool chatGptHasPlanScope(Object? scope) =>
+    scope is String && scope.split(RegExp(r'\s+')).contains(_planScope);
+
+bool chatGptValidCallback(Uri uri, String state) =>
+    uri.path == '/auth/callback' &&
+    uri.queryParametersAll['state']?.length == 1 &&
+    uri.queryParameters['state'] == state &&
+    (uri.queryParametersAll['code']?.length ?? 0) <= 1 &&
+    (uri.queryParametersAll['client_id']?.length ?? 0) <= 1 &&
+    (uri.queryParametersAll['error']?.length ?? 0) <= 1;
+
+class ChatGptPlanProfile {
+  const ChatGptPlanProfile(this.id, this.email, this.connected, this.planEnabled);
+  final String id, email;
+  final bool connected, planEnabled;
+}
+
+class ChatGptPlanModel {
+  const ChatGptPlanModel(this.slug, this.name);
+  final String slug, name;
+}
+
+List<ChatGptPlanModel> chatGptVisibleModels(Map<String, dynamic> data) {
+  final models = data['models'];
+  final seen = <String>{};
+  final result = <ChatGptPlanModel>[];
+  if (models is List) {
+    for (final model in models) {
+      if (model is! Map || model['visibility'] != 'list') continue;
+      final slug = model['slug'], name = model['display_name'];
+      if (slug is String && slug.isNotEmpty &&
+          name is String && name.isNotEmpty && seen.add(slug)) {
+        result.add(ChatGptPlanModel(slug, name));
+      }
+    }
+  }
+  return result;
+}
+
+String chatGptCompletedText(String body) {
+  final output = StringBuffer();
+  for (final block in body.split(RegExp(r'\r?\n\r?\n'))) {
+    final data = block.split(RegExp(r'\r?\n'))
+        .where((line) => line.startsWith('data:'))
+        .map((line) => line.substring(5).replaceFirst(RegExp(r'^ '), ''))
+        .join('\n');
+    if (data.isEmpty || data == '[DONE]') continue;
+    final event = _json(data);
+    switch (event['type']) {
+      case 'response.output_text.delta':
+        final delta = event['delta'];
+        if (delta is String) output.write(delta);
+        break;
+      case 'response.completed':
+        if (output.toString().trim().isNotEmpty) return output.toString();
+        throw const ChatGptPlanException('ChatGPT का जवाब खाली है।');
+      case 'response.failed':
+      case 'response.incomplete':
+      case 'error':
+        throw const ChatGptPlanException('ChatGPT अनुरोध अधूरा है। उपयोग सीमा और अनुमति जाँचें।');
+    }
+  }
+  throw const ChatGptPlanException('ChatGPT का जवाब पूरा नहीं हुआ।');
+}
+
+/// Opt-in, on-device pilot. Never reads case records, OCR or API keys.
+class ChatGptPlanService {
+  ChatGptPlanService._();
+  static final instance = ChatGptPlanService._();
+  bool _busy = false;
+
+  Future<T> _exclusive<T>(Future<T> Function() work) async {
+    if (_busy) throw const ChatGptPlanException('पहले चल रहा ChatGPT कार्य पूरा करें।');
+    _busy = true;
+    try {
+      return await work();
+    } on ChatGptPlanException {
+      rethrow;
+    } on PairviAiException {
+      rethrow;
+    } catch (_) {
+      // No raw exceptions, OAuth URLs or token bodies in logs/UI.
+      throw const ChatGptPlanException('ChatGPT कनेक्शन पूरा नहीं हुआ। अनुमति और नेटवर्क जाँचें।');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _read() async {
+    final raw = await SecureSettings.read(_key);
+    if (raw == null) return [];
+    return (jsonDecode(raw) as List)
+        .map((entry) => Map<String, dynamic>.from(entry as Map)).toList();
+  }
+
+  Future<void> _save(List<Map<String, dynamic>> entries) =>
+      SecureSettings.write(_key, jsonEncode(entries));
+
+  Map<String, dynamic> _find(List<Map<String, dynamic>> entries, String id) =>
+      entries.singleWhere((entry) => entry['client_id'] == id);
+
+  Future<List<ChatGptPlanProfile>> profiles() => _exclusive(() async {
+    return [
+      for (final entry in await _read())
+        ChatGptPlanProfile(
+          _required(entry, 'client_id'),
+          entry['email'] as String? ?? '',
+          entry['id_token'] is String,
+          entry['access_token'] is String && chatGptHasPlanScope(entry['scope']),
+        ),
+    ];
+  });
+
+  Future<String> _hostId() async {
+    final saved = await SecureSettings.read(_hostKey);
+    if (saved != null && saved.isNotEmpty) return saved;
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final h = bytes.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+    final id = 'urn:uuid:${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+    await SecureSettings.write(_hostKey, id);
+    return id;
+  }
+
+  Future<String> signIn({String? profileId}) => _exclusive(() async {
+    final entries = await _read();
+    final old = profileId == null ? null : _find(entries, profileId);
+    final host = await _hostId();
+    final verifier = _random(), state = _random(), nonce = _random();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final redirect = 'http://127.0.0.1:${server.port}/auth/callback';
+    final callback = Completer<Map<String, String>>();
+    final subscription = server.listen((request) async {
+      final response = request.response;
+      response.headers.set('Cache-Control', 'no-store');
+      response.headers.set('Referrer-Policy', 'no-referrer');
+      response.headers.contentType = ContentType.text;
+      if (callback.isCompleted || request.method != 'GET' ||
+          request.headers.host != '127.0.0.1' ||
+          request.headers.port != server.port ||
+          !chatGptValidCallback(request.uri, state)) {
+        response.statusCode = HttpStatus.badRequest;
+        response.write('Invalid or expired sign-in.');
+        await response.close();
+        return;
+      }
+      final values = Map<String, String>.from(request.uri.queryParameters);
+      callback.complete(values);
+      response.write('Return to Court Pairvi Register to finish sign-in.');
+      await response.close();
+    });
+    try {
+      final uri = Uri.parse('$_issuer/api/accounts/authorize').replace(queryParameters: {
+        'client_id': profileId ?? 'dynamic_agent_client',
+        if (profileId == null) 'agent_name_hint': 'Court Pairvi Register',
+        'ext_agent_host_id': host,
+        if (old?['id_token'] is String) 'id_token_hint': old!['id_token'] as String,
+        'response_type': 'code',
+        'redirect_uri': redirect,
+        'scope': _scope,
+        'resource': _resource,
+        'state': state,
+        'nonce': nonce,
+        'code_challenge_method': 'S256',
+        'code_challenge': chatGptPkceChallenge(verifier),
+      });
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        throw const ChatGptPlanException('ब्राउज़र नहीं खुल सका।');
+      }
+      final values = await callback.future.timeout(const Duration(minutes: 5));
+      if (values.containsKey('error')) {
+        throw const ChatGptPlanException('ChatGPT अनुमति नहीं मिली।');
+      }
+      final id = values['client_id'] ?? profileId;
+      if (id == null || !RegExp(r'^oaiapp_[A-Za-z0-9_-]+$').hasMatch(id) ||
+          (profileId != null && profileId != id)) {
+        throw const FormatException('Unexpected client ID');
+      }
+      final code = _required(values, 'code');
+      if (old == null && entries.any((entry) => entry['client_id'] == id)) {
+        throw const FormatException('Duplicate registration');
+      }
+      final tokens = await _token({
+        'grant_type': 'authorization_code',
+        'client_id': id,
+        'code': code,
+        'code_verifier': verifier,
+        'redirect_uri': redirect,
+        'resource': _resource,
+      });
+      final claims = await _identity(tokens, id, nonce: nonce);
+      if (old?['subject'] != null && old!['subject'] != claims['sub']) {
+        throw const ChatGptPlanException('चुने हुए अकाउंट से अलग पहचान मिली।');
+      }
+      final entry = old ?? <String, dynamic>{'client_id': id};
+      entry['subject'] = _required(claims, 'sub');
+      entry['email'] = claims['email_verified'] == true && claims['email'] is String
+          ? claims['email'] : '';
+      entry['id_token'] = _required(tokens, 'id_token');
+      _replaceTokens(entry, tokens);
+      if (old == null) entries.add(entry);
+      await _save(entries);
+      return id;
+    } finally {
+      await server.close(force: true);
+      await subscription.cancel();
+    }
+  });
+
+  Future<Map<String, dynamic>> _token(Map<String, String> form) async =>
+      _json(await _request('POST', Uri.parse('$_issuer/api/accounts/oauth/token'), form: form));
+
+  Future<Map<String, dynamic>> _identity(
+      Map<String, dynamic> tokens, String id, {String? nonce}) async {
+    final raw = _required(tokens, 'id_token');
+    final parts = raw.split('.');
+    if (raw.length > 65536 || parts.length != 3) throw const FormatException('Invalid JWT');
+    final header = _json(utf8.decode(base64Url.decode(base64Url.normalize(parts[0]))));
+    if (header['alg'] != 'RS256' || header['kid'] is! String ||
+        header.containsKey('crit') || header['b64'] == false) {
+      throw const FormatException('Invalid signing algorithm');
+    }
+    final jwks = _json(await _request('GET', Uri.parse('$_issuer/.well-known/jwks.json')));
+    final matches = (jwks['keys'] as List)
+        .where((k) => k is Map && k['kid'] == header['kid']).toList();
+    if (matches.length != 1) throw const FormatException('Unknown signing key');
+    final key = Map<String, dynamic>.from(matches.single as Map);
+    final modulus = base64Url.decode(base64Url.normalize(_required(key, 'n')));
+    if (key['kty'] != 'RSA' || (key['alg'] != null && key['alg'] != 'RS256') ||
+        (key['use'] != null && key['use'] != 'sig') ||
+        (key['key_ops'] != null &&
+            (key['key_ops'] is! List || !(key['key_ops'] as List).contains('verify'))) ||
+        modulus.length < 256 || (modulus.length == 256 && modulus.first < 128)) {
+      throw const FormatException('Invalid signing key');
+    }
+    final signature = base64Url.decode(base64Url.normalize(parts[2]));
+    if (!JsonWebKey.fromJson(key).verify(
+        utf8.encode('${parts[0]}.${parts[1]}'), signature, algorithm: 'RS256')) {
+      throw const FormatException('Invalid signature');
+    }
+    final claims = _json(utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))));
+    final aud = claims['aud'];
+    final validAud = aud == id || (aud is List && aud.contains(id) &&
+        (aud.length == 1 || claims['azp'] == id));
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (claims['iss'] != _issuer || !validAud ||
+        (claims['azp'] != null && claims['azp'] != id) ||
+        claims['exp'] is! num || (claims['exp'] as num) <= now ||
+        claims['iat'] is! num || (claims['iat'] as num) > now + 60 ||
+        (claims['nbf'] != null && (claims['nbf'] is! num || (claims['nbf'] as num) > now)) ||
+        (nonce != null && claims['nonce'] != nonce)) {
+      throw const FormatException('Invalid identity claims');
+    }
+    if (claims['at_hash'] != null) {
+      final bytes = sha256.convert(utf8.encode(_required(tokens, 'access_token'))).bytes;
+      if (claims['at_hash'] != base64UrlEncode(bytes.sublist(0, 16)).replaceAll('=', '')) {
+        throw const FormatException('Invalid access token hash');
+      }
+    }
+    _required(claims, 'sub');
+    return claims;
+  }
+
+  void _replaceTokens(Map<String, dynamic> entry, Map<String, dynamic> tokens) {
+    final enabled = chatGptHasPlanScope(tokens['scope']);
+    final expires = tokens['expires_in'];
+    if (enabled && (tokens['token_type']?.toString().toLowerCase() != 'bearer' ||
+        expires is! num || expires <= 0)) {
+      throw const FormatException('Invalid token metadata');
+    }
+    entry.addAll({
+      'scope': tokens['scope'] is String ? tokens['scope'] : '',
+      'access_token': enabled ? _required(tokens, 'access_token') : null,
+      'refresh_token': tokens['refresh_token'] is String ? tokens['refresh_token'] : null,
+      'expires_at': enabled
+          ? DateTime.now().millisecondsSinceEpoch + (expires as num).toInt() * 1000 : 0,
+    });
+  }
+
+  Future<String> _access(List<Map<String, dynamic>> entries, String id) async {
+    final entry = _find(entries, id);
+    if (!chatGptHasPlanScope(entry['scope']) || entry['access_token'] is! String) {
+      throw const ChatGptPlanException('ChatGPT प्लान उपयोग की अनुमति आवश्यक है।');
+    }
+    if ((entry['expires_at'] as num? ?? 0) <= DateTime.now().millisecondsSinceEpoch + 60000) {
+      final tokens = await _token({
+        'grant_type': 'refresh_token',
+        'client_id': id,
+        'refresh_token': _required(entry, 'refresh_token'),
+        'resource': _resource,
+      });
+      tokens.putIfAbsent('scope', () => entry['scope']);
+      tokens.putIfAbsent('refresh_token', () => entry['refresh_token']);
+      if (tokens['id_token'] != null) {
+        final claims = await _identity(tokens, id);
+        if (claims['sub'] != entry['subject']) throw const FormatException('Identity changed');
+        entry['id_token'] = _required(tokens, 'id_token');
+      }
+      _replaceTokens(entry, tokens);
+      await _save(entries);
+      if (!chatGptHasPlanScope(entry['scope'])) {
+        throw const ChatGptPlanException('ChatGPT प्लान अनुमति अब उपलब्ध नहीं है।');
+      }
+    }
+    return _required(entry, 'access_token');
+  }
+
+  Future<List<ChatGptPlanModel>> models(String id) => _exclusive(() async {
+    final entries = await _read();
+    final token = await _access(entries, id);
+    return chatGptVisibleModels(_json(await _request(
+      'GET', Uri.parse('$_resource/models'), bearer: token)));
+  });
+
+  Future<void> testConnection(String id, String model) => _exclusive(() async {
+    final entries = await _read();
+    final token = await _access(entries, id);
+    await PairviAiSettings.reserveRequest();
+    final result = await _request('POST', Uri.parse('$_resource/responses'),
+      bearer: token, payload: {
+        'model': model,
+        'input': [{'role': 'user', 'content': 'Reply with exactly: Token sharing works.'}],
+        'store': false,
+        'stream': true,
+      });
+    if (chatGptCompletedText(result).trim() != 'Token sharing works.') {
+      throw const ChatGptPlanException('जवाब मिला, लेकिन परीक्षण का अपेक्षित जवाब नहीं मिला।');
+    }
+  });
+
+  Future<bool> signOut(String id) => _exclusive(() async {
+    final entries = await _read();
+    final entry = _find(entries, id);
+    var revoked = entry['refresh_token'] == null;
+    if (!revoked) {
+      try {
+        final metadata = _json(await _request('GET',
+            Uri.parse('$_issuer/.well-known/openid-configuration')));
+        final endpoint = Uri.parse(_required(metadata, 'revocation_endpoint'));
+        if (endpoint.origin != _issuer || endpoint.userInfo.isNotEmpty) {
+          throw const FormatException('Unexpected revocation endpoint');
+        }
+        await _request('POST', endpoint, form: {
+          'token': _required(entry, 'refresh_token'),
+          'token_type_hint': 'refresh_token',
+          'client_id': id,
+        });
+        revoked = true;
+      } catch (_) {
+        revoked = false;
+      }
+    }
+    for (final key in ['id_token', 'access_token', 'refresh_token', 'scope', 'expires_at']) {
+      entry.remove(key);
+    }
+    await _save(entries);
+    return revoked;
+  });
+
+  Future<String> _request(String method, Uri uri, {
+    String? bearer, Map<String, String>? form, Map<String, dynamic>? payload,
+  }) async {
+    if (uri.scheme != 'https' || uri.port != 443 || uri.userInfo.isNotEmpty ||
+        !['auth.openai.com', 'api.openai.com'].contains(uri.host) ||
+        (bearer != null && uri.host != 'api.openai.com')) {
+      throw const FormatException('Unexpected endpoint');
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    try {
+      return await (() async {
+        final request = await client.openUrl(method, uri);
+        request.followRedirects = false;
+        if (bearer != null) request.headers.set('Authorization', 'Bearer $bearer');
+        if (form != null) {
+          request.headers.contentType = ContentType('application', 'x-www-form-urlencoded');
+          request.write(Uri(queryParameters: form).query);
+        } else if (payload != null) {
+          request.headers.contentType = ContentType.json;
+          request.headers.set('Accept', 'text/event-stream');
+          request.write(jsonEncode(payload));
+        }
+        final response = await request.close();
+        final bytes = <int>[];
+        await for (final chunk in response) {
+          if (bytes.length + chunk.length > 1024 * 1024) {
+            throw const ChatGptPlanException('ChatGPT का जवाब बहुत बड़ा है।');
+          }
+          bytes.addAll(chunk);
+        }
+        if (response.statusCode == 429) {
+          throw const ChatGptPlanException('ChatGPT उपयोग सीमा पूरी हुई। Manage usage देखें।');
+        }
+        if (response.statusCode != 200) {
+          throw ChatGptPlanException('ChatGPT अनुरोध असफल (HTTP ${response.statusCode}). अनुमति जाँचें।');
+        }
+        return utf8.decode(bytes);
+      })().timeout(const Duration(seconds: 120));
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
