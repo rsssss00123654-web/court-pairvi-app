@@ -3,13 +3,18 @@ import 'dart:convert';
 import 'package:court_pairvi_register/models/case_draft.dart';
 import 'package:court_pairvi_register/models/case_model.dart';
 import 'package:court_pairvi_register/screens/case_form_screen.dart';
+import 'package:court_pairvi_register/services/cnr_case_import.dart';
+import 'package:court_pairvi_register/utils/constants.dart';
 import 'package:court_pairvi_register/ui/app_choices.dart';
 import 'package:court_pairvi_register/ui/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 
-CaseFormReadAccess access({Future<CaseFormRelatedData> Function(int)? related}) =>
+CaseFormReadAccess access({
+  Future<CaseFormRelatedData> Function(int)? related,
+  Future<CnrCaseImport?> Function(String)? lookupCnr,
+}) =>
     CaseFormReadAccess(
       related: related ?? (_) async => (
         accused: <AccusedItem>[], witnesses: <WitnessItem>[],
@@ -17,6 +22,7 @@ CaseFormReadAccess access({Future<CaseFormRelatedData> Function(int)? related}) 
       ),
       pendingAttachments: () async => [],
       lostCamera: () async => LostDataResponse.empty(),
+      lookupCnr: lookupCnr,
     );
 
 Finder field(String id) => find.byKey(ValueKey('case.$id'));
@@ -65,6 +71,83 @@ String value(WidgetTester tester, String id) =>
     tester.widget<TextFormField>(field(id)).controller!.text;
 
 void main() {
+  testWidgets('CNR registration date fills the existing cognizance field only after review', (tester) async {
+    const cnr = 'UPXX010012342026';
+    final imported = CnrCaseImport.parse('''
+Case Details
+Registration Number	123/2025	Registration Date	03-04-2025
+Filing Date	01-04-2025
+CNR Number	UPXX010012342026
+Case Status
+Next Hearing Date	15-12-2026
+''', cnr);
+    await pumpForm(tester, CaseFormScreen(readAccess: access(
+      lookupCnr: (requested) async {
+        expect(requested, cnr);
+        return imported;
+      },
+    )), scale: 1.0);
+    await reveal(tester, field('cnr'));
+    await tester.enterText(field('cnr'), cnr);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final registration = find.widgetWithText(CheckboxListTile,
+      'Registration Date → न्यायालय संज्ञान दिनांक');
+    await tap(tester, field('cnr_import'));
+    expect(tester.widget<CheckboxListTile>(registration).value, isTrue);
+    await tester.tap(find.text('रद्द'));
+    await tester.pumpAndSettle();
+    await tap(tester, section(more));
+    expect(field('cognizance_date.clear'), findsNothing);
+    await tap(tester, section(more));
+    await tap(tester, field('cnr_import'));
+    await tester.tap(find.text('फॉर्म में भरें'));
+    await tester.pumpAndSettle();
+    await tap(tester, section(more));
+    final tile = tester.widget<ListTile>(field('cognizance_date'));
+    expect((tile.subtitle as Text).data,
+      AppConstants.formatDisplayDate('2025-04-03'));
+    expect(field('chargesheet_date.clear'), findsNothing);
+    expect(field('charge_date.clear'), findsNothing);
+    await tap(tester, field('cognizance_date.clear'));
+    await tap(tester, section(more));
+    await tap(tester, field('cnr_import'));
+    expect(tester.widget<CheckboxListTile>(registration).value, isFalse);
+    await tester.tap(find.text('रद्द'));
+    await tester.pumpAndSettle();
+    await tap(tester, section(more));
+    expect(field('cognizance_date.clear'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CNR review does not preselect a saved cognizance date', (tester) async {
+    const cnr = 'UPXX010012342026';
+    const item = CaseModel(id: 7, mukadmaNo: '123/2025', crimeNo: '25',
+      year: 2025, sections: 'IPC 323', parties: 'Synthetic', courtName: 'CJM',
+      caseStage: 'हाज़िरी', nextDate: '', fileCategory: 'General',
+      cnrNo: cnr, cognizanceDate: '2025-04-10');
+    final imported = CnrCaseImport.parse('''
+Case Details
+Registration Number	123/2025	Registration Date	03-04-2025
+CNR Number	UPXX010012342026
+Case Status
+Next Hearing Date	15-12-2026
+''', cnr);
+    await pumpForm(tester, CaseFormScreen(existingCase: item,
+      readAccess: access(lookupCnr: (_) async => imported)), scale: 1.0);
+    await tap(tester, field('cnr_import'));
+    final registration = find.widgetWithText(CheckboxListTile,
+      'Registration Date → न्यायालय संज्ञान दिनांक');
+    expect(tester.widget<CheckboxListTile>(registration).value, isFalse);
+    await tester.tap(find.text('रद्द'));
+    await tester.pumpAndSettle();
+    await tap(tester, section(more));
+    final tile = tester.widget<ListTile>(field('cognizance_date'));
+    expect((tile.subtitle as Text).data,
+      AppConstants.formatDisplayDate('2025-04-10'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('new case: all sections and eight proforma fields are reachable on a narrow phone', (tester) async {
     await pumpForm(tester, CaseFormScreen(readAccess: access()));
     expect(field('cnr_import'), findsOneWidget);

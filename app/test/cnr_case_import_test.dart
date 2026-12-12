@@ -6,7 +6,7 @@ const fixture = '''
 Case Details
 Case Type	WARRANT OR SUMMONS CRIMINAL CASE
 Filing Number	999/2025	Filing Date	01-04-2025
-Registration Number	123/2025	Registration Date	01-04-2025
+Registration Number	123/2025	Registration Date	03-04-2025
 CNR Number	UPXX010012342026
 (Note the CNR number for future reference)
 Case Status
@@ -37,6 +37,8 @@ void main() {
   test('single visible result maps registration and FIR separately', () {
     final data = CnrCaseImport.parse(fixture, cnr);
     expect(data.fields, containsPair('case_no', '123/2025'));
+    expect(data.fields, containsPair('registration_date', '2025-04-03'));
+    expect(data.fields.containsKey('cognizance_date'), isFalse);
     expect(data.fields, containsPair('crime_no', '25'));
     expect(data.fields, containsPair('year', '2024'));
     expect(data.fields, containsPair('court', 'CJM-18'));
@@ -58,6 +60,24 @@ void main() {
         .replaceFirst('Next Hearing Date\t15th December 2026', 'Next Hearing Date\t-'), cnr);
     expect(data.fields.containsKey('crime_no'), isFalse);
     expect(data.fields.containsKey('next_date'), isFalse);
+  });
+  test('registration date is optional, strict and scoped to Case Details', () {
+    for (final value in ['-', '31/02/2025', 'not available']) {
+      final data = CnrCaseImport.parse(fixture.replaceFirst(
+          'Registration Date\t03-04-2025', 'Registration Date\t$value'), cnr);
+      expect(data.fields.containsKey('registration_date'), isFalse);
+      expect(data.fields['next_date'], '2026-12-15');
+    }
+    final missing = fixture.replaceFirst('Registration Date\t03-04-2025', '');
+    expect(CnrCaseImport.parse(missing.replaceFirst('Case History',
+        'Case History\nRegistration Date\t10-05-2025'), cnr)
+        .fields.containsKey('registration_date'), isFalse);
+    final ambiguous = fixture.replaceFirst('Case Status',
+        'Registration Date\t04-04-2025\nCase Status');
+    expect(CnrCaseImport.parse(ambiguous, cnr)
+        .fields.containsKey('registration_date'), isFalse);
+    final english = fixture.replaceFirst('03-04-2025', '3rd April 2025');
+    expect(CnrCaseImport.parse(english, cnr).fields['registration_date'], '2025-04-03');
   });
   test('civil respondents are not assumed to be accused', () {
     final data = CnrCaseImport.parse(fixture.replaceFirst('WARRANT OR SUMMONS CRIMINAL CASE', 'CIVIL SUIT'), cnr);

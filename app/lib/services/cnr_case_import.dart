@@ -55,6 +55,10 @@ class CnrCaseImport {
     return date.year == year && date.month == month && date.day == day ? date : null;
   }
 
+  static String _ymd(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
   static String _clean(String value) =>
       value.replaceAll(RegExp(r'\s+'), ' ').trim();
 
@@ -133,6 +137,14 @@ class CnrCaseImport {
       if (_usable(value, max: max)) fields[key] = value;
     }
 
+    // Registration is a source fact, not proof of the date of cognizance.
+    // Keep it separate from filing, hearing and history dates. The form
+    // offers an explicitly labelled, user-confirmed mapping.
+    final registrationDate = parseDate(field(details, 'registration date'));
+    if (registrationDate != null) {
+      put('registration_date', _ymd(registrationDate));
+    }
+
     final fir = sections['fir details'];
     final crime = field(fir, 'fir number');
     final year = field(fir, 'year');
@@ -146,8 +158,7 @@ class CnrCaseImport {
 
     final date = parseDate(field(status, 'next hearing date'));
     if (date != null) {
-      put('next_date', '${date.year.toString().padLeft(4, '0')}-'
-          '${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}');
+      put('next_date', _ymd(date));
     }
 
     final acts = sections['acts'] ?? const <String>[];

@@ -78,10 +78,12 @@ class CaseFormReadAccess {
     required this.related,
     required this.pendingAttachments,
     required this.lostCamera,
+    this.lookupCnr,
   });
   final Future<CaseFormRelatedData> Function(int) related;
   final Future<List<Map<String, Object?>>> Function() pendingAttachments;
   final Future<LostDataResponse> Function() lostCamera;
+  final Future<CnrCaseImport?> Function(String)? lookupCnr;
 }
 
 class CaseFormScreen extends StatefulWidget {
@@ -139,6 +141,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   DateTime? _pendingSinceDate;
   DateTime? _nextDate;
   bool _cnrDateEdited = false;
+  bool _cnrRegistrationDateEdited = false;
   bool _cnrImporting = false;
 
   final List<_AccusedDraft> _accusedDrafts = [];
@@ -211,6 +214,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _accusedDrafts.add(_AccusedDraft());
       _witnessDrafts.add(_WitnessDraft(role: 'PW-1'));
     }
+    // Changes after initial hydration (including OCR/AI and clearing a
+    // date) must not be silently undone by a later CNR import.
+    _cogDateCtrl.addListener(() => _cnrRegistrationDateEdited = true);
     _initialDraftSnapshot = jsonEncode(_buildDraftPayload());
     final selection = widget.initialAiSelection;
     if (selection != null && c == null && widget.initialDraft == null) {
@@ -916,8 +922,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
     setState(() => _cnrImporting = true);
     try {
-      final data = await Navigator.push<CnrCaseImport>(context,
-        MaterialPageRoute(builder: (_) => CnrLookupScreen(cnr: cnr)));
+      final lookup = widget.readAccess?.lookupCnr;
+      final data = lookup != null
+          ? await lookup(cnr)
+          : await Navigator.push<CnrCaseImport>(context,
+              MaterialPageRoute(builder: (_) => CnrLookupScreen(cnr: cnr)));
       if (!mounted || data == null || _saving ||
           CnrCaseImport.normalizeCnr(_cnrCtrl.text) != cnr) return;
 
@@ -940,6 +949,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         'crime_no': 'अपराध संख्या (FIR)', 'year': 'अपराध वर्ष',
         'thana': 'थाना', 'sections': 'अधिनियम और धाराएँ',
         'parties': 'पक्षकार', 'court': 'न्यायालय', 'next_date': 'तारीख पेशी',
+        'registration_date': 'Registration Date → न्यायालय संज्ञान दिनांक',
       };
       for (final entry in data.fields.entries) {
         final key = entry.key;
@@ -949,6 +959,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         final old = switch (key) {
           'court' => _courtName == 'अन्य (मैन्युअल लिखें)' ? _customCourtCtrl.text : _courtName,
           'next_date' => _ocrDateText(_nextDate),
+          'registration_date' => _cogDateCtrl.text.trim(),
           _ => _ocrTextFields[key]!.text.trim(),
         };
         if (old == entry.value) continue;
@@ -958,6 +969,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           if (CnrCaseImport.selectDateByDefault(current: _nextDate,
               existingOrRestored: widget.existingCase != null || widget.initialDraft != null,
               manuallyEdited: _cnrDateEdited)) selected.add(key);
+        } else if (key == 'registration_date') {
+          if (old.isEmpty && CnrCaseImport.selectDateByDefault(
+              current: null,
+              existingOrRestored: widget.existingCase != null || widget.initialDraft != null,
+              manuallyEdited: _cnrRegistrationDateEdited)) {
+            selected.add(key);
+          }
         } else if (old.isEmpty ||
             (key == 'court' && old == AppConstants.courts.first)) {
           selected.add(key);
@@ -979,7 +997,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           content: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('केवल चुनी जानकारी मौजूदा फॉर्म में आएगी। तारीख पेशी को बाद में उसी कॉलम में सुधार सकते हैं। पहले से भरी तारीख बदलने के लिए स्वयं चुनें।'),
+              const Text('केवल चुनी जानकारी मौजूदा फॉर्म में आएगी। तारीखों को बाद में उसी कॉलम में सुधार सकते हैं। पहले से भरी तारीख बदलने के लिए स्वयं चुनें।'),
+              if (fields.containsKey('registration_date'))
+                const Text('eCourts की Registration Date (पंजीकरण दिनांक) और वास्तविक संज्ञान दिनांक अलग हो सकते हैं। संज्ञान दिनांक में भरने से पहले न्यायालय के रिकॉर्ड से मिलाएँ। गलत होने पर इस विकल्प का चयन हटाएँ।'),
               if (data.stage.isNotEmpty) Text('eCourts अवस्था (संदर्भ): ${data.stage}'),
               if (widget.existingCase != null && data.fields['court'] != null)
                 Text('eCourts न्यायालय: ${data.fields['court']}। बदलाव के लिए स्थानांतरण दर्ज करें।'),
@@ -1018,8 +1038,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       setState(() {
         for (final key in selected) {
           final value = fields[key]!;
-          _ocrSources.remove(key);
-          if (key == 'next_date') {
+          _ocrSources.remove(key == 'registration_date' ? 'cognizance_date' : key);
+          if (key == 'registration_date') {
+            _cogDateCtrl.text = value;
+          } else if (key == 'next_date') {
             _nextDate = CnrCaseImport.parseDate(value);
             _cnrDateEdited = true;
           } else if (key == 'court') {
