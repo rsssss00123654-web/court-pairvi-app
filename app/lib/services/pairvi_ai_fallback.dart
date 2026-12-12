@@ -9,16 +9,20 @@ import 'pairvi_ai.dart';
 import '../utils/secure_settings.dart';
 import '../utils/pdf_ocr_document.dart';
 
-/// A fixed list of endpoints and models; arbitrary server URLs are not accepted.
+/// Built-in providers and two independently configured HTTPS API slots.
 enum PairviFallbackProvider {
   groq,
   openRouter,
-  cloudflare;
+  cloudflare, custom1, custom2;
+
+  bool get isCustom => this == custom1 || this == custom2;
 
   String get label => switch (this) {
     groq => 'Groq',
     openRouter => 'OpenRouter Free',
     cloudflare => 'Cloudflare Workers AI',
+    custom1 => 'Custom AI 1',
+    custom2 => 'Custom AI 2',
   };
   static const groqVisionModel = 'qwen/qwen3.8-27b';
   static const groqMaxImages = 3;
@@ -31,6 +35,7 @@ enum PairviFallbackProvider {
     groq => 'openai/gpt-oss-120b',
     openRouter => 'openrouter/free',
     cloudflare => cloudflareModel,
+    custom1 || custom2 => 'Custom Model',
   };
   String modelFor(List<PairviAiAttachment> files) =>
       this == groq && files.isNotEmpty ? groqVisionModel : model;
@@ -40,6 +45,7 @@ enum PairviFallbackProvider {
           : this == cloudflare ? 'Cloudflare · Qwen 3.8 27B' : label;
 
   Uri endpointFor({String? accountId}) {
+    if (isCustom) throw const PairviAiException('Custom AI सेटिंग जोड़ें।', code: PairviAiErrorCode.missingKey);
     if (this == groq) return Uri.https('api.groq.com', '/openai/v1/chat/completions');
     if (this == openRouter) return Uri.https('openrouter.ai', '/api/v1/chat/completions');
     if (accountId == null || !PairviFallbackSettings.validAccountId(accountId)) {
@@ -54,6 +60,7 @@ enum PairviFallbackProvider {
     groq => groqMaxImages,
     cloudflare => cloudflareMaxImages,
     openRouter => null,
+    custom1 || custom2 => 3,
   };
 
   bool supports(List<PairviAiAttachment> files) {
@@ -67,6 +74,45 @@ enum PairviFallbackProvider {
     }
     return files.every((f) => f.mimeType != 'application/pdf');
   }
+}
+
+/// A single immutable configuration couples the endpoint and its own key.
+class PairviCustomAiConfig {
+  const PairviCustomAiConfig({required this.name, required this.baseUrl,
+    required this.apiKey, required this.model, this.vision = false,
+    this.jsonMode = false});
+  final String name, baseUrl, apiKey, model;
+  final bool vision, jsonMode;
+
+  // Public HTTPS DNS host only, no embedded credentials, query or fragment,
+  // IP literals, local names, custom ports or redirects.
+  static Uri? endpointFor(String input) {
+    final uri = Uri.tryParse(input.trim());
+    if (uri == null || uri.scheme != 'https' || !uri.hasAuthority ||
+        uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment ||
+        uri.port != 443 || !RegExp(r'^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$').hasMatch(uri.host) ||
+        !RegExp(r'[a-zA-Z]').hasMatch(uri.host.split('.').last) ||
+        const ['localhost', 'local', 'internal', 'lan', 'test', 'invalid', 'onion']
+            .contains(uri.host.split('.').last.toLowerCase()) ||
+        uri.pathSegments.any((s) => s == '.' || s == '..' || s.contains('/') || s.contains('\\'))) {
+      return null;
+    }
+    final path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+    return uri.replace(path: path.endsWith('/chat/completions')
+        ? path : '$path/chat/completions');
+  }
+  Uri? get endpoint => endpointFor(baseUrl);
+  bool get valid => name.trim().isNotEmpty && name.length <= 60 &&
+      !RegExp(r'[\x00-\x1f\x7f]').hasMatch(name) &&
+      PairviFallbackSettings.validKey(apiKey) && endpoint != null &&
+      model.length <= 200 && RegExp(r'^[a-zA-Z0-9_@./:+-]+$').hasMatch(model);
+  Map<String, Object> toJson() => {'name': name, 'baseUrl': baseUrl,
+    'apiKey': apiKey, 'model': model, 'vision': vision, 'jsonMode': jsonMode};
+  static PairviCustomAiConfig fromJson(Map value) => PairviCustomAiConfig(
+    name: value['name'] as String, baseUrl: value['baseUrl'] as String,
+    apiKey: value['apiKey'] as String, model: value['model'] as String,
+    vision: value['vision'] == true, jsonMode: value['jsonMode'] == true);
+  bool sameAs(PairviCustomAiConfig other) => jsonEncode(toJson()) == jsonEncode(other.toJson());
 }
 
 /// Independent encrypted slots. Keys are never written to the register or logs.
@@ -117,6 +163,34 @@ class PairviFallbackSettings {
     }
   }
 
+  static Future<PairviCustomAiConfig?> readCustom(PairviFallbackProvider p,
+      {PairviAiSettingsStore? store}) async {
+    if (!p.isCustom) throw ArgumentError('Custom provider required');
+    try {
+      final raw = await (store == null ? SecureSettings.read(_slot(p)) : store.read(_slot(p)));
+      if (raw == null) return null;
+      final config = PairviCustomAiConfig.fromJson(jsonDecode(raw) as Map);
+      if (!config.valid) throw const FormatException('Custom AI');
+      return config;
+    } catch (_) {
+      throw const PairviAiException('Custom AI सेटिंग पढ़ी नहीं जा सकी।', code: PairviAiErrorCode.storage);
+    }
+  }
+
+  static Future<void> saveCustom(PairviFallbackProvider p, PairviCustomAiConfig config,
+      {PairviAiSettingsStore? store}) async {
+    if (!p.isCustom || !config.valid) {
+      throw const PairviAiException('नाम, HTTPS URL, मॉडल और API Key जाँचें।',
+        code: PairviAiErrorCode.invalidKeyFormat);
+    }
+    try {
+      final value = jsonEncode(config.toJson());
+      await (store == null ? SecureSettings.write(_slot(p), value) : store.write(_slot(p), value));
+    } catch (_) {
+      throw const PairviAiException('Custom AI सुरक्षित नहीं हुआ।', code: PairviAiErrorCode.storage);
+    }
+  }
+
   static bool validAccountId(String value) =>
       RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(value);
 
@@ -144,6 +218,7 @@ class PairviFallbackSettings {
 
   static Future<String?> read(PairviFallbackProvider p,
       {PairviAiSettingsStore? store}) async {
+    if (p.isCustom) return (await readCustom(p, store: store))?.apiKey;
     if (p == PairviFallbackProvider.cloudflare) {
       return (await readCloudflare(store: store))?.token;
     }
@@ -160,6 +235,7 @@ class PairviFallbackSettings {
 
   static Future<void> save(PairviFallbackProvider p, String input,
       {PairviAiSettingsStore? store, String? accountId}) async {
+    if (p.isCustom) throw const PairviAiException('Custom AI की पूरी सेटिंग भरें।');
     final key = input.trim();
     if (!validKey(key)) {
       throw const PairviAiException('मान्य API Key लिखें।',
@@ -300,7 +376,11 @@ class PairviFallbackClient {
     PairviAiForm form = PairviAiForm.caseDraft,
     String? eventKind,
     String? openRouterModel,
+    PairviCustomAiConfig? custom,
   }) {
+    if (provider.isCustom && (custom == null || !custom.valid || (!custom.vision && attachments.isNotEmpty))) {
+      throw const PairviAiException('Custom AI मॉडल/दस्तावेज़ समर्थित नहीं है।', code: PairviAiErrorCode.modelNotSelected);
+    }
     if (openRouterModel != null &&
         (provider != PairviFallbackProvider.openRouter ||
          !PairviFallbackSettings.validOpenRouterModel(openRouterModel))) {
@@ -348,15 +428,18 @@ class PairviFallbackClient {
       });
     }
     return {
-      'model': openRouterModel ?? provider.modelFor(attachments),
+      'model': provider.isCustom ? custom!.model : openRouterModel ?? provider.modelFor(attachments),
       'messages': messages,
-      'response_format': {'type': 'json_object'},
+      if (!provider.isCustom || custom!.jsonMode) 'response_format': {'type': 'json_object'},
       if (provider == PairviFallbackProvider.groq) ...{
         'max_completion_tokens': 3072,
         if (attachments.isNotEmpty) 'reasoning_effort': 'none',
       } else if (provider == PairviFallbackProvider.cloudflare) ...{
         'max_completion_tokens': 4096,
         'reasoning_effort': 'low',
+        'stream': false,
+      } else if (provider.isCustom) ...{
+        'max_tokens': 4096,
         'stream': false,
       } else ...{
         'max_tokens': 4096,
@@ -382,8 +465,17 @@ class PairviFallbackClient {
     PairviAiCancellation? cancellation,
     PairviAiSettingsStore? store,
     PairviAiTransport? transport,
+    PairviCustomAiConfig? expectedCustom,
   }) async {
     cancellation?.throwIfCancelled();
+    final custom = provider.isCustom ? await PairviFallbackSettings.readCustom(provider, store: store) : null;
+    if (provider.isCustom && (custom == null || custom.apiKey != apiKey ||
+        expectedCustom == null || !custom.sameAs(expectedCustom))) {
+      throw const PairviAiException('Custom AI सेटिंग बदल गई है।', code: PairviAiErrorCode.settingsChanged);
+    }
+    if (custom != null && !custom.vision && attachments.isNotEmpty) {
+      throw const PairviAiException('Custom AI केवल टेक्स्ट के लिए है।', code: PairviAiErrorCode.modelNotSelected);
+    }
     final prepared = await prepareAttachments(provider, attachments,
       cancellation: cancellation);
     cancellation?.throwIfCancelled();
@@ -391,7 +483,7 @@ class PairviFallbackClient {
         ? await PairviFallbackSettings.readOpenRouterModel(store: store) : null;
     final body = requestBody(provider, instruction, caseOnly: caseOnly,
       attachments: prepared, history: history, form: form, eventKind: eventKind,
-      openRouterModel: selectedModel);
+      openRouterModel: selectedModel, custom: custom);
     final cloud = provider == PairviFallbackProvider.cloudflare
         ? await PairviFallbackSettings.readCloudflare(store: store) : null;
     final current = provider == PairviFallbackProvider.cloudflare
@@ -402,7 +494,13 @@ class PairviFallbackClient {
       throw const PairviAiException('Fallback Key बदल गई है।',
         code: PairviAiErrorCode.settingsChanged);
     }
-    final endpoint = provider.endpointFor(accountId: cloud?.accountId);
+    if (custom != null) {
+      final latest = await PairviFallbackSettings.readCustom(provider, store: store);
+      if (latest == null || !latest.sameAs(custom)) {
+        throw const PairviAiException('Custom AI सेटिंग बदल गई है।', code: PairviAiErrorCode.settingsChanged);
+      }
+    }
+    final endpoint = custom?.endpoint ?? provider.endpointFor(accountId: cloud?.accountId);
     await PairviAiSettings.reserveRequest(store: store);
     cancellation?.throwIfCancelled();
     final PairviAiHttpResponse response;
@@ -463,7 +561,14 @@ class PairviFallbackClient {
           (message['refusal'] != null && message['refusal'] != '')) {
         throw const PairviAiException('AI का संरचित उत्तर अमान्य है।');
       }
-      return PairviAiDecoder.decode(message['content'] as String,
+      var content = (message['content'] as String).trim();
+      // Accept one complete fenced JSON object, not arbitrary prose or
+      // reasoning text. The shared evidence decoder still validates fields.
+      if (provider.isCustom) {
+        final fenced = RegExp(r'^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$', caseSensitive: false).firstMatch(content);
+        if (fenced != null) content = fenced.group(1)!;
+      }
+      return PairviAiDecoder.decode(content,
         instruction: instruction, caseOnly: caseOnly,
         operatorSources: [for (final t in history) t.instruction, instruction],
         hasDocument: attachments.isNotEmpty,
