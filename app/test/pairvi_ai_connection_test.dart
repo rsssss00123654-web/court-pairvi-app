@@ -170,6 +170,33 @@ Future<_MemoryStore> _configured({
 }
 
 void main() {
+  test('daily AI budget defaults to 100 and persists without resetting usage', () async {
+    final store = await _configured();
+    final day = DateTime.utc(2026, 12, 12);
+    expect(await PairviAiSettings.readDailyLimit(store: store), 100);
+    for (var i = 0; i < 10; i++) {
+      await PairviAiSettings.reserveRequest(store: store, now: day);
+    }
+    await PairviAiSettings.saveDailyLimit(10, store: store);
+    expect(await PairviAiSettings.readDailyLimit(store: store), 10);
+    await expectLater(
+      PairviAiSettings.reserveRequest(store: store, now: day),
+      throwsA(_error(PairviAiErrorCode.localLimit)),
+    );
+    await PairviAiSettings.saveDailyLimit(500, store: store);
+    await PairviAiSettings.reserveRequest(store: store, now: day);
+    expect(store.values[_usageName], '2026-12-12:11');
+    await expectLater(
+      PairviAiSettings.saveDailyLimit(501, store: store),
+      throwsA(_error(PairviAiErrorCode.localLimit)),
+    );
+    expect(await PairviAiSettings.readDailyLimit(store: store), 500);
+    await PairviAiSettings.reserveRequest(
+      store: store, now: day.add(const Duration(days: 1)),
+    );
+    expect(store.values[_usageName], '2026-12-13:1');
+  });
+
   group('opaque header-safe Google keys', () {
     test(
       'accepts legacy and dotted auth keys without prefix or fixed length',
@@ -948,7 +975,7 @@ void main() {
           throwsA(_error(PairviAiErrorCode.localLimit)),
         );
         expect(transport.calls, hasLength(PairviAiSettings.maxRequestsPerDay));
-        expect(store.values[_usageName], endsWith(':10'));
+        expect(store.values[_usageName], endsWith(':${PairviAiSettings.maxRequestsPerDay}'));
       },
     );
   });

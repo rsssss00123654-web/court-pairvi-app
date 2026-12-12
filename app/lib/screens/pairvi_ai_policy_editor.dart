@@ -1,0 +1,118 @@
+import 'package:flutter/material.dart';
+
+import '../services/pairvi_ai.dart';
+import '../services/pairvi_ai_fusion.dart';
+
+/// Shared policy editor: used for saved defaults and one-request overrides.
+class PairviPolicyEditor extends StatefulWidget {
+  const PairviPolicyEditor({super.key, required this.initial, required this.persist,
+    this.store});
+  final PairviAiPolicy initial;
+  final bool persist;
+  final PairviAiSettingsStore? store;
+  @override
+  State<PairviPolicyEditor> createState() => _PairviPolicyEditorState();
+}
+
+class _PairviPolicyEditorState extends State<PairviPolicyEditor> {
+  late PairviAiPolicy _policy = widget.initial;
+  bool _busy = false;
+  String _error = '';
+
+  Future<void> _save() async {
+    setState(() { _busy = true; _error = ''; });
+    try {
+      if (widget.persist) {
+        await PairviAiPolicySettings.save(_policy, store: widget.store);
+      }
+      if (mounted) Navigator.pop(context, _policy);
+    } catch (_) {
+      if (mounted) setState(() { _busy = false; _error = 'AI मोड सुरक्षित नहीं हुआ।'; });
+    }
+  }
+
+  void _move(int index, int delta) {
+    final order = _policy.order.toList();
+    final next = index + delta;
+    if (next < 0 || next >= order.length) return;
+    final item = order.removeAt(index);
+    order.insert(next, item);
+    setState(() => _policy = _policy.copyWith(order: order));
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.persist ? 'AI कार्यप्रणाली' : 'इस अनुरोध का AI मोड')),
+    body: ListView(padding: const EdgeInsets.all(12), children: [
+      const Text('सामान्य स्थानीय काम फोन पर ही रहेंगे। चुना मोड केवल cloud AI के लिए है।'),
+      for (final mode in PairviAiMode.values)
+        RadioListTile<PairviAiMode>(
+          key: ValueKey('ai-mode-${mode.name}'),
+          value: mode, groupValue: _policy.mode,
+          onChanged: _busy ? null : (v) {
+            if (v != null) setState(() => _policy = _policy.copyWith(mode: v));
+          },
+          title: Text(mode.label),
+          subtitle: Text(switch (mode) {
+            PairviAiMode.single => 'केवल चुना हुआ provider।',
+            PairviAiMode.fallback => 'समस्या पर अगले provider की अलग अनुमति।',
+            PairviAiMode.combined => 'चुने providers से स्वतंत्र परिणाम और स्थानीय तुलना।',
+          }),
+        ),
+      const Divider(),
+      if (_policy.mode == PairviAiMode.single)
+        for (final p in PairviAiProvider.values)
+          RadioListTile<PairviAiProvider>(
+            value: p, groupValue: _policy.single,
+            onChanged: _busy ? null : (v) {
+              if (v != null) setState(() => _policy = _policy.copyWith(single: v));
+            },
+            title: Text(p.label),
+          ),
+      if (_policy.mode == PairviAiMode.fallback)
+        for (var i = 0; i < _policy.order.length; i++)
+          ListTile(
+            title: Text('${i + 1}. ${_policy.order[i].label}'),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(tooltip: 'ऊपर', onPressed: _busy || i == 0 ? null : () => _move(i, -1),
+                icon: const Icon(Icons.arrow_upward)),
+              IconButton(tooltip: 'नीचे', onPressed: _busy || i == _policy.order.length - 1 ? null : () => _move(i, 1),
+                icon: const Icon(Icons.arrow_downward)),
+            ]),
+          ),
+      if (_policy.mode == PairviAiMode.combined) ...[
+        for (final p in PairviAiProvider.values)
+          CheckboxListTile(
+            value: _policy.combined.contains(p),
+            onChanged: _busy ? null : (checked) {
+              final next = _policy.combined.toSet();
+              if (checked == true) {
+                next.add(p);
+              } else if (next.length > 1) {
+                next.remove(p);
+              }
+              setState(() => _policy = _policy.copyWith(combined: [
+                for (final provider in PairviAiProvider.values)
+                  if (next.contains(provider)) provider,
+              ]));
+            },
+            title: Text(p.label),
+          ),
+        SwitchListTile(
+          key: const ValueKey('ai-deep-verify'),
+          value: _policy.deepVerify,
+          onChanged: _busy ? null : (v) => setState(() => _policy = _policy.copyWith(deepVerify: v)),
+          title: const Text('Deep Verification'),
+          subtitle: const Text('विरोधाभास होने पर मूल स्रोत की एक अतिरिक्त स्वतंत्र जाँच; अलग अनुमति और एक अतिरिक्त अनुरोध।'),
+        ),
+        const Text('सहमति प्रमाण नहीं है। विवादित फ़ील्ड स्वतः नहीं चुने जाएँगे। अलग पहचान वाले रिकॉर्ड नहीं मिलेंगे।'),
+      ],
+      const SizedBox(height: 12),
+      const Text('हर cloud प्रयास दैनिक सीमा में गिना जाएगा। केवल पहचान-रहित सामग्री भेजें। उपलब्धता और शुल्क खाते पर निर्भर हैं।'),
+      if (_error.isNotEmpty) Text(_error),
+      const SizedBox(height: 12),
+      FilledButton(onPressed: _busy ? null : _save,
+        child: Text(widget.persist ? 'डिफॉल्ट सुरक्षित करें' : 'इस अनुरोध के लिए चुनें')),
+    ]),
+  );
+}

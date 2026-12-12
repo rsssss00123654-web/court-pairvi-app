@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/pairvi_ai.dart';
+import 'pairvi_ai_fallback_settings.dart';
+import 'pairvi_ai_policy_editor.dart';
+import '../services/pairvi_ai_fusion.dart';
 import '../ui/app_choices.dart';
 
 /// Saving a credential is offline. Only an explicit successful generation
@@ -24,6 +27,7 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
   List<PairviAiModel> _models = const [];
   bool _busy = true, _obscure = true, _verified = false, _error = false;
   String _status = '';
+  int? _dailyLimit;
 
   bool get _dirty =>
       PairviAiSettings.normalizeKey(_key.text) != (_savedKey ?? '');
@@ -56,6 +60,8 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
   Future<void> _load() async {
     try {
       await _readSaved(updateEditor: true);
+      final limit = await PairviAiSettings.readDailyLimit(store: widget.store);
+      if (mounted) _dailyLimit = limit;
     } on PairviAiException catch (e) {
       _status = e.message;
       _error = true;
@@ -367,6 +373,71 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
               ),
             ],
           ),
+          _section(
+            title: '3. वैकल्पिक AI (Fallback)',
+            children: [
+              const Text('Gemini के बाद Groq और OpenRouter Free का विकल्प। हर सेवा को भेजने से पहले अलग अनुमति ली जाएगी।'),
+              OutlinedButton.icon(
+                key: const ValueKey('ai-fallback-settings'),
+                onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => PairviFallbackSettingsScreen(
+                    store: widget.store, transport: widget.transport,
+                  )),
+                ),
+                icon: const Icon(Icons.swap_horiz),
+                label: const Text('Fallback API Keys जोड़ें'),
+              ),
+            ],
+          ),
+          _section(
+            title: 'AI कार्यप्रणाली',
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('ai-mode-settings'),
+                onPressed: _busy ? null : () async {
+                  try {
+                    final policy = await PairviAiPolicySettings.read(store: widget.store);
+                    if (!mounted) return;
+                    await Navigator.of(context).push<PairviAiPolicy>(
+                      MaterialPageRoute(builder: (_) => PairviPolicyEditor(
+                        initial: policy, persist: true, store: widget.store,
+                      )),
+                    );
+                  } on PairviAiException catch (e) {
+                    if (mounted) setState(() { _status = e.message; _error = true; });
+                  }
+                },
+                icon: const Icon(Icons.tune),
+                label: const Text('Single / Fallback / Combined'),
+              ),
+            ],
+          ),
+          _section(
+            title: '4. दैनिक AI सीमा',
+            children: [
+              const Text('Gemini, Groq और OpenRouter के सभी प्रयास और कनेक्शन टेस्ट इसमें गिने जाते हैं।'),
+              DropdownButtonFormField<int>(
+                key: const ValueKey('ai-daily-limit'),
+                initialValue: _dailyLimit,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'प्रति UTC दिन अनुरोध'),
+                items: [
+                  for (final limit in PairviAiSettings.dailyLimitOptions)
+                    DropdownMenuItem(value: limit, child: Text('$limit अनुरोध')),
+                ],
+                onChanged: _busy || _dailyLimit == null ? null : (limit) {
+                  if (limit == null) return;
+                  _run(() async {
+                    await PairviAiSettings.saveDailyLimit(limit, store: widget.store);
+                    if (!mounted) return;
+                    _dailyLimit = await PairviAiSettings.readDailyLimit(store: widget.store);
+                    if (mounted) _status = 'दैनिक सीमा सुरक्षित हुई।';
+                  });
+                },
+              ),
+              const Text('यह ऐप की सुरक्षा सीमा है, मुफ्त API quota या शुल्क की गारंटी नहीं। सीमा बदलने से आज का उपयोग रीसेट नहीं होगा।'),
+            ],
+          ),
           if (_busy) const LinearProgressIndicator(),
           if (_verified)
             Semantics(
@@ -408,7 +479,7 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
               ),
             ),
           Text(
-            'मॉडल की उपलब्धता, कोटा और शुल्क आपके Google project पर निर्भर हैं। ऐप billing नहीं बदलता। फोन की सीमा 10 AI अनुरोध प्रति UTC दिन है; परीक्षण भी इसमें गिना जाता है।',
+            'मॉडल की उपलब्धता, कोटा और शुल्क आपके Google project पर निर्भर हैं। ऐप billing नहीं बदलता। फोन की साझा दैनिक AI सीमा ऊपर बदल सकते हैं; fallback प्रयास और परीक्षण भी इसमें गिने जाते हैं।',
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
