@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:pdfrx/pdfrx.dart';
 
 import 'pairvi_ai.dart';
 import '../utils/secure_settings.dart';
+import '../utils/pdf_ocr_document.dart';
 
 /// A fixed list of endpoints and models; arbitrary server URLs are not accepted.
 enum PairviFallbackProvider {
@@ -11,14 +15,30 @@ enum PairviFallbackProvider {
   openRouter;
 
   String get label => this == groq ? 'Groq' : 'OpenRouter Free';
+  static const groqVisionModel = 'qwen/qwen3.8-27b';
+  static const groqMaxImages = 3;
+
   String get model => this == groq ? 'openai/gpt-oss-120b' : 'openrouter/free';
+  String modelFor(List<PairviAiAttachment> files) =>
+      this == groq && files.isNotEmpty ? groqVisionModel : model;
+  String labelFor(List<PairviAiAttachment> files) =>
+      this == groq
+          ? (files.isEmpty ? 'Groq · GPT-OSS 120B' : 'Groq · Qwen 3.8 27B')
+          : label;
   Uri get endpoint => this == groq
       ? Uri.https('api.groq.com', '/openai/v1/chat/completions')
       : Uri.https('openrouter.ai', '/api/v1/chat/completions');
 
-  bool supports(List<PairviAiAttachment> files) => files.isEmpty ||
-      (this == openRouter && files.every((f) =>
-          f.mimeType == 'image/jpeg' || f.mimeType == 'image/png'));
+  bool supports(List<PairviAiAttachment> files) {
+    if (files.isEmpty) return true;
+    if (files.any((f) => f.pages < 1 ||
+        !const {'image/jpeg', 'image/png', 'application/pdf'}.contains(f.mimeType) ||
+        (f.mimeType != 'application/pdf' && f.pages != 1))) return false;
+    if (this == groq) {
+      return files.fold<int>(0, (n, f) => n + f.pages) <= groqMaxImages;
+    }
+    return files.every((f) => f.mimeType != 'application/pdf');
+  }
 }
 
 /// Independent encrypted slots. Keys are never written to the register or logs.
@@ -90,8 +110,84 @@ class PairviFallbackClient {
   static const _timeout = Duration(seconds: 90);
   static const _maxResponse = 1000000;
 
+  /// Prepare the entire Groq document set locally and preserve GLOBAL page
+  /// numbering. Never truncate, sample or upload the original PDF bytes.
+  static Future<List<PairviAiAttachment>> prepareAttachments(
+    PairviFallbackProvider provider, List<PairviAiAttachment> attachments, {
+    PairviAiCancellation? cancellation,
+    Future<List<Uint8List>> Function(PairviAiAttachment, PairviAiCancellation?)? rasterizePdf,
+  }) async {
+    cancellation?.throwIfCancelled();
+    PairviAiClient.validateAttachments(attachments);
+    if (!provider.supports(attachments)) {
+      throw const PairviAiException(
+        'Groq में एक अनुरोध में कुल तीन फोटो/PDF पृष्ठ ही भेज सकते हैं। OpenRouter में PDF समर्थित नहीं है।',
+        code: PairviAiErrorCode.requestRejected,
+      );
+    }
+    final result = <PairviAiAttachment>[];
+    for (final attachment in attachments) {
+      cancellation?.throwIfCancelled();
+      if (attachment.mimeType != 'application/pdf') {
+        result.add(attachment);
+        continue;
+      }
+      final images = await (rasterizePdf ?? _rasterizePdf)(attachment, cancellation);
+      cancellation?.throwIfCancelled();
+      if (images.length != attachment.pages) {
+        throw const PairviAiException('PDF के सभी पृष्ठ तैयार नहीं हो सके।',
+          code: PairviAiErrorCode.requestRejected);
+      }
+      for (var i = 0; i < images.length; i++) {
+        result.add(PairviAiAttachment(name: '${attachment.name} · ${i + 1}',
+          bytes: images[i], mimeType: 'image/png', pages: 1));
+      }
+    }
+    PairviAiClient.validateAttachments(result);
+    return List.unmodifiable(result);
+  }
+
+  static Future<List<Uint8List>> _rasterizePdf(
+    PairviAiAttachment attachment, PairviAiCancellation? cancellation,
+  ) async {
+    PdfDocument? document;
+    try {
+      await pdfrxFlutterInitialize();
+      cancellation?.throwIfCancelled();
+      document = await PdfDocument.openData(attachment.bytes);
+      cancellation?.throwIfCancelled();
+      if (document.isEncrypted || document.pages.length != attachment.pages ||
+          document.pages.length > PairviFallbackProvider.groqMaxImages) {
+        throw const PairviAiException('PDF के पृष्ठ या पासवर्ड की जाँच असफल रही।',
+          code: PairviAiErrorCode.requestRejected);
+      }
+      final images = <Uint8List>[];
+      var bytes = 0;
+      for (final page in document.pages) {
+        cancellation?.throwIfCancelled();
+        final image = await PdfOcrDocument.renderPage(page, maxSide: 1800);
+        cancellation?.throwIfCancelled();
+        bytes += image.length;
+        if (bytes > PairviAiClient.maxFileBytes) {
+          throw const PairviAiException('PDF के चित्र 7 MB की सीमा से बड़े हैं।',
+            code: PairviAiErrorCode.requestRejected);
+        }
+        images.add(image);
+      }
+      return images;
+    } on PairviAiException {
+      rethrow;
+    } catch (_) {
+      cancellation?.throwIfCancelled();
+      throw const PairviAiException('PDF को फोन पर फोटो में नहीं बदला जा सका।',
+        code: PairviAiErrorCode.requestRejected);
+    } finally {
+      await document?.dispose();
+    }
+  }
+
   /// Reuse the existing bounded instruction, history, evidence and schema.
-  /// No PDF is converted or silently uploaded to an alternative provider.
+  /// This synchronous builder accepts only already prepared image attachments.
   static Map<String, Object> requestBody(PairviFallbackProvider provider,
       String instruction, {
     required bool caseOnly,
@@ -100,7 +196,8 @@ class PairviFallbackClient {
     PairviAiForm form = PairviAiForm.caseDraft,
     String? eventKind,
   }) {
-    if (!provider.supports(attachments)) {
+    if (!provider.supports(attachments) ||
+        attachments.any((a) => a.mimeType == 'application/pdf')) {
       throw const PairviAiException('इस AI सेवा में यह दस्तावेज़ समर्थित नहीं है।',
         code: PairviAiErrorCode.requestRejected);
     }
@@ -123,8 +220,7 @@ class PairviFallbackClient {
           parts.add({'type': 'text', 'text': part['text'] as String});
         } else {
           final data = part['inlineData'];
-          if (provider != PairviFallbackProvider.openRouter ||
-              data is! Map ||
+          if (data is! Map ||
               !const {'image/jpeg', 'image/png'}.contains(data['mimeType'])) {
             throw const PairviAiException('दस्तावेज़ समर्थित नहीं है।',
               code: PairviAiErrorCode.requestRejected);
@@ -141,12 +237,13 @@ class PairviFallbackClient {
       });
     }
     return {
-      'model': provider.model,
+      'model': provider.modelFor(attachments),
       'messages': messages,
       'response_format': {'type': 'json_object'},
-      if (provider == PairviFallbackProvider.groq)
-        'max_completion_tokens': 3072
-      else ...{
+      if (provider == PairviFallbackProvider.groq) ...{
+        'max_completion_tokens': 3072,
+        if (attachments.isNotEmpty) 'reasoning_effort': 'none',
+      } else ...{
         'max_tokens': 4096,
         'provider': {
           'data_collection': 'deny',
@@ -172,8 +269,11 @@ class PairviFallbackClient {
     PairviAiTransport? transport,
   }) async {
     cancellation?.throwIfCancelled();
+    final prepared = await prepareAttachments(provider, attachments,
+      cancellation: cancellation);
+    cancellation?.throwIfCancelled();
     final body = requestBody(provider, instruction, caseOnly: caseOnly,
-      attachments: attachments, history: history, form: form, eventKind: eventKind);
+      attachments: prepared, history: history, form: form, eventKind: eventKind);
     final current = await PairviFallbackSettings.read(provider, store: store);
     cancellation?.throwIfCancelled();
     if (current == null || current != apiKey) {
