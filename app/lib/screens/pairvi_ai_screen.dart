@@ -506,59 +506,50 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     }
   }
 
-  Future<bool> _consent(_AiRequest request, {PairviFallbackProvider? fallback,
-    bool verification = false, String? modelLabel}) async {
-    var checked = false;
+  // One concise send confirmation for the entire selected cloud request.
+  // Fallback and optional recheck use only the providers listed here.
+  Future<bool> _confirmCloudSend(
+    _AiRequest request,
+    PairviAiPolicy policy,
+    List<PairviAiProvider> providers,
+  ) async {
+    final hasPdf = request.attachments.any((d) => d.mimeType == 'application/pdf');
     return await showDialog<bool>(
-          context: context,
-          builder: (ctx) => StatefulBuilder(
-            builder: (ctx, update) => AlertDialog(
-              title: Text(verification ? '${modelLabel ?? "AI"} से अतिरिक्त जाँच की अनुमति' :
-                  fallback == null ? 'Gemini को भेजने की अनुमति' :
-                  '${fallback.label} को भेजने की अलग अनुमति'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('चुना संदेश और संलग्न सामग्री ${fallback?.label ?? 'Google Gemini'} को भेजें।'),
-                    if (verification) const Text('अतिरिक्त जाँच · 1 अनुरोध'),
-                    if (request.history.isNotEmpty)
-                      Text('संदर्भ: ${request.history.length} पिछले संदेश'),
-                    for (final doc in request.attachments)
-                      Text('${doc.name} · ${doc.pages} पृष्ठ'),
-                    if (request.attachments.any(
-                      (d) => d.mimeType == 'application/pdf',
-                    ))
-                      Text(fallback == PairviFallbackProvider.groq
-                        ? 'PDF के पृष्ठों के चित्र भेजे जाएँगे।'
-                        : 'मूल PDF (मेटाडेटा सहित) भेजी जाएगी।'),
-                    CheckboxListTile(
-                      key: const ValueKey('pairvi-ai-upload-consent'),
-                      value: checked,
-                      onChanged: (v) => update(() => checked = v == true),
-                      title: const Text(
-                        'सामग्री पहचान-रहित/गैर-संवेदनशील है और भेजने की अनुमति है।',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('रद्द'),
-                ),
-                FilledButton(
-                  key: const ValueKey('pairvi-ai-upload-confirm'),
-                  onPressed: checked ? () => Navigator.pop(ctx, true) : null,
-                  child: const Text('भेजें'),
-                ),
-              ],
-            ),
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('pairvi-ai-upload-consent'),
+        title: const Text('AI को भेजें'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(policy.mode.label),
+              Text(providers.map((p) => p.labelFor(request.attachments)).join(' → ')),
+              if (request.history.isNotEmpty)
+                Text('संदर्भ: ${request.history.length} पिछले संदेश'),
+              for (final doc in request.attachments)
+                Text('${doc.name} · ${doc.pages} पृष्ठ'),
+              if (hasPdf && providers.contains(PairviAiProvider.gemini))
+                const Text('Gemini: मूल PDF'),
+              if (hasPdf && providers.contains(PairviAiProvider.groq))
+                const Text('Groq: PDF के पृष्ठों के चित्र'),
+              if (policy.mode == PairviAiMode.combined && policy.deepVerify)
+                const Text('अतिरिक्त जाँच: जरूरत पर 1 अनुरोध'),
+            ],
           ),
-        ) ==
-        true;
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('रद्द')),
+          FilledButton(
+            key: const ValueKey('pairvi-ai-upload-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('भेजें'),
+          ),
+        ],
+      ),
+    ) == true;
   }
 
   Future<void> _send() async {
@@ -692,6 +683,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           );
         }
 
+        // Resolve the eligible configured destinations before sending. A
+        // newly configured provider cannot be introduced during this request.
+        final configured = <PairviAiProvider, String>{};
         for (final provider in policy.providers) {
           if (!current()) return;
           final label = provider.labelFor(request.attachments);
@@ -709,19 +703,24 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               code: PairviAiErrorCode.missingKey);
             continue;
           }
-          if (!await _consent(request, fallback: provider.alternative)) {
-            if (!current()) return;
-            if (combined) {
-              notes.add('$label: अनुमति नहीं मिली।');
-              continue;
-            }
-            setState(() {
-              turn.status = _TurnStatus.stopped;
-              turn.message = 'भेजना रद्द किया गया।';
-            });
-            return;
-          }
+          configured[provider] = key;
+        }
+        if (configured.isEmpty) {
+          throw failure ?? const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
+        }
+        if (!await _confirmCloudSend(request, policy, configured.keys.toList())) {
+          if (current()) setState(() {
+            turn.status = _TurnStatus.stopped;
+            turn.message = 'भेजना रद्द किया गया।';
+          });
+          return;
+        }
+        if (!current()) return;
+        for (final entry in configured.entries) {
           if (!current()) return;
+          final provider = entry.key;
+          final key = entry.value;
+          final label = provider.labelFor(request.attachments);
           setState(() => turn.providerLabel = label);
           try {
             final value = await invoke(provider, key);
@@ -756,11 +755,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             // An independent second read of one already selected successful
             // source. Do not send previous proposals or add a second vote.
             final verifier = results.first.provider;
-            final key = await keyFor(verifier);
+            final key = configured[verifier];
             if (!current()) return;
-            if (key != null && await _consent(request,
-                fallback: verifier.alternative, verification: true,
-                modelLabel: verifier.labelFor(request.attachments))) {
+            if (key != null) {
               if (!current()) return;
               try {
                 final verified = await invoke(verifier, key);
@@ -937,9 +934,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'मूल स्रोत से सही जानकारी चुनें।',
-                  ),
+                  const SizedBox(height: 4),
                   if (widget.form == PairviAiForm.witness)
                     const Text(
                       'इस फॉर्म में एक साक्षी चुनें। अन्य साक्षियों के लिए अलग फॉर्म खोलें।',
