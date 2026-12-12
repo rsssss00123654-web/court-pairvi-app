@@ -9,6 +9,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../models/person_details.dart';
 import '../services/pairvi_ai.dart';
+import '../services/pairvi_ai_scan_upload.dart';
 import '../services/pairvi_ai_fallback.dart';
 import '../services/pairvi_ai_fusion.dart';
 import 'pairvi_ai_policy_editor.dart';
@@ -280,16 +281,12 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       final List<XFile> photos;
       if (source == ImageSource.gallery) {
         photos = await picker.pickMultiImage(
-          maxWidth: 3200,
-          maxHeight: 3200,
-          imageQuality: 95,
+          imageQuality: 100,
         );
       } else {
         final photo = await picker.pickImage(
           source: source,
-          maxWidth: 3200,
-          maxHeight: 3200,
-          imageQuality: 95,
+          imageQuality: 100,
         );
         photos = photo == null ? [] : [photo];
       }
@@ -305,15 +302,14 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         final cropped = await reviewOcrPhoto(context, bytes);
         if (!mounted) return;
         if (cropped == null) continue;
-        // Re-encoding the selected pixels preserves the existing photo review.
-        _addDocument(
-          PairviAiAttachment(
-            name: 'फोटो ${_nextDocumentNumber++}',
-            bytes: cropped,
-            mimeType: 'image/png',
-            pages: 1,
-          ),
+        final attachment = await PairviAiScanUpload.photo(
+          name: 'फोटो $_nextDocumentNumber',
+          selectedPng: cropped,
+          existing: _documents,
         );
+        if (!mounted) return;
+        _addDocument(attachment);
+        _nextDocumentNumber++;
       }
     } on PairviAiException catch (e) {
       if (mounted) setState(() => _notice = e.message);
