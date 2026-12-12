@@ -128,12 +128,11 @@ class _ProviderCardState extends State<_ProviderCard> {
       // Synthetic data only. No actual cases, conversation history or files.
       final result = await PairviFallbackClient.propose(
         provider: widget.provider, apiKey: key,
-        instruction: 'मुकदमा संख्या 123/2026', caseOnly: true,
+        instruction: 'Extract a case draft with case_no from the following synthetic text: मुकदमा संख्या 123/2026. Return action caseDraft, query empty, one record with the exact case number and its evidence on page 0, and no people. Return only JSON.', caseOnly: true,
         store: widget.store, transport: widget.transport, cancellation: token,
       );
       if (result.action != PairviAiAction.caseDraft ||
-          !result.cases.any((c) => c.fields.any((f) =>
-              f.value == '123/2026'))) {
+          !result.cases.any((c) => c.value('case_no') == '123/2026')) {
         throw const PairviAiException('मॉडल ने परीक्षण का अपेक्षित उत्तर नहीं दिया।');
       }
       if (mounted) {
@@ -333,7 +332,7 @@ class _CustomProviderCardState extends State<_CustomProviderCard> {
     try {
       final result = await PairviFallbackClient.propose(
         provider: widget.provider, apiKey: config.apiKey, expectedCustom: config,
-        instruction: 'मुकदमा संख्या 123/2026', caseOnly: true,
+        instruction: 'Extract a case draft with case_no from the following synthetic text: मुकदमा संख्या 123/2026. Return action caseDraft, query empty, one record with the exact case number and its evidence on page 0, and no people. Return only JSON.', caseOnly: true,
         store: widget.store, transport: widget.transport, cancellation: cancel);
       if (result.action != PairviAiAction.caseDraft ||
           !result.cases.any((c) => c.value('case_no') == '123/2026')) {
