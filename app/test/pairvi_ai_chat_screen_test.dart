@@ -198,6 +198,49 @@ void main() {
   });
 
   testWidgets(
+    'local navigation leaves pending attachments in composer without upload',
+    (tester) async {
+      final store = _Store();
+      final transport = _Transport();
+      await _open(
+        tester,
+        store: store,
+        transport: transport,
+        attachments: [
+          PairviAiAttachment(
+            name: 'लंबित फोटो',
+            bytes: base64Decode(
+              'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==',
+            ),
+            mimeType: 'image/png',
+            pages: 1,
+          ),
+        ],
+      );
+      await _send(tester, 'रजिस्टर खोलें');
+      await _until(
+        tester,
+        find.byKey(const ValueKey('pairvi-ai-confirm-action')),
+      );
+      expect(store.reads, 0);
+      expect(transport.requests, isEmpty);
+      expect(
+        find.byKey(const ValueKey('pairvi-ai-upload-consent')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('pairvi-ai-remove-attachment-0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('pairvi-ai-turn-1-attachment-0')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'cloud routing waits for consent and retains multi-turn context',
     (tester) async {
       final store = _Store();

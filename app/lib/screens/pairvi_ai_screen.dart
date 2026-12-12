@@ -563,20 +563,19 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       );
       return;
     }
-    final local = _documents.isEmpty
-        ? PairviLocalCommands.interpret(
-            instruction,
-            caseOnly: widget.caseOnly,
-            form: widget.form,
-            eventKind: widget.eventKind,
-          )
-        : null;
+    final local = PairviLocalCommands.interpret(
+      instruction,
+      caseOnly: widget.caseOnly,
+      form: widget.form,
+      eventKind: widget.eventKind,
+    );
     final navigation =
         local != null &&
         local.action != PairviAiAction.caseDraft &&
         local.action != PairviAiAction.unsupported;
     // A fresh blank-form command is also independent of the previous draft.
     final blankDraft =
+        _documents.isEmpty &&
         local?.action == PairviAiAction.caseDraft &&
         local!.cases.every((c) => c.fields.isEmpty && c.people.isEmpty);
     if (blankDraft) _segment++;
@@ -598,7 +597,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       instruction: instruction,
       cloud: cloud,
       segment: _segment,
-      attachments: _documents,
+      attachments: cloud ? _documents : const [],
       history: history,
       localPlan: cloud ? null : local,
     );
