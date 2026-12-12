@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../services/cloud_vision_ocr.dart';
 import 'pdf_ocr_document.dart';
 import 'ocr_image_tools.dart';
+import 'scan_compression.dart';
 import 'printed_ocr_parser.dart';
 
 class OcrHelper {
@@ -25,9 +26,7 @@ class OcrHelper {
   }) async {
     final picked = await _picker.pickImage(
       source: source,
-      imageQuality: 85,
-      maxWidth: 2400,
-      maxHeight: 3200,
+      imageQuality: 100,
     );
     if (picked == null) return null;
     return _scanPicked([picked], review: review, hint: hint, cloud: cloud);
@@ -40,9 +39,7 @@ class OcrHelper {
     required CloudOcrSession cloud,
   }) async {
     final photos = await _picker.pickMultiImage(
-      imageQuality: 85,
-      maxWidth: 2400,
-      maxHeight: 3200,
+      imageQuality: 100,
     );
     if (photos.isEmpty) return null;
     return _scanPicked(
@@ -80,12 +77,15 @@ class OcrHelper {
     try {
       final area = ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
       // Re-encode selected pixels, removing original image metadata.
-      var bytes = await OcrImageTools.crop(image, area, maxSide: 3200);
-      for (final side in [2400, 1800, 1200]) {
-        if (bytes.length <= CloudVisionOcr.maxImageBytes) break;
-        bytes = await OcrImageTools.crop(image, area, maxSide: side);
+      final selected = await OcrImageTools.crop(image, area, maxSide: ScanCompression.maxSide);
+      final ScanUploadCopy copy;
+      try {
+        copy = await ScanCompression.optimize(selected,
+          maxBytes: CloudVisionOcr.maxImageBytes);
+      } on ScanCompressionException catch (e) {
+        throw CloudOcrException(e.message);
       }
-      final result = await cloud.recognize(bytes);
+      final result = await cloud.recognize(copy.bytes);
       final texts = <String>[result.layout.text,
         if (result.rawText != result.layout.text) result.rawText];
       if (texts.length > 1 && _fieldScore(texts.last, hint) > _fieldScore(texts.first, hint)) {

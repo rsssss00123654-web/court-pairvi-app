@@ -272,6 +272,7 @@ Future<Uint8List?> reviewOcrPhoto(BuildContext context, Uint8List bytes) async {
       selected.$1,
       turns: selected.$2,
       fineDegrees: selected.$3,
+      maxSide: 3200,
     );
   } finally {
     image.dispose();
