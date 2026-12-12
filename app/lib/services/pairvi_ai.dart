@@ -461,7 +461,11 @@ class PairviAiSettings {
   static const _modelKey = 'pairvi_gemini_selected_model_v1';
   static const preferredModelId = 'gemini-3.8-flash';
   static const maxKeyLength = GoogleApiKey.maxLength;
-  static const maxRequestsPerDay = 10;
+  /// Default device-wide budget. Users can select a larger or smaller budget
+  /// without resetting usage or changing any provider's own quota/billing.
+  static const maxRequestsPerDay = 100;
+  static const dailyLimitOptions = <int>[10, 25, 50, 100, 200, 500];
+  static const _limitKey = 'pairvi_ai_daily_limit_v1';
   static const _usageKey = 'pairvi_ai_daily_count_v1';
   static const _defaultStore = _PairviAiSecureStore();
   static bool _reserving = false;
@@ -509,6 +513,30 @@ class PairviAiSettings {
     return model != null && PairviAiModel.validId(model) ? model : null;
   }
 
+  static Future<int> _readDailyLimit(PairviAiSettingsStore target) async {
+    final raw = await target.read(_limitKey);
+    if (raw == null) return maxRequestsPerDay;
+    final limit = int.tryParse(raw);
+    if (limit == null || !dailyLimitOptions.contains(limit)) {
+      throw _storageError;
+    }
+    return limit;
+  }
+
+  static Future<int> readDailyLimit({PairviAiSettingsStore? store}) =>
+      _configuration(() => _readDailyLimit(store ?? _defaultStore));
+
+  static Future<void> saveDailyLimit(int limit, {PairviAiSettingsStore? store}) =>
+      _configuration(() async {
+        if (!dailyLimitOptions.contains(limit)) {
+          throw const PairviAiException(
+            'सूची से दैनिक AI सीमा चुनें।',
+            code: PairviAiErrorCode.localLimit,
+          );
+        }
+        await (store ?? _defaultStore).write(_limitKey, '$limit');
+      });
+
   // A local safety limit, not a provider-side billing guarantee.
   static Future<void> reserveRequest({
     PairviAiSettingsStore? store,
@@ -518,21 +546,25 @@ class PairviAiSettings {
       throw const PairviAiException('एक अनुरोध पहले से चल रहा है।');
     _reserving = true;
     try {
-      final target = store ?? _defaultStore;
-      final day = (now ?? DateTime.now()).toUtc().toIso8601String().substring(
-        0,
-        10,
-      );
-      final previous = (await target.read(_usageKey) ?? '').split(':');
-      final count = previous.length == 2 && previous.first == day
-          ? int.tryParse(previous.last) ?? maxRequestsPerDay
-          : 0;
-      if (count < 0 || count >= maxRequestsPerDay)
-        throw const PairviAiException(
-          'फोन की दैनिक AI सीमा पूरी हुई। फॉर्म स्वयं भरें या स्थानीय टेक्स्ट निर्देश प्रयोग करें।',
-          code: PairviAiErrorCode.localLimit,
+      await _configuration(() async {
+        final target = store ?? _defaultStore;
+        final limit = await _readDailyLimit(target);
+        final day = (now ?? DateTime.now()).toUtc().toIso8601String().substring(
+          0,
+          10,
         );
-      await target.write(_usageKey, '$day:${count + 1}');
+        final previous = (await target.read(_usageKey) ?? '').split(':');
+        final count = previous.length == 2 && previous.first == day
+            ? int.tryParse(previous.last) ?? limit
+            : 0;
+        if (count < 0 || count >= limit) {
+          throw PairviAiException(
+            'फोन की दैनिक AI सीमा ($limit) पूरी हुई। AI सेटिंग्स में सीमा जाँचें या स्थानीय निर्देश प्रयोग करें।',
+            code: PairviAiErrorCode.localLimit,
+          );
+        }
+        await target.write(_usageKey, '$day:${count + 1}');
+      });
     } on PairviAiException {
       rethrow;
     } catch (_) {
