@@ -18,8 +18,9 @@ const _key = 'pairvi_chatgpt_profiles_v1';
 const _hostKey = 'pairvi_chatgpt_host_v1';
 
 class ChatGptPlanException implements Exception {
-  const ChatGptPlanException(this.message);
+  const ChatGptPlanException(this.message, {this.code = PairviAiErrorCode.requestRejected});
   final String message;
+  final PairviAiErrorCode code;
 }
 
 String _random([int length = 32]) {
@@ -52,6 +53,82 @@ bool chatGptValidCallback(Uri uri, String state) =>
     (uri.queryParametersAll['code']?.length ?? 0) <= 1 &&
     (uri.queryParametersAll['client_id']?.length ?? 0) <= 1 &&
     (uri.queryParametersAll['error']?.length ?? 0) <= 1;
+
+/// A non-secret snapshot of the explicitly selected and tested account/model.
+class ChatGptPlanSelection {
+  const ChatGptPlanSelection(this.id, this.model);
+  final String id, model;
+
+  static const storageKey = 'pairvi_chatgpt_selected_model_v1';
+
+  static Future<ChatGptPlanSelection?> read({PairviAiSettingsStore? store}) async {
+    try {
+      final raw = await (store == null ? SecureSettings.read(storageKey) : store.read(storageKey));
+      if (raw == null) return null;
+      final data = _json(raw);
+      final id = _required(data, 'id'), model = _required(data, 'model');
+      if (!id.startsWith('oaiapp_') || id.length > 512 ||
+          model.length > 256) throw const FormatException('Selection');
+      return ChatGptPlanSelection(id, model);
+    } catch (_) {
+      throw const PairviAiException('ChatGPT चयन पढ़ा नहीं जा सका।', code: PairviAiErrorCode.storage);
+    }
+  }
+
+  bool sameAs(ChatGptPlanSelection other) => id == other.id && model == other.model;
+}
+
+/// Translate the existing bounded, evidence-aware proposal prompt to the
+/// documented Responses input format. No tool invocation or model-side writes.
+Map<String, dynamic> chatGptProposalBody(String model, String instruction, {
+  required bool caseOnly,
+  List<PairviAiAttachment> attachments = const [],
+  List<PairviAiHistoryTurn> history = const [],
+  PairviAiForm form = PairviAiForm.caseDraft,
+  String? eventKind,
+}) {
+  final source = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
+    attachments: attachments, history: history, form: form, eventKind: eventKind);
+  final system = (source['systemInstruction'] as Map)['parts'] as List;
+  final instructions = system.map((p) => (p as Map)['text'] as String).join('\n');
+  final input = <Map<String, Object>>[];
+  var documentIndex = 0;
+  for (final raw in source['contents'] as List) {
+    final message = raw as Map;
+    final assistant = message['role'] == 'model';
+    final parts = <Map<String, Object>>[];
+    for (final rawPart in message['parts'] as List) {
+      final part = rawPart as Map;
+      if (part['text'] is String) {
+        parts.add({'type': assistant ? 'output_text' : 'input_text', 'text': part['text'] as String});
+      } else {
+        final data = part['inlineData'] as Map;
+        final mime = data['mimeType'] as String;
+        final encoded = data['data'] as String;
+        documentIndex++;
+        if (assistant) throw const FormatException('Historical attachment');
+        if (mime == 'application/pdf') {
+          parts.add({'type': 'input_file', 'filename': 'document-$documentIndex.pdf',
+            'file_data': 'data:$mime;base64,$encoded'});
+        } else if (mime == 'image/jpeg' || mime == 'image/png') {
+          parts.add({'type': 'input_image', 'image_url': 'data:$mime;base64,$encoded',
+            'detail': 'high'});
+        } else {
+          throw const PairviAiException('ChatGPT में दस्तावेज़ समर्थित नहीं।',
+            code: PairviAiErrorCode.requestRejected);
+        }
+      }
+    }
+    // String assistant history avoids requiring output item annotations.
+    input.add({'role': assistant ? 'assistant' : 'user',
+      'content': assistant ? parts.map((p) => p['text']).join('\n') : parts});
+  }
+  return {
+    'model': model, 'store': false, 'stream': true,
+    'instructions': '$instructions\nJSON schema: ${jsonEncode(PairviAiClient.responseSchemaFor(draftOnly: caseOnly || attachments.isNotEmpty || form != PairviAiForm.caseDraft))}',
+    'input': input,
+  };
+}
 
 class ChatGptPlanProfile {
   const ChatGptPlanProfile(this.id, this.email, this.connected, this.planEnabled);
@@ -101,6 +178,13 @@ String chatGptCompletedText(String body) {
       case 'response.failed':
       case 'response.incomplete':
       case 'error':
+        final response = event['response'];
+        final error = response is Map ? response['error'] : event['error'];
+        final code = error is Map ? error['code'] : event['code'];
+        if (code == 'subscription_sharing_usage_limit_exceeded' ||
+            code == 'subscription_sharing_usage_unavailable') {
+          throw const ChatGptPlanException('ChatGPT उपयोग सीमा उपलब्ध नहीं है।', code: PairviAiErrorCode.quotaExceeded);
+        }
         throw const ChatGptPlanException('ChatGPT अनुरोध अधूरा है। उपयोग सीमा और अनुमति जाँचें।');
     }
   }
@@ -373,6 +457,184 @@ class ChatGptPlanService {
       throw const ChatGptPlanException('जवाब मिला, लेकिन परीक्षण का अपेक्षित जवाब नहीं मिला।');
     }
   });
+
+  /// Called only after an explicit successful synthetic test. Revalidate the
+  /// selected catalog with the same account, never store or expose its bearer.
+  Future<void> saveSelection(String id, String model) => _exclusive(() async {
+    final entries = await _read();
+    final token = await _access(entries, id);
+    final catalog = chatGptVisibleModels(_json(await _request(
+      'GET', Uri.parse('$_resource/models'), bearer: token)));
+    if (!catalog.any((m) => m.slug == model)) {
+      throw const ChatGptPlanException('मॉडल अब उपलब्ध नहीं है।');
+    }
+    await SecureSettings.write(ChatGptPlanSelection.storageKey,
+      jsonEncode({'id': id, 'model': model}));
+  });
+
+  /// Existing screen handles explicit outbound consent and local action review.
+  Future<PairviAiPlan> propose({
+    required ChatGptPlanSelection selection,
+    required String instruction,
+    required bool caseOnly,
+    List<PairviAiAttachment> attachments = const [],
+    List<PairviAiHistoryTurn> history = const [],
+    PairviAiForm form = PairviAiForm.caseDraft,
+    String? eventKind,
+    PairviAiCancellation? cancellation,
+    PairviAiSettingsStore? store,
+  }) async {
+    final body = chatGptProposalBody(selection.model, instruction,
+      caseOnly: caseOnly, attachments: attachments, history: history,
+      form: form, eventKind: eventKind);
+    final output = await _infer(selection, body, cancellation: cancellation, store: store);
+    var text = output.trim();
+    final fenced = RegExp(r'^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60
+    final entries = await _read();
+    final entry = _find(entries, id);
+    var revoked = entry['refresh_token'] == null;
+    if (!revoked) {
+      try {
+        final metadata = _json(await _request('GET',
+            Uri.parse('$_issuer/.well-known/openid-configuration')));
+        final endpoint = Uri.parse(_required(metadata, 'revocation_endpoint'));
+        if (endpoint.origin != _issuer || endpoint.userInfo.isNotEmpty) {
+          throw const FormatException('Unexpected revocation endpoint');
+        }
+        await _request('POST', endpoint, form: {
+          'token': _required(entry, 'refresh_token'),
+          'token_type_hint': 'refresh_token',
+          'client_id': id,
+        });
+        revoked = true;
+      } catch (_) {
+        revoked = false;
+      }
+    }
+    for (final key in ['id_token', 'access_token', 'refresh_token', 'scope', 'expires_at']) {
+      entry.remove(key);
+    }
+    await _save(entries);
+    final selected = await ChatGptPlanSelection.read();
+    if (selected?.id == id) await SecureSettings.delete(ChatGptPlanSelection.storageKey);
+    return revoked;
+  });
+
+  Future<String> _request(String method, Uri uri, {
+    String? bearer, Map<String, String>? form, Map<String, dynamic>? payload,
+    PairviAiCancellation? cancellation,
+  }) async {
+    if (uri.scheme != 'https' || uri.port != 443 || uri.userInfo.isNotEmpty ||
+        !['auth.openai.com', 'api.openai.com'].contains(uri.host) ||
+        (bearer != null && uri.host != 'api.openai.com')) {
+      throw const FormatException('Unexpected endpoint');
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    final removeListener = cancellation?.onCancel(() => client.close(force: true));
+    try {
+      cancellation?.throwIfCancelled();
+      return await (() async {
+        final request = await client.openUrl(method, uri);
+        request.followRedirects = false;
+        if (bearer != null) request.headers.set('Authorization', 'Bearer $bearer');
+        if (form != null) {
+          request.headers.contentType = ContentType('application', 'x-www-form-urlencoded');
+          request.write(Uri(queryParameters: form).query);
+        } else if (payload != null) {
+          request.headers.contentType = ContentType.json;
+          request.headers.set('Accept', 'text/event-stream');
+          request.write(jsonEncode(payload));
+        }
+        final response = await request.close();
+        final bytes = <int>[];
+        await for (final chunk in response) {
+          if (bytes.length + chunk.length > 1024 * 1024) {
+            throw const ChatGptPlanException('ChatGPT का जवाब बहुत बड़ा है।');
+          }
+          bytes.addAll(chunk);
+        }
+        if (response.statusCode == 429) {
+          throw const ChatGptPlanException('ChatGPT उपयोग सीमा पूरी हुई। Manage usage देखें।', code: PairviAiErrorCode.quotaExceeded);
+        }
+        if (response.statusCode != 200) {
+          final code = switch (response.statusCode) {
+            401 => PairviAiErrorCode.invalidKey,
+            403 => PairviAiErrorCode.keyRestricted,
+            404 => PairviAiErrorCode.modelUnavailable,
+            408 || 504 => PairviAiErrorCode.timeout,
+            >= 500 => PairviAiErrorCode.serviceUnavailable,
+            _ => PairviAiErrorCode.requestRejected,
+          };
+          throw ChatGptPlanException('ChatGPT अनुरोध असफल (HTTP ${response.statusCode}). अनुमति जाँचें।', code: code);
+        }
+        return utf8.decode(bytes);
+      })().timeout(const Duration(seconds: 120));
+    } on TimeoutException {
+      cancellation?.throwIfCancelled();
+      throw const ChatGptPlanException('ChatGPT का समय पूरा हुआ।', code: PairviAiErrorCode.timeout);
+    } on SocketException {
+      cancellation?.throwIfCancelled();
+      throw const ChatGptPlanException('ChatGPT से नेटवर्क कनेक्शन नहीं बना।', code: PairviAiErrorCode.network);
+    } finally {
+      removeListener?.call();
+      client.close(force: true);
+    }
+  }
+}
+, caseSensitive: false).firstMatch(text);
+    if (fenced != null) text = fenced.group(1)!;
+    return PairviAiDecoder.decode(text, instruction: instruction,
+      caseOnly: caseOnly, operatorSources: [for (final t in history) t.instruction, instruction],
+      hasDocument: attachments.isNotEmpty,
+      documentPages: attachments.fold<int>(0, (n, f) => n + f.pages),
+      form: form, eventKind: eventKind);
+  }
+
+  /// Plain chat is separate from structured case proposals. The caller passes
+  /// explicitly approved in-memory history. No tools or local database access.
+  Future<String> chat(ChatGptPlanSelection selection, List<Map<String, String>> input, {
+    PairviAiCancellation? cancellation,
+  }) {
+    if (input.isEmpty || input.length > 24 ||
+        input.any((m) => !const {'user', 'assistant'}.contains(m['role']) ||
+          (m['content'] ?? '').isEmpty) ||
+        input.fold<int>(0, (n, m) => n + m['content']!.length) > 32000) {
+      throw const PairviAiException('बातचीत की सीमा पूरी हुई। नई बातचीत शुरू करें।',
+        code: PairviAiErrorCode.requestRejected);
+    }
+    return _infer(selection, {'model': selection.model, 'input': input,
+      'store': false, 'stream': true},
+      cancellation: cancellation);
+  }
+
+  Future<String> _infer(ChatGptPlanSelection selection, Map<String, dynamic> body, {
+    PairviAiCancellation? cancellation, PairviAiSettingsStore? store,
+  }) async {
+    try {
+      return await _exclusive(() async {
+        cancellation?.throwIfCancelled();
+        final saved = await ChatGptPlanSelection.read(store: store);
+        if (saved == null || !saved.sameAs(selection)) {
+          throw const PairviAiException('ChatGPT अकाउंट या मॉडल बदल गया है। फिर अनुमति दें।',
+            code: PairviAiErrorCode.settingsChanged);
+        }
+        final entries = await _read();
+        final token = await _access(entries, selection.id);
+        cancellation?.throwIfCancelled();
+        await PairviAiSettings.reserveRequest(store: store);
+        cancellation?.throwIfCancelled();
+        final result = await _request('POST', Uri.parse('$_resource/responses'),
+          bearer: token, payload: body, cancellation: cancellation);
+        cancellation?.throwIfCancelled();
+        return chatGptCompletedText(result);
+      });
+    } on ChatGptPlanException catch (error) {
+      cancellation?.throwIfCancelled();
+      // Explicit recognized quota/transient failures may use an already
+      // consented fallback. Unknown, policy and rejected responses stop.
+      throw PairviAiException(error.message, code: error.code);
+    }
+  }
 
   Future<bool> signOut(String id) => _exclusive(() async {
     final entries = await _read();
