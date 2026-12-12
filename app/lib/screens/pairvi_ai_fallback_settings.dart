@@ -16,7 +16,7 @@ class PairviFallbackSettingsScreen extends StatelessWidget {
       children: [
         const Text('Gemini → Groq → OpenRouter Free. Key न होने पर सेवा छोड़ दी जाएगी। हर वैकल्पिक सेवा को भेजने से पहले अलग अनुमति ली जाएगी।'),
         const SizedBox(height: 8),
-        const Text('Groq: टेक्स्ट। OpenRouter: टेक्स्ट और समर्थित फोटो। PDF अभी केवल Gemini में समर्थित है। वास्तविक गोपनीय न्यायालय रिकॉर्ड मुफ्त AI सेवाओं पर न भेजें।'),
+        const Text('Groq: टेक्स्ट के लिए GPT-OSS, फोटो/PDF के लिए Qwen (कुल 3 पृष्ठ तक)। OpenRouter: टेक्स्ट और समर्थित फोटो। वास्तविक गोपनीय न्यायालय रिकॉर्ड मुफ्त AI सेवाओं पर न भेजें।'),
         for (final provider in PairviFallbackProvider.values)
           _ProviderCard(provider: provider, store: store, transport: transport),
         const Text('OpenRouter में केवल मुफ्त मॉडल और ZDR / डेटा संग्रह निषेध की शर्त माँगी जाती है। उपयुक्त मॉडल न मिलने पर अनुरोध असफल हो सकता है। Groq खाते की billing और डेटा नीति जाँचें। ऐप मुफ्त quota की गारंटी नहीं देता।'),
@@ -130,6 +130,8 @@ class _ProviderCardState extends State<_ProviderCard> {
         children: [
           Text(widget.provider.label, style: Theme.of(context).textTheme.titleMedium),
           Text(widget.provider.model),
+          if (widget.provider == PairviFallbackProvider.groq)
+            const Text('Vision: ${PairviFallbackProvider.groqVisionModel}'),
           Text(_configured ? 'Key सुरक्षित है' : 'Key नहीं जोड़ी गई'),
           const SizedBox(height: 8),
           TextField(
