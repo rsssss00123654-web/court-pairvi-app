@@ -23,6 +23,8 @@ import '../utils/pdf_ocr_document.dart';
 import 'pairvi_ai_screen.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_context.dart';
+import '../services/cnr_case_import.dart';
+import 'cnr_lookup_screen.dart';
 import 'ocr_photo_review.dart';
 import '../utils/ocr_image_tools.dart';
 import '../utils/printed_ocr_parser.dart';
@@ -109,6 +111,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   String _priorityReason = '';
   DateTime? _pendingSinceDate;
   DateTime? _nextDate;
+  bool _cnrDateEdited = false;
+  bool _cnrImporting = false;
 
   final List<_AccusedDraft> _accusedDrafts = [];
   final List<_WitnessDraft> _witnessDrafts = [];
@@ -831,6 +835,157 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (mounted && result?.selection != null) await _applyPairviAi(result!.selection!);
     } finally {
       if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _importCnr() async {
+    if (_saving || _scanning || _cnrImporting || _recoveringCameraData ||
+        (widget.existingCase != null && _loadedWitnessIds == null)) return;
+    final cnr = CnrCaseImport.normalizeCnr(_cnrCtrl.text);
+    if (cnr == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('16 अक्षर/अंक वाला सही CNR नंबर दर्ज करें।')));
+      return;
+    }
+    final existingCnr = widget.existingCase?.cnrNo.trim().toUpperCase() ?? '';
+    if (existingCnr.isNotEmpty && existingCnr != cnr) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('सुरक्षित मुकदमे के CNR से अलग केस आयात नहीं कर सकते।')));
+      return;
+    }
+    setState(() => _cnrImporting = true);
+    try {
+      final data = await Navigator.push<CnrCaseImport>(context,
+        MaterialPageRoute(builder: (_) => CnrLookupScreen(cnr: cnr)));
+      if (!mounted || data == null || _saving ||
+          CnrCaseImport.normalizeCnr(_cnrCtrl.text) != cnr) return;
+
+      // A partially filled or saved case must not silently become another case.
+      for (final key in ['case_no', 'crime_no', 'year']) {
+        final old = _ocrTextFields[key]!.text.trim();
+        final incoming = data.fields[key];
+        if (old.isNotEmpty && incoming != null && old != incoming) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('मुकदमा/FIR की पहचान अलग है। पहले सही केस और पहचान जाँचें।')));
+          return;
+        }
+      }
+
+      final fields = <String, String>{};
+      final current = <String, String>{};
+      final selected = <String>{};
+      const labels = {
+        'cnr': 'CNR नंबर', 'case_no': 'मुकदमा संख्या',
+        'crime_no': 'अपराध संख्या (FIR)', 'year': 'अपराध वर्ष',
+        'thana': 'थाना', 'sections': 'अधिनियम और धाराएँ',
+        'parties': 'पक्षकार', 'court': 'न्यायालय', 'next_date': 'तारीख पेशी',
+      };
+      for (final entry in data.fields.entries) {
+        final key = entry.key;
+        if (!labels.containsKey(key)) continue;
+        // Court transfers remain in the existing court-transfer workflow.
+        if (key == 'court' && widget.existingCase != null) continue;
+        final old = switch (key) {
+          'court' => _courtName == 'अन्य (मैन्युअल लिखें)' ? _customCourtCtrl.text : _courtName,
+          'next_date' => _ocrDateText(_nextDate),
+          _ => _ocrTextFields[key]!.text.trim(),
+        };
+        if (old == entry.value) continue;
+        fields[key] = entry.value;
+        current[key] = old;
+        if (key == 'next_date') {
+          if (CnrCaseImport.selectDateByDefault(current: _nextDate,
+              existingOrRestored: widget.existingCase != null || widget.initialDraft != null,
+              manuallyEdited: _cnrDateEdited)) selected.add(key);
+        } else if (old.isEmpty ||
+            (key == 'court' && old == AppConstants.courts.first)) {
+          selected.add(key);
+        }
+      }
+
+      final names = <String>[];
+      final seen = _accusedDrafts.map((a) => _ocrNameKey(_personName(a.nameCtrl.text))).toSet();
+      for (final name in data.accused) {
+        if (seen.add(_ocrNameKey(name))) names.add(name);
+      }
+      final selectedNames = <int>{
+        if (widget.existingCase == null && _accusedDrafts.every((a) => a.nameCtrl.text.trim().isEmpty))
+          for (var i = 0; i < names.length; i++) i,
+      };
+      final approved = await showDialog<bool>(context: context, builder: (ctx) =>
+        StatefulBuilder(builder: (ctx, change) => AlertDialog(
+          title: const Text('eCourts जानकारी की पुष्टि'),
+          content: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('केवल चुनी जानकारी मौजूदा फॉर्म में आएगी। तारीख पेशी को बाद में उसी कॉलम में सुधार सकते हैं। पहले से भरी तारीख बदलने के लिए स्वयं चुनें।'),
+              if (data.stage.isNotEmpty) Text('eCourts अवस्था (संदर्भ): ${data.stage}'),
+              if (widget.existingCase != null && data.fields['court'] != null)
+                Text('eCourts न्यायालय: ${data.fields['court']}। बदलाव के लिए स्थानांतरण दर्ज करें।'),
+              for (final entry in fields.entries)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(labels[entry.key]!),
+                  subtitle: Text('${current[entry.key]!.isEmpty ? 'खाली' : current[entry.key]} → ${entry.value}'),
+                  value: selected.contains(entry.key),
+                  onChanged: (value) => change(() {
+                    if (value == true) { selected.add(entry.key); }
+                    else { selected.remove(entry.key); }
+                  }),
+                ),
+              if (names.isNotEmpty)
+                const Text('अभियुक्तों के नाम मूल भाषा में हैं। पहचान और ज़मानत/हिरासत की स्थिति स्वयं सत्यापित करें। समान नाम वाले अलग व्यक्तियों को मैन्युअल जोड़ें।'),
+              for (var i = 0; i < names.length; i++)
+                CheckboxListTile(contentPadding: EdgeInsets.zero,
+                  title: Text(names[i]), value: selectedNames.contains(i),
+                  onChanged: (value) => change(() {
+                    if (value == true) { selectedNames.add(i); }
+                    else { selectedNames.remove(i); }
+                  })),
+              if (fields.isEmpty && names.isEmpty)
+                const Text('कोई नई आयात योग्य जानकारी नहीं मिली।'),
+            ],
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+            FilledButton(onPressed: selected.isEmpty && selectedNames.isEmpty ? null :
+              () => Navigator.pop(ctx, true), child: const Text('फॉर्म में भरें')),
+          ],
+        )));
+      if (!mounted || approved != true || _saving ||
+          CnrCaseImport.normalizeCnr(_cnrCtrl.text) != cnr) return;
+      setState(() {
+        for (final key in selected) {
+          final value = fields[key]!;
+          _ocrSources.remove(key);
+          if (key == 'next_date') {
+            _nextDate = CnrCaseImport.parseDate(value);
+            _cnrDateEdited = true;
+          } else if (key == 'court') {
+            if (AppConstants.courts.contains(value)) {
+              _courtName = value;
+            } else {
+              _courtName = 'अन्य (मैन्युअल लिखें)';
+              _customCourtCtrl.text = value;
+            }
+          } else {
+            _ocrTextFields[key]!.text = value;
+          }
+        }
+        if (selectedNames.isNotEmpty) {
+          for (final person in _accusedDrafts.where((a) => a.nameCtrl.text.trim().isEmpty).toList()) {
+            _accusedDrafts.remove(person);
+            person.nameCtrl.dispose();
+          }
+          for (final i in selectedNames) {
+            _accusedDrafts.add(_AccusedDraft(name: names[i]));
+          }
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('जानकारी फॉर्म में भरी गई। जाँचकर केस सुरक्षित करें।')));
+    } finally {
+      if (mounted) setState(() => _cnrImporting = false);
     }
   }
 
@@ -1990,13 +2145,23 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               initiallyExpanded: true,
               help: '* वाली जानकारी सुरक्षित करने के लिए जरूरी है।',
               children: [
+                _field(_cnrCtrl, 'CNR नंबर (वैकल्पिक)'),
+                OutlinedButton.icon(
+                  key: const ValueKey('case.cnr_import'),
+                  onPressed: _saving || _scanning || _cnrImporting ||
+                      _recoveringCameraData ||
+                      (widget.existingCase != null && _loadedWitnessIds == null)
+                      ? null : _importCnr,
+                  icon: const Icon(Icons.search),
+                  label: const Text('CNR से जानकारी प्राप्त करें'),
+                ),
+                const SizedBox(height: 12),
                 _field(_mukadmaCtrl, 'मुकदमा संख्या *', required: true),
                 _field(_crimeCtrl, 'अपराध संख्या (FIR) *', required: true),
                 _field(_yearCtrl, 'अपराध वर्ष *', required: true, keyboard: TextInputType.number),
                 _field(_thanaCtrl, 'थाना'),
                 _field(_sectionsCtrl, 'अधिनियम और धाराएँ *', required: true),
                 _field(_partiesCtrl, 'पक्षकार (राज्य बनाम अभियुक्त)'),
-                _field(_cnrCtrl, 'CNR नंबर (वैकल्पिक)'),
               ],
             ),
             _formSection(
@@ -2150,10 +2315,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 final value = _nextDate ?? DateTime.now();
                 final initial = value.isBefore(first) ? first : value.isAfter(last) ? last : value;
                 final picked = await showDatePicker(context: context, initialDate: initial, firstDate: first, lastDate: last);
-                if (picked != null && mounted) setState(() => _nextDate = picked);
+                if (picked != null && mounted) setState(() { _nextDate = picked; _cnrDateEdited = true; });
               },
             ),
-            if (_nextDate != null) TextButton(onPressed: _saving || _scanning ? null : () => setState(() => _nextDate = null), child: const Text('तारीख अभी तय नहीं है')),
+            if (_nextDate != null) TextButton(onPressed: _saving || _scanning ? null : () => setState(() { _nextDate = null; _cnrDateEdited = true; }), child: const Text('तारीख अभी तय नहीं है')),
             const SizedBox(height: 12),
             _drop('case.file_category', AppFieldRegistry.label('file_category'), _fileCategory, AppConstants.fileCategories, (v) => setState(() => _fileCategory = v)),
             _drop('case.summon_status', AppFieldRegistry.label('summon_status'), _summonStatus, AppConstants.caseSummonStatuses, (v) => setState(() => _summonStatus = v)),
