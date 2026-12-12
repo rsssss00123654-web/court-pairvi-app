@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'pairvi_ai.dart';
 import '../utils/secure_settings.dart';
@@ -191,7 +190,7 @@ class PairviFallbackClient {
               headers: {'Authorization': 'Bearer $apiKey'},
               body: utf8.encode(jsonEncode(body)), timeout: _timeout,
               maxResponseBytes: _maxResponse);
-      response = await pending.timeout(_timeout);
+      response = await (cancellation?.waitFor(pending.timeout(_timeout)) ?? pending.timeout(_timeout));
     } on PairviAiException {
       rethrow;
     } on TimeoutException {
@@ -252,10 +251,7 @@ class PairviFallbackClient {
       List<int> body, PairviAiCancellation? cancellation) async {
     cancellation?.throwIfCancelled();
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-    final timer = cancellation == null ? null : Timer.periodic(
-      const Duration(milliseconds: 100), (_) {
-        if (cancellation.isCancelled) client.close(force: true);
-      });
+    final removeListener = cancellation?.onCancel(() => client.close(force: true));
     try {
       return await (() async {
         final req = await client.postUrl(endpoint);
@@ -277,7 +273,7 @@ class PairviFallbackClient {
         return PairviAiHttpResponse(res.statusCode, bytes.takeBytes());
       })().timeout(_timeout);
     } finally {
-      timer?.cancel();
+      removeListener?.call();
       client.close(force: true);
     }
   }
