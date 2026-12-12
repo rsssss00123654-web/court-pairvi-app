@@ -173,7 +173,7 @@ def restore_database():
     # These tables need only their production AUTOINCREMENT identity shape to
     # test backup/restore allocation; the DAK tables use the complete shipped SQL.
     for table in ('cases', 'witnesses', 'case_attachments', 'pairvi_tasks',
-                  'hearing_history', 'case_drafts'):
+                  'hearing_history', 'case_drafts', 'gd_reports'):
         restored.execute(f'CREATE TABLE {table}(id INTEGER PRIMARY KEY AUTOINCREMENT)')
     for statement in sql:
         restored.execute(statement)

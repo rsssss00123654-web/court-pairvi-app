@@ -9,6 +9,7 @@ import 'screens/backup_screen.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/dak_screen.dart';
 import 'screens/dak_form_screen.dart';
+import 'screens/gd_screen.dart';
 import 'screens/case_form_screen.dart';
 import 'screens/case_detail_screen.dart';
 import 'screens/home_screen.dart';
@@ -417,6 +418,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       'register.open': () => _openRegisterWithFilter(const RegisterFilter()),
       'dak.open': _openDak,
       'dak.create': _openDakForm,
+      'gd.open': _openGd,
       'hearing.today': () =>
           _openRegisterWithFilter(const RegisterFilter(preset: 'today')),
       'case.incomplete': () =>
@@ -457,6 +459,16 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   void _openCalendar() => setState(() => _tabIndex = 4);
 
   void _openDak() => setState(() => _tabIndex = 2);
+
+  Future<void> _openGd() async {
+    _openDak();
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GdScreen(onDataChanged: _triggerRefresh),
+      ),
+    );
+  }
 
   Future<void> _openDakForm() async {
     await Navigator.push<bool>(

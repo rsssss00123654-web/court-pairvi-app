@@ -21,6 +21,7 @@ import '../services/document_vault_storage.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/audit_trail_service.dart';
 import 'dak_repository.dart';
+import 'gd_repository.dart';
 
 class DashboardSummary {
   final int totalCount;
@@ -53,7 +54,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 19;
+  static const int _dbVersion = 20;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -83,6 +84,7 @@ class DatabaseHelper {
           WHEN entity_type = 'hearing' THEN 'hearing_history'
           WHEN entity_type = 'case_draft' THEN 'case_drafts'
           WHEN entity_type = 'dak' THEN 'dak_records'
+          WHEN entity_type = 'gd_report' THEN 'gd_reports'
         END AS table_name, CAST(entity_id AS INTEGER) AS value
       FROM audit_events
       WHERE CAST(entity_id AS INTEGER) > 0
@@ -111,6 +113,9 @@ class DatabaseHelper {
           OR (entity_type = 'dak' AND event_type IN (
             'dak.created','dak.updated','dak.deleted','dak.case_unlinked',
             'dak.attachment_renamed','dak.attachment_deleted'))
+          OR (entity_type = 'gd_report' AND event_type IN (
+            'gd.draft_created','gd.draft_updated','gd.draft_deleted',
+            'gd.entered','gd.voided','gd.source_unlinked'))
         )
     ), known_ids AS (
       SELECT 'cases' AS table_name, COALESCE(MAX(id), 0) AS value FROM cases
@@ -120,9 +125,10 @@ class DatabaseHelper {
       UNION ALL SELECT 'hearing_history', COALESCE(MAX(id), 0) FROM hearing_history
       UNION ALL SELECT 'case_drafts', COALESCE(MAX(id), 0) FROM case_drafts
       UNION ALL SELECT 'dak_records', COALESCE(MAX(id), 0) FROM dak_records
+      UNION ALL SELECT 'gd_reports', COALESCE(MAX(id), 0) FROM gd_reports
       UNION ALL SELECT name, seq FROM sqlite_sequence WHERE name IN (
         'cases','witnesses','case_attachments','pairvi_tasks',
-        'hearing_history','case_drafts','dak_records')
+        'hearing_history','case_drafts','dak_records','gd_reports')
       UNION ALL SELECT table_name, value FROM audit_ids
     )
     SELECT table_name, MAX(value) AS watermark FROM known_ids GROUP BY table_name
@@ -510,6 +516,7 @@ class DatabaseHelper {
     await _createCaseDraftsTable(db);
     await _createRelatedCasesTable(db);
     await DakRepository.createSchema(db);
+    await GdRepository.createSchema(db);
     await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
@@ -724,6 +731,9 @@ class DatabaseHelper {
     await _createCaseDraftsTable(db);
     await _createRelatedCasesTable(db);
     await DakRepository.createSchema(db);
+    await _ensureColumn(db, DakRepository.tableRecords, 'information_text',
+      DakRepository.informationColumnDefinition);
+    await GdRepository.createSchema(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -2142,7 +2152,8 @@ class DatabaseHelper {
       if (unresolvedWrites.isNotEmpty) {
         throw StateError('Pending attachment recovery must finish before exporting a backup.');
       }
-      if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty) {
+      if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
+          (await txn.query(GdRepository.tableReports, limit: 1)).isNotEmpty) {
         throw StateError('डाक सहित डेटा के लिए पूर्ण सुरक्षित बैकअप बनाएँ।');
       }
       await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
@@ -2213,10 +2224,13 @@ class DatabaseHelper {
 
     await db.transaction((txn) async {
       if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
-          (await txn.query(DakRepository.tableAttachments, limit: 1)).isNotEmpty) {
+          (await txn.query(DakRepository.tableAttachments, limit: 1)).isNotEmpty ||
+          (await txn.query(GdRepository.tableReports, limit: 1)).isNotEmpty ||
+          (await txn.query(GdRepository.tableItems, limit: 1)).isNotEmpty) {
         throw StateError('डाक वाले रजिस्टर में पुराना overwrite restore उपलब्ध नहीं है; पूर्ण सुरक्षित बैकअप इस्तेमाल करें।');
       }
-      if (data['dak_records'] != null || data['dak_attachments'] != null) {
+      if (data['dak_records'] != null || data['dak_attachments'] != null ||
+          data['gd_reports'] != null || data['gd_report_items'] != null) {
         throw const FormatException('डाक डेटा के लिए पूर्ण सुरक्षित बैकअप restore इस्तेमाल करें।');
       }
       await txn.delete(tablePairviTasks);

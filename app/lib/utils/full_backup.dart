@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import '../database/database_helper.dart';
 import '../database/dak_repository.dart';
 import '../models/dak_record.dart';
+import '../database/gd_repository.dart';
+import '../models/gd_report.dart';
 import '../models/witness_event.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/document_vault_storage.dart';
@@ -32,6 +34,8 @@ class FullBackup {
     'dak_records',
     'dak_attachments',
     'dak_sequences',
+    'gd_reports',
+    'gd_report_items',
     AuditTrailService.tableName,
   ];
   static const _maxPayloadBytes = 64 * 1024 * 1024;
@@ -566,6 +570,95 @@ class FullBackup {
     }
   }
 
+  /// GD history is validated before any restored ciphertext or SQL writes.
+  /// Null live DAK links are valid; immutable source identity/text must remain.
+  static void validateGdBackupRows(
+    Map<String, List<Map<String, dynamic>>> tables,
+  ) {
+    final rawReports = tables[GdRepository.tableReports] ?? const [];
+    final rawItems = tables[GdRepository.tableItems] ?? const [];
+    final records = <int, DakRecord>{
+      for (final row in tables[DakRepository.tableRecords] ?? const [])
+        (row['id'] as int): DakRecord.fromMap(row),
+    };
+    final reportRows = <int, Map<String, dynamic>>{};
+    for (final row in rawReports) {
+      final id = row['id'];
+      if (id is! int || id <= 0 || reportRows.containsKey(id)) {
+        throw const FormatException(
+          'बैकअप में GD रिपोर्ट पहचान अमान्य या दोहराई गई है।',
+        );
+      }
+      reportRows[id] = row;
+    }
+    final itemIds = <int>{};
+    final byReport = <int, List<GdReportItem>>{};
+    for (final row in rawItems) {
+      final item = GdReportItem.fromMap(row);
+      final live = records[item.dakId];
+      if (!itemIds.add(item.id!) ||
+          !reportRows.containsKey(item.reportId) ||
+          (item.dakId != null &&
+              (live == null || live.serialNumber != item.sourceSerial))) {
+        throw const FormatException(
+          'बैकअप में GD स्रोत लिंक या पहचान अमान्य है।',
+        );
+      }
+      byReport.putIfAbsent(item.reportId!, () => []).add(item);
+    }
+    final reports = <int, GdReport>{};
+    for (final entry in reportRows.entries) {
+      final items = byReport[entry.key] ?? <GdReportItem>[];
+      items.sort((a, b) => a.position.compareTo(b.position));
+      reports[entry.key] = GdReport.fromMap(entry.value, items: items);
+    }
+    final identities = <int, Set<String>>{
+      for (final report in reports.values)
+        report.id!: {
+          for (final item in report.items) ...[
+            'id:${item.sourceDakId}',
+            'serial:${item.sourceSerial}',
+          ],
+        },
+    };
+    bool overlaps(GdReport first, GdReport second) =>
+        identities[first.id]!.any(identities[second.id]!.contains);
+    for (final report in reports.values) {
+      for (final acknowledgedId in report.acknowledgedConflictingReportIds) {
+        final other = reports[acknowledgedId];
+        if (other == null ||
+            other.status == GdReportStatus.draft ||
+            !overlaps(report, other)) {
+          throw const FormatException(
+            'बैकअप में GD दोहराव पुष्टि का रिपोर्ट लिंक अमान्य है।',
+          );
+        }
+      }
+    }
+    final enteredByIdentity = <String, Set<int>>{};
+    for (final report in reports.values.where(
+      (report) => report.status == GdReportStatus.entered,
+    )) {
+      final conflicts = <int>{
+        for (final identity in identities[report.id]!)
+          ...?enteredByIdentity[identity],
+      };
+      for (final otherId in conflicts) {
+        if (!report.acknowledgedConflictingReportIds.contains(otherId) &&
+            !reports[otherId]!.acknowledgedConflictingReportIds.contains(
+              report.id,
+            )) {
+          throw const FormatException(
+            'बैकअप में दोहराई गई दर्ज GD की स्पष्ट पुष्टि उपलब्ध नहीं है।',
+          );
+        }
+      }
+      for (final identity in identities[report.id]!) {
+        enteredByIdentity.putIfAbsent(identity, () => {}).add(report.id!);
+      }
+    }
+  }
+
   /// Restores an already-authenticated payload after validating every record
   /// and relation. The final SQL transaction performs post-insert checks before
   /// commit so any mismatch rolls the entire restore back.
@@ -577,6 +670,14 @@ class FullBackup {
       throw const FormatException('बैकअप डेटा अमान्य है।');
     }
     final rawTables = decoded['tables'] as Map;
+    if ((rawTables['gd_reports'] != null ||
+            rawTables['gd_report_items'] != null) &&
+        (rawTables['gd_reports'] is! List ||
+            rawTables['gd_report_items'] is! List)) {
+      throw const FormatException(
+        'बैकअप में GD रिपोर्ट और स्रोत की दोनों सूचियाँ आवश्यक हैं।',
+      );
+    }
     // Older v1/v2 payloads predate tasks, checklist and case-draft tables.
     // Missing optional tables are restored as empty collections.
     final requiredTables = _tables.where(
@@ -588,6 +689,8 @@ class FullBackup {
           table != 'dak_records' &&
           table != 'dak_attachments' &&
           table != 'dak_sequences' &&
+          table != 'gd_reports' &&
+          table != 'gd_report_items' &&
           (payloadVersion == 2 || table != AuditTrailService.tableName),
     );
     for (final table in requiredTables) {
@@ -604,7 +707,8 @@ class FullBackup {
                       table == 'case_checklist_items' ||
                       table == 'case_drafts' ||
                       table == 'case_related_cases' ||
-                      table.startsWith('dak_')) &&
+                      table.startsWith('dak_') ||
+                      table.startsWith('gd_')) &&
                   rawTables[table] == null)
           ? const <dynamic>[]
           : rawTables[table] as List;
@@ -649,6 +753,7 @@ class FullBackup {
       }
     }
     validateDakBackupRows(rowsByTable, caseIds);
+    validateGdBackupRows(rowsByTable);
 
     final witnessHearings = <int, int>{
       for (final row in rowsByTable['hearing_history']!)
@@ -792,6 +897,7 @@ class FullBackup {
         details: {
           'case_count': rowsByTable['cases']!.length,
           'dak_count': rowsByTable['dak_records']!.length,
+          'gd_report_count': rowsByTable['gd_reports']!.length,
         },
       );
 
@@ -845,6 +951,16 @@ class FullBackup {
       if ((dakIssues.single['count'] as num).toInt() != 0 ||
           (dakCaseIssues.single['count'] as num).toInt() != 0) {
         throw StateError('Restore के बाद डाक लिंक सत्यापित नहीं हुए।');
+      }
+      final gdIssues = await txn.rawQuery(
+        'SELECT COUNT(*) AS count FROM gd_report_items item '
+        'LEFT JOIN gd_reports report ON report.id = item.report_id '
+        'LEFT JOIN dak_records dak ON dak.id = item.dak_id '
+        'WHERE report.id IS NULL OR (item.dak_id IS NOT NULL AND '
+        '(dak.id IS NULL OR dak.serial_number != item.source_serial OR dak.id != item.source_dak_id))',
+      );
+      if ((gdIssues.single['count'] as num).toInt() != 0) {
+        throw StateError('Restore के बाद GD स्रोत लिंक सत्यापित नहीं हुए।');
       }
 
       final relatedIssues = await txn.rawQuery(

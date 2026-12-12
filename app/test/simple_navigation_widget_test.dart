@@ -1,6 +1,7 @@
 import 'package:court_pairvi_register/main.dart';
 import 'package:court_pairvi_register/screens/calendar_screen.dart';
 import 'package:court_pairvi_register/screens/dak_screen.dart';
+import 'package:court_pairvi_register/screens/gd_screen.dart';
 import 'package:court_pairvi_register/screens/home_screen.dart';
 import 'package:court_pairvi_register/screens/officer_report_screen.dart';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
@@ -278,6 +279,33 @@ void main() {
       );
       expect(find.byType(RegisterScreen), findsNothing);
       expect(tester.takeException(), isNull);
+
+      await openSearch();
+      await tester.enterText(
+        find.byKey(const ValueKey('global-search-input')),
+        'जीडी',
+      );
+      await tester.pump();
+      final gd = find.byKey(const ValueKey('global-search-action-gd.open'));
+      await reveal(
+        tester,
+        gd,
+        surface: find.byKey(const ValueKey('global-search-dialog')),
+      );
+      await tester.tap(gd);
+      await waitFor(
+        tester,
+        () => find.byType(GdScreen).evaluate().isNotEmpty,
+        reason: 'GD report history is not discoverable from global search',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pageBack();
+      await waitFor(
+        tester,
+        () => find.byType(DakScreen).hitTestable().evaluate().isNotEmpty,
+        reason: 'Closing GD must return to its parent Dak section',
+      );
+      expect(find.byType(NavigationDestination), findsNWidgets(6));
 
       await openSearch();
       await tester.enterText(

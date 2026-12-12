@@ -6,6 +6,7 @@ import '../services/attachment_vault_service.dart';
 import '../services/audit_trail_service.dart';
 import '../utils/constants.dart';
 import 'database_helper.dart';
+import 'gd_repository.dart';
 
 /// All DAK writes share the register's SQLCipher connection and audit chain.
 /// Files use the existing durable vault journal, never public file paths.
@@ -15,6 +16,8 @@ class DakRepository {
   static const tableRecords = 'dak_records';
   static const tableAttachments = 'dak_attachments';
   static const tableSequences = 'dak_sequences';
+  static const informationColumnDefinition =
+      "TEXT NOT NULL DEFAULT '' CHECK(length(information_text) <= 20000)";
 
   static const createRecordsSql = '''
     CREATE TABLE IF NOT EXISTS dak_records (
@@ -27,6 +30,7 @@ class DakRepository {
       due_date TEXT NOT NULL DEFAULT '',
       case_id INTEGER,
       notes TEXT NOT NULL DEFAULT '',
+      information_text TEXT NOT NULL DEFAULT '' CHECK(length(information_text) <= 20000),
       reminder_at_utc TEXT,
       created_at_utc TEXT NOT NULL,
       updated_at_utc TEXT NOT NULL,
@@ -160,8 +164,6 @@ class DakRepository {
         fields: {
           for (final entry in record.fields.entries)
             entry.key: entry.value.trim(),
-          if (record.category.fieldKeys.contains('next_date') && due.isNotEmpty)
-            'next_date': due,
         },
         dueDate: due,
         createdAt: previous?.createdAt ?? now,
@@ -262,7 +264,7 @@ class DakRepository {
 
     if (query.trim().isNotEmpty) {
       add(
-        "instr(lower(serial_number || ' ' || fields_json || ' ' || notes), lower(?)) > 0",
+        "instr(lower(serial_number || ' ' || fields_json || ' ' || information_text || ' ' || notes), lower(?)) > 0",
         query.trim(),
       );
     }
@@ -463,6 +465,27 @@ class DakRepository {
       );
       await _queueFiles(txn, files);
       await txn.delete(tableAttachments, where: 'dak_id = ?', whereArgs: [id]);
+      // The register inherits foreign_keys=OFF. Detach the live reference
+      // explicitly while keeping every report's original identity and text.
+      final reports = await txn.rawQuery(
+        'SELECT DISTINCT report_id FROM gd_report_items WHERE dak_id = ?',
+        [id],
+      );
+      await txn.update(
+        GdRepository.tableItems,
+        {'dak_id': null},
+        where: 'dak_id = ?',
+        whereArgs: [id],
+      );
+      for (final report in reports) {
+        await AuditTrailService.append(
+          txn,
+          eventType: 'gd.source_unlinked',
+          entityType: 'gd_report',
+          entityId: '${report['report_id']}',
+          details: {'source_dak_id': id},
+        );
+      }
       await txn.delete(tableRecords, where: 'id = ?', whereArgs: [id]);
       await AuditTrailService.append(
         txn,
