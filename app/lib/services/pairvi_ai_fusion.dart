@@ -1,0 +1,263 @@
+import 'dart:convert';
+
+import 'pairvi_ai.dart';
+import 'pairvi_ai_fallback.dart';
+import '../utils/secure_settings.dart';
+
+enum PairviAiMode {
+  single, fallback, combined;
+
+  String get label => switch (this) {
+    single => 'एक AI',
+    fallback => 'स्वतः वैकल्पिक AI',
+    combined => 'संयुक्त बुद्धिमत्ता',
+  };
+}
+
+enum PairviAiProvider {
+  gemini, groq, openRouter;
+
+  String get label => switch (this) {
+    gemini => 'Gemini',
+    groq => 'Groq',
+    openRouter => 'OpenRouter Free',
+  };
+  PairviFallbackProvider? get alternative => switch (this) {
+    gemini => null,
+    groq => PairviFallbackProvider.groq,
+    openRouter => PairviFallbackProvider.openRouter,
+  };
+  bool supports(List<PairviAiAttachment> files) =>
+      alternative?.supports(files) ?? true;
+  String labelFor(List<PairviAiAttachment> files) =>
+      alternative?.labelFor(files) ?? label;
+}
+
+/// One immutable policy snapshot per request (including retries).
+class PairviAiPolicy {
+  const PairviAiPolicy({
+    this.mode = PairviAiMode.fallback,
+    this.single = PairviAiProvider.gemini,
+    this.order = PairviAiProvider.values,
+    this.combined = PairviAiProvider.values,
+    this.deepVerify = false,
+  });
+  final PairviAiMode mode;
+  final PairviAiProvider single;
+  final List<PairviAiProvider> order;
+  final List<PairviAiProvider> combined;
+  final bool deepVerify;
+
+  List<PairviAiProvider> get providers => switch (mode) {
+    PairviAiMode.single => [single],
+    PairviAiMode.fallback => order,
+    PairviAiMode.combined => combined,
+  };
+
+  PairviAiPolicy copyWith({
+    PairviAiMode? mode, PairviAiProvider? single,
+    List<PairviAiProvider>? order, List<PairviAiProvider>? combined,
+    bool? deepVerify,
+  }) => PairviAiPolicy(
+    mode: mode ?? this.mode, single: single ?? this.single,
+    order: List.unmodifiable(order ?? this.order),
+    combined: List.unmodifiable(combined ?? this.combined),
+    deepVerify: deepVerify ?? this.deepVerify,
+  );
+
+  Map<String, Object> toJson() => {
+    'mode': mode.name, 'single': single.name,
+    'order': order.map((p) => p.name).toList(),
+    'combined': combined.map((p) => p.name).toList(),
+    'deepVerify': deepVerify,
+  };
+
+  static PairviAiPolicy fromJson(Object? raw) {
+    if (raw is! Map) throw const FormatException('AI policy');
+    List<PairviAiProvider> parse(Object? list) {
+      if (list is! List) throw const FormatException('AI providers');
+      final items = list.map((p) => PairviAiProvider.values.byName(p as String)).toList();
+      if (items.isEmpty || items.toSet().length != items.length) {
+        throw const FormatException('AI providers');
+      }
+      return List.unmodifiable(items);
+    }
+    final order = parse(raw['order']);
+    if (order.length != PairviAiProvider.values.length) {
+      throw const FormatException('AI order');
+    }
+    return PairviAiPolicy(
+      mode: PairviAiMode.values.byName(raw['mode'] as String),
+      single: PairviAiProvider.values.byName(raw['single'] as String),
+      order: order, combined: parse(raw['combined']),
+      deepVerify: raw['deepVerify'] == true,
+    );
+  }
+}
+
+class PairviAiPolicySettings {
+  static const _key = 'pairvi_ai_execution_policy_v1';
+  static Future<PairviAiPolicy> read({PairviAiSettingsStore? store}) async {
+    try {
+      final raw = await (store == null ? SecureSettings.read(_key) : store.read(_key));
+      return raw == null ? const PairviAiPolicy() : PairviAiPolicy.fromJson(jsonDecode(raw));
+    } catch (_) {
+      throw const PairviAiException('AI मोड सेटिंग पढ़ी नहीं जा सकी।',
+        code: PairviAiErrorCode.storage);
+    }
+  }
+
+  static Future<void> save(PairviAiPolicy policy, {PairviAiSettingsStore? store}) async {
+    try {
+      final json = jsonEncode(policy.toJson());
+      PairviAiPolicy.fromJson(jsonDecode(json));
+      await (store == null ? SecureSettings.write(_key, json) : store.write(_key, json));
+    } catch (_) {
+      throw const PairviAiException('AI मोड सुरक्षित नहीं हुआ।',
+        code: PairviAiErrorCode.storage);
+    }
+  }
+}
+
+class PairviProviderResult {
+  const PairviProviderResult(this.provider, this.plan);
+  final PairviAiProvider provider;
+  final PairviAiPlan plan;
+}
+
+class PairviFieldAlternative {
+  PairviFieldAlternative(this.value, Iterable<PairviAiProvider> providers)
+      : providers = List.unmodifiable(providers);
+  final PairviAiValue value;
+  final List<PairviAiProvider> providers;
+}
+
+class PairviCaseComparison {
+  PairviCaseComparison({
+    required this.item, required this.fields, required this.sources,
+    required this.peopleDiffer, required this.unmatched,
+  });
+  final PairviAiCase item;
+  final Map<String, List<PairviFieldAlternative>> fields;
+  final List<({PairviAiProvider provider, PairviAiCase item})> sources;
+  final bool peopleDiffer, unmatched;
+  bool get hasConflict => peopleDiffer || unmatched ||
+      fields.values.any((values) => values.length > 1);
+}
+
+class PairviFusionResult {
+  const PairviFusionResult(this.plan, this.cases, {this.actionConflict = false});
+  final PairviAiPlan plan;
+  final List<PairviCaseComparison> cases;
+  final bool actionConflict;
+  bool get hasConflict => actionConflict || cases.any((c) => c.hasConflict);
+}
+
+/// Local deterministic fusion. Never vote a disputed value into a case.
+/// Only an exact shared case identity can permit missing-field recovery.
+/// Unmatched persons and non-case records are kept separate, never guessed.
+class PairviAiFusion {
+  static const _identity = {...PairviAiRegistry.identityFields, 'court'};
+  static String _fieldFingerprint(PairviAiValue v) =>
+      jsonEncode([v.key, PairviAiCase.compact(v.value)]);
+  static String _personFingerprint(PairviAiPerson p) => jsonEncode([
+    p.kind, PairviAiCase.compact(p.name.value),
+    p.details.map(_fieldFingerprint).toList()..sort(),
+  ]);
+  static String _recordFingerprint(PairviAiCase c) => jsonEncode([
+    c.fields.map(_fieldFingerprint).toList()..sort(),
+    c.people.map(_personFingerprint).toList()..sort(),
+  ]);
+  static bool _matches(PairviAiCase a, PairviAiCase b, PairviAiForm form) {
+    if (form != PairviAiForm.caseDraft) {
+      return _recordFingerprint(a) == _recordFingerprint(b);
+    }
+    bool same(String k) => a.value(k).isNotEmpty && b.value(k).isNotEmpty &&
+      PairviAiCase.compact(a.value(k)) == PairviAiCase.compact(b.value(k));
+    if (_identity.any((k) => a.value(k).isNotEmpty &&
+        b.value(k).isNotEmpty && !same(k))) return false;
+    return same('cnr') ||
+        (same('case_no') && same('court')) ||
+        (same('crime_no') && same('year') && same('thana'));
+  }
+
+  static PairviFusionResult combine(List<PairviProviderResult> results, {
+    required PairviAiForm form,
+  }) {
+    if (results.isEmpty) {
+      return const PairviFusionResult(PairviAiPlan(PairviAiAction.unsupported), []);
+    }
+    final actions = results.map((r) => r.plan.action).toSet();
+    if (actions.length != 1 || actions.single != PairviAiAction.caseDraft) {
+      final first = results.first.plan;
+      final same = results.every((r) => r.plan.action == first.action &&
+          r.plan.query == first.query);
+      return PairviFusionResult(
+        same ? first : const PairviAiPlan(PairviAiAction.unsupported),
+        const [], actionConflict: !same,
+      );
+    }
+    final records = [
+      for (final r in results)
+        for (final c in r.plan.cases) (provider: r.provider, item: c),
+    ];
+    final used = <int>{};
+    final comparisons = <PairviCaseComparison>[];
+    for (var i = 0; i < records.length; i++) {
+      if (used.contains(i)) continue;
+      final seed = records[i];
+      final group = [seed];
+      used.add(i);
+      // Only unique reciprocal matches are eligible; ambiguous cases stay
+      // independent rather than being silently combined by array position.
+      for (final r in results) {
+        if (r.provider == seed.provider) continue;
+        final candidates = [
+          for (var j = 0; j < records.length; j++)
+            if (records[j].provider == r.provider &&
+                _matches(seed.item, records[j].item, form)) j,
+        ];
+        if (candidates.length != 1 || used.contains(candidates.single)) continue;
+        final j = candidates.single;
+        final candidate = records[j];
+        if (records.where((x) => x.provider == seed.provider &&
+            _matches(x.item, candidate.item, form)).length != 1) continue;
+        if (!group.every((x) => _matches(x.item, candidate.item, form))) continue;
+        group.add(candidate);
+        used.add(j);
+      }
+
+      final fields = <String, List<PairviFieldAlternative>>{};
+      final keys = {for (final source in group) ...source.item.fields.map((f) => f.key)};
+      for (final key in keys) {
+        final variants = <String, List<({PairviAiProvider provider, PairviAiValue value})>>{};
+        for (final source in group) {
+          for (final field in source.item.fields.where((f) => f.key == key)) {
+            variants.putIfAbsent(PairviAiCase.compact(field.value), () => [])
+                .add((provider: source.provider, value: field));
+          }
+        }
+        fields[key] = [
+          for (final variant in variants.values)
+            PairviFieldAlternative(variant.first.value, variant.map((v) => v.provider).toSet()),
+        ];
+      }
+      final peopleSets = group.map((s) =>
+          s.item.people.map(_personFingerprint).toList()..sort()).toList();
+      final peopleDiffer = peopleSets.any((s) =>
+          jsonEncode(s) != jsonEncode(peopleSets.first));
+      // No cross-provider person composition. If sources disagree, review
+      // whole source records rather than mixing relatives/addresses/phones.
+      final item = PairviAiCase(
+        [for (final values in fields.values) if (values.length == 1) values.single.value],
+        peopleDiffer ? const [] : group.first.item.people,
+      );
+      comparisons.add(PairviCaseComparison(item: item, fields: fields,
+        sources: List.unmodifiable(group), peopleDiffer: peopleDiffer,
+        unmatched: group.length == 1 && results.length > 1));
+    }
+    return PairviFusionResult(PairviAiPlan(PairviAiAction.caseDraft,
+      cases: List.unmodifiable(comparisons.map((c) => c.item))),
+      List.unmodifiable(comparisons));
+  }
+}
