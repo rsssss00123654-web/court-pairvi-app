@@ -21,7 +21,7 @@ class PairviFallbackSettingsScreen extends StatelessWidget {
           _ProviderCard(provider: provider, store: store, transport: transport),
         const Text('OpenRouter में केवल मुफ्त मॉडल और ZDR / डेटा संग्रह निषेध की शर्त माँगी जाती है। उपयुक्त मॉडल न मिलने पर अनुरोध असफल हो सकता है। Groq खाते की billing और डेटा नीति जाँचें। ऐप मुफ्त quota की गारंटी नहीं देता।'),
         const SizedBox(height: 8),
-        const Text('सभी AI अनुरोध, fallback प्रयास और परीक्षण फोन की साझा 10 अनुरोध/UTC दिन सीमा में गिने जाते हैं। Key कभी GitHub में न डालें।'),
+        const Text('सभी AI अनुरोध, fallback प्रयास और परीक्षण AI सेटिंग्स में चुनी साझा दैनिक सीमा में गिने जाते हैं। Key कभी GitHub में न डालें।'),
       ],
     ),
   );
