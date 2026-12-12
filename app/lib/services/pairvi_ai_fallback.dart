@@ -78,6 +78,45 @@ class PairviFallbackSettings {
       key.length >= 12 && key.length <= 512 &&
       RegExp(r'^[!-~]+$').hasMatch(key);
 
+  static const automaticOpenRouterModel = 'openrouter/free';
+  static const _openRouterModelSlot = 'pairvi_openrouter_model_v1';
+
+  static bool validOpenRouterModel(String model) =>
+      model == automaticOpenRouterModel ||
+      (model.length <= 200 &&
+       RegExp(r'^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+:free$').hasMatch(model));
+
+  static Future<String> readOpenRouterModel({PairviAiSettingsStore? store}) async {
+    try {
+      final raw = await (store == null
+          ? SecureSettings.read(_openRouterModelSlot)
+          : store.read(_openRouterModelSlot));
+      if (raw == null) return automaticOpenRouterModel;
+      if (!validOpenRouterModel(raw)) {
+        throw const FormatException('OpenRouter model');
+      }
+      return raw;
+    } catch (_) {
+      throw const PairviAiException('OpenRouter मॉडल सेटिंग पढ़ी नहीं जा सकी।',
+        code: PairviAiErrorCode.storage);
+    }
+  }
+
+  static Future<void> saveOpenRouterModel(String input, {PairviAiSettingsStore? store}) async {
+    final model = input.trim();
+    if (!validOpenRouterModel(model)) {
+      throw const PairviAiException('मुफ्त मॉडल की पूरी ID (:free) लिखें।',
+        code: PairviAiErrorCode.modelNotSelected);
+    }
+    try {
+      await (store == null ? SecureSettings.write(_openRouterModelSlot, model)
+          : store.write(_openRouterModelSlot, model));
+    } catch (_) {
+      throw const PairviAiException('OpenRouter मॉडल सुरक्षित नहीं हुआ।',
+        code: PairviAiErrorCode.storage);
+    }
+  }
+
   static bool validAccountId(String value) =>
       RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(value);
 
@@ -260,7 +299,14 @@ class PairviFallbackClient {
     List<PairviAiHistoryTurn> history = const [],
     PairviAiForm form = PairviAiForm.caseDraft,
     String? eventKind,
+    String? openRouterModel,
   }) {
+    if (openRouterModel != null &&
+        (provider != PairviFallbackProvider.openRouter ||
+         !PairviFallbackSettings.validOpenRouterModel(openRouterModel))) {
+      throw const PairviAiException('OpenRouter मॉडल अमान्य है।',
+        code: PairviAiErrorCode.modelNotSelected);
+    }
     if (!provider.supports(attachments) ||
         attachments.any((a) => a.mimeType == 'application/pdf')) {
       throw const PairviAiException('इस AI सेवा में यह दस्तावेज़ समर्थित नहीं है।',
@@ -302,7 +348,7 @@ class PairviFallbackClient {
       });
     }
     return {
-      'model': provider.modelFor(attachments),
+      'model': openRouterModel ?? provider.modelFor(attachments),
       'messages': messages,
       'response_format': {'type': 'json_object'},
       if (provider == PairviFallbackProvider.groq) ...{
@@ -341,8 +387,11 @@ class PairviFallbackClient {
     final prepared = await prepareAttachments(provider, attachments,
       cancellation: cancellation);
     cancellation?.throwIfCancelled();
+    final selectedModel = provider == PairviFallbackProvider.openRouter
+        ? await PairviFallbackSettings.readOpenRouterModel(store: store) : null;
     final body = requestBody(provider, instruction, caseOnly: caseOnly,
-      attachments: prepared, history: history, form: form, eventKind: eventKind);
+      attachments: prepared, history: history, form: form, eventKind: eventKind,
+      openRouterModel: selectedModel);
     final cloud = provider == PairviFallbackProvider.cloudflare
         ? await PairviFallbackSettings.readCloudflare(store: store) : null;
     final current = provider == PairviFallbackProvider.cloudflare
