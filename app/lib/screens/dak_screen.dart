@@ -91,7 +91,10 @@ class _DakScreenState extends State<DakScreen> {
   Future<void> _add() async {
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => DakFormScreen(onDataChanged: widget.onDataChanged),
+        builder: (_) => DakFormScreen(
+          initialCaseId: widget.caseId,
+          onDataChanged: widget.onDataChanged,
+        ),
       ),
     );
     if (mounted) await _load();
@@ -129,6 +132,7 @@ class _DakScreenState extends State<DakScreen> {
   }
 
   Future<void> _export(bool pdf) async {
+    if (_exporting || _busy) return;
     final query = _search.text;
     final category = _category;
     final status = _status;
@@ -136,16 +140,16 @@ class _DakScreenState extends State<DakScreen> {
     final to = _to;
     final due = _due;
     final caseId = widget.caseId;
-    final confirmed = await confirmDakAction(
-      context,
-      title: 'डाक रिपोर्ट Export करें?',
-      message:
-          'वर्तमान सर्च और फिल्टर की डाक जानकारी ${pdf ? 'PDF' : 'Excel में खुलने वाली CSV'} में साझा होगी। दस्तावेज़ की मूल फ़ाइलें शामिल नहीं होंगी।',
-      action: 'रिपोर्ट बनाएँ',
-    );
-    if (!confirmed || !mounted) return;
     setState(() => _exporting = true);
     try {
+      final confirmed = await confirmDakAction(
+        context,
+        title: 'डाक रिपोर्ट Export करें?',
+        message:
+            'वर्तमान सर्च और फिल्टर की डाक जानकारी ${pdf ? 'PDF' : 'Excel में खुलने वाली CSV'} में साझा होगी। दस्तावेज़ की मूल फ़ाइलें शामिल नहीं होंगी।',
+        action: 'रिपोर्ट बनाएँ',
+      );
+      if (!confirmed || !mounted) return;
       final all = <DakRecord>[];
       while (true) {
         if (!mounted) return;

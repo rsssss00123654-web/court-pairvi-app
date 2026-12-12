@@ -86,6 +86,29 @@ void main() {
         .setMockMethodCallHandler(databaseChannel, null);
   });
 
+  testWidgets('calendar refresh is safe after its shell instance is replaced', (
+    tester,
+  ) async {
+    await pumpPhone(tester, CalendarScreen(onDataChanged: () {}));
+    await reveal(
+      tester,
+      find.text('इस महीने की सूची नहीं खुली।'),
+      surface: find.byType(CalendarScreen),
+    );
+    // Detail routes retain the same refresh callback across multiple edits.
+    // Capture it through the retry control, then simulate the shell replacing
+    // this calendar while a detail route still holds that callback.
+    final refresh = tester
+        .widget<OutlinedButton>(
+          find.widgetWithText(OutlinedButton, 'फिर कोशिश करें'),
+        )
+        .onPressed!;
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    refresh();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('labeled routes remain reachable on a narrow large-text phone', (
     tester,
   ) async {

@@ -52,7 +52,7 @@ class _Transport implements PairviAiTransport {
   }
 }
 
-PairviAiHttpResponse _response({int page = 0}) => PairviAiHttpResponse(
+PairviAiHttpResponse _response({int page = 0, String fieldKey = 'court'}) => PairviAiHttpResponse(
   200,
   utf8.encode(
     jsonEncode({
@@ -69,7 +69,7 @@ PairviAiHttpResponse _response({int page = 0}) => PairviAiHttpResponse(
                     {
                       'fields': [
                         {
-                          'key': 'court',
+                          'key': fieldKey,
                           'value': 'नमूना',
                           'evidence': 'नमूना',
                           'page': page,
@@ -122,6 +122,7 @@ Future<void> _open(
   _Store? store,
   _Transport? transport,
   List<PairviAiAttachment> attachments = const [],
+  PairviAiForm form = PairviAiForm.caseDraft,
   PairviAiContext? aiContext,
   Future<bool> Function(PairviAiSelection)? onOpenCase,
   Size size = const Size(600, 1000),
@@ -144,6 +145,7 @@ Future<void> _open(
         settingsStore: store,
         transport: transport,
         initialAttachments: attachments,
+        form: form,
         aiContext: aiContext,
         onOpenCase: onOpenCase,
       ),
@@ -462,6 +464,53 @@ void main() {
         parts.where((part) => (part as Map).containsKey('inlineData')),
         hasLength(2),
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DAK review returns original page from its request after composer removal',
+    (tester) async {
+      final applied = <PairviAiSelection>[];
+      final transport = _Transport()
+        ..respond = (_) async => _response(page: 2, fieldKey: 'court_name');
+      final pixel = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==',
+      );
+      await _open(tester, store: _Store(), transport: transport,
+        form: PairviAiForm.dak, attachments: [
+          PairviAiAttachment(name: 'पहला', bytes: pixel, mimeType: 'image/png', pages: 1),
+          PairviAiAttachment(name: 'चुना पत्र', bytes: pixel, mimeType: 'image/png',
+            pages: 1, sourcePages: [21]),
+        ], onOpenCase: (selection) async {
+          applied.add(selection);
+          return false;
+        });
+      await _send(tester, 'डाक दस्तावेज़ की उपलब्ध जानकारी पढ़ें');
+      await _until(tester, find.byKey(const ValueKey('pairvi-ai-upload-consent')));
+      expect(find.textContaining('मूल पृष्ठ 21'), findsWidgets);
+      expect(transport.requests, isEmpty);
+      await _consent(tester);
+      final proposal = find.byKey(const ValueKey('pairvi-ai-proposal-1-0'));
+      await _until(tester, proposal);
+      final remove = find.byKey(const ValueKey('pairvi-ai-remove-attachment-0'));
+      await _reveal(tester, remove);
+      await tester.tap(remove);
+      await tester.pump();
+      await _reveal(tester, proposal);
+      await tester.tap(proposal);
+      final field = find.byKey(const ValueKey('pairvi-ai-review-field-0'));
+      await _until(tester, field);
+      expect(find.text('चुना पत्र · मूल पृष्ठ 21'), findsOneWidget);
+      await tester.tap(field);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('pairvi-ai-review-confirm')));
+      await tester.pumpAndSettle();
+      expect(applied, hasLength(1));
+      expect(applied.single.selected.fields.single.page, 2);
+      expect(applied.single.sourceLabels, {2: 'चुना पत्र · मूल पृष्ठ 21'});
+      expect(() => applied.single.sourceLabels[2] = 'changed', throwsUnsupportedError);
+      expect(jsonEncode(transport.requests.single), isNot(contains('मूल पृष्ठ 21')));
       expect(tester.takeException(), isNull);
     },
   );

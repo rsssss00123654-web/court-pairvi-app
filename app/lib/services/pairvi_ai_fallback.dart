@@ -320,8 +320,9 @@ class PairviFallbackClient {
           code: PairviAiErrorCode.requestRejected);
       }
       for (var i = 0; i < images.length; i++) {
-        result.add(PairviAiAttachment(name: '${attachment.name} · ${i + 1}',
-          bytes: images[i], mimeType: ScanCompression.isJpeg(images[i]) ? 'image/jpeg' : 'image/png', pages: 1));
+        result.add(PairviAiAttachment(name: '${attachment.name} · ${attachment.originalPage(i + 1)}',
+          bytes: images[i], mimeType: ScanCompression.isJpeg(images[i]) ? 'image/jpeg' : 'image/png', pages: 1,
+          sourcePages: attachment.sourcePages.isEmpty ? const [] : [attachment.originalPage(i + 1)]));
       }
     }
     PairviAiClient.validateAttachments(result);

@@ -19,13 +19,16 @@ Future<PairviAiSelection?> requestPairviFormDraft(
   String? eventKind,
   Set<String>? allowedFields,
   Set<String>? allowedEventStatuses,
+  List<PairviAiAttachment> initialAttachments = const [],
 }) async {
+  final attachments = List<PairviAiAttachment>.unmodifiable(initialAttachments);
   final editable = PairviAiRegistry.editableFields(form)
       .intersection(allowedFields ?? PairviAiRegistry.editableFields(form));
   final result = await Navigator.of(context).push<PairviAiScreenResult>(
     MaterialPageRoute(
       builder: (_) => PairviAiScreen(
         caseOnly: true,
+        initialAttachments: attachments,
         form: form,
         allowedFields: editable,
         personKind: form == PairviAiForm.witness ? 'witness' : null,
@@ -160,7 +163,12 @@ Future<PairviAiSelection?> requestPairviFormDraft(
     ),
   );
   if (!context.mounted || confirmed != true) return null;
-  return PairviAiSelection(proposal.original, selected, cloud: proposal.cloud);
+  return PairviAiSelection(
+    proposal.original,
+    selected,
+    cloud: proposal.cloud,
+    sourceLabels: proposal.sourceLabels,
+  );
 }
 
 String _display(String key, String value) =>

@@ -1,8 +1,48 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/models/dak_record.dart';
 import 'package:court_pairvi_register/screens/dak_form_screen.dart';
 import 'package:court_pairvi_register/screens/dak_widgets.dart';
+import 'package:court_pairvi_register/screens/pairvi_ai_form.dart';
+import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
+import 'package:court_pairvi_register/services/pairvi_ai.dart';
+
+DakFormPersistence _persistence(Future<int> Function(DakRecord) save) =>
+    DakFormPersistence(
+      attachments: (_) async => [],
+      findDuplicates: (_) async => [],
+      save: (record, _) => save(record),
+      reconcileReminders: () async {},
+    );
+
+Future<void> _openForm(
+  WidgetTester tester,
+  DakFormScreen form,
+  void Function(bool?) closed,
+) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: FilledButton(
+            onPressed: () async {
+              closed(
+                await Navigator.of(context)
+                    .push<bool>(MaterialPageRoute(builder: (_) => form)),
+              );
+            },
+            child: const Text('Open DAK form'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('Open DAK form'));
+  await tester.pumpAndSettle();
+}
 
 Future<void> _pumpPhone(WidgetTester tester, Widget child) async {
   tester.view.physicalSize = const Size(320, 800);
@@ -58,6 +98,207 @@ Future<void> _waitForReview(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'repeated save callbacks commit once and a refresh failure cannot reopen saving',
+    (tester) async {
+      final pending = Completer<int>();
+      var saves = 0;
+      DakRecord? saved;
+      bool? result;
+      await _openForm(
+        tester,
+        DakFormScreen(
+          initialCaseId: 17,
+          persistence: _persistence((record) {
+            saves++;
+            saved = record;
+            return pending.future;
+          }),
+          onDataChanged: () => throw StateError('View has closed'),
+        ),
+        (value) => result = value,
+      );
+      final button = find.byKey(const ValueKey('dak-save'));
+      await _reveal(tester, button);
+      // A disabled button is rebuilt on the next frame. Both invocations here
+      // represent taps received before that frame, not separate operator saves.
+      final save = tester.widget<FilledButton>(button).onPressed!;
+      save();
+      save();
+      await tester.pump();
+      expect(saves, 1);
+      expect(saved!.caseId, 17);
+      pending.complete(42);
+      await tester.pumpAndSettle();
+      expect(saves, 1);
+      expect(result, isTrue);
+      expect(find.byType(DakFormScreen), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'editing a category without a hearing field retains its common deadline',
+    (tester) async {
+      DakRecord? saved;
+      const original = DakRecord(
+        id: 9,
+        receivedDate: '2026-12-12',
+        category: DakCategory.vehicleRelease,
+        dueDate: '2027-01-02',
+        fields: {'vehicle_no': 'XX01AA1234'},
+      );
+      await _openForm(
+        tester,
+        DakFormScreen(
+          record: original,
+          persistence: _persistence((record) async {
+            saved = record;
+            return 9;
+          }),
+          onDataChanged: () {},
+        ),
+        (_) {},
+      );
+      final date = find.byKey(const ValueKey('dak-field-next_date'));
+      await _reveal(tester, date);
+      expect(
+        tester.widget<TextFormField>(date).controller!.text,
+        original.dueDate,
+      );
+      final save = find.byKey(const ValueKey('dak-save'));
+      await _reveal(tester, save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saved!.dueDate, original.dueDate);
+      expect(
+        saved!.fields.containsKey('next_date'),
+        isFalse,
+        reason: 'A common deadline must not alter the category-specific source schema',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('rapid text-import actions open only one input dialog', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(home: DakFormScreen(onDataChanged: () {})),
+    );
+    final paste = find.byKey(const ValueKey('dak-paste-text'));
+    await _reveal(tester, paste);
+    final action = tester.widget<OutlinedButton>(paste).onPressed!;
+    action();
+    action();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog, skipOffstage: false), findsOneWidget);
+    await tester.tap(find.text('रद्द'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'the form bridge snapshots prepared selected documents without sending them',
+    (tester) async {
+      // The bridge only forwards this local descriptor; no renderer or request
+      // uses the synthetic PDF bytes in this test.
+      final file = PairviAiAttachment(
+        name: 'selected-pages.pdf',
+        bytes: Uint8List.fromList('%PDF-synthetic'.codeUnits),
+        mimeType: 'application/pdf',
+        pages: 1,
+        sourcePages: [21],
+      );
+      final files = [file];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: FilledButton(
+                onPressed: () async {
+                  final request = requestPairviFormDraft(
+                    context,
+                    form: PairviAiForm.dak,
+                    currentValues: const {},
+                    initialAttachments: files,
+                  );
+                  files.clear();
+                  await request;
+                },
+                child: const Text('Open selected source'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open selected source'));
+      await tester.pumpAndSettle();
+      final screen = tester.widget<PairviAiScreen>(find.byType(PairviAiScreen));
+      expect(screen.initialAttachments, [file]);
+      expect(screen.initialAttachments.single.sourcePages, [21]);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+      Navigator.of(tester.element(find.byType(PairviAiScreen))).pop();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'receiving DAK review shows original source page from the submitted snapshot',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(home: DakFormScreen(onDataChanged: () {})),
+      );
+      final ai = find.byKey(const ValueKey('dak-ai'));
+      await _reveal(tester, ai);
+      await tester.tap(ai);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      const source = PairviAiCase([
+        PairviAiValue(
+          'dak_category',
+          'surrenderApplication',
+          'प्रार्थना पत्र आत्मसमर्पण',
+          1,
+        ),
+        PairviAiValue(
+          'applicant_name',
+          'राम प्रसाद',
+          'आवेदक का नाम: राम प्रसाद',
+          1,
+        ),
+      ], []);
+      Navigator.of(tester.element(find.byType(PairviAiScreen))).pop(
+        PairviAiScreenResult(
+          const PairviAiPlan(PairviAiAction.caseDraft, cases: [source]),
+          selection: const PairviAiSelection(
+            source,
+            source,
+            cloud: true,
+            sourceLabels: {1: 'चुना पत्र • मूल पृष्ठ 21'},
+          ),
+        ),
+      );
+      final confirm = find.byKey(const ValueKey('pairvi-ai-form-confirm'));
+      await tester.pump();
+      for (var count = 0; count < 30 && confirm.evaluate().isEmpty; count++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(confirm, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(confirm);
+      await _waitForReview(tester);
+      expect(find.text('स्रोत: चुना पत्र • मूल पृष्ठ 21'), findsOneWidget);
+      await tester.tap(find.text('रद्द'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test(
     'PDF page choices are bounded and preserve explicit original page numbers',
     () {

@@ -67,6 +67,88 @@ class DatabaseHelper {
   static const String tableCaseDrafts = 'case_drafts';
   static const String tableRelatedCases = 'case_related_cases';
 
+  // Full backups contain the authenticated, append-only audit chain. Retain
+  // audited record IDs after restore even when their rows were deleted, so a
+  // new record cannot inherit another record's history. This whitelist maps
+  // only events with a known canonical entity ID to their owning table.
+  // Parent-owned checklist/group events must never advance child-table IDs;
+  // attachment staging events use vault UUIDs and are deliberately excluded.
+  static const restoreAuditedRecordIdWatermarksSql = '''
+    WITH audit_ids AS (
+      SELECT CASE
+          WHEN entity_type IN ('case','witness_group','accused_group') THEN 'cases'
+          WHEN entity_type = 'witness' THEN 'witnesses'
+          WHEN entity_type = 'attachment' THEN 'case_attachments'
+          WHEN entity_type = 'task' THEN 'pairvi_tasks'
+          WHEN entity_type = 'hearing' THEN 'hearing_history'
+          WHEN entity_type = 'case_draft' THEN 'case_drafts'
+          WHEN entity_type = 'dak' THEN 'dak_records'
+        END AS table_name, CAST(entity_id AS INTEGER) AS value
+      FROM audit_events
+      WHERE CAST(entity_id AS INTEGER) > 0
+        AND entity_id = CAST(CAST(entity_id AS INTEGER) AS TEXT)
+        AND (
+          (entity_type = 'case' AND event_type IN (
+            'case.created','case.updated','case.imported','case.ocr_confirmed',
+            'case.transferred','case.reopened','case.archived','case.unarchived',
+            'case.deleted','case.restored','case.purged',
+            'case.related_linked','case.related_unlinked',
+            'case_checklist.initialized','case_checklist.item_added',
+            'case_checklist.item_updated','case_checklist.item_deleted'))
+          OR (entity_type = 'witness_group' AND event_type = 'witnesses.replaced')
+          OR (entity_type = 'accused_group' AND event_type = 'accused.replaced')
+          OR (entity_type = 'witness' AND event_type IN (
+            'witness.created','witness.updated','witness.archived',
+            'witness.restored','witness.purged',
+            'witness.observation_recorded','witness.reminder_updated'))
+          OR (entity_type = 'attachment' AND event_type IN (
+            'attachment.created','attachment.renamed','attachment.deleted'))
+          OR (entity_type = 'task' AND event_type IN (
+            'task.created','task.updated','task.completed','task.reopened','task.deleted'))
+          OR (entity_type = 'hearing' AND event_type = 'hearing.created')
+          OR (entity_type = 'case_draft' AND event_type IN (
+            'case_draft.created','case_draft.updated','case_draft.deleted','case_draft.activated'))
+          OR (entity_type = 'dak' AND event_type IN (
+            'dak.created','dak.updated','dak.deleted','dak.case_unlinked',
+            'dak.attachment_renamed','dak.attachment_deleted'))
+        )
+    ), known_ids AS (
+      SELECT 'cases' AS table_name, COALESCE(MAX(id), 0) AS value FROM cases
+      UNION ALL SELECT 'witnesses', COALESCE(MAX(id), 0) FROM witnesses
+      UNION ALL SELECT 'case_attachments', COALESCE(MAX(id), 0) FROM case_attachments
+      UNION ALL SELECT 'pairvi_tasks', COALESCE(MAX(id), 0) FROM pairvi_tasks
+      UNION ALL SELECT 'hearing_history', COALESCE(MAX(id), 0) FROM hearing_history
+      UNION ALL SELECT 'case_drafts', COALESCE(MAX(id), 0) FROM case_drafts
+      UNION ALL SELECT 'dak_records', COALESCE(MAX(id), 0) FROM dak_records
+      UNION ALL SELECT name, seq FROM sqlite_sequence WHERE name IN (
+        'cases','witnesses','case_attachments','pairvi_tasks',
+        'hearing_history','case_drafts','dak_records')
+      UNION ALL SELECT table_name, value FROM audit_ids
+    )
+    SELECT table_name, MAX(value) AS watermark FROM known_ids GROUP BY table_name
+  ''';
+
+  /// Run inside restore, after authenticated audit rows have been inserted.
+  /// Current rows/existing sequences remain floors when old backups have no
+  /// corresponding audit IDs; unaudited deleted IDs are never guessed.
+  static Future<void> restoreAuditedRecordIdWatermarks(DatabaseExecutor txn) async {
+    final rows = await txn.rawQuery(restoreAuditedRecordIdWatermarksSql);
+    for (final row in rows) {
+      final table = row['table_name'] as String;
+      final watermark = row['watermark'] as int;
+      if (watermark <= 0) continue;
+      final changed = await txn.update(
+        'sqlite_sequence',
+        {'seq': watermark},
+        where: 'name = ?',
+        whereArgs: [table],
+      );
+      if (changed == 0) {
+        await txn.insert('sqlite_sequence', {'name': table, 'seq': watermark});
+      }
+    }
+  }
+
   Future<Database> get database async {
     if (_database != null) return _database!;
     final opening = _databaseOpening ??= _openAndInitialize();

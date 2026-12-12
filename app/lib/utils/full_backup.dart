@@ -750,6 +750,9 @@ class FullBackup {
         fileName: fileName,
         fileType: fileType,
       );
+      // Legacy names may contain surrounding whitespace; use the exact
+      // canonical metadata recorded by staging when consuming its journal.
+      row['file_name'] = staged.fileName;
       row['file_path'] = staged.filePath;
       row['storage_kind'] = 'vault';
       row['vault_id'] = staged.vaultId;
@@ -781,6 +784,7 @@ class FullBackup {
           }
         }
       }
+      await DatabaseHelper.restoreAuditedRecordIdWatermarks(txn);
       await AuditTrailService.append(
         txn,
         eventType: 'backup.restored',

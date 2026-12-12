@@ -15,6 +15,7 @@ import '../services/cloud_vision_ocr.dart';
 import '../services/dak_reminder_service.dart';
 import '../services/document_vault_storage.dart';
 import '../services/pairvi_ai.dart';
+import '../services/pairvi_ai_scan_upload.dart';
 import '../utils/constants.dart';
 import '../utils/dak_ocr_parser.dart';
 import '../utils/notification_helper.dart';
@@ -26,9 +27,40 @@ import 'dak_widgets.dart';
 import 'ocr_photo_review.dart';
 import 'pairvi_ai_form.dart';
 
+/// Keeps the receiving form's save lifecycle testable without substituting its
+/// validation/review UI. Production still uses the shared encrypted repository.
+class DakFormPersistence {
+  const DakFormPersistence({
+    required this.attachments,
+    required this.findDuplicates,
+    required this.save,
+    required this.reconcileReminders,
+  });
+  final Future<List<DakAttachment>> Function(int) attachments;
+  final Future<List<DakRecord>> Function(DakRecord) findDuplicates;
+  final Future<int> Function(DakRecord, List<AttachmentItem>) save;
+  final Future<void> Function() reconcileReminders;
+
+  static final live = DakFormPersistence(
+    attachments: DakRepository.instance.attachments,
+    findDuplicates: DakRepository.instance.findDuplicates,
+    save: (record, files) =>
+        DakRepository.instance.save(record, stagedAttachments: files),
+    reconcileReminders: DakReminderService.reconcile,
+  );
+}
+
 class DakFormScreen extends StatefulWidget {
-  const DakFormScreen({super.key, this.record, required this.onDataChanged});
+  const DakFormScreen({
+    super.key,
+    this.record,
+    this.initialCaseId,
+    this.persistence,
+    required this.onDataChanged,
+  });
   final DakRecord? record;
+  final int? initialCaseId;
+  final DakFormPersistence? persistence;
   final VoidCallback onDataChanged;
   @override
   State<DakFormScreen> createState() => _DakFormScreenState();
@@ -40,7 +72,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
     for (final key in DakRecord.fieldLabels.keys) key: TextEditingController(),
   };
   final _notes = TextEditingController();
-  final _repository = DakRepository.instance;
+  DakFormPersistence get _persistence =>
+      widget.persistence ?? DakFormPersistence.live;
   final _staged = <AttachmentItem>[];
   final _recovered = <String>{};
   List<DakAttachment> _existing = [];
@@ -51,6 +84,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   String _caseLabel = '';
   DateTime? _reminder;
   bool _busy = false, _dirty = false, _allowPop = false, _cancelOcr = false;
+  bool _committed = false, _choosingText = false, _leaving = false;
   String _progress = '';
   int _categoryRevision = 0;
 
@@ -61,7 +95,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     _category = record?.category ?? DakCategory.other;
     _status = record?.status ?? DakStatus.received;
     _receivedDate = record?.receivedDate ?? AppConstants.todayYmd();
-    _caseId = record?.caseId;
+    _caseId = record == null ? widget.initialCaseId : record.caseId;
     _caseLabel = _caseId == null ? '' : 'जुड़ा केस #$_caseId';
     _reminder = record?.reminderAtUtc;
     for (final key in _fields.keys) {
@@ -84,7 +118,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   Future<void> _loadAttachments() async {
     try {
-      final files = await _repository.attachments(widget.record!.id!);
+      final files = await _persistence.attachments(widget.record!.id!);
       if (mounted) setState(() => _existing = files);
     } catch (_) {
       if (mounted)
@@ -113,19 +147,24 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _leave() async {
-    if (_busy) return;
-    if (_dirty || _staged.isNotEmpty) {
-      if (!await confirmDakAction(
-            context,
-            title: 'बिना सुरक्षित किए लौटें?',
-            message: 'इस फॉर्म में किए नए बदलाव और अभी जोड़े दस्तावेज़ हट जाएँगे। पहले से सुरक्षित डाक बनी रहेगी।',
-            action: 'बदलाव छोड़ें',
-          ) ||
-          !mounted)
-        return;
+    if (_busy || _leaving) return;
+    if (_committed) {
+      _pop(true);
+      return;
     }
-    setState(() => _busy = true);
+    _leaving = true;
     try {
+      if (_dirty || _staged.isNotEmpty) {
+        if (!await confirmDakAction(
+              context,
+              title: 'बिना सुरक्षित किए लौटें?',
+              message: 'इस फॉर्म में किए नए बदलाव और अभी जोड़े दस्तावेज़ हट जाएँगे। पहले से सुरक्षित डाक बनी रहेगी।',
+              action: 'बदलाव छोड़ें',
+            ) ||
+            !mounted)
+          return;
+      }
+      setState(() => _busy = true);
       for (final file in _staged) {
         if (!_recovered.contains(file.vaultId)) {
           await DatabaseHelper.instance.discardPendingVaultAttachment(
@@ -143,6 +182,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
           'अस्थायी दस्तावेज़ साफ़ नहीं हो पाए। पुनः प्रयास करें।',
         );
       }
+    } finally {
+      _leaving = false;
     }
   }
 
@@ -150,6 +191,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     if (value == _category) return;
     final removed = _category.fieldKeys.where(
       (key) =>
+          key != 'next_date' &&
           !value.fieldKeys.contains(key) &&
           _fields[key]!.text.trim().isNotEmpty,
     );
@@ -255,6 +297,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _attach({bool camera = false}) async {
+    if (_busy || _committed) return;
     if (_staged.length + _existing.length >= 20) {
       dakMessage(context, 'एक डाक में अधिकतम 20 दस्तावेज़ जोड़ें।');
       return;
@@ -355,6 +398,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _discardFile(AttachmentItem file) async {
+    if (_busy || _committed) return;
     setState(() => _busy = true);
     try {
       if (!_recovered.contains(file.vaultId)) {
@@ -404,22 +448,28 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _recoverPending() async {
+    if (_busy || _committed) return;
     setState(() => _busy = true);
     try {
       // The external Android camera may outlive the activity. Encrypt recovered
       // files first; the operator chooses which correspondence owns them.
-      final lost = await ImagePicker().retrieveLostData();
-      if (lost.exception != null) throw lost.exception!;
-      for (final image in lost.files ?? <XFile>[]) {
-        final source = File(image.path);
-        if (!await source.exists()) continue;
-        final length = await source.length();
-        if (length == 0 || length > 20 * 1024 * 1024) continue;
-        await DatabaseHelper.instance.stageVaultAttachment(
-          sourcePath: image.path,
-          fileName: p.basename(image.name),
-          fileType: 'image',
-        );
+      var cameraRecoveryFailed = false;
+      try {
+        final lost = await ImagePicker().retrieveLostData();
+        if (lost.exception != null) throw lost.exception!;
+        for (final image in lost.files ?? <XFile>[]) {
+          final source = File(image.path);
+          if (!await source.exists()) continue;
+          final length = await source.length();
+          if (length == 0 || length > 20 * 1024 * 1024) continue;
+          await DatabaseHelper.instance.stageVaultAttachment(
+            sourcePath: image.path,
+            fileName: p.basename(image.name),
+            fileType: 'image',
+          );
+        }
+      } catch (_) {
+        cameraRecoveryFailed = true;
       }
       await DatabaseHelper.instance.reconcilePendingAttachmentFileOperations();
       final pending =
@@ -431,7 +481,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
               .toList();
       if (!mounted) return;
       if (pending.isEmpty) {
-        dakMessage(context, 'कोई अधूरा दस्तावेज़ नहीं मिला।');
+        dakMessage(
+          context,
+          cameraRecoveryFailed
+              ? 'कैमरे की पिछली फ़ोटो नहीं पढ़ी जा सकी। कोई अधूरा सुरक्षित दस्तावेज़ नहीं मिला।'
+              : 'कोई अधूरा दस्तावेज़ नहीं मिला।',
+        );
         return;
       }
       final selected = <int>{};
@@ -512,6 +567,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _scan(String path, String name, String type) async {
+    if (_busy || _committed) return;
     setState(() {
       _busy = true;
       _cancelOcr = false;
@@ -709,10 +765,14 @@ class _DakFormScreenState extends State<DakFormScreen> {
       page.fields,
       evidence: page.evidence,
       warnings: page.warnings,
+      sourceLabels: {
+        for (final key in page.fields.keys) key: 'मूल पृष्ठ ${page.page}',
+      },
     );
   }
 
   Future<void> _readPdfText(String path, String name) async {
+    if (_busy || _committed) return;
     setState(() {
       _busy = true;
       _cancelOcr = false;
@@ -764,53 +824,59 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _pasteText() async {
-    final controller = TextEditingController();
-    final text = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('दस्तावेज़ का पाठ पढ़ें'),
-        content: SizedBox(
-          width: 560,
-          child: TextField(
-            controller: controller,
-            maxLength: 30000,
-            minLines: 6,
-            maxLines: 12,
-            decoration: const InputDecoration(
-              labelText: 'एक ही डाक का पाठ यहाँ चिपकाएँ',
-              helperText: 'यह पाठ इंटरनेट पर नहीं भेजा जाएगा।',
+    if (_busy || _choosingText || _committed) return;
+    _choosingText = true;
+    try {
+      final controller = TextEditingController();
+      final text = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('दस्तावेज़ का पाठ पढ़ें'),
+          content: SizedBox(
+            width: 560,
+            child: TextField(
+              controller: controller,
+              maxLength: 30000,
+              minLines: 6,
+              maxLines: 12,
+              decoration: const InputDecoration(
+                labelText: 'एक ही डाक का पाठ यहाँ चिपकाएँ',
+                helperText: 'यह पाठ इंटरनेट पर नहीं भेजा जाएगा।',
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text),
+              child: const Text('जानकारी पढ़ें'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('रद्द'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: const Text('जानकारी पढ़ें'),
-          ),
-        ],
-      ),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
-    if (!mounted || text == null || text.trim().isEmpty) return;
-    if (text.length > 30000) {
-      dakMessage(context, 'एक बार में 30,000 अक्षर तक पाठ चुनें।');
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      await _reviewDraft(PrintedOcrParser.parse(text));
-    } catch (_) {
-      if (mounted)
-        dakMessage(
-          context,
-          'पाठ की जानकारी नहीं पढ़ी जा सकी। स्वयं भर सकते हैं।',
-        );
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+      if (!mounted || text == null || text.trim().isEmpty) return;
+      if (text.length > 30000) {
+        dakMessage(context, 'एक बार में 30,000 अक्षर तक पाठ चुनें।');
+        return;
+      }
+      setState(() => _busy = true);
+      try {
+        await _reviewDraft(PrintedOcrParser.parse(text));
+      } catch (_) {
+        if (mounted)
+          dakMessage(
+            context,
+            'पाठ की जानकारी नहीं पढ़ी जा सकी। स्वयं भर सकते हैं।',
+          );
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _choosingText = false;
     }
   }
 
@@ -837,6 +903,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     Map<String, String> values, {
     Map<String, String> evidence = const {},
     List<String> warnings = const [],
+    Map<String, String> sourceLabels = const {},
   }) async {
     final proposed = {
       for (final entry in values.entries)
@@ -859,6 +926,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('श्रेणी: ${category.label}'),
+                  for (final label in sourceLabels.values.toSet())
+                    Text('स्रोत: $label'),
                   const Text(
                     'केवल सही जानकारी चुनें। यह अभी फॉर्म में भरेगी; सुरक्षित करने से पहले बदल सकते हैं।',
                   ),
@@ -915,40 +984,53 @@ class _DakFormScreenState extends State<DakFormScreen> {
     setState(() => _dirty = true);
   }
 
+  Future<void> _requestAiDraft(
+    List<PairviAiAttachment> initialAttachments,
+  ) async {
+    final result = await requestPairviFormDraft(
+      context,
+      form: PairviAiForm.dak,
+      initialAttachments: initialAttachments,
+      currentValues: {
+        for (final key in _category.fieldKeys) key: _fields[key]!.text,
+        'dak_category': _category.name,
+      },
+      allowedFields: {...DakRecord.fieldLabels.keys, 'dak_category'},
+    );
+    if (!mounted || result == null) return;
+    final values = {
+      for (final field in result.selected.fields) field.key: field.value,
+    };
+    var category = _category;
+    // The original evidenced category scopes values even if its checkbox was
+    // not selected in the shared AI review. A category change still needs the
+    // local form confirmation below.
+    final categoryName =
+        values.remove('dak_category') ??
+        (result.original.value('dak_category').isEmpty
+            ? null
+            : result.original.value('dak_category'));
+    if (categoryName != null)
+      category = DakCategory.values.byName(categoryName);
+    await _reviewFields(
+      category,
+      values,
+      evidence: {
+        for (final field in result.selected.fields) field.key: field.evidence,
+      },
+      sourceLabels: {
+        for (final field in result.selected.fields)
+          if (result.sourceLabels.containsKey(field.page))
+            field.key: result.sourceLabels[field.page]!,
+      },
+    );
+  }
+
   Future<void> _ai() async {
+    if (_busy || _committed) return;
     setState(() => _busy = true);
     try {
-      final result = await requestPairviFormDraft(
-        context,
-        form: PairviAiForm.dak,
-        currentValues: {
-          for (final key in _category.fieldKeys) key: _fields[key]!.text,
-          'dak_category': _category.name,
-        },
-        allowedFields: {...DakRecord.fieldLabels.keys, 'dak_category'},
-      );
-      if (!mounted || result == null) return;
-      final values = {
-        for (final field in result.selected.fields) field.key: field.value,
-      };
-      var category = _category;
-      // The original evidenced category scopes values even if its checkbox was
-      // not selected in the shared AI review. A category change still needs the
-      // local form confirmation below.
-      final categoryName =
-          values.remove('dak_category') ??
-          (result.original.value('dak_category').isEmpty
-              ? null
-              : result.original.value('dak_category'));
-      if (categoryName != null)
-        category = DakCategory.values.byName(categoryName);
-      await _reviewFields(
-        category,
-        values,
-        evidence: {
-          for (final field in result.selected.fields) field.key: field.evidence,
-        },
-      );
+      await _requestAiDraft(const []);
     } catch (_) {
       if (mounted)
         dakMessage(
@@ -960,7 +1042,86 @@ class _DakFormScreenState extends State<DakFormScreen> {
     }
   }
 
+  Future<void> _aiFromAttachment(String path, String name, String type) async {
+    if (_busy || _committed) return;
+    setState(() {
+      _busy = true;
+      _cancelOcr = false;
+      _progress = 'चुने दस्तावेज़ की तैयारी…';
+    });
+    VaultPreviewFile? preview;
+    try {
+      preview = await AttachmentVaultService.instance.createPreview(
+        vaultPath: path,
+        originalFileName: name,
+      );
+      if (!mounted || _cancelOcr) return;
+      final PairviAiAttachment prepared;
+      if (type == 'pdf') {
+        final pages = await _selectPdfPages(preview.file);
+        if (!mounted || pages == null || _cancelOcr) return;
+        prepared = await PairviAiScanUpload.pdfSubset(
+          name: name,
+          file: preview.file,
+          selectedPages: pages,
+          isCancelled: () => !mounted || _cancelOcr,
+        );
+      } else {
+        final length = await preview.file.length();
+        if (length == 0 || length > 20 * 1024 * 1024) {
+          throw const PairviAiException('चित्र का आकार 20 MB तक होना चाहिए।');
+        }
+        final selected = await reviewOcrPhoto(
+          context,
+          await preview.file.readAsBytes(),
+        );
+        if (!mounted || selected == null || _cancelOcr) return;
+        prepared = await PairviAiScanUpload.photo(
+          name: name,
+          selectedPng: selected,
+        );
+      }
+      if (!mounted || _cancelOcr) return;
+      // Only the bounded, explicitly selected copy enters the existing AI
+      // composer. It still requires its normal per-request upload consent.
+      await preview.dispose();
+      preview = null;
+      if (!mounted || _cancelOcr) return;
+      setState(() => _progress = '');
+      await _requestAiDraft([prepared]);
+    } on PairviAiException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } on PdfOcrException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } on OcrScanCancelled {
+      if (mounted)
+        dakMessage(
+          context,
+          'दस्तावेज़ तैयार करना रद्द हुआ। मूल फ़ाइल सुरक्षित है।',
+        );
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'दस्तावेज़ AI के लिए तैयार नहीं हुआ। कम पृष्ठ चुनकर दोबारा प्रयास करें।',
+        );
+    } finally {
+      try {
+        await preview?.dispose();
+      } catch (_) {
+        // Startup retries preview cleanup; the encrypted original is retained.
+      } finally {
+        if (mounted)
+          setState(() {
+            _busy = false;
+            _progress = '';
+          });
+      }
+    }
+  }
+
   Future<void> _save() async {
+    if (_busy || _choosingText || _committed || _allowPop) return;
     if (!_form.currentState!.validate()) return;
     setState(() => _busy = true);
     try {
@@ -977,7 +1138,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         category: _category,
         status: _status,
         fields: values,
-        dueDate: values['next_date'] ?? '',
+        dueDate: _fields['next_date']!.text.trim(),
         caseId: _caseId,
         notes: _notes.text.trim(),
         reminderAtUtc: _status.isOpen ? _reminder : null,
@@ -985,7 +1146,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         updatedAt: original?.updatedAt ?? '',
       );
       record.validate();
-      final duplicates = await _repository.findDuplicates(record);
+      final duplicates = await _persistence.findDuplicates(record);
       if (!mounted) return;
       if (duplicates.isNotEmpty &&
           !await confirmDakAction(
@@ -1000,12 +1161,21 @@ class _DakFormScreenState extends State<DakFormScreen> {
         return;
       }
       if (!mounted) return;
-      await _repository.save(record, stagedAttachments: List.of(_staged));
+      await _persistence.save(record, List.unmodifiable(_staged));
+      _committed = true;
       _staged.clear();
       _recovered.clear();
-      widget.onDataChanged();
       try {
-        await DakReminderService.reconcile();
+        widget.onDataChanged();
+      } catch (_) {
+        if (mounted)
+          dakMessage(
+            context,
+            'डाक सुरक्षित है। सूची ताज़ा करने के लिए उसे दोबारा खोलें।',
+          );
+      }
+      try {
+        await _persistence.reconcileReminders();
       } catch (_) {
         if (mounted)
           dakMessage(
@@ -1035,7 +1205,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     },
     child: Scaffold(
       appBar: AppBar(
-        title: Text(widget.record == null ? 'नई डाक' : 'डाक बदलें'),
+        title: Text(widget.record?.id == null ? 'नई डाक' : 'डाक बदलें'),
       ),
       body: Form(
         key: _form,
@@ -1107,6 +1277,14 @@ class _DakFormScreenState extends State<DakFormScreen> {
                             ? 'जानकारी बहुत लंबी है।'
                             : null,
                       ),
+              ),
+            if (!_category.fieldKeys.contains('next_date'))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _dateField(
+                  'next_date',
+                  label: 'काम की नियत तिथि (वैकल्पिक)',
+                ),
               ),
             DropdownButtonFormField<DakStatus>(
               value: _status,
@@ -1264,7 +1442,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
               Text(_progress),
               TextButton(
                 onPressed: () => setState(() => _cancelOcr = true),
-                child: const Text('OCR रद्द करें'),
+                child: const Text('दस्तावेज़ पढ़ना रद्द करें'),
               ),
             ],
             const SizedBox(height: 16),
@@ -1284,13 +1462,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
     ),
   );
 
-  Widget _dateField(String key) => TextFormField(
+  Widget _dateField(String key, {String? label}) => TextFormField(
     key: ValueKey('dak-field-$key'),
     controller: _fields[key],
     readOnly: true,
     onTap: _busy ? null : () => _date(key),
     decoration: InputDecoration(
-      labelText: DakRecord.fieldLabels[key],
+      labelText: label ?? DakRecord.fieldLabels[key],
       hintText: 'तारीख चुनें (वैकल्पिक)',
       suffixIcon: IconButton(
         tooltip: 'तारीख हटाएँ',
@@ -1336,6 +1514,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
             TextButton(
               onPressed: _busy ? null : () => _scan(path, name, type),
               child: const Text('Cloud OCR से पढ़ें'),
+            ),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => _aiFromAttachment(path, name, type),
+              child: const Text('AI से पढ़ें'),
             ),
             if (type == 'pdf')
               TextButton(

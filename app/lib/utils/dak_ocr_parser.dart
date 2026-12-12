@@ -42,10 +42,56 @@ class DakOcrParser {
     multiLine: true,
   );
 
-  static bool hasHearingDateRole(String evidence) => RegExp(
-    r'पेशी|अगली\s*(?:सुनवाई|तारीख|तिथि)|अग्रिम\s*(?:तिथि|तारीख)|next\s+(?:hearing\s+)?date|hearing\s+date|date\s+of\s+(?:hearing|appearance)|appearance\s+date|उपस्थित(?:ि)?\s*(?:होने\s*)?(?:की\s*)?(?:तिथि|तारीख)',
-    caseSensitive: false,
-  ).hasMatch(evidence);
+  static bool hasHearingDateRole(String evidence, {String? expectedDate}) {
+    final text = PrintedOcrParser.digits(evidence);
+    final matches = RegExp(
+      r'(?:तारीख\s*पेशी|पेशी(?:\s*(?:की\s*तारीख|तिथि|दिनांक))?|अगली\s*(?:सुनवाई|तारीख|तिथि)|अग्रिम\s*(?:तिथि|तारीख)|next[_\s]+(?:hearing\s+)?date|hearing\s+date|date\s+of\s+(?:hearing|appearance)|appearance\s+date|उपस्थित(?:ि)?\s*(?:होने\s*)?(?:की\s*)?(?:तिथि|तारीख))\s*[:：.\-–]?\s*(?:को\s*)?(\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})',
+      caseSensitive: false,
+    ).allMatches(text);
+    for (final match in matches) {
+      final date = PrintedOcrParser.date(match.group(1)!.replaceAll('.', '/'));
+      if (date == null || (expectedDate != null && date != expectedDate)) continue;
+      final lineStart = text.lastIndexOf('\n', match.start);
+      final lineEnd = text.indexOf('\n', match.end);
+      final line = text.substring(lineStart < 0 ? 0 : lineStart + 1,
+        lineEnd < 0 ? text.length : lineEnd);
+      if (!RegExp(r'पिछल|पूर्व\s*पेशी|निरस्त|रद्द|नहीं|\b(?:previous|last|cancelled|canceled|not)\b',
+          caseSensitive: false).hasMatch(line)) return true;
+    }
+    return false;
+  }
+
+  /// A name appearing in a quote is not enough to assign a legal role. Require
+  /// the proposed value adjacent to its explicit source role; never turn an
+  /// applicant's father, recipient or surety into the applicant itself.
+  static bool hasFieldRole(String key, String value, String evidence) {
+    const roles = <String, String>{
+      'applicant_name': r'आवेदक|प्रार्थी|applicant|petitioner',
+      'recipient_name': r'प्राप्तकर्ता|साक्षी|गवाह|नोटिस\s*बनाम|recipient|witness|notice\s+to',
+      'father_name': r'पिता|पुत्री?|father|s/o|d/o',
+      'opponent_name': r'विपक्षी(?:गण)?|प्रतिपक्षी|प्रतिवादी|opponent|respondent|opposite\s+party',
+      'accused_name': r'अभियुक्त|accused',
+      'surety_name': r'जमानतदार|प्रतिभू|surety|guarantor',
+    };
+    final role = roles[key];
+    if (role == null) return true;
+    String clean(String text) => text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final text = clean(evidence);
+    final person = RegExp.escape(clean(value));
+    final marker = '(?:$role)(?:[’\x27]s)?(?:\\s*(?:का\\s*नाम|name))?';
+    final prefix = RegExp(
+      '(^|[\\s,;:：।(])$marker\\s*(?:[:：,–-]\\s*)?(?:(?:श्री|श्रीमती|कुमारी|Mr\\.?|Mrs\\.?)\\s+)?$person(?=\$|[\\s,;:：।).])',
+      caseSensitive: false,
+    );
+    if (prefix.hasMatch(text)) return true;
+    // A father's name follows its relation marker; suffix forms like
+    // 'राम के पिता' identify the child and must not make राम the father.
+    if (key == 'father_name') return false;
+    return RegExp(
+      '(^|[\\s,;:：।(])$person\\s*(?:[,–-]\\s*)?(?:$role)(?=\$|[\\s,;:：।).])',
+      caseSensitive: false,
+    ).hasMatch(text);
+  }
 
   static bool _hasMultipleHeadings(String text) {
     var headings = 0;
@@ -293,7 +339,8 @@ class DakOcrParser {
               ?.key;
       if (key == null || !allowed.contains(key)) continue;
       final value = _normalize(key, match.group(2)!);
-      if (value == null) continue;
+      if (value == null || (key == 'next_date' &&
+          !hasHearingDateRole(line, expectedDate: value))) continue;
       values.putIfAbsent(key, () => {})[value] = line.trim();
     }
     // Preserve the existing parser's supported FIR shorthand, court headers,
@@ -315,7 +362,8 @@ class DakOcrParser {
           (values[key]?.values.contains(candidate.rawLine.trim()) ?? false))
         continue;
       final value = _normalize(key, candidate.value);
-      if (value != null)
+      if (value != null && (key != 'next_date' ||
+          hasHearingDateRole(candidate.rawLine, expectedDate: value)))
         values.putIfAbsent(key, () => {})[value] = candidate.rawLine.trim();
     }
     final fields = <String, String>{};

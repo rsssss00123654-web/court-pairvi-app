@@ -222,6 +222,44 @@ void main() {
   });
 
   group('existing AI pipeline DAK isolation', () {
+    test('name evidence preserves explicit applicant, surety and father roles', () {
+      final wrong = _decode([
+        _value('applicant_name', 'राम', 'जमानतदार का नाम: राम', 1),
+        _value('father_name', 'राम', 'राम पुत्र श्याम', 1),
+        _value('recipient_name', 'श्याम', 'आवेदक: श्याम', 1),
+      ], document: true);
+      expect(wrong.cases, isEmpty);
+      final correct = _decode([
+        _value('applicant_name', 'राम', 'आवेदक का नाम: राम', 1),
+        _value('father_name', 'श्याम', 'राम पुत्र श्याम', 1),
+        _value('surety_name', 'मोहन', 'जमानतदार का नाम: मोहन', 1),
+      ], document: true);
+      expect(correct.cases.single.value('applicant_name'), 'राम');
+      expect(correct.cases.single.value('father_name'), 'श्याम');
+      expect(correct.cases.single.value('surety_name'), 'मोहन');
+    });
+
+    test('hearing date role is bound to value, and issue/past/cancelled dates stay empty', () {
+      const quote = 'जारी दिनांक: 01/12/2026; तारीख पेशी: 05/12/2026';
+      expect(DakOcrParser.hasHearingDateRole(quote, expectedDate: '2026-12-01'), isFalse);
+      expect(DakOcrParser.hasHearingDateRole(quote, expectedDate: '2026-12-05'), isTrue);
+      for (final evidence in [
+        quote,
+        'पिछली पेशी: 01/12/2026',
+        'hearing date 01/12/2026 cancelled',
+        'पत्र जारी दिनांक: 01/12/2026; पेशी अभी तय नहीं है',
+      ]) {
+        final plan = _decode([
+          _value('next_date', '2026-12-01', evidence, 1),
+        ], document: true);
+        expect(plan.cases, isEmpty, reason: evidence);
+      }
+      final local = DakOcrParser.parse('आत्मसमर्पण सूचना\n'
+        'पत्र जारी दिनांक: 01/12/2026\nपिछली पेशी: 02/12/2026\n'
+        'तारीख पेशी: 05/12/2026');
+      expect(local.fields['next_date'], '2026-12-05');
+    });
+
     test('request is draft-only and excludes case identities and mutation metadata', () {
       final body = PairviAiClient.requestBody(
         'डाक पढ़ें',

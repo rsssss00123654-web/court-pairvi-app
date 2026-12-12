@@ -11,10 +11,15 @@ import sqlite3
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / 'app/lib/database/dak_repository.dart').read_text(encoding='utf-8')
 helper = (ROOT / 'app/lib/database/database_helper.dart').read_text(encoding='utf-8')
+backup = (ROOT / 'app/lib/utils/full_backup.dart').read_text(encoding='utf-8')
 sql = [re.search(rf"static const {name} = '''(.*?)''';", source, re.S).group(1)
        for name in ('createRecordsSql', 'createAttachmentsSql', 'createSequencesSql')]
+watermark_sql = re.search(
+    r"static const restoreAuditedRecordIdWatermarksSql = '''(.*?)''';", helper, re.S
+).group(1)
 assert helper.count('await DakRepository.createSchema(db);') == 2
 assert int(re.search(r'_dbVersion\s*=\s*(\d+)', helper).group(1)) >= 19
+assert backup.index('await DatabaseHelper.restoreAuditedRecordIdWatermarks(txn);') > backup.index('await txn.insert(table, row);')
 
 
 def legacy_database(*, foreign_keys=True):
@@ -160,4 +165,156 @@ with db:
 assert db.execute('SELECT count(*) FROM dak_attachments').fetchone()[0] == 0
 assert db.execute('SELECT file_path FROM attachment_file_journal').fetchone()[0] == 'private/vault/a'
 db.close()
-print('DAK migration, rollback, ownership, sequence and FK-on/off lifecycle checks passed.')
+
+
+def restore_database():
+    restored = sqlite3.connect(':memory:')
+    restored.execute('PRAGMA foreign_keys=OFF')
+    # These tables need only their production AUTOINCREMENT identity shape to
+    # test backup/restore allocation; the DAK tables use the complete shipped SQL.
+    for table in ('cases', 'witnesses', 'case_attachments', 'pairvi_tasks',
+                  'hearing_history', 'case_drafts'):
+        restored.execute(f'CREATE TABLE {table}(id INTEGER PRIMARY KEY AUTOINCREMENT)')
+    for statement in sql:
+        restored.execute(statement)
+    restored.execute('''CREATE TABLE audit_events(
+        id INTEGER PRIMARY KEY, event_type TEXT, entity_type TEXT, entity_id TEXT)''')
+    restored.commit()
+    return restored
+
+
+def restore_id_watermarks(restored):
+    # Execute the production watermark query and the same transactional
+    # update-or-insert used by DatabaseHelper.restoreAuditedRecordIdWatermarks.
+    for table, watermark in restored.execute(watermark_sql).fetchall():
+        if not watermark:
+            continue
+        changed = restored.execute(
+            'UPDATE sqlite_sequence SET seq=? WHERE name=?', (watermark, table)
+        ).rowcount
+        if not changed:
+            restored.execute(
+                'INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)',
+                (table, watermark),
+            )
+
+
+def add_identity_row(database, table, serial_number):
+    if table == 'dak_records':
+        dak_values = (f'DAK/2026/{serial_number:06d}', *values[1:6], None, *values[7:])
+        return database.execute(insert_record, dak_values).lastrowid
+    return database.execute(f'INSERT INTO {table} DEFAULT VALUES').lastrowid
+
+
+def add_audit(database, event_type, entity_type, entity_id):
+    database.execute(
+        'INSERT INTO audit_events(event_type,entity_type,entity_id) VALUES(?,?,?)',
+        (event_type, entity_type, entity_id),
+    )
+
+
+identities = {
+    'cases': ('case', 'case.created', 'case.purged'),
+    'witnesses': ('witness', 'witness.created', 'witness.purged'),
+    'case_attachments': ('attachment', 'attachment.created', 'attachment.deleted'),
+    'pairvi_tasks': ('task', 'task.created', 'task.deleted'),
+    'hearing_history': ('hearing', 'hearing.created', None),
+    'case_drafts': ('case_draft', 'case_draft.created', 'case_draft.activated'),
+    'dak_records': ('dak', 'dak.created', 'dak.deleted'),
+}
+
+# Back up, restore and create again after deleting each table's highest ID,
+# then repeat with every row deleted. Different maxima prove that case, DAK
+# and child record histories cannot inflate or inherit each other's IDs.
+for delete_all in (False, True):
+    original = restore_database()
+    highest_ids = {}
+    for highest, (table, (entity, created, deleted)) in enumerate(identities.items(), start=3):
+        highest_ids[table] = highest
+        for number in range(1, highest + 1):
+            identifier = add_identity_row(original, table, number)
+            assert identifier == number
+            add_audit(original, created, entity, str(identifier))
+        deleted_ids = range(1, highest + 1) if delete_all else (highest,)
+        for identifier in deleted_ids:
+            original.execute(f'DELETE FROM {table} WHERE id=?', (identifier,))
+            if deleted:
+                add_audit(original, deleted, entity, str(identifier))
+        # Even signed history must use canonical numeric IDs for this mapping.
+        for malformed in ('99x', '-1', '0', '099', '4.0', '9223372036854775808', None):
+            add_audit(original, created, entity, malformed)
+    original.execute('INSERT INTO dak_sequences VALUES(2026,?)',
+                     (highest_ids['dak_records'] + 1,))
+    for decoy in [('dak.created', 'case', '9000'), ('case.created', 'dak', '8000'),
+                  ('attachment.staged_discarded', 'attachment', '7000'),
+                  ('task.unrecognized', 'task', '6000'), ('case.created', 'witness', '5000')]:
+        add_audit(original, *decoy)
+    original.commit()
+    snapshots = {}
+    for table in (*identities, 'dak_sequences', 'audit_events'):
+        cursor = original.execute(f'SELECT * FROM {table}')
+        snapshots[table] = ([column[0] for column in cursor.description], cursor.fetchall())
+
+    restored = restore_database()
+
+    def restore_snapshot(*, fail_after_watermark=False):
+        with restored:
+            for table, (columns, rows) in snapshots.items():
+                placeholders = ','.join('?' for _ in columns)
+                restored.executemany(
+                    f'INSERT INTO {table}({",".join(columns)}) VALUES({placeholders})', rows
+                )
+            restore_id_watermarks(restored)
+            if fail_after_watermark:
+                raise RuntimeError('simulated post-restore integrity failure')
+
+    try:
+        restore_snapshot(fail_after_watermark=True)
+    except RuntimeError:
+        pass
+    for table in identities:
+        assert restored.execute(f'SELECT count(*) FROM {table}').fetchone()[0] == 0
+    assert restored.execute('SELECT count(*) FROM audit_events').fetchone()[0] == 0
+    assert restored.execute('SELECT * FROM sqlite_sequence').fetchall() == []
+    restore_snapshot()
+    for table, (entity, _, _) in identities.items():
+        highest = highest_ids[table]
+        assert restored.execute('SELECT seq FROM sqlite_sequence WHERE name=?', (table,)).fetchone()[0] == highest
+        with restored:
+            new_id = add_identity_row(restored, table, highest + 1)
+        assert new_id == highest + 1
+        assert restored.execute(
+            'SELECT count(*) FROM audit_events WHERE entity_type=? AND entity_id=?', (entity, str(new_id))
+        ).fetchone()[0] == 0  # no previous record's audit appears for the new ID
+        restored.execute('UPDATE sqlite_sequence SET seq=? WHERE name=?', (highest + 10, table))
+    restore_id_watermarks(restored)
+    restore_id_watermarks(restored)  # retries cannot lower higher existing marks
+    for table, highest in highest_ids.items():
+        assert restored.execute('SELECT seq FROM sqlite_sequence WHERE name=?', (table,)).fetchone()[0] == highest + 10
+    original.close()
+    restored.close()
+
+# Group/checklist events own parent IDs, never child IDs. Vault staging events
+# cannot reserve case-attachment IDs, even if their entity ID resembles one.
+db = restore_database()
+add_audit(db, 'witnesses.replaced', 'witness_group', '12')
+add_audit(db, 'accused.replaced', 'accused_group', '15')
+add_audit(db, 'case_checklist.item_added', 'case', '17')
+add_audit(db, 'dak.attachment_deleted', 'dak', '22')
+add_audit(db, 'attachment.staged_renamed', 'attachment', '99')
+restore_id_watermarks(db)
+assert dict(db.execute('SELECT name,seq FROM sqlite_sequence')) == {'cases': 17, 'dak_records': 22}
+db.close()
+
+# Legacy backups without matching history retain only known current IDs; they
+# do not invent deleted IDs or manufacture an audit chain.
+db = restore_database()
+restore_id_watermarks(db)
+assert db.execute('SELECT * FROM sqlite_sequence').fetchall() == []
+for table in identities:
+    add_identity_row(db, table, 1)
+restore_id_watermarks(db)
+assert set(db.execute('SELECT seq FROM sqlite_sequence')) == {(1,)}
+assert db.execute('SELECT count(*) FROM audit_events').fetchone()[0] == 0
+db.close()
+print('DAK migration, ownership, FK-on/off lifecycle and audited restore ID rollback checks passed.')

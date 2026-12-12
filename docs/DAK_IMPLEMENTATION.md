@@ -36,6 +36,10 @@ hearing history or the case's next date.
 - `dak_sequences` allocates `DAK/YYYY/000001` numbers transactionally. Deleting
   the last record does not reset its year counter. Counters are included in
   backups, so restore cannot reuse previously allocated numbers.
+- Restore also retains the ID watermarks of audited records using current rows,
+  existing SQLite sequences and canonical IDs from the authenticated append-only
+  audit history. A new record must not inherit a deleted record's audit view.
+  Unrecorded historical IDs in legacy backups are not guessed.
 - Statuses are प्राप्त, लंबित, कार्रवाई पूर्ण and निस्तारित. Completed/disposed
   records are excluded from pending reminders and active calendar items.
 - Permanent case purge detaches its DAK references while retaining correspondence
@@ -67,6 +71,9 @@ field sets. In particular:
 
 Changing category asks before excluding existing nonempty fields. Manual values
 remain editable. OCR and AI proposals do not overwrite existing values by default.
+The optional work due date remains editable even for categories without a hearing
+date field and survives category changes. Creating DAK from a linked case's list
+prefills that case link; it can still be changed or removed before saving.
 
 ## OCR and AI behavior
 
@@ -86,6 +93,23 @@ add another OCR client, provider credential store or AI execution scheduler.
    date must not become a hearing date.
 5. Review the source/evidence, choose fields, edit the form and press Save.
 
+An existing DAK attachment has its own **AI से पढ़ें** action. It decrypts a
+temporary local preview and prepares the chosen image or PDF pages for the shared
+AI composer. The composer still requires an explicit send and its usual provider
+consent. DAK PDF selection can use pages from a source larger than 20 pages while
+keeping the existing processing budgets. The transport PDF contains only the
+selected visible pages; the encrypted original is retained. Review labels come
+from the exact submitted attachment snapshot and display original page numbers,
+including when attachments are changed in the composer.
+
+Name evidence must identify the proposed person's role, such as applicant,
+recipient, father or surety. Merely finding a name in the same quote cannot assign
+it to a different role. Hearing-date evidence must identify the proposed date as
+a hearing/appearance date; ambiguous or past/cancelled dates remain review-only.
+The shared PDF renderer supplies both output dimensions and the full-page render
+extent. Pixel regressions cover enlargement and reduction so scaled pages retain
+their content across the canvas instead of acquiring blank padding.
+
 The existing Gemini, Groq, OpenRouter, Cloudflare and two custom provider slots
 share their configured models and single/fallback/combined/parallel policies with
 DAK. Existing provider capabilities and limits still apply. A provider that does
@@ -104,6 +128,9 @@ checked again at the local receiving form.
   a subset does not increase those processing budgets.
 - AI uploads retain the existing provider-specific limits, including the shared
   total upload budget. DAK does not relax them.
+- DAK PDF preparation accepts a source up to 20 MB, creates a local selected-page
+  copy, and validates the existing shared 7 MB, 20-page and six-file AI request
+  budgets before any send.
 - Filtered report export is bounded at 5,000 records. Its filter values are
   snapshotted before paginated reads. UTF-8 CSV has a BOM for Excel, Hindi headers
   and spreadsheet-formula neutralization. This is a CSV export, not an XLSX file.
@@ -115,6 +142,8 @@ checked again at the local receiving form.
 - Restore accepts pre-DAK backups, validates new DAK manifests/links/counters,
   re-encrypts documents for this device and checks counts and relationships before
   committing. Restore is limited to the existing empty-register workflow.
+  Restored attachment names use the vault's canonical staged names so older
+  filenames with surrounding spaces still agree with the recovery journal.
 
 ## Reminders
 
@@ -151,6 +180,8 @@ device/API acceptance gate, with every accepted value checked against its source
 5. Process a multipage PDF in two explicit subsets; verify review
    retains original PDF page numbers. Cancel processing and ensure no result is
    applied or saved after cancellation.
+   Repeat through the attachment's AI action and the shared AI PDF picker; verify
+   original page labels after changing the composer attachments.
 6. Exercise single, fallback, sequential combined and parallel AI, including
    unsupported vision input, unavailable model, timeout and quota rejection.
 7. Link/unlink cases and open DAK from case details. Verify calendar dates, remind
@@ -164,7 +195,7 @@ device/API acceptance gate, with every accepted value checked against its source
 
 Run the existing Python CI checks, including `test_dak_migration.py`, followed by
 the normal Flutter analyzer and test suite. New focused tests are `dak_storage`,
-`dak_ocr_ai`, `dak_pdf_subset`, `dak_reminder`, `dak_export_service` and `dak_ui`;
+`dak_ocr_ai`, `dak_pdf_subset`, `dak_pdf_ai`, `dak_reminder`, `dak_export_service` and `dak_ui`;
 the existing narrow-screen navigation regression now covers the separate DAK tab.
 
 Validation results and any remaining CI/device gates are recorded in the PR.

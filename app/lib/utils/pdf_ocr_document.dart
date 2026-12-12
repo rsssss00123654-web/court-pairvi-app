@@ -127,6 +127,10 @@ class PdfOcrDocument {
     final raster = await page.render(
       width: width,
       height: height,
+      // pdfrx separates the output viewport from the full scaled page. Without
+      // these, larger outputs gain blank padding and smaller outputs crop it.
+      fullWidth: width.toDouble(),
+      fullHeight: height.toDouble(),
       backgroundColor: 0xffffffff,
     );
     if (raster == null) {

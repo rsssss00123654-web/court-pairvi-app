@@ -74,6 +74,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Future<void> _loadMonth() async {
+    // A detail route may retain this callback after MainShell refreshes and
+    // replaces the calendar below it. A later save must still refresh the shell
+    // without calling setState on that old calendar instance.
+    if (!mounted) return;
     final request = ++_request;
     final month = _focusedMonth;
     setState(() {

@@ -330,12 +330,21 @@ class PairviAiAttachment {
     required Uint8List bytes,
     required this.mimeType,
     required this.pages,
-  }) : bytes = Uint8List.fromList(bytes).asUnmodifiableView();
+    List<int> sourcePages = const [],
+  }) : bytes = Uint8List.fromList(bytes).asUnmodifiableView(),
+       sourcePages = List.unmodifiable(sourcePages);
 
   final String name;
   final Uint8List bytes;
   final String mimeType;
   final int pages;
+  /// Local-only provenance for a selected PDF subset. Model evidence uses
+  /// contiguous upload pages; review translates those back to original pages.
+  final List<int> sourcePages;
+  int originalPage(int localPage) {
+    if (localPage < 1 || localPage > pages) throw RangeError('Source page');
+    return sourcePages.isEmpty ? localPage : sourcePages[localPage - 1];
+  }
 }
 
 /// The visible conversation is kept by the screen. Only explicitly selected
@@ -766,13 +775,15 @@ class PairviAiDecoder {
           ? _personValue(key, value)
           : PairviAiRegistry.normalize(key, value, form: form);
       if (normalized == null) return null;
+      if (form == PairviAiForm.dak &&
+          !DakOcrParser.hasFieldRole(key, normalized, evidence)) return null;
       // The quote is not independently verified for documents. The UI
       // requires review. Reject values absent from the quote where exact
       // matching is meaningful; dates can have a normalized representation.
       if (key.endsWith('_date')) {
         if (form == PairviAiForm.dak &&
             key == 'next_date' &&
-            !DakOcrParser.hasHearingDateRole(evidence))
+            !DakOcrParser.hasHearingDateRole(evidence, expectedDate: normalized))
           return null;
         final dates =
             RegExp(r'\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})\b')
@@ -1215,6 +1226,10 @@ class PairviAiClient {
             'application/pdf',
           }.contains(attachment.mimeType) ||
           attachment.pages < 1 ||
+          (attachment.sourcePages.isNotEmpty &&
+              (attachment.sourcePages.length != attachment.pages ||
+               attachment.sourcePages.toSet().length != attachment.pages ||
+               attachment.sourcePages.any((page) => page < 1 || page > 100000))) ||
           (attachment.mimeType != 'application/pdf' && attachment.pages != 1)) {
         throw const PairviAiException(
           'दस्तावेज़ का प्रकार या पृष्ठ अमान्य है।',

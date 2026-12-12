@@ -68,6 +68,8 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
   }
 
   Future<void> _edit() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => DakFormScreen(
@@ -80,6 +82,8 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
   }
 
   Future<void> _delete() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     final ok = await confirmDakAction(
       context,
       title: 'डाक हटाएँ?',
@@ -87,7 +91,10 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
           '${_record!.serialNumber} और उससे जुड़े दस्तावेज़ हटेंगे। जुड़ा मुकदमा नहीं हटेगा। इस डाक को बाद में केवल पुराने बैकअप से वापस लाया जा सकेगा।',
       action: 'डाक हटाएँ',
     );
-    if (!ok || !mounted) return;
+    if (!ok || !mounted) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     setState(() => _busy = true);
     try {
       await _repository.deleteRecord(widget.dakId);
@@ -103,6 +110,12 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
       }
       if (mounted) Navigator.pop(context);
     } catch (_) {
+      // The record deletion can commit before the vault cleanup journal fails.
+      // Reconcile against the database even on this path so a deleted record
+      // cannot leave a stale notification behind.
+      try {
+        await DakReminderService.reconcile();
+      } catch (_) {}
       if (mounted) {
         setState(() => _busy = false);
         dakMessage(context, 'डाक पूरी तरह नहीं हट सकी। स्थिति दोबारा जाँचें।');
@@ -112,13 +125,18 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
   }
 
   Future<void> _removeAttachment(DakAttachment file) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     final ok = await confirmDakAction(
       context,
       title: 'दस्तावेज़ हटाएँ?',
       message: '${file.fileName} इस डाक से हटेगा।',
       action: 'दस्तावेज़ हटाएँ',
     );
-    if (!ok || !mounted) return;
+    if (!ok || !mounted) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     setState(() => _busy = true);
     try {
       await _repository.deleteAttachment(file.id);
@@ -131,8 +149,13 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
   }
 
   Future<void> _renameAttachment(DakAttachment file) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     final name = await renameDakAttachment(context, file.fileName);
-    if (name == null || !mounted) return;
+    if (name == null || !mounted) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     setState(() => _busy = true);
     try {
       await _repository.renameAttachment(file.id, name);
@@ -144,6 +167,8 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
   }
 
   Future<void> _openCase(int id) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
       final item = await DatabaseHelper.instance.getCaseById(id);
       if (!mounted) return;
@@ -159,6 +184,8 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
       );
     } catch (_) {
       if (mounted) dakMessage(context, 'मुकदमा नहीं खुला।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
