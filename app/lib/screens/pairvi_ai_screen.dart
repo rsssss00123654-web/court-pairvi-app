@@ -10,6 +10,8 @@ import 'package:pdfrx/pdfrx.dart';
 import '../models/person_details.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_fallback.dart';
+import '../services/pairvi_ai_fusion.dart';
+import 'pairvi_ai_policy_editor.dart';
 import '../services/pairvi_ai_context.dart';
 import '../ui/app_actions.dart';
 import '../utils/pdf_ocr_document.dart';
@@ -42,6 +44,7 @@ class _AiRequest {
     required List<PairviAiAttachment> attachments,
     required List<PairviAiHistoryTurn> history,
     this.localPlan,
+    this.policy,
   }) : attachments = List.unmodifiable(attachments),
        history = List.unmodifiable(history);
   final String instruction;
@@ -50,6 +53,7 @@ class _AiRequest {
   final List<PairviAiAttachment> attachments;
   final List<PairviAiHistoryTurn> history;
   final PairviAiPlan? localPlan;
+  final PairviAiPolicy? policy;
 }
 
 class _AiTurn {
@@ -61,6 +65,11 @@ class _AiTurn {
   String message = '';
   String providerLabel = 'Gemini';
   final opened = <int>{};
+  PairviAiPolicy? executionPolicy;
+  PairviFusionResult? fusion;
+  List<PairviProviderResult> sourceResults = const [];
+  List<String> providerNotes = const [];
+  PairviProviderResult? recheck;
 }
 
 /// A session-only conversation. Form context stays on the phone; only explicit
@@ -110,6 +119,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
   String _notice = '', _language = 'hi-IN';
   PairviAiCancellation? _cancellation;
   _AiTurn? _activeTurn;
+  PairviAiPolicy? _nextPolicy;
 
   bool get _disabled => _busy || _listening;
   PairviAiContext get _context =>
@@ -496,13 +506,15 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     }
   }
 
-  Future<bool> _consent(_AiRequest request, {PairviFallbackProvider? fallback}) async {
+  Future<bool> _consent(_AiRequest request, {PairviFallbackProvider? fallback,
+    bool verification = false, String? modelLabel}) async {
     var checked = false;
     return await showDialog<bool>(
           context: context,
           builder: (ctx) => StatefulBuilder(
             builder: (ctx, update) => AlertDialog(
-              title: Text(fallback == null ? 'Gemini को भेजने की अनुमति' :
+              title: Text(verification ? '${modelLabel ?? "AI"} से अतिरिक्त जाँच की अनुमति' :
+                  fallback == null ? 'Gemini को भेजने की अनुमति' :
                   '${fallback.label} को भेजने की अलग अनुमति'),
               content: SingleChildScrollView(
                 child: Column(
@@ -511,7 +523,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   children: [
                     Text(fallback == null
                       ? 'चुना निर्देश और दस्तावेज सीधे Google के सर्वर पर जाएँगे। Free API पर इनका उपयोग सेवा सुधार में हो सकता है। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।'
-                      : 'पिछली AI सेवा उपलब्ध नहीं है। वही निर्देश, चुने दस्तावेज़ों के चित्र और बातचीत का संदर्भ ${fallback.label} को भेजा जाएगा। अलग डेटा नीति और quota लागू हैं। केवल पूरी तरह पहचान-रहित सामग्री भेजें। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।'),
+                      : 'चुना निर्देश, दस्तावेज़ों के चित्र और बातचीत का संदर्भ ${fallback.label} को भेजा जाएगा। अलग डेटा नीति और quota लागू हैं। केवल पूरी तरह पहचान-रहित सामग्री भेजें। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।'),
+                    if (verification) const Text('यह एक स्वतंत्र पुनःजाँच है, अलग अनुरोध गिना जाएगा। पुराने AI परिणाम को प्रमाण नहीं माना जाएगा।'),
                     if (request.history.isNotEmpty)
                       Text(
                         'इसी बातचीत के ${request.history.length} पिछले संदेश भी संदर्भ में जाएँगे।',
@@ -603,10 +616,12 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       attachments: cloud ? _documents : const [],
       history: history,
       localPlan: cloud ? null : local,
+      policy: _nextPolicy,
     );
     final turn = _AiTurn(_nextId++, request);
     setState(() {
       _turns.add(turn);
+      if (cloud) _nextPolicy = null;
       _instruction.clear();
       _notice = '';
     });
@@ -626,6 +641,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       turn.status = _TurnStatus.waiting;
       turn.message = '';
       turn.plan = null;
+      turn.fusion = null;
+      turn.sourceResults = const [];
+      turn.providerNotes = const [];
+      turn.recheck = null;
     });
     bool current() =>
         mounted && generation == _requestGeneration && !token.isCancelled;
@@ -642,77 +661,138 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           form: widget.form,
           eventKind: widget.eventKind,
         );
+        final policy = turn.executionPolicy ?? request.policy ??
+            await PairviAiPolicySettings.read(store: widget.settingsStore);
+        if (!current()) return;
+        turn.executionPolicy = policy;
+        final results = <PairviProviderResult>[];
+        final notes = <String>[];
         PairviAiException? failure;
-        var accepted = false;
-        try {
-          final key = await PairviAiSettings.readKey(store: widget.settingsStore);
-          if (!current()) return;
-          if (key == null) {
-            throw const PairviAiException(
-              'AI सेटिंग्स में Gemini या fallback Key सुरक्षित करें।',
-              code: PairviAiErrorCode.missingKey,
+        final combined = policy.mode == PairviAiMode.combined;
+        Future<String?> keyFor(PairviAiProvider provider) async {
+          final alternate = provider.alternative;
+          return alternate == null
+              ? PairviAiSettings.readKey(store: widget.settingsStore)
+              : PairviFallbackSettings.read(alternate, store: widget.settingsStore);
+        }
+        Future<PairviAiPlan> invoke(PairviAiProvider provider, String key) async {
+          final alternate = provider.alternative;
+          token.throwIfCancelled();
+          if (alternate == null) {
+            return PairviAiClient.propose(
+              apiKey: key, instruction: request.instruction,
+              attachments: request.attachments, history: request.history,
+              cancellation: token, caseOnly: widget.caseOnly, form: widget.form,
+              eventKind: widget.eventKind, store: widget.settingsStore,
+              transport: widget.transport,
             );
           }
-          if (!await _consent(request)) {
-            if (current()) setState(() {
+          return PairviFallbackClient.propose(
+            provider: alternate, apiKey: key, instruction: request.instruction,
+            attachments: request.attachments, history: request.history,
+            cancellation: token, caseOnly: widget.caseOnly, form: widget.form,
+            eventKind: widget.eventKind, store: widget.settingsStore,
+            transport: widget.transport,
+          );
+        }
+
+        for (final provider in policy.providers) {
+          if (!current()) return;
+          final label = provider.labelFor(request.attachments);
+          if (!provider.supports(request.attachments)) {
+            notes.add('$label: दस्तावेज़ की सीमा समर्थित नहीं।');
+            failure ??= const PairviAiException('चुना AI इस दस्तावेज़ को नहीं पढ़ सकता।',
+              code: PairviAiErrorCode.requestRejected);
+            continue;
+          }
+          final key = await keyFor(provider);
+          if (!current()) return;
+          if (key == null) {
+            notes.add('$label: API Key नहीं है।');
+            failure ??= const PairviAiException('चुने AI की API Key सुरक्षित करें।',
+              code: PairviAiErrorCode.missingKey);
+            continue;
+          }
+          if (!await _consent(request, fallback: provider.alternative)) {
+            if (!current()) return;
+            if (combined) {
+              notes.add('$label: अनुमति नहीं मिली।');
+              continue;
+            }
+            setState(() {
               turn.status = _TurnStatus.stopped;
               turn.message = 'भेजना रद्द किया गया।';
             });
             return;
           }
           if (!current()) return;
-          setState(() => turn.providerLabel = 'Gemini');
-          plan = await PairviAiClient.propose(
-            apiKey: key,
-            instruction: request.instruction,
-            attachments: request.attachments,
-            history: request.history,
-            cancellation: token,
-            caseOnly: widget.caseOnly,
-            form: widget.form,
-            eventKind: widget.eventKind,
-            store: widget.settingsStore,
-            transport: widget.transport,
-          );
-          accepted = true;
-        } on PairviAiException catch (e) {
-          if (!PairviFallbackSettings.eligible(e.code)) rethrow;
-          failure = e;
-        }
-        if (!accepted) {
-          for (final provider in PairviFallbackProvider.values) {
+          setState(() => turn.providerLabel = label);
+          try {
+            final value = await invoke(provider, key);
             if (!current()) return;
-            if (!provider.supports(request.attachments)) continue;
-            final key = await PairviFallbackSettings.read(provider, store: widget.settingsStore);
+            results.add(PairviProviderResult(provider, value));
+            notes.add('$label: परिणाम प्राप्त।');
+            if (!combined) { plan = value; break; }
+          } on PairviAiException catch (e) {
             if (!current()) return;
-            if (key == null) continue;
-            if (!await _consent(request, fallback: provider)) {
-              if (current()) setState(() {
-                turn.status = _TurnStatus.stopped;
-                turn.message = 'Fallback AI को भेजना रद्द किया गया।';
-              });
-              return;
-            }
-            if (!current()) return;
-            setState(() => turn.providerLabel = provider.labelFor(request.attachments));
-            try {
-              plan = await PairviFallbackClient.propose(
-                provider: provider, apiKey: key,
-                instruction: request.instruction,
-                attachments: request.attachments,
-                history: request.history, cancellation: token,
-                caseOnly: widget.caseOnly, form: widget.form,
-                eventKind: widget.eventKind, store: widget.settingsStore,
-                transport: widget.transport,
-              );
-              accepted = true;
+            failure = e;
+            notes.add('$label: ${e.message}');
+            if (e.code == PairviAiErrorCode.cancelled ||
+                e.code == PairviAiErrorCode.localLimit ||
+                e.code == PairviAiErrorCode.storage ||
+                e.code == PairviAiErrorCode.settingsChanged) {
+              if (results.isEmpty) rethrow;
               break;
-            } on PairviAiException catch (e) {
-              if (!PairviFallbackSettings.eligible(e.code)) rethrow;
-              failure = e;
+            }
+            // A safety block or invalid/rejected payload must not trigger an
+            // automatic reroute. Combined providers were explicitly chosen,
+            // but stop the remaining calls on these failures as well.
+            if (!PairviFallbackSettings.eligible(e.code)) {
+              if (results.isEmpty) rethrow;
+              break;
+            }
+            if (policy.mode == PairviAiMode.single) rethrow;
+          }
+        }
+        if (combined && results.isNotEmpty) {
+          var fusion = PairviAiFusion.combine(results, form: widget.form);
+          if (policy.deepVerify && fusion.hasConflict && current()) {
+            // An independent second read of one already selected successful
+            // source. Do not send previous proposals or add a second vote.
+            final verifier = results.first.provider;
+            final key = await keyFor(verifier);
+            if (!current()) return;
+            if (key != null && await _consent(request,
+                fallback: verifier.alternative, verification: true,
+                modelLabel: verifier.labelFor(request.attachments))) {
+              if (!current()) return;
+              try {
+                final verified = await invoke(verifier, key);
+                if (!current()) return;
+                final index = results.indexWhere((r) => r.provider == verifier);
+                // Keep both passes visible if they differ. Rechecking cannot
+                // silently erase an original conflicting field or give two votes.
+                final comparison = PairviAiFusion.compareRecheck(
+                  results[index].plan, verified);
+                notes.add('${verifier.label}: अतिरिक्त जाँच — ${comparison ? "पहले परिणाम के समान" : "अलग परिणाम; मूल प्रस्तावों की पुष्टि जरूरी"}।');
+                turn.recheck = PairviProviderResult(verifier, verified);
+              } on PairviAiException catch (e) {
+                if (!current()) return;
+                notes.add('अतिरिक्त जाँच: ${e.message}');
+              }
+            } else {
+              notes.add('अतिरिक्त जाँच नहीं भेजी गई।');
             }
           }
-          if (!accepted) throw failure!;
+          fusion = PairviAiFusion.combine(results, form: widget.form);
+          turn.fusion = fusion;
+          plan = fusion.plan;
+          turn.providerLabel = 'संयुक्त AI · ${results.length}/${policy.providers.length}';
+        }
+        turn.providerNotes = List.unmodifiable(notes);
+        turn.sourceResults = List.unmodifiable(results);
+        if (plan == null) {
+          throw failure ?? const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
         }
       } else {
         plan = request.localPlan;
@@ -1189,10 +1269,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 size: 18,
               ),
               const SizedBox(width: 6),
-              Text(
+              Flexible(child: Text(
                 turn.request.cloud ? turn.providerLabel : 'फोन पर',
                 style: Theme.of(context).textTheme.labelLarge,
-              ),
+              )),
               if (turn.request.history.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 const Flexible(child: Text('पिछले संदर्भ के साथ')),
@@ -1270,6 +1350,22 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     );
   }
 
+  Future<void> _chooseRequestPolicy() async {
+    if (_disabled) return;
+    try {
+      final initial = _nextPolicy ?? await PairviAiPolicySettings.read(store: widget.settingsStore);
+      if (!mounted || _disabled) return;
+      final selected = await Navigator.of(context).push<PairviAiPolicy>(
+        MaterialPageRoute(builder: (_) => PairviPolicyEditor(
+          initial: initial, persist: false, store: widget.settingsStore,
+        )),
+      );
+      if (mounted && selected != null) setState(() => _nextPolicy = selected);
+    } on PairviAiException catch (e) {
+      if (mounted) setState(() => _notice = e.message);
+    }
+  }
+
   Widget _composer() {
     return Material(
       elevation: 3,
@@ -1281,6 +1377,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_nextPolicy != null)
+                Text('अगला AI अनुरोध: ${_nextPolicy!.mode.label}', style: Theme.of(context).textTheme.bodySmall),
               if (_documents.isNotEmpty)
                 SizedBox(
                   height: 56,
@@ -1408,6 +1506,12 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       appBar: AppBar(
         title: const Text('Pairvi AI'),
         actions: [
+          IconButton(
+            key: const ValueKey('pairvi-ai-request-mode'),
+            tooltip: _nextPolicy == null ? 'अगले अनुरोध का AI मोड' : _nextPolicy!.mode.label,
+            icon: const Icon(Icons.tune),
+            onPressed: _disabled ? null : _chooseRequestPolicy,
+          ),
           IconButton(
             key: const ValueKey('pairvi-ai-new-chat'),
             tooltip: 'नई बातचीत',
