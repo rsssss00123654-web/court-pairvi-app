@@ -15,7 +15,7 @@ enum PairviAiMode {
 }
 
 enum PairviAiProvider {
-  gemini, groq, openRouter, cloudflare, custom1, custom2;
+  gemini, groq, openRouter, cloudflare, custom1, custom2, chatgpt;
 
   bool get isCustom => this == custom1 || this == custom2;
 
@@ -26,6 +26,7 @@ enum PairviAiProvider {
     cloudflare => 'Cloudflare Workers AI',
     custom1 => 'Custom AI 1',
     custom2 => 'Custom AI 2',
+    chatgpt => 'ChatGPT (plan)',
   };
   PairviFallbackProvider? get alternative => switch (this) {
     gemini => null,
@@ -34,6 +35,7 @@ enum PairviAiProvider {
     cloudflare => PairviFallbackProvider.cloudflare,
     custom1 => PairviFallbackProvider.custom1,
     custom2 => PairviFallbackProvider.custom2,
+    chatgpt => null,
   };
   bool supports(List<PairviAiAttachment> files) =>
       alternative?.supports(files) ?? true;
@@ -47,7 +49,10 @@ class PairviAiPolicy {
     this.mode = PairviAiMode.fallback,
     this.single = PairviAiProvider.gemini,
     this.order = PairviAiProvider.values,
-    this.combined = PairviAiProvider.values,
+    // Existing combined defaults stay unchanged until ChatGPT is explicitly selected.
+    this.combined = const [PairviAiProvider.gemini, PairviAiProvider.groq,
+      PairviAiProvider.openRouter, PairviAiProvider.cloudflare,
+      PairviAiProvider.custom1, PairviAiProvider.custom2],
     this.deepVerify = false,
     this.parallel = false,
   });
@@ -119,6 +124,12 @@ class PairviAiPolicy {
       if (combined.length == builtIns.length && combined.toSet().containsAll(builtIns)) {
         combined = List.unmodifiable([...combined, PairviAiProvider.custom1, PairviAiProvider.custom2]);
       }
+    }
+    // v2: new provider is last in fallback, never silently added to a
+    // saved combined subset. All outbound destinations still require consent.
+    if (order.length == PairviAiProvider.values.length - 1 &&
+        !order.contains(PairviAiProvider.chatgpt)) {
+      order = List.unmodifiable([...order, PairviAiProvider.chatgpt]);
     }
     if (order.length != PairviAiProvider.values.length) {
       throw const FormatException('AI order');

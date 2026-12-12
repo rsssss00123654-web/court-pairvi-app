@@ -9,6 +9,8 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../models/person_details.dart';
 import '../services/pairvi_ai.dart';
+import '../services/chatgpt_plan_service.dart';
+import 'chatgpt_conversation_screen.dart';
 import '../services/pairvi_ai_scan_upload.dart';
 import '../services/pairvi_ai_fallback.dart';
 import '../services/pairvi_ai_fusion.dart';
@@ -94,6 +96,7 @@ class PairviAiScreen extends StatefulWidget {
     this.aiContext,
     this.settingsStore,
     this.transport,
+    this.chatGptService,
     this.initialAttachments = const [],
   });
   final bool caseOnly;
@@ -106,6 +109,7 @@ class PairviAiScreen extends StatefulWidget {
   final PairviAiContext? aiContext;
   final PairviAiSettingsStore? settingsStore;
   final PairviAiTransport? transport;
+  final ChatGptPlanService? chatGptService;
   final List<PairviAiAttachment> initialAttachments;
 
   @override
@@ -586,6 +590,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     List<PairviAiProvider> providers,
     Map<PairviAiProvider, PairviCustomAiConfig> customConfigs,
     List<PairviAiProvider> textReviewers,
+    ChatGptPlanSelection? chatGptSelection,
   ) async {
     final hasPdf = request.attachments.any((d) => d.mimeType == 'application/pdf');
     return await showDialog<bool>(
@@ -608,6 +613,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               for (final p in textReviewers)
                 Text('${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n'
                     '${customConfigs[p]!.endpoint}\nसिर्फ निकाला गया टेक्स्ट और उद्धरण; मूल फोटो/PDF नहीं। स्वतंत्र OCR प्रमाण नहीं।'),
+              if (providers.contains(PairviAiProvider.chatgpt)) ...[
+                Text('ChatGPT मॉडल: ${chatGptSelection?.model ?? ""}'),
+                const Text('यह अनुरोध, चुने दस्तावेज़ और दिखाया गया संदर्भ OpenAI को भेजा जाएगा। उपयोग आपके चुने ChatGPT प्लान की सीमा में गिना जाएगा।'),
+              ],
               if (request.history.isNotEmpty)
                 Text('संदर्भ: ${request.history.length} पिछले संदेश'),
               for (final doc in request.attachments)
@@ -744,7 +753,13 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         String labelFor(PairviAiProvider p) => customConfigs.containsKey(p)
             ? '${p.label} · ${customConfigs[p]!.name}' : p.labelFor(request.attachments);
         bool stopFurther = false;
+        ChatGptPlanSelection? chatGptSelection;
         Future<String?> keyFor(PairviAiProvider provider) async {
+          if (provider == PairviAiProvider.chatgpt) {
+            chatGptSelection = await ChatGptPlanSelection.read(store: widget.settingsStore);
+            // Non-secret registration ID, not an API key or access token.
+            return chatGptSelection?.id;
+          }
           final alternate = provider.alternative;
           return alternate == null
               ? PairviAiSettings.readKey(store: widget.settingsStore)
@@ -753,6 +768,19 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         Future<PairviAiPlan> invoke(PairviAiProvider provider, String key) async {
           final alternate = provider.alternative;
           token.throwIfCancelled();
+          if (provider == PairviAiProvider.chatgpt) {
+            final selected = chatGptSelection;
+            if (selected == null || selected.id != key) {
+              throw const PairviAiException('ChatGPT चयन बदल गया है।',
+                code: PairviAiErrorCode.settingsChanged);
+            }
+            return (widget.chatGptService ?? ChatGptPlanService.instance).propose(
+              selection: selected, instruction: request.instruction,
+              attachments: request.attachments, history: request.history,
+              cancellation: token, caseOnly: widget.caseOnly, form: widget.form,
+              eventKind: widget.eventKind, store: widget.settingsStore,
+            );
+          }
           if (alternate == null) {
             return PairviAiClient.propose(
               apiKey: key, instruction: request.instruction,
@@ -806,9 +834,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           final key = customConfigs[provider]?.apiKey ?? await keyFor(provider);
           if (!current()) return;
           if (key == null) {
-            notes.add('$label: API Key नहीं है।');
-            failure ??= const PairviAiException('चुने AI की API Key सुरक्षित करें।',
-              code: PairviAiErrorCode.missingKey);
+            final message = provider == PairviAiProvider.chatgpt
+                ? 'ChatGPT सेटिंग्स में अकाउंट और मॉडल जाँचकर सुरक्षित करें।'
+                : 'चुने AI की API Key सुरक्षित करें।';
+            notes.add('$label: $message');
+            failure ??= PairviAiException(message, code: PairviAiErrorCode.missingKey);
             continue;
           }
           configured[provider] = key;
@@ -816,7 +846,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         if (configured.isEmpty) {
           throw failure ?? const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
         }
-        if (!await _confirmCloudSend(request, policy, configured.keys.toList(), customConfigs, textReviewers)) {
+        if (!await _confirmCloudSend(request, policy, configured.keys.toList(), customConfigs, textReviewers, chatGptSelection)) {
           if (current()) setState(() {
             turn.status = _TurnStatus.stopped;
             turn.message = 'भेजना रद्द किया गया।';
@@ -1734,8 +1764,19 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             PopupMenuButton<String>(
               tooltip: 'अन्य विकल्प',
               enabled: !_disabled,
-              onSelected: _quickAction,
+              onSelected: (value) {
+                if (value == 'chatgpt.conversation') {
+                  Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) => const ChatGptConversationScreen()));
+                } else {
+                  _quickAction(value);
+                }
+              },
               itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'chatgpt.conversation',
+                  child: Text('ChatGPT से बातचीत'),
+                ),
                 const PopupMenuItem(
                   value: 'backup.open',
                   child: Text('बैकअप खोलें'),
