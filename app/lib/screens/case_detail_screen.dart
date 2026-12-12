@@ -12,6 +12,7 @@ import '../models/case_model.dart';
 import 'case_hearing_editor_dialog.dart';
 import 'case_witness_editor_dialog.dart';
 import 'witness_history_screen.dart';
+import 'dak_screen.dart';
 import '../models/case_audit_timeline_item.dart';
 import '../models/case_checklist_item.dart';
 import '../services/attachment_vault_service.dart';
@@ -1476,6 +1477,18 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   Widget _buildAttachmentsTab() => ListView(
     padding: const EdgeInsets.all(12),
     children: [
+      OutlinedButton.icon(
+        key: const ValueKey('case.linked-dak'),
+        onPressed: widget.caseItem.id == null ? null : () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => DakScreen(
+            caseId: widget.caseItem.id,
+            onDataChanged: widget.onUpdated,
+          )),
+        ),
+        icon: const Icon(Icons.markunread_mailbox_outlined),
+        label: const Text('इस मुकदमे से जुड़ी डाक'),
+      ),
+      const SizedBox(height: 10),
       if (!_isReadOnly)
         Row(
           children: [

@@ -1,5 +1,6 @@
 import '../utils/legal_alias_parser.dart';
 import '../models/person_details.dart';
+import '../models/dak_record.dart';
 import 'pairvi_ai.dart';
 
 /// Local validation between proposal review and an editable form. No writes.
@@ -36,6 +37,23 @@ class PairviAiFormPolicy {
     }
     final allowed = PairviAiRegistry.editableFields(form)
         .intersection(allowedFields ?? PairviAiRegistry.editableFields(form));
+    if (form == PairviAiForm.dak) {
+      final selectedCategory = selected.value('dak_category');
+      final originalCategory = original.value('dak_category');
+      if (selectedCategory.isNotEmpty && selectedCategory != originalCategory) {
+        throw const PairviAiException(
+          'डाक की श्रेणी का प्रस्ताव बदल गया। फिर से जाँचें।',
+        );
+      }
+      final category = DakCategory.values
+          .where((c) => c.name == originalCategory)
+          .firstOrNull;
+      if (category != null) {
+        allowed.removeWhere(
+          (key) => key != 'dak_category' && !category.fieldKeys.contains(key),
+        );
+      }
+    }
     final values = <PairviAiValue>[];
     for (final field in selected.fields) {
       if (!allowed.contains(field.key)) continue;

@@ -18,6 +18,7 @@ import 'pairvi_ai_policy_editor.dart';
 import '../services/pairvi_ai_context.dart';
 import '../ui/app_actions.dart';
 import '../utils/pdf_ocr_document.dart';
+import '../utils/dak_page_selection.dart';
 import 'ocr_photo_review.dart';
 import 'pairvi_ai_settings_screen.dart';
 
@@ -25,9 +26,14 @@ export 'pairvi_ai_settings_screen.dart';
 
 /// A reviewed subset, retaining the full proposal for case-identity checks.
 class PairviAiSelection {
-  const PairviAiSelection(this.original, this.selected, {required this.cloud});
+  const PairviAiSelection(this.original, this.selected, {
+    required this.cloud, this.sourceLabels = const {},
+  });
   final PairviAiCase original, selected;
   final bool cloud;
+  /// Captured from the exact request attachment snapshot, never sent to AI.
+  /// Global evidence page -> original document/page display label.
+  final Map<int, String> sourceLabels;
 }
 
 class PairviAiScreenResult {
@@ -90,6 +96,7 @@ class PairviAiScreen extends StatefulWidget {
     this.aiContext,
     this.settingsStore,
     this.transport,
+    this.chatGptService,
     this.initialAttachments = const [],
   });
   final bool caseOnly;
@@ -102,6 +109,7 @@ class PairviAiScreen extends StatefulWidget {
   final PairviAiContext? aiContext;
   final PairviAiSettingsStore? settingsStore;
   final PairviAiTransport? transport;
+  final ChatGptPlanService? chatGptService;
   final List<PairviAiAttachment> initialAttachments;
 
   @override
@@ -342,6 +350,19 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         if (path == null)
           throw const PairviAiException('चुनी PDF उपलब्ध नहीं है।');
         final file = File(path);
+        if (widget.form == PairviAiForm.dak) {
+          final pages = await _chooseDakPdfPages(file);
+          if (!mounted) return;
+          if (pages == null) continue;
+          final attachment = await PairviAiScanUpload.pdfSubset(
+            name: 'PDF $_nextDocumentNumber', file: file, selectedPages: pages,
+            existing: _documents, isCancelled: () => !mounted,
+          );
+          if (!mounted) return;
+          _addDocument(attachment);
+          _nextDocumentNumber++;
+          continue;
+        }
         final length = await file.length();
         if (length < 5 || length > PairviAiClient.maxFileBytes) {
           throw const PairviAiException(
@@ -386,6 +407,63 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         setState(() => _notice = 'PDF नहीं खुली या पासवर्ड सुरक्षित है।');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<List<int>?> _chooseDakPdfPages(File file) async {
+    if (await file.length() > PdfOcrDocument.maxFileBytes) {
+      throw const PairviAiException('स्रोत PDF का आकार 20 MB तक होना चाहिए।');
+    }
+    await pdfrxFlutterInitialize();
+    PdfDocument? pdf;
+    late final int count;
+    try {
+      pdf = await PdfDocument.openFile(file.path);
+      if (pdf.isEncrypted || pdf.pages.isEmpty) {
+        throw const PairviAiException('बिना पासवर्ड वाली PDF चुनें।');
+      }
+      count = pdf.pages.length;
+    } finally {
+      await pdf?.dispose();
+    }
+    if (!mounted) return null;
+    final remaining = PairviAiClient.maxDocumentPages -
+        _documents.fold<int>(0, (total, document) => total + document.pages);
+    if (remaining < 1) throw const PairviAiException('AI पृष्ठ सीमा पूरी हो गई है।');
+    final form = GlobalKey<FormState>();
+    final controller = TextEditingController();
+    try {
+      return await showDialog<List<int>>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('AI के लिए PDF पृष्ठ चुनें'),
+          content: SingleChildScrollView(child: Form(key: form, child: Column(mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('कुल $count पृष्ठ। अधिकतम $remaining पृष्ठ चुनें। केवल चुने पृष्ठों की स्थानीय प्रति बनेगी।'),
+              TextFormField(controller: controller,
+                key: const ValueKey('pairvi-ai-dak-pages'),
+                decoration: const InputDecoration(labelText: 'पृष्ठ, जैसे 1-2, 21'),
+                validator: (value) {
+                  try {
+                    final pages = parseDakPages(value ?? '', pageCount: count);
+                    if (pages.length > remaining) return 'अधिकतम $remaining पृष्ठ चुनें।';
+                    return null;
+                  } on FormatException catch (error) { return error.message; }
+                }),
+              const Text('इसके बाद प्रति देख सकते हैं। AI को भेजने की पुष्टि अलग से होगी।'),
+            ]))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+            FilledButton(onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(ctx, parseDakPages(controller.text, pageCount: count));
+              }
+            }, child: const Text('प्रति बनाएँ')),
+          ],
+        ),
+      );
+    } finally {
+      WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
     }
   }
 
@@ -453,7 +531,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final source = _source(documents, page);
     return source == null
         ? 'मूल पृष्ठ $page'
-        : '${source.$1.name} · पृष्ठ ${source.$2}';
+        : '${source.$1.name} · ${source.$1.sourcePages.isEmpty ? 'पृष्ठ' : 'मूल पृष्ठ'} ${source.$1.originalPage(source.$2)}';
   }
 
   Future<void> _previewSource(
@@ -483,7 +561,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('${doc.name} · पृष्ठ $page'),
+          title: Text('${doc.name} · ${doc.sourcePages.isEmpty ? 'पृष्ठ' : 'मूल पृष्ठ'} ${doc.originalPage(page)}'),
           content: SizedBox(
             width: 600,
             height: MediaQuery.sizeOf(ctx).height * .5,
@@ -537,14 +615,15 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     '${customConfigs[p]!.endpoint}\nसिर्फ निकाला गया टेक्स्ट और उद्धरण; मूल फोटो/PDF नहीं। स्वतंत्र OCR प्रमाण नहीं।'),
               if (providers.contains(PairviAiProvider.chatgpt)) ...[
                 Text('ChatGPT मॉडल: ${chatGptSelection?.model ?? ""}'),
-                const Text('ChatGPT आपके चुने प्लान की उपयोग सीमा से चलेगा। केवल काल्पनिक या पहचान-रहित रिकॉर्ड भेजें। फोटो/PDF OpenAI को भेजे जाएँगे; पहले संवेदनशील जानकारी हटाएँ।'),
+                const Text('यह अनुरोध, चुने दस्तावेज़ और दिखाया गया संदर्भ OpenAI को भेजा जाएगा। उपयोग आपके चुने ChatGPT प्लान की सीमा में गिना जाएगा।'),
               ],
               if (request.history.isNotEmpty)
                 Text('संदर्भ: ${request.history.length} पिछले संदेश'),
               for (final doc in request.attachments)
-                Text('${doc.name} · ${doc.pages} पृष्ठ'),
+                Text('${doc.name} · ${doc.pages} पृष्ठ${doc.sourcePages.isEmpty ? '' : ' · मूल पृष्ठ ${doc.sourcePages.join(', ')}'}'),
               if (hasPdf && providers.contains(PairviAiProvider.gemini))
-                const Text('Gemini: मूल PDF'),
+                Text(request.attachments.any((doc) => doc.sourcePages.isNotEmpty)
+                  ? 'Gemini: चुने पृष्ठों की PDF प्रति' : 'Gemini: मूल PDF'),
               if (hasPdf && providers.contains(PairviAiProvider.groq))
                 const Text('Groq: PDF के पृष्ठों के चित्र'),
               if (policy.mode == PairviAiMode.combined && policy.deepVerify)
@@ -695,7 +774,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               throw const PairviAiException('ChatGPT चयन बदल गया है।',
                 code: PairviAiErrorCode.settingsChanged);
             }
-            return ChatGptPlanService.instance.propose(
+            return (widget.chatGptService ?? ChatGptPlanService.instance).propose(
               selection: selected, instruction: request.instruction,
               attachments: request.attachments, history: request.history,
               cancellation: token, caseOnly: widget.caseOnly, form: widget.form,
@@ -847,7 +926,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 // Keep both passes visible if they differ. Rechecking cannot
                 // silently erase an original conflicting field or give two votes.
                 final comparison = PairviAiFusion.compareRecheck(
-                  results[index].plan, verified);
+                  results[index].plan, verified, form: widget.form);
                 notes.add('${verifier.label}: अतिरिक्त जाँच — ${comparison ? "पहले परिणाम के समान" : "अलग परिणाम; मूल प्रस्तावों की पुष्टि जरूरी"}।');
                 turn.recheck = PairviProviderResult(verifier, verified);
               } on PairviAiException catch (e) {
@@ -1067,6 +1146,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     const Text(
                       'इस फॉर्म में एक साक्षी चुनें। अन्य साक्षियों के लिए अलग फॉर्म खोलें।',
                     ),
+                  if (widget.form == PairviAiForm.dak)
+                    const Text(
+                      'एक पृष्ठ की एक डाक चुनें। मूल स्रोत, श्रेणी और व्यक्ति की भूमिका मिलाएँ। एक पृष्ठ में कई पत्र हों तो फोटो काटकर एक पत्र चुनें। अगले पृष्ठ की जानकारी अलग जाँचें।',
+                    ),
                   if (item.value('event_witness_name').isNotEmpty)
                     Text('संबंधित साक्षी: ${item.value('event_witness_name')}'),
                   if (item.value('event_kind').isNotEmpty)
@@ -1166,6 +1249,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                           [for (final i in selectedPeople) people[i]],
                         ),
                         cloud: turn.request.cloud,
+                        sourceLabels: Map.unmodifiable({
+                          for (final i in selectedFields)
+                            if (fields[i].page > 0) fields[i].page:
+                                _sourceLabel(turn.request.attachments, fields[i].page),
+                        }),
                       ),
                     )
                   : null,

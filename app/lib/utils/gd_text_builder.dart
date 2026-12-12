@@ -1,0 +1,162 @@
+import '../models/dak_record.dart';
+
+/// Local, deterministic GD wording. The approved information is the source of
+/// truth; generating a new draft never reads notes, linked cases or AI state.
+class GdTextBuilder {
+  static const maxInformationChars = DakRecord.maxInformationLength;
+  static const maxBodyChars = 200000;
+  static const maxItems = 100;
+
+  /// Keep canonical information byte-for-byte at the Dart string level,
+  /// including punctuation, spacing and newlines entered by the operator.
+  static String information(DakRecord record) {
+    final information = record.informationText;
+    if (information.length > maxInformationChars) {
+      throw const FormatException('डाक की सूचना 20,000 अक्षरों तक रखें।');
+    }
+    return information.trim().isNotEmpty ? information : fromFields(record);
+  }
+
+  /// An editable fallback using only explicitly filled category fields. A
+  /// category-only sentence remains useful when source details are absent.
+  static String fromFields(DakRecord record) {
+    String value(String key) {
+      if (!record.category.fieldKeys.contains(key)) return '';
+      final raw = record.value(key);
+      if (raw.length > 2000) {
+        throw const FormatException(
+          'डाक के किसी फील्ड की जानकारी बहुत लंबी है।',
+        );
+      }
+      return raw.trim();
+    }
+
+    final parts = <String>[];
+    void add(String label, String key) {
+      final text = value(key);
+      if (text.isNotEmpty) parts.add('$label $text');
+    }
+
+    void courtAndCase({bool caseNumber = false}) {
+      add('न्यायालय', 'court_name');
+      if (caseNumber) add('मुकदमा संख्या', 'case_no');
+      add('अपराध संख्या', 'crime_no');
+      add('धारा', 'sections');
+    }
+
+    switch (record.category) {
+      case DakCategory.surrenderApplication:
+        parts.add('प्रार्थना पत्र आत्मसमर्पण');
+        courtAndCase();
+        add('आवेदक', 'applicant_name');
+      case DakCategory.surrenderNotice:
+        parts.add('सूचना आत्मसमर्पण');
+        courtAndCase();
+        add('आवेदक', 'applicant_name');
+      case DakCategory.highCourt:
+        parts.add('उच्च न्यायालय से संबंधित पत्र');
+        add('अपील संख्या', 'appeal_no');
+        add('पक्षकार', 'parties');
+        add('विपक्षी', 'opponent_name');
+      case DakCategory.mediation:
+        parts.add('मध्यस्थता केन्द्र का नोटिस');
+        add('न्यायालय', 'court_name');
+        add('प्राप्तकर्ता', 'recipient_name');
+        add('पिता:', 'father_name');
+        add('पता', 'address');
+      case DakCategory.suretyVerification:
+        parts.add('जमानतदार सत्यापन');
+        courtAndCase();
+        add('अभियुक्त', 'accused_name');
+        add('जमानतदार', 'surety_name');
+      case DakCategory.witnessSummons:
+        parts.add('साक्षी सम्मन');
+        courtAndCase(caseNumber: true);
+        add('पक्षकार', 'parties');
+        add('साक्षी', 'recipient_name');
+        add('पिता:', 'father_name');
+        add('पता', 'address');
+      case DakCategory.anticipatoryBail:
+        parts.add('अग्रिम जमानत से संबंधित पत्र');
+        courtAndCase();
+        add('आवेदक', 'applicant_name');
+      case DakCategory.application1734:
+        parts.add('धारा 173(4) प्रार्थना पत्र');
+        final name = value('applicant_name');
+        final father = value('father_name');
+        final address = value('address');
+        final opponents = value('opponent_name');
+        final opponentAddress = value('opponent_address');
+        final claimant = <String>[
+          if (name.isNotEmpty) 'वादी $name',
+          if (father.isNotEmpty)
+            '${name.isEmpty ? 'वादी के ' : ''}पिता: $father',
+          if (address.isNotEmpty)
+            '${name.isEmpty ? 'वादी का ' : ''}पता $address',
+        ].join(', ');
+        final opposition = <String>[
+          if (opponents.isNotEmpty) opponents,
+          if (opponentAddress.isNotEmpty)
+            '${opponents.isEmpty ? 'विपक्षी का ' : ''}पता $opponentAddress',
+        ].join(', ');
+        if (claimant.isNotEmpty && opposition.isNotEmpty) {
+          parts.add('$claimant बनाम $opposition');
+        } else if (claimant.isNotEmpty) {
+          parts.add(claimant);
+        } else if (opposition.isNotEmpty) {
+          parts.add(opponents.isEmpty ? opposition : 'विपक्षी $opposition');
+        }
+      case DakCategory.vehicleRelease:
+        // The category alone cannot establish whether this is an application
+        // or a court order. Exact document wording belongs in informationText.
+        parts.add('वाहन रिलीज़');
+        add('वाहन संख्या', 'vehicle_no');
+        add('आवेदक', 'applicant_name');
+      case DakCategory.other:
+        parts.add('अन्य डाक');
+        add('विषय', 'subject');
+        add('न्यायालय', 'court_name');
+        add('प्राप्तकर्ता', 'recipient_name');
+    }
+
+    // A generic work deadline is not a hearing date, including legacy records
+    // whose category acquired an optional hearing-date field later.
+    final date = value('next_date');
+    if (record.category.fieldKeys.contains('next_date') &&
+        DakRecord.validDate(date)) {
+      parts.add(
+        'तारीख पेशी ${date.substring(8, 10)}-${date.substring(5, 7)}-${date.substring(0, 4)}',
+      );
+    }
+    final result = '${parts.join(', ')}।';
+    if (result.length > maxInformationChars) {
+      throw const FormatException('डाक की सूचना 20,000 अक्षरों तक रखें।');
+    }
+    return result;
+  }
+
+  /// Join immutable source snapshots without numbering, headers, trimming or
+  /// rewriting their words. Empty strings contribute no paragraph.
+  static String combine(Iterable<String> paragraphs) {
+    final result = StringBuffer();
+    var items = 0;
+    var length = 0;
+    var written = false;
+    for (final paragraph in paragraphs) {
+      if (++items > maxItems || paragraph.length > maxInformationChars) {
+        throw const FormatException(
+          'एक GD रिपोर्ट में अधिकतम 100 डाक चुनें और हर सूचना 20,000 अक्षरों तक रखें।',
+        );
+      }
+      if (paragraph.isEmpty) continue;
+      length += paragraph.length + (written ? 2 : 0);
+      if (length > maxBodyChars) {
+        throw const FormatException('GD रिपोर्ट 2,00,000 अक्षरों तक रखें।');
+      }
+      if (written) result.write('\n\n');
+      result.write(paragraph);
+      written = true;
+    }
+    return result.toString();
+  }
+}

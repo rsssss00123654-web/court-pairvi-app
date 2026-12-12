@@ -19,6 +19,10 @@ class BackupInspection {
     required this.attachmentCount,
     required this.taskCount,
     required this.auditEventCount,
+    this.dakCount = 0,
+    this.dakAttachmentCount = 0,
+    this.gdReportCount = 0,
+    this.gdItemCount = 0,
   });
 
   final String backupId;
@@ -32,6 +36,10 @@ class BackupInspection {
   final int attachmentCount;
   final int taskCount;
   final int auditEventCount;
+  final int dakCount;
+  final int dakAttachmentCount;
+  final int gdReportCount;
+  final int gdItemCount;
 }
 
 /// Versioned, per-table integrity manifest. The manifest is embedded inside
@@ -52,6 +60,11 @@ class BackupManifest {
     'pairvi_tasks',
     'case_checklist_items',
     'case_drafts',
+    'dak_records',
+    'dak_attachments',
+    'dak_sequences',
+    'gd_reports',
+    'gd_report_items',
     AuditTrailService.tableName,
   ];
 
@@ -105,7 +118,9 @@ class BackupManifest {
         payload['schemaVersion'] is! int ||
         (payload['schemaVersion'] as int) < 1 ||
         (payload['schemaVersion'] as int) > maximumSchemaVersion) {
-      throw const FormatException('बैकअप संस्करण या schema metadata अमान्य है।');
+      throw const FormatException(
+        'बैकअप संस्करण या schema metadata अमान्य है।',
+      );
     }
 
     final portableSettings = payload['portableSettings'];
@@ -122,7 +137,8 @@ class BackupManifest {
 
     final rawManifest = payload['manifest'];
     final rawTables = payload['tables'];
-    if (rawManifest is! Map || rawTables is! Map ||
+    if (rawManifest is! Map ||
+        rawTables is! Map ||
         rawManifest['format'] != format ||
         rawManifest['version'] != 1 ||
         rawManifest['backup_id'] != expectedBackupId ||
@@ -131,8 +147,14 @@ class BackupManifest {
       throw const FormatException('बैकअप manifest अमान्य है।');
     }
 
-    final attachmentRows = rawTables['case_attachments'];
-    if (attachmentRows is! List) {
+    final caseAttachments = rawTables['case_attachments'];
+    final dakAttachments = rawTables['dak_attachments'];
+    if (caseAttachments is! List ||
+        (dakAttachments != null && dakAttachments is! List)) {
+      throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
+    }
+    final attachmentRows = [...caseAttachments, ...?(dakAttachments as List?)];
+    if (attachmentRows.length > 100000) {
       throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
     }
     if (maximumAttachmentBytes < 0) {
@@ -168,7 +190,15 @@ class BackupManifest {
     for (final table in tableNames) {
       final rows = rawTables[table];
       final entry = manifestEntries[table];
-      if (rows is! List || entry is! Map ||
+      if (((table.startsWith('dak_') &&
+                  (payload['schemaVersion'] as int) < 19) ||
+              (table.startsWith('gd_') &&
+                  (payload['schemaVersion'] as int) < 20)) &&
+          rows == null &&
+          entry == null)
+        continue;
+      if (rows is! List ||
+          entry is! Map ||
           entry['record_count'] != rows.length ||
           entry['byte_length'] is! int ||
           entry['sha256'] is! String) {
@@ -189,14 +219,16 @@ class BackupManifest {
     }
 
     final allowed = tableNames.toSet();
-    if (manifestEntries.keys.any((key) => key is! String || !allowed.contains(key)) ||
+    if (manifestEntries.keys.any(
+          (key) => key is! String || !allowed.contains(key),
+        ) ||
         rawTables.keys.any((key) => key is! String || !allowed.contains(key))) {
       throw const FormatException('बैकअप में अनजान table entry मिली।');
     }
 
     final counts = <String, int>{
       for (final table in tableNames)
-        table: (rawTables[table] as List).length,
+        table: (rawTables[table] as List?)?.length ?? 0,
     };
     final createdAt = payload['createdAt'];
     if (createdAt is! String || DateTime.tryParse(createdAt) == null) {
@@ -211,7 +243,11 @@ class BackupManifest {
       hearingCount: counts['hearing_history']!,
       witnessCount: counts['witnesses']!,
       accusedCount: counts['accused']!,
-      attachmentCount: counts['case_attachments']!,
+      attachmentCount: counts['case_attachments']! + counts['dak_attachments']!,
+      dakCount: counts['dak_records']!,
+      dakAttachmentCount: counts['dak_attachments']!,
+      gdReportCount: counts['gd_reports']!,
+      gdItemCount: counts['gd_report_items']!,
       taskCount: counts['pairvi_tasks']!,
       auditEventCount: counts[AuditTrailService.tableName]!,
     );

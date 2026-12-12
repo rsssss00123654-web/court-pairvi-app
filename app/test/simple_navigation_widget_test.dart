@@ -1,5 +1,7 @@
 import 'package:court_pairvi_register/main.dart';
 import 'package:court_pairvi_register/screens/calendar_screen.dart';
+import 'package:court_pairvi_register/screens/dak_screen.dart';
+import 'package:court_pairvi_register/screens/gd_screen.dart';
 import 'package:court_pairvi_register/screens/home_screen.dart';
 import 'package:court_pairvi_register/screens/officer_report_screen.dart';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
@@ -85,16 +87,48 @@ void main() {
         .setMockMethodCallHandler(databaseChannel, null);
   });
 
+  testWidgets('calendar refresh is safe after its shell instance is replaced', (
+    tester,
+  ) async {
+    await pumpPhone(tester, CalendarScreen(onDataChanged: () {}));
+    await reveal(
+      tester,
+      find.text('इस महीने की सूची नहीं खुली।'),
+      surface: find.byType(CalendarScreen),
+    );
+    // Detail routes retain the same refresh callback across multiple edits.
+    // Capture it through the retry control, then simulate the shell replacing
+    // this calendar while a detail route still holds that callback.
+    final refresh = tester
+        .widget<OutlinedButton>(
+          find.widgetWithText(OutlinedButton, 'फिर कोशिश करें'),
+        )
+        .onPressed!;
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    refresh();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('labeled routes remain reachable on a narrow large-text phone', (
     tester,
   ) async {
     await pumpPhone(tester, const MainShell());
     expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.byType(NavigationDestination), findsNWidgets(5));
+    expect(find.byType(NavigationDestination), findsNWidgets(6));
     expect(
       Theme.of(tester.element(find.byType(MainShell))).brightness,
       Brightness.dark,
     );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const ValueKey('nav-dak')));
+    await waitFor(
+      tester,
+      () => find.byType(DakScreen).evaluate().isNotEmpty,
+      reason: 'Dedicated Dak destination did not open',
+    );
+    expect(tester.widget<DakScreen>(find.byType(DakScreen)).embedded, isTrue);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.byKey(const ValueKey('nav-more')));
@@ -245,6 +279,33 @@ void main() {
       );
       expect(find.byType(RegisterScreen), findsNothing);
       expect(tester.takeException(), isNull);
+
+      await openSearch();
+      await tester.enterText(
+        find.byKey(const ValueKey('global-search-input')),
+        'जीडी',
+      );
+      await tester.pump();
+      final gd = find.byKey(const ValueKey('global-search-action-gd.open'));
+      await reveal(
+        tester,
+        gd,
+        surface: find.byKey(const ValueKey('global-search-dialog')),
+      );
+      await tester.tap(gd);
+      await waitFor(
+        tester,
+        () => find.byType(GdScreen).evaluate().isNotEmpty,
+        reason: 'GD report history is not discoverable from global search',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pageBack();
+      await waitFor(
+        tester,
+        () => find.byType(DakScreen).hitTestable().evaluate().isNotEmpty,
+        reason: 'Closing GD must return to its parent Dak section',
+      );
+      expect(find.byType(NavigationDestination), findsNWidgets(6));
 
       await openSearch();
       await tester.enterText(

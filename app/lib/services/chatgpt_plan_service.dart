@@ -17,6 +17,28 @@ const _planScope = 'chatgpt.tokens.use.direct';
 const _key = 'pairvi_chatgpt_profiles_v1';
 const _hostKey = 'pairvi_chatgpt_host_v1';
 
+typedef ChatGptPlanTransport = Future<String> Function(String method, Uri uri, {
+  String? bearer,
+  Map<String, String>? form,
+  Map<String, dynamic>? payload,
+  PairviAiCancellation? cancellation,
+});
+
+class _ChatGptPlanSecureStore implements PairviAiSettingsStore {
+  const _ChatGptPlanSecureStore();
+  @override
+  Future<String?> read(String key) => SecureSettings.read(key);
+  @override
+  Future<void> write(String key, String value) => SecureSettings.write(key, value);
+  @override
+  Future<void> delete(String key) => SecureSettings.delete(key);
+}
+
+bool _validSelection(String id, String model) =>
+    id.length <= 512 && RegExp(r'^oaiapp_[A-Za-z0-9_-]+$').hasMatch(id) &&
+    model.isNotEmpty && model.length <= 256 &&
+    !RegExp(r'[\x00-\x20\x7f]').hasMatch(model);
+
 class ChatGptPlanException implements Exception {
   const ChatGptPlanException(this.message, {this.code = PairviAiErrorCode.requestRejected});
   final String message;
@@ -67,8 +89,7 @@ class ChatGptPlanSelection {
       if (raw == null) return null;
       final data = _json(raw);
       final id = _required(data, 'id'), model = _required(data, 'model');
-      if (!id.startsWith('oaiapp_') || id.length > 512 ||
-          model.length > 256) throw const FormatException('Selection');
+      if (!_validSelection(id, model)) throw const FormatException('Selection');
       return ChatGptPlanSelection(id, model);
     } catch (_) {
       throw const PairviAiException('ChatGPT चयन पढ़ा नहीं जा सका।', code: PairviAiErrorCode.storage);
@@ -149,7 +170,7 @@ List<ChatGptPlanModel> chatGptVisibleModels(Map<String, dynamic> data) {
     for (final model in models) {
       if (model is! Map || model['visibility'] != 'list') continue;
       final slug = model['slug'], name = model['display_name'];
-      if (slug is String && slug.isNotEmpty &&
+      if (slug is String && _validSelection('oaiapp_catalog', slug) &&
           name is String && name.isNotEmpty && seen.add(slug)) {
         result.add(ChatGptPlanModel(slug, name));
       }
@@ -191,11 +212,24 @@ String chatGptCompletedText(String body) {
   throw const ChatGptPlanException('ChatGPT का जवाब पूरा नहीं हुआ।');
 }
 
-/// Opt-in, on-device pilot. Never reads case records, OCR or API keys.
+/// On-device account authorization and caller-approved proposal/plain-chat
+/// requests. Callers supply any documents or form content; this service does
+/// not independently read or write register records.
 class ChatGptPlanService {
-  ChatGptPlanService._();
-  static final instance = ChatGptPlanService._();
+  ChatGptPlanService({PairviAiSettingsStore? store, ChatGptPlanTransport? transport})
+      : _store = store ?? const _ChatGptPlanSecureStore(), _transport = transport;
+  static final instance = ChatGptPlanService();
+  final PairviAiSettingsStore _store;
+  final ChatGptPlanTransport? _transport;
   bool _busy = false;
+  static const _storageError = PairviAiException(
+    'ChatGPT सेटिंग सुरक्षित स्टोरेज से सत्यापित नहीं हो सकी। दोबारा जाँचें।',
+    code: PairviAiErrorCode.storage,
+  );
+  static const _selectionStorageError = PairviAiException(
+    'जाँच सफल है, लेकिन अकाउंट और मॉडल के सुरक्षित होने की पुष्टि नहीं हुई। फिर से जाँचकर सुरक्षित करें।',
+    code: PairviAiErrorCode.storage,
+  );
 
   Future<T> _exclusive<T>(Future<T> Function() work) async {
     if (_busy) throw const ChatGptPlanException('पहले चल रहा ChatGPT कार्य पूरा करें।');
@@ -215,14 +249,23 @@ class ChatGptPlanService {
   }
 
   Future<List<Map<String, dynamic>>> _read() async {
-    final raw = await SecureSettings.read(_key);
-    if (raw == null) return [];
-    return (jsonDecode(raw) as List)
-        .map((entry) => Map<String, dynamic>.from(entry as Map)).toList();
+    try {
+      final raw = await _store.read(_key);
+      if (raw == null) return [];
+      return (jsonDecode(raw) as List)
+          .map((entry) => Map<String, dynamic>.from(entry as Map)).toList();
+    } catch (_) {
+      throw _storageError;
+    }
   }
 
-  Future<void> _save(List<Map<String, dynamic>> entries) =>
-      SecureSettings.write(_key, jsonEncode(entries));
+  Future<void> _save(List<Map<String, dynamic>> entries) async {
+    try {
+      await _store.write(_key, jsonEncode(entries));
+    } catch (_) {
+      throw _storageError;
+    }
+  }
 
   Map<String, dynamic> _find(List<Map<String, dynamic>> entries, String id) =>
       entries.singleWhere((entry) => entry['client_id'] == id);
@@ -240,7 +283,7 @@ class ChatGptPlanService {
   });
 
   Future<String> _hostId() async {
-    final saved = await SecureSettings.read(_hostKey);
+    final saved = await _store.read(_hostKey);
     if (saved != null && saved.isNotEmpty) return saved;
     final random = Random.secure();
     final bytes = List<int>.generate(16, (_) => random.nextInt(256));
@@ -248,7 +291,7 @@ class ChatGptPlanService {
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     final h = bytes.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
     final id = 'urn:uuid:${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
-    await SecureSettings.write(_hostKey, id);
+    await _store.write(_hostKey, id);
     return id;
   }
 
@@ -442,10 +485,17 @@ class ChatGptPlanService {
       'GET', Uri.parse('$_resource/models'), bearer: token)));
   });
 
-  Future<void> testConnection(String id, String model) => _exclusive(() async {
-    final entries = await _read();
-    final token = await _access(entries, id);
-    await PairviAiSettings.reserveRequest();
+  Future<void> _validateCatalog(String token, String model) async {
+    final catalog = chatGptVisibleModels(_json(await _request(
+      'GET', Uri.parse('$_resource/models'), bearer: token)));
+    if (!catalog.any((entry) => entry.slug == model)) {
+      throw const ChatGptPlanException('मॉडल अब उपलब्ध नहीं है।',
+        code: PairviAiErrorCode.modelUnavailable);
+    }
+  }
+
+  Future<void> _syntheticTest(String token, String model) async {
+    await PairviAiSettings.reserveRequest(store: _store);
     final result = await _request('POST', Uri.parse('$_resource/responses'),
       bearer: token, payload: {
         'model': model,
@@ -456,21 +506,87 @@ class ChatGptPlanService {
     if (chatGptCompletedText(result).trim() != 'Token sharing works.') {
       throw const ChatGptPlanException('जवाब मिला, लेकिन परीक्षण का अपेक्षित जवाब नहीं मिला।');
     }
-  });
+  }
 
-  /// Called only after an explicit successful synthetic test. Revalidate the
-  /// selected catalog with the same account, never store or expose its bearer.
-  Future<void> saveSelection(String id, String model) => _exclusive(() async {
+  /// A test alone never changes the persisted account/model selection.
+  Future<void> testConnection(String id, String model) => _exclusive(() async {
+    if (!_validSelection(id, model)) {
+      throw const ChatGptPlanException('ChatGPT अकाउंट या मॉडल अमान्य है।');
+    }
     final entries = await _read();
     final token = await _access(entries, id);
-    final catalog = chatGptVisibleModels(_json(await _request(
-      'GET', Uri.parse('$_resource/models'), bearer: token)));
-    if (!catalog.any((m) => m.slug == model)) {
-      throw const ChatGptPlanException('मॉडल अब उपलब्ध नहीं है।');
-    }
-    await SecureSettings.write(ChatGptPlanSelection.storageKey,
-      jsonEncode({'id': id, 'model': model}));
+    await _validateCatalog(token, model);
+    await _syntheticTest(token, model);
   });
+
+  /// One lifecycle boundary covers the same account/model's catalog, complete
+  /// synthetic inference, profile recheck and verified persistence. Provider
+  /// policy is deliberately unchanged; callers choose activation separately.
+  Future<ChatGptPlanSelection> testAndSaveSelection(String id, String model) =>
+      _exclusive(() async {
+    if (!_validSelection(id, model)) {
+      throw const ChatGptPlanException('ChatGPT अकाउंट या मॉडल अमान्य है।');
+    }
+    final previous = await ChatGptPlanSelection.read(store: _store);
+    final entries = await _read();
+    final token = await _access(entries, id);
+    final subject = _required(_find(entries, id), 'subject');
+    await _validateCatalog(token, model);
+    await _syntheticTest(token, model);
+
+    // Also detect out-of-band profile replacement while the request was in
+    // flight. A signed-out/different identity must never inherit this test.
+    final current = (await _read()).where((entry) => entry['client_id'] == id).toList();
+    if (current.length != 1 || current.single['subject'] != subject ||
+        !chatGptHasPlanScope(current.single['scope']) ||
+        current.single['access_token'] is! String ||
+        (current.single['access_token'] as String).isEmpty) {
+      throw const ChatGptPlanException('ChatGPT अकाउंट बदल गया है। फिर से जाँचें।',
+        code: PairviAiErrorCode.settingsChanged);
+    }
+    final selected = ChatGptPlanSelection(id, model);
+    try {
+      await _store.write(ChatGptPlanSelection.storageKey, jsonEncode({'id': id, 'model': model}));
+      final readBack = await ChatGptPlanSelection.read(store: _store);
+      if (readBack == null || !readBack.sameAs(selected)) throw _selectionStorageError;
+      return readBack;
+    } catch (_) {
+      // A write can fail after changing storage. Restore the previous snapshot
+      // when possible, but never claim rollback/saving succeeded without proof.
+      try {
+        if (previous == null) {
+          await _store.delete(ChatGptPlanSelection.storageKey);
+        } else {
+          await _store.write(ChatGptPlanSelection.storageKey,
+            jsonEncode({'id': previous.id, 'model': previous.model}));
+        }
+      } catch (_) {
+        // Surface an uncertain persistence result, never raw storage errors.
+      }
+      var restored = false;
+      try {
+        final readBack = await ChatGptPlanSelection.read(store: _store);
+        restored = previous == null ? readBack == null :
+            readBack != null && readBack.sameAs(previous);
+      } catch (_) {
+        // An unreadable or mismatched rollback must not leave a usable choice.
+      }
+      if (!restored) {
+        try {
+          await _store.delete(ChatGptPlanSelection.storageKey);
+        } catch (_) {
+          // Storage remains uncertain; the caller still receives storage error.
+        }
+      }
+      throw _selectionStorageError;
+    }
+  });
+
+  /// Compatibility entry point: saving always includes its own complete test.
+  /// New callers use testAndSaveSelection directly instead of split calls.
+  Future<void> saveSelection(String id, String model) async {
+    await testAndSaveSelection(id, model);
+  }
 
   /// Existing screen handles explicit outbound consent and local action review.
   Future<PairviAiPlan> propose({
@@ -521,7 +637,7 @@ class ChatGptPlanService {
     try {
       return await _exclusive(() async {
         cancellation?.throwIfCancelled();
-        final saved = await ChatGptPlanSelection.read(store: store);
+        final saved = await ChatGptPlanSelection.read(store: store ?? _store);
         if (saved == null || !saved.sameAs(selection)) {
           throw const PairviAiException('ChatGPT अकाउंट या मॉडल बदल गया है। फिर अनुमति दें।',
             code: PairviAiErrorCode.settingsChanged);
@@ -529,7 +645,7 @@ class ChatGptPlanService {
         final entries = await _read();
         final token = await _access(entries, selection.id);
         cancellation?.throwIfCancelled();
-        await PairviAiSettings.reserveRequest(store: store);
+        await PairviAiSettings.reserveRequest(store: store ?? _store);
         cancellation?.throwIfCancelled();
         final result = await _request('POST', Uri.parse('$_resource/responses'),
           bearer: token, payload: body, cancellation: cancellation);
@@ -570,8 +686,8 @@ class ChatGptPlanService {
       entry.remove(key);
     }
     await _save(entries);
-    final selected = await ChatGptPlanSelection.read();
-    if (selected?.id == id) await SecureSettings.delete(ChatGptPlanSelection.storageKey);
+    final selected = await ChatGptPlanSelection.read(store: _store);
+    if (selected?.id == id) await _store.delete(ChatGptPlanSelection.storageKey);
     return revoked;
   });
 
@@ -583,6 +699,14 @@ class ChatGptPlanService {
         !['auth.openai.com', 'api.openai.com'].contains(uri.host) ||
         (bearer != null && uri.host != 'api.openai.com')) {
       throw const FormatException('Unexpected endpoint');
+    }
+    final transport = _transport;
+    if (transport != null) {
+      cancellation?.throwIfCancelled();
+      final response = await transport(method, uri, bearer: bearer, form: form,
+        payload: payload, cancellation: cancellation);
+      cancellation?.throwIfCancelled();
+      return response;
     }
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     final removeListener = cancellation?.onCancel(() => client.close(force: true));

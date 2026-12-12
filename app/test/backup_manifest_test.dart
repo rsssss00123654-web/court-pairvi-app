@@ -42,6 +42,7 @@ void main() {
     final tables = <String, dynamic>{
       for (final name in BackupManifest.tableNames)
         name: <Map<String, dynamic>>[
+          if (!name.startsWith('dak_') && !name.startsWith('gd_'))
           name == 'case_attachments'
               ? {
                   'id': 1,

@@ -1,0 +1,1757 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:pdfrx/pdfrx.dart';
+
+import '../database/dak_repository.dart';
+import '../database/database_helper.dart';
+import '../models/case_model.dart';
+import '../models/dak_record.dart';
+import '../services/attachment_vault_service.dart';
+import '../services/cloud_vision_ocr.dart';
+import '../services/dak_reminder_service.dart';
+import '../services/document_vault_storage.dart';
+import '../services/pairvi_ai.dart';
+import '../services/pairvi_ai_scan_upload.dart';
+import '../utils/constants.dart';
+import '../utils/dak_ocr_parser.dart';
+import '../utils/gd_text_builder.dart';
+import '../utils/notification_helper.dart';
+import '../utils/ocr_helper.dart';
+import '../utils/pdf_ocr_document.dart';
+import '../utils/printed_ocr_parser.dart';
+import 'cloud_ocr_settings_screen.dart';
+import 'dak_widgets.dart';
+import 'ocr_photo_review.dart';
+import 'pairvi_ai_form.dart';
+
+/// Keeps the receiving form's save lifecycle testable without substituting its
+/// validation/review UI. Production still uses the shared encrypted repository.
+class DakFormPersistence {
+  const DakFormPersistence({
+    required this.attachments,
+    required this.findDuplicates,
+    required this.save,
+    required this.reconcileReminders,
+  });
+  final Future<List<DakAttachment>> Function(int) attachments;
+  final Future<List<DakRecord>> Function(DakRecord) findDuplicates;
+  final Future<int> Function(DakRecord, List<AttachmentItem>) save;
+  final Future<void> Function() reconcileReminders;
+
+  static final live = DakFormPersistence(
+    attachments: DakRepository.instance.attachments,
+    findDuplicates: DakRepository.instance.findDuplicates,
+    save: (record, files) =>
+        DakRepository.instance.save(record, stagedAttachments: files),
+    reconcileReminders: DakReminderService.reconcile,
+  );
+}
+
+class DakFormScreen extends StatefulWidget {
+  const DakFormScreen({
+    super.key,
+    this.record,
+    this.initialCaseId,
+    this.persistence,
+    required this.onDataChanged,
+  });
+  final DakRecord? record;
+  final int? initialCaseId;
+  final DakFormPersistence? persistence;
+  final VoidCallback onDataChanged;
+  @override
+  State<DakFormScreen> createState() => _DakFormScreenState();
+}
+
+class _DakFormScreenState extends State<DakFormScreen> {
+  final _form = GlobalKey<FormState>();
+  final _fields = {
+    for (final key in DakRecord.fieldLabels.keys) key: TextEditingController(),
+  };
+  final _notes = TextEditingController();
+  final _information = TextEditingController();
+  final _deadline = TextEditingController();
+  DakFormPersistence get _persistence =>
+      widget.persistence ?? DakFormPersistence.live;
+  final _staged = <AttachmentItem>[];
+  final _recovered = <String>{};
+  List<DakAttachment> _existing = [];
+  late DakCategory _category;
+  late DakStatus _status;
+  late String _receivedDate;
+  int? _caseId;
+  String _caseLabel = '';
+  DateTime? _reminder;
+  bool _busy = false, _dirty = false, _allowPop = false, _cancelOcr = false;
+  bool _committed = false, _choosingText = false, _leaving = false;
+  String _progress = '';
+  int _categoryRevision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final record = widget.record;
+    _category = record?.category ?? DakCategory.other;
+    _status = record?.status ?? DakStatus.received;
+    _receivedDate = record?.receivedDate ?? AppConstants.todayYmd();
+    _caseId = record == null ? widget.initialCaseId : record.caseId;
+    _caseLabel = _caseId == null ? '' : 'जुड़ा केस #$_caseId';
+    _reminder = record?.reminderAtUtc;
+    for (final key in _fields.keys) {
+      _fields[key]!.text =
+          record?.value(key) ?? _category.defaultFields[key] ?? '';
+    }
+    _deadline.text = record != null && record.value('next_date').isEmpty
+        ? record.effectiveDueDate
+        : '';
+    _deadline.addListener(_changed);
+    for (final controller in _fields.values) {
+      controller.addListener(_changed);
+    }
+    _fields['next_date']!.addListener(() {
+      if (_category.fieldKeys.contains('next_date') &&
+          _fields['next_date']!.text.isNotEmpty) {
+        _deadline.clear();
+      }
+    });
+    _notes.text = record?.notes ?? '';
+    _notes.addListener(_changed);
+    _information.text = record?.informationText ?? '';
+    _information.addListener(_changed);
+    if (record?.id != null) _loadAttachments();
+  }
+
+  void _changed() {
+    if (mounted && !_dirty) setState(() => _dirty = true);
+  }
+
+  Future<void> _loadAttachments() async {
+    try {
+      final files = await _persistence.attachments(widget.record!.id!);
+      if (mounted) setState(() => _existing = files);
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'पुराने दस्तावेज़ नहीं पढ़े जा सके। मूल फ़ाइलें सुरक्षित हैं।',
+        );
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelOcr = true;
+    for (final field in _fields.values) {
+      field.dispose();
+    }
+    _notes.dispose();
+    _information.dispose();
+    _deadline.dispose();
+    super.dispose();
+  }
+
+  void _pop(bool saved) {
+    setState(() => _allowPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop(saved);
+    });
+  }
+
+  Future<void> _leave() async {
+    if (_busy || _leaving) return;
+    if (_committed) {
+      _pop(true);
+      return;
+    }
+    _leaving = true;
+    try {
+      if (_dirty || _staged.isNotEmpty) {
+        if (!await confirmDakAction(
+              context,
+              title: 'बिना सुरक्षित किए लौटें?',
+              message: 'इस फॉर्म में किए नए बदलाव और अभी जोड़े दस्तावेज़ हट जाएँगे। पहले से सुरक्षित डाक बनी रहेगी।',
+              action: 'बदलाव छोड़ें',
+            ) ||
+            !mounted)
+          return;
+      }
+      setState(() => _busy = true);
+      for (final file in _staged) {
+        if (!_recovered.contains(file.vaultId)) {
+          await DatabaseHelper.instance.discardPendingVaultAttachment(
+            file.vaultId!,
+          );
+        }
+      }
+      _staged.clear();
+      if (mounted) _pop(false);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _busy = false);
+        dakMessage(
+          context,
+          'अस्थायी दस्तावेज़ साफ़ नहीं हो पाए। पुनः प्रयास करें।',
+        );
+      }
+    } finally {
+      _leaving = false;
+    }
+  }
+
+  Future<void> _categoryChanged(DakCategory value) async {
+    if (value == _category) return;
+    final removed = _category.fieldKeys.where(
+      (key) =>
+          key != 'next_date' &&
+          !value.fieldKeys.contains(key) &&
+          _fields[key]!.text.trim().isNotEmpty,
+    );
+    if (removed.isNotEmpty &&
+        !await confirmDakAction(
+          context,
+          title: 'डाक की श्रेणी बदलें?',
+          message:
+              'नई श्रेणी के फॉर्म में ${removed.map((key) => DakRecord.fieldLabels[key]).join(', ')} शामिल नहीं होंगे।',
+          action: 'श्रेणी बदलें',
+        )) {
+      if (mounted) setState(() => _categoryRevision++);
+      return;
+    }
+    if (!mounted) return;
+    if (_category.fieldKeys.contains('next_date') &&
+        !value.fieldKeys.contains('next_date')) {
+      final date = _fields['next_date']!.text;
+      if (date.isNotEmpty) {
+        _fields['next_date']!.clear();
+        _deadline.text = date;
+      }
+    }
+    setState(() {
+      _category = value;
+      _dirty = true;
+    });
+    for (final entry in value.defaultFields.entries) {
+      if (_fields[entry.key]!.text.isEmpty)
+        _fields[entry.key]!.text = entry.value;
+    }
+  }
+
+  Future<void> _date(String key) async {
+    final current = key == 'received'
+        ? _receivedDate
+        : _dateController(key).text;
+    final value = await pickDakDate(context, current);
+    if (!mounted || value == null) return;
+    setState(() {
+      if (key == 'received')
+        _receivedDate = value;
+      else
+        _dateController(key).text = value;
+      _dirty = true;
+    });
+  }
+
+  Future<void> _pickReminder() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final previous = _reminder?.toLocal();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: previous != null && !previous.isBefore(today)
+          ? previous
+          : today,
+      firstDate: today,
+      lastDate: DateTime(2100, 12, 31),
+    );
+    if (!mounted || date == null) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: _reminder == null
+          ? const TimeOfDay(hour: 9, minute: 0)
+          : TimeOfDay.fromDateTime(_reminder!.toLocal()),
+    );
+    if (!mounted || time == null) return;
+    final when = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    ).toUtc();
+    if (!when.isAfter(DateTime.now().toUtc())) {
+      dakMessage(context, 'रिमाइंडर का समय भविष्य में चुनें।');
+      return;
+    }
+    try {
+      final granted = await NotificationHelper.requestNotificationPermission();
+      if (!mounted) return;
+      if (!granted) {
+        dakMessage(
+          context,
+          'सूचना की अनुमति नहीं मिली। फोन सेटिंग्स में अनुमति देकर दोबारा चुनें।',
+        );
+        return;
+      }
+      setState(() {
+        _reminder = when;
+        _dirty = true;
+      });
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'रिमाइंडर अनुमति नहीं जाँची जा सकी। डाक बिना रिमाइंडर सुरक्षित कर सकते हैं।',
+        );
+    }
+  }
+
+  Future<void> _pickCase() async {
+    final result = await Navigator.of(context).push<CaseModel>(
+      MaterialPageRoute(builder: (_) => const _DakCasePicker()),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _caseId = result.id;
+      _caseLabel = '${result.mukadmaNo} • ${result.parties}';
+      _dirty = true;
+    });
+  }
+
+  Future<void> _attach({bool camera = false}) async {
+    if (_busy || _committed) return;
+    if (_staged.length + _existing.length >= 20) {
+      dakMessage(context, 'एक डाक में अधिकतम 20 दस्तावेज़ जोड़ें।');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final files = <({String path, String name})>[];
+      if (camera) {
+        final photo = await ImagePicker().pickImage(
+          source: ImageSource.camera,
+          imageQuality: 100,
+        );
+        if (photo != null)
+          files.add((path: photo.path, name: p.basename(photo.path)));
+      } else {
+        final selection = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+          allowMultiple: true,
+          withData: false,
+        );
+        if (selection == null) return;
+        if (selection.files.length + _staged.length + _existing.length > 20)
+          throw const FormatException('एक डाक में अधिकतम 20 दस्तावेज़ जोड़ें।');
+        for (final file in selection.files) {
+          if (file.path == null)
+            throw const FormatException('चुनी फ़ाइल उपलब्ध नहीं है।');
+          files.add((path: file.path!, name: p.basename(file.name)));
+        }
+      }
+      for (final input in files) {
+        final file = File(input.path);
+        final length = await file.length();
+        if (length == 0 || length > 20 * 1024 * 1024)
+          throw const FormatException(
+            'हर दस्तावेज़ का आकार 20 MB तक होना चाहिए।',
+          );
+        final pdf = p.extension(input.name).toLowerCase() == '.pdf';
+        if (pdf) {
+          final handle = await file.open();
+          try {
+            if (String.fromCharCodes(await handle.read(5)) != '%PDF-')
+              throw const FormatException('फ़ाइल मान्य PDF नहीं है।');
+          } finally {
+            await handle.close();
+          }
+        } else {
+          final handle = await file.open();
+          try {
+            final header = await handle.read(12);
+            final jpeg =
+                header.length >= 3 &&
+                header[0] == 0xff &&
+                header[1] == 0xd8 &&
+                header[2] == 0xff;
+            final png =
+                header.length >= 8 &&
+                header.take(8).join(',') == '137,80,78,71,13,10,26,10';
+            final webp =
+                header.length >= 12 &&
+                String.fromCharCodes(header.take(4)) == 'RIFF' &&
+                String.fromCharCodes(header.sublist(8, 12)) == 'WEBP';
+            if (!jpeg && !png && !webp)
+              throw const FormatException(
+                'फ़ाइल मान्य JPG, PNG या WebP चित्र नहीं है।',
+              );
+          } finally {
+            await handle.close();
+          }
+        }
+        final staged = await DatabaseHelper.instance.stageVaultAttachment(
+          sourcePath: input.path,
+          fileName: input.name,
+          fileType: pdf ? 'pdf' : 'image',
+        );
+        if (!mounted) {
+          await DatabaseHelper.instance.discardPendingVaultAttachment(
+            staged.vaultId!,
+          );
+          return;
+        }
+        setState(() {
+          _staged.add(staged);
+          _dirty = true;
+        });
+      }
+    } on FormatException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'कुछ दस्तावेज़ नहीं जुड़े। नीचे जुड़ी फ़ाइलें जाँचें और शेष दोबारा चुनें।',
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _discardFile(AttachmentItem file) async {
+    if (_busy || _committed) return;
+    setState(() => _busy = true);
+    try {
+      if (!_recovered.contains(file.vaultId)) {
+        await DatabaseHelper.instance.discardPendingVaultAttachment(
+          file.vaultId!,
+        );
+      }
+      if (mounted)
+        setState(() {
+          _staged.remove(file);
+          _dirty = true;
+        });
+    } catch (_) {
+      if (mounted) dakMessage(context, 'दस्तावेज़ नहीं हट सका।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _renameStaged(AttachmentItem file) async {
+    final name = await renameDakAttachment(context, file.fileName);
+    if (!mounted || name == null) return;
+    setState(() => _busy = true);
+    try {
+      await DatabaseHelper.instance.renameStagedVaultAttachment(
+        file.vaultId!,
+        name,
+      );
+      if (mounted)
+        setState(() {
+          final index = _staged.indexOf(file);
+          if (index >= 0)
+            _staged[index] = AttachmentItem(
+              caseId: 0,
+              fileName: name,
+              filePath: file.filePath,
+              fileType: file.fileType,
+              storageKind: 'vault',
+              vaultId: file.vaultId,
+            );
+        });
+    } catch (_) {
+      if (mounted) dakMessage(context, 'दस्तावेज़ का नाम नहीं बदला।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _recoverPending() async {
+    if (_busy || _committed) return;
+    setState(() => _busy = true);
+    try {
+      // The external Android camera may outlive the activity. Encrypt recovered
+      // files first; the operator chooses which correspondence owns them.
+      var cameraRecoveryFailed = false;
+      try {
+        final lost = await ImagePicker().retrieveLostData();
+        if (lost.exception != null) throw lost.exception!;
+        for (final image in lost.files ?? <XFile>[]) {
+          final source = File(image.path);
+          if (!await source.exists()) continue;
+          final length = await source.length();
+          if (length == 0 || length > 20 * 1024 * 1024) continue;
+          await DatabaseHelper.instance.stageVaultAttachment(
+            sourcePath: image.path,
+            fileName: p.basename(image.name),
+            fileType: 'image',
+          );
+        }
+      } catch (_) {
+        cameraRecoveryFailed = true;
+      }
+      await DatabaseHelper.instance.reconcilePendingAttachmentFileOperations();
+      final pending =
+          (await DatabaseHelper.instance.getUnassignedVaultAttachments())
+              .where(
+                (row) =>
+                    !_staged.any((file) => file.vaultId == row['vault_id']),
+              )
+              .toList();
+      if (!mounted) return;
+      if (pending.isEmpty) {
+        dakMessage(
+          context,
+          cameraRecoveryFailed
+              ? 'कैमरे की पिछली फ़ोटो नहीं पढ़ी जा सकी। कोई अधूरा सुरक्षित दस्तावेज़ नहीं मिला।'
+              : 'कोई अधूरा दस्तावेज़ नहीं मिला।',
+        );
+        return;
+      }
+      final selected = <int>{};
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, update) => AlertDialog(
+            title: const Text('अधूरे दस्तावेज़ वापस जोड़ें'),
+            content: SizedBox(
+              width: 560,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'पहले से सुरक्षित अधूरे दस्तावेज़ों में केवल इस डाक की फ़ाइलें चुनें। छोड़ी गई फ़ाइलें वापस जोड़ने के लिए उपलब्ध रहेंगी।',
+                    ),
+                    for (var index = 0; index < pending.length; index++)
+                      CheckboxListTile(
+                        value: selected.contains(index),
+                        title: Text('${pending[index]['file_name']}'),
+                        onChanged: (yes) => update(() {
+                          if (yes == true)
+                            selected.add(index);
+                          else
+                            selected.remove(index);
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('अभी नहीं'),
+              ),
+              FilledButton(
+                onPressed:
+                    selected.isEmpty ||
+                        selected.length + _staged.length + _existing.length > 20
+                    ? null
+                    : () => Navigator.pop(ctx, true),
+                child: const Text('इस डाक में जोड़ें'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || accepted != true) return;
+      setState(() {
+        for (final index in selected) {
+          final row = pending[index];
+          final id = row['vault_id'] as String;
+          _staged.add(
+            AttachmentItem(
+              caseId: 0,
+              fileName: row['file_name'] as String,
+              filePath: row['file_path'] as String,
+              fileType: row['file_type'] as String,
+              storageKind: 'vault',
+              vaultId: id,
+            ),
+          );
+          _recovered.add(id);
+        }
+        _dirty = true;
+      });
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'अधूरे दस्तावेज़ पढ़े नहीं जा सके। सुरक्षित फ़ाइलें रखी गई हैं; दोबारा प्रयास करें।',
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _scan(String path, String name, String type) async {
+    if (_busy || _committed) return;
+    setState(() {
+      _busy = true;
+      _cancelOcr = false;
+      _progress = 'OCR की तैयारी…';
+    });
+    VaultPreviewFile? preview;
+    try {
+      final key = await CloudVisionSettings.readKey();
+      if (!mounted) return;
+      if (key == null) {
+        dakMessage(
+          context,
+          'दस्तावेज़ पहचान सेटिंग्स में पहले Google Vision API Key सुरक्षित करें।',
+        );
+        return;
+      }
+      preview = await AttachmentVaultService.instance.createPreview(
+        vaultPath: path,
+        originalFileName: name,
+      );
+      final selectedPages = type == 'pdf'
+          ? await _selectPdfPages(preview.file)
+          : null;
+      if (!mounted || (type == 'pdf' && selectedPages == null) || _cancelOcr)
+        return;
+      final allow = await confirmDakAction(
+        context,
+        title: 'Google Vision OCR की अनुमति',
+        message:
+            '${type == 'pdf' ? 'PDF के पृष्ठ ${selectedPages!.join(', ')}' : 'इस चित्र के चुने हिस्से'} Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। मूल दस्तावेज़ इसी डाक के साथ सुरक्षित रहेगा।',
+        action: 'पहचान की अनुमति दें',
+      );
+      if (!allow || !mounted || _cancelOcr) return;
+      final cloud = CloudOcrSession(
+        apiKey: key,
+        isCancelled: () => !mounted || _cancelOcr,
+      );
+      final draft = await OcrHelper.scanFile(
+        preview.file,
+        cloud: cloud,
+        selectedPages: selectedPages,
+        review: (bytes) => reviewOcrPhoto(context, bytes),
+        onProgress: (done, total) {
+          if (mounted) setState(() => _progress = 'पृष्ठ $done / $total');
+        },
+      );
+      if (!mounted || _cancelOcr) return;
+      await _reviewDraft(draft);
+    } on OcrScanCancelled {
+      if (mounted)
+        dakMessage(context, 'पहचान रद्द हुई। दस्तावेज़ सुरक्षित है।');
+    } on CloudOcrException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } on PdfOcrException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'दस्तावेज़ की पहचान पूरी नहीं हुई। मूल फ़ाइल सुरक्षित है; दोबारा प्रयास करें या स्वयं भरें।',
+        );
+    } finally {
+      try {
+        await preview?.dispose();
+      } catch (_) {
+        // Startup clears any remaining preview; preserve the editable draft.
+      } finally {
+        if (mounted)
+          setState(() {
+            _busy = false;
+            _progress = '';
+          });
+      }
+    }
+  }
+
+  Future<List<int>?> _selectPdfPages(File file) async {
+    final length = await file.length();
+    if (length < 5 || length > PdfOcrDocument.maxFileBytes) {
+      throw const PdfOcrException('PDF का आकार 20 MB तक होना चाहिए।');
+    }
+    await pdfrxFlutterInitialize();
+    final document = await PdfDocument.openFile(file.path);
+    late final int count;
+    try {
+      if (document.isEncrypted)
+        throw const PdfOcrException(
+          'पासवर्ड से सुरक्षित PDF नहीं पढ़ी जा सकती।',
+        );
+      count = document.pages.length;
+    } finally {
+      await document.dispose();
+    }
+    if (!mounted || count == 0) return null;
+    final controller = TextEditingController(text: '1');
+    final form = GlobalKey<FormState>();
+    final result = await showDialog<List<int>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('डाक के पृष्ठ चुनें'),
+        content: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'PDF में $count पृष्ठ हैं। इस पत्र से संबंधित अधिकतम 20 पृष्ठ चुनें।',
+              ),
+              TextFormField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'पृष्ठ संख्या',
+                  hintText: 'उदाहरण: 1-2, 5',
+                ),
+                validator: (value) {
+                  try {
+                    parseDakPages(value ?? '', pageCount: count);
+                    return null;
+                  } on FormatException catch (error) {
+                    return error.message;
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('रद्द'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate())
+                Navigator.pop(
+                  ctx,
+                  parseDakPages(controller.text, pageCount: count),
+                );
+            },
+            child: const Text('चुने पृष्ठ पढ़ें'),
+          ),
+        ],
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+    return result;
+  }
+
+  Future<void> _reviewDraft(OcrDraft draft) async {
+    final pages = DakOcrParser.parseDraft(draft);
+    if (pages.isEmpty) {
+      dakMessage(context, 'पढ़ने योग्य जानकारी नहीं मिली। फॉर्म स्वयं भरें।');
+      return;
+    }
+    DakOcrResult? page;
+    if (pages.length == 1) {
+      page = pages.single;
+    } else {
+      page = await showDialog<DakOcrResult>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('इस डाक के लिए एक पृष्ठ चुनें'),
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'एक डाक का पृष्ठ चुनें। इसी पत्र का अगला पृष्ठ बाद में फिर पढ़ सकते हैं; अलग पत्र के लिए नई डाक बनाएँ।',
+              ),
+            ),
+            for (final item in pages)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, item),
+                child: Text(
+                  'पृष्ठ ${item.page} • ${item.category?.label ?? 'श्रेणी चुनना आवश्यक'}',
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+    if (!mounted || page == null) return;
+    var selectedCategory = page.category;
+    if (selectedCategory == null) {
+      selectedCategory = await _chooseCategory(page.categories);
+      if (!mounted || selectedCategory == null) return;
+      final selectedPage = page.page;
+      page = DakOcrParser.parseDraft(
+        draft,
+        category: selectedCategory,
+      ).firstWhere((candidate) => candidate.page == selectedPage);
+    }
+    await _reviewFields(
+      selectedCategory,
+      page.fields,
+      evidence: page.evidence,
+      warnings: page.warnings,
+      sourceLabels: {
+        for (final key in page.fields.keys) key: 'मूल पृष्ठ ${page.page}',
+      },
+    );
+  }
+
+  Future<void> _readPdfText(String path, String name) async {
+    if (_busy || _committed) return;
+    setState(() {
+      _busy = true;
+      _cancelOcr = false;
+      _progress = 'PDF का पाठ पढ़ा जा रहा है…';
+    });
+    VaultPreviewFile? preview;
+    try {
+      preview = await AttachmentVaultService.instance.createPreview(
+        vaultPath: path,
+        originalFileName: name,
+      );
+      final selectedPages = await _selectPdfPages(preview.file);
+      if (!mounted || selectedPages == null || _cancelOcr) return;
+      final draft = await PdfOcrDocument.read(
+        preview.file,
+        selectedPages: selectedPages,
+        onProgress: (_, __) {
+          if (!mounted || _cancelOcr) throw const OcrScanCancelled();
+        },
+        recognizePage: (page) async => throw PdfOcrException(
+          'पृष्ठ ${page.pageNumber} में पढ़ने योग्य PDF पाठ नहीं है। इस दस्तावेज़ के लिए Cloud OCR चुनें।',
+        ),
+      );
+      if (mounted && !_cancelOcr) await _reviewDraft(draft);
+    } on OcrScanCancelled {
+      if (mounted)
+        dakMessage(context, 'पाठ पढ़ना रद्द हुआ। दस्तावेज़ सुरक्षित है।');
+    } on PdfOcrException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'PDF पाठ नहीं पढ़ा जा सका। Cloud OCR या स्वयं भरने का विकल्प चुनें।',
+        );
+    } finally {
+      try {
+        await preview?.dispose();
+      } catch (_) {
+        // Startup retries cleanup; the draft remains editable.
+      } finally {
+        if (mounted)
+          setState(() {
+            _busy = false;
+            _progress = '';
+          });
+      }
+    }
+  }
+
+  Future<void> _pasteText() async {
+    if (_busy || _choosingText || _committed) return;
+    _choosingText = true;
+    try {
+      final controller = TextEditingController();
+      final text = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('दस्तावेज़ का पाठ पढ़ें'),
+          content: SizedBox(
+            width: 560,
+            child: TextField(
+              controller: controller,
+              maxLength: 30000,
+              minLines: 6,
+              maxLines: 12,
+              decoration: const InputDecoration(
+                labelText: 'एक ही डाक का पाठ यहाँ चिपकाएँ',
+                helperText: 'यह पाठ इंटरनेट पर नहीं भेजा जाएगा।',
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text),
+              child: const Text('जानकारी पढ़ें'),
+            ),
+          ],
+        ),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+      if (!mounted || text == null || text.trim().isEmpty) return;
+      if (text.length > 30000) {
+        dakMessage(context, 'एक बार में 30,000 अक्षर तक पाठ चुनें।');
+        return;
+      }
+      setState(() => _busy = true);
+      try {
+        await _reviewDraft(PrintedOcrParser.parse(text));
+      } catch (_) {
+        if (mounted)
+          dakMessage(
+            context,
+            'पाठ की जानकारी नहीं पढ़ी जा सकी। स्वयं भर सकते हैं।',
+          );
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    } finally {
+      _choosingText = false;
+    }
+  }
+
+  Future<DakCategory?> _chooseCategory(List<DakCategory> suggestions) =>
+      showDialog<DakCategory>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('डाक की श्रेणी चुनें'),
+          children: [
+            for (final category in [
+              ...suggestions,
+              ...DakCategory.values.where((c) => !suggestions.contains(c)),
+            ])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, category),
+                child: Text(category.label),
+              ),
+          ],
+        ),
+      );
+
+  Future<void> _reviewFields(
+    DakCategory category,
+    Map<String, String> values, {
+    Map<String, String> evidence = const {},
+    List<String> warnings = const [],
+    Map<String, String> sourceLabels = const {},
+  }) async {
+    final proposed = {
+      for (final entry in values.entries)
+        if (category.fieldKeys.contains(entry.key)) entry.key: entry.value,
+    };
+    final selected = {
+      for (final key in proposed.keys)
+        if (_fields[key]!.text.trim().isEmpty) key,
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('पहचानी जानकारी जाँचें'),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('श्रेणी: ${category.label}'),
+                  for (final label in sourceLabels.values.toSet())
+                    Text('स्रोत: $label'),
+                  const Text(
+                    'केवल सही जानकारी चुनें। यह अभी फॉर्म में भरेगी; सुरक्षित करने से पहले बदल सकते हैं।',
+                  ),
+                  for (final warning in warnings)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(warning),
+                    ),
+                  if (proposed.isEmpty)
+                    const Text(
+                      'इस पृष्ठ से स्पष्ट जानकारी नहीं मिली। श्रेणी चुनकर फॉर्म स्वयं भरें।',
+                    ),
+                  for (final entry in proposed.entries)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: selected.contains(entry.key),
+                      onChanged: (yes) => update(() {
+                        if (yes == true)
+                          selected.add(entry.key);
+                        else
+                          selected.remove(entry.key);
+                      }),
+                      title: Text(
+                        '${DakRecord.fieldLabels[entry.key]}: ${entry.value}',
+                      ),
+                      subtitle: Text(
+                        '${_fields[entry.key]!.text.isEmpty ? '' : 'पहले: ${_fields[entry.key]!.text}\n'}'
+                        '${evidence[entry.key] == null ? '' : 'स्रोत: ${evidence[entry.key]}'}',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('रद्द'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('फॉर्म में भरें'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _categoryChanged(category);
+    if (!mounted || _category != category) return;
+    for (final key in selected) {
+      _fields[key]!.text = proposed[key]!;
+    }
+    setState(() => _dirty = true);
+  }
+
+  Future<void> _requestAiDraft(
+    List<PairviAiAttachment> initialAttachments,
+  ) async {
+    final result = await requestPairviFormDraft(
+      context,
+      form: PairviAiForm.dak,
+      initialAttachments: initialAttachments,
+      currentValues: {
+        for (final key in _category.fieldKeys) key: _fields[key]!.text,
+        'dak_category': _category.name,
+      },
+      allowedFields: {...DakRecord.fieldLabels.keys, 'dak_category'},
+    );
+    if (!mounted || result == null) return;
+    final values = {
+      for (final field in result.selected.fields) field.key: field.value,
+    };
+    var category = _category;
+    // The original evidenced category scopes values even if its checkbox was
+    // not selected in the shared AI review. A category change still needs the
+    // local form confirmation below.
+    final categoryName =
+        values.remove('dak_category') ??
+        (result.original.value('dak_category').isEmpty
+            ? null
+            : result.original.value('dak_category'));
+    if (categoryName != null)
+      category = DakCategory.values.byName(categoryName);
+    await _reviewFields(
+      category,
+      values,
+      evidence: {
+        for (final field in result.selected.fields) field.key: field.evidence,
+      },
+      sourceLabels: {
+        for (final field in result.selected.fields)
+          if (result.sourceLabels.containsKey(field.page))
+            field.key: result.sourceLabels[field.page]!,
+      },
+    );
+  }
+
+  Future<void> _ai() async {
+    if (_busy || _committed) return;
+    setState(() => _busy = true);
+    try {
+      await _requestAiDraft(const []);
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'AI जानकारी लागू नहीं हुई। फॉर्म में बदलाव सुरक्षित नहीं किए गए।',
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _aiFromAttachment(String path, String name, String type) async {
+    if (_busy || _committed) return;
+    setState(() {
+      _busy = true;
+      _cancelOcr = false;
+      _progress = 'चुने दस्तावेज़ की तैयारी…';
+    });
+    VaultPreviewFile? preview;
+    try {
+      preview = await AttachmentVaultService.instance.createPreview(
+        vaultPath: path,
+        originalFileName: name,
+      );
+      if (!mounted || _cancelOcr) return;
+      final PairviAiAttachment prepared;
+      if (type == 'pdf') {
+        final pages = await _selectPdfPages(preview.file);
+        if (!mounted || pages == null || _cancelOcr) return;
+        prepared = await PairviAiScanUpload.pdfSubset(
+          name: name,
+          file: preview.file,
+          selectedPages: pages,
+          isCancelled: () => !mounted || _cancelOcr,
+        );
+      } else {
+        final length = await preview.file.length();
+        if (length == 0 || length > 20 * 1024 * 1024) {
+          throw const PairviAiException('चित्र का आकार 20 MB तक होना चाहिए।');
+        }
+        final selected = await reviewOcrPhoto(
+          context,
+          await preview.file.readAsBytes(),
+        );
+        if (!mounted || selected == null || _cancelOcr) return;
+        prepared = await PairviAiScanUpload.photo(
+          name: name,
+          selectedPng: selected,
+        );
+      }
+      if (!mounted || _cancelOcr) return;
+      // Only the bounded, explicitly selected copy enters the existing AI
+      // composer. It still requires its normal per-request upload consent.
+      await preview.dispose();
+      preview = null;
+      if (!mounted || _cancelOcr) return;
+      setState(() => _progress = '');
+      await _requestAiDraft([prepared]);
+    } on PairviAiException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } on PdfOcrException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } on OcrScanCancelled {
+      if (mounted)
+        dakMessage(
+          context,
+          'दस्तावेज़ तैयार करना रद्द हुआ। मूल फ़ाइल सुरक्षित है।',
+        );
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'दस्तावेज़ AI के लिए तैयार नहीं हुआ। कम पृष्ठ चुनकर दोबारा प्रयास करें।',
+        );
+    } finally {
+      try {
+        await preview?.dispose();
+      } catch (_) {
+        // Startup retries preview cleanup; the encrypted original is retained.
+      } finally {
+        if (mounted)
+          setState(() {
+            _busy = false;
+            _progress = '';
+          });
+      }
+    }
+  }
+
+  DakRecord _draftRecord() {
+    final values = {
+      for (final key in _category.fieldKeys)
+        if (_fields[key]!.text.trim().isNotEmpty)
+          key: _fields[key]!.text.trim(),
+    };
+    final original = widget.record;
+    return DakRecord(
+      id: original?.id,
+      serialNumber: original?.serialNumber ?? '',
+      receivedDate: _receivedDate,
+      category: _category,
+      status: _status,
+      fields: values,
+      dueDate:
+          _category.fieldKeys.contains('next_date') &&
+              _fields['next_date']!.text.trim().isNotEmpty
+          ? _fields['next_date']!.text.trim()
+          : _deadline.text.trim(),
+      caseId: _caseId,
+      notes: _notes.text.trim(),
+      informationText: _information.text,
+      reminderAtUtc: _status.isOpen ? _reminder : null,
+      createdAt: original?.createdAt ?? '',
+      updatedAt: original?.updatedAt ?? '',
+    );
+  }
+
+  Future<void> _prepareInformation() async {
+    if (_busy || _committed || _choosingText) return;
+    setState(() => _busy = true);
+    try {
+      final text = GdTextBuilder.fromFields(_draftRecord());
+      if (text.isEmpty) {
+        dakMessage(context, 'सूचना तैयार करने के लिए डाक की जानकारी भरें।');
+        return;
+      }
+      if (text == _information.text) return;
+      if (_information.text.trim().isNotEmpty &&
+          !await confirmDakAction(
+            context,
+            title: 'सूचना का पाठ बदलें?',
+            message: 'पहले से लिखी सूचना की जगह वर्तमान फ़ील्ड से तैयार पाठ आएगा। अपने जोड़े हुए नाम, पते और विवरण पहले जाँच लें।',
+            action: 'नया पाठ भरें',
+          ))
+        return;
+      if (mounted) _information.text = text;
+    } on FormatException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _save() async {
+    if (_busy || _choosingText || _committed || _allowPop) return;
+    if (!_form.currentState!.validate()) return;
+    setState(() => _busy = true);
+    try {
+      final record = _draftRecord();
+      record.validate();
+      final duplicates = await _persistence.findDuplicates(record);
+      if (!mounted) return;
+      if (duplicates.isNotEmpty &&
+          !await confirmDakAction(
+            context,
+            title: 'मिलती-जुलती डाक पहले से है',
+            message:
+                'इसी प्राप्ति तिथि और पहचान की डाक मिली: '
+                '${duplicates.take(5).map((item) => item.serialNumber).join(', ')}। '
+                'यदि यह अलग पत्र है तभी नई प्रविष्टि सुरक्षित करें।',
+            action: 'अलग डाक के रूप में सुरक्षित करें',
+          )) {
+        return;
+      }
+      if (!mounted) return;
+      await _persistence.save(record, List.unmodifiable(_staged));
+      _committed = true;
+      _staged.clear();
+      _recovered.clear();
+      try {
+        widget.onDataChanged();
+      } catch (_) {
+        if (mounted)
+          dakMessage(
+            context,
+            'डाक सुरक्षित है। सूची ताज़ा करने के लिए उसे दोबारा खोलें।',
+          );
+      }
+      try {
+        await _persistence.reconcileReminders();
+      } catch (_) {
+        if (mounted)
+          dakMessage(
+            context,
+            'डाक सुरक्षित है; रिमाइंडर की स्थिति ऐप दोबारा खोलकर जाँचें।',
+          );
+      }
+      if (mounted) _pop(true);
+    } on FormatException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } catch (_) {
+      if (mounted)
+        dakMessage(
+          context,
+          'डाक सुरक्षित नहीं हुई। जानकारी यहीं है। पुराने बदलाव होने पर फॉर्म दोबारा खोलें।',
+        );
+    } finally {
+      if (mounted && !_allowPop) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<bool>(
+    canPop: _allowPop,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) _leave();
+    },
+    child: Scaffold(
+      appBar: AppBar(
+        title: Text(widget.record?.id == null ? 'नई डाक' : 'डाक बदलें'),
+      ),
+      body: Form(
+        key: _form,
+        child: ListView(
+          key: const ValueKey('dak-form'),
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+              'मूल दस्तावेज़ के अनुसार जानकारी भरें। दस्तावेज़ में न लिखे वैकल्पिक विवरण खाली रख सकते हैं।',
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<DakCategory>(
+              key: ValueKey(
+                'dak-category-${_category.name}-$_categoryRevision',
+              ),
+              value: _category,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'डाक श्रेणी'),
+              items: [
+                for (final category in DakCategory.values)
+                  DropdownMenuItem(
+                    value: category,
+                    child: Text(
+                      category.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (value) {
+                      if (value != null) _categoryChanged(value);
+                    },
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : () => _date('received'),
+              icon: const Icon(Icons.calendar_today),
+              label: Text(
+                'प्राप्ति तिथि: ${AppConstants.formatDisplayDate(_receivedDate)}',
+              ),
+            ),
+            if (_category == DakCategory.highCourt)
+              const Text(
+                'उच्च न्यायालय की डाक का प्राप्तकर्ता न्यायालय: CJM-18।',
+              ),
+            if (_category == DakCategory.surrenderApplication)
+              const Text(
+                'अपराध संख्या और धारा दस्तावेज़ में न हों तो खाली छोड़ें।',
+              ),
+            const SizedBox(height: 12),
+            for (final key in _category.fieldKeys)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: key == 'next_date'
+                    ? _dateField(key)
+                    : TextFormField(
+                        key: ValueKey('dak-field-$key'),
+                        controller: _fields[key],
+                        enabled: !_busy,
+                        decoration: InputDecoration(
+                          labelText: DakRecord.fieldLabels[key],
+                        ),
+                        maxLength:
+                            key.contains('address') ||
+                                key == 'opponent_name' ||
+                                key == 'recipient_name'
+                            ? 2000
+                            : 500,
+                        minLines:
+                            key.contains('address') ||
+                                key == 'opponent_name' ||
+                                key == 'recipient_name'
+                            ? 2
+                            : 1,
+                        maxLines:
+                            key.contains('address') ||
+                                key == 'opponent_name' ||
+                                key == 'recipient_name'
+                            ? 6
+                            : 2,
+                        validator: (value) => (value?.length ?? 0) > 2000
+                            ? 'जानकारी बहुत लंबी है।'
+                            : null,
+                      ),
+              ),
+            if (!_category.fieldKeys.contains('next_date'))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _dateField(
+                  'deadline',
+                  label: 'काम की नियत तिथि (वैकल्पिक)',
+                  fieldKey: 'next_date',
+                ),
+              ),
+            if (_category.fieldKeys.contains('next_date') &&
+                _fields['next_date']!.text.isEmpty &&
+                _deadline.text.isNotEmpty) ...[
+              _dateField('deadline', label: 'पहले सुरक्षित काम की नियत तिथि'),
+              const Text(
+                'यह काम की नियत तिथि है; इसे GD में पेशी की तिथि नहीं माना जाएगा। पेशी की तारीख ऊपर स्पष्ट रूप से भरें।',
+              ),
+            ],
+            const Divider(),
+            TextFormField(
+              key: const ValueKey('dak-information'),
+              controller: _information,
+              enabled: !_busy,
+              minLines: 5,
+              maxLines: 16,
+              maxLength: DakRecord.maxInformationLength,
+              decoration: const InputDecoration(
+                labelText: 'सूचना (GD विवरण)',
+                alignLabelWithHint: true,
+                helperText: 'सभी संबंधित व्यक्तियों का पूरा विवरण लिखें। यही पाठ GD रिपोर्ट में लिया जाएगा।',
+                helperMaxLines: 3,
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const ValueKey('dak-information-prepare'),
+                onPressed: _busy ? null : _prepareInformation,
+                icon: const Icon(Icons.article_outlined),
+                label: const Text('फ़ील्ड से तैयार करें'),
+              ),
+            ),
+            const Text(
+              'फ़ील्ड या श्रेणी बदलने से लिखी हुई सूचना अपने आप नहीं बदलेगी। तैयार पाठ को मूल पत्र से मिलाकर संपादित कर सकते हैं।',
+            ),
+            const Divider(),
+            DropdownButtonFormField<DakStatus>(
+              value: _status,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'स्थिति'),
+              items: [
+                for (final status in DakStatus.values)
+                  DropdownMenuItem(value: status, child: Text(status.label)),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (value) {
+                      if (value != null)
+                        setState(() {
+                          _status = value;
+                          _dirty = true;
+                        });
+                    },
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _notes,
+              enabled: !_busy,
+              maxLength: 5000,
+              minLines: 2,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                labelText: 'टिप्पणी / की गई कार्रवाई',
+              ),
+            ),
+            const Divider(),
+            Text(_caseId == null ? 'कोई मुकदमा लिंक नहीं है।' : _caseLabel),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _pickCase,
+                  icon: const Icon(Icons.link),
+                  label: const Text('मुकदमा लिंक करें'),
+                ),
+                if (_caseId != null)
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            _caseId = null;
+                            _caseLabel = '';
+                            _dirty = true;
+                          }),
+                    child: const Text('लिंक हटाएँ'),
+                  ),
+              ],
+            ),
+            const Text(
+              'लिंक से मुकदमे की पेशी या अन्य जानकारी अपने आप नहीं बदलेगी।',
+            ),
+            const SizedBox(height: 12),
+            if (_status.isOpen) ...[
+              Text(
+                _reminder == null
+                    ? 'रिमाइंडर नहीं चुना गया।'
+                    : 'रिमाइंडर: ${_reminder!.toLocal()}',
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _pickReminder,
+                    icon: const Icon(Icons.notifications_outlined),
+                    label: const Text('रिमाइंडर चुनें'),
+                  ),
+                  if (_reminder != null)
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                              _reminder = null;
+                              _dirty = true;
+                            }),
+                      child: const Text('रिमाइंडर हटाएँ'),
+                    ),
+                ],
+              ),
+            ] else
+              const Text(
+                'कार्रवाई पूर्ण या निस्तारित डाक का रिमाइंडर बंद रहेगा।',
+              ),
+            const Divider(),
+            Text(
+              'मूल दस्तावेज़',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const Text(
+              'फ़ोटो या PDF पहले जोड़ें। पहचान के लिए हर फ़ाइल पर OCR चुनें; फॉर्म की समीक्षा के बाद सुरक्षित करें।',
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('dak-camera'),
+                  onPressed: _busy ? null : () => _attach(camera: true),
+                  icon: const Icon(Icons.camera_alt),
+                  label: const Text('कैमरा'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('dak-attach'),
+                  onPressed: _busy ? null : _attach,
+                  icon: const Icon(Icons.attach_file),
+                  label: const Text('फ़ोटो / PDF जोड़ें'),
+                ),
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => const CloudOcrSettingsScreen(),
+                          ),
+                        ),
+                  child: const Text('OCR सेटिंग्स'),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : _recoverPending,
+                  child: const Text('अधूरे दस्तावेज़ वापस जोड़ें'),
+                ),
+              ],
+            ),
+            for (final file in _existing)
+              _documentCard(file.fileName, file.filePath, file.fileType),
+            for (final file in _staged)
+              _documentCard(
+                file.fileName,
+                file.filePath,
+                file.fileType,
+                staged: file,
+              ),
+            const Divider(),
+            OutlinedButton.icon(
+              key: const ValueKey('dak-paste-text'),
+              onPressed: _busy ? null : _pasteText,
+              icon: const Icon(Icons.text_snippet),
+              label: const Text('पाठ से जानकारी पढ़ें'),
+            ),
+            OutlinedButton.icon(
+              key: const ValueKey('dak-ai'),
+              onPressed: _busy ? null : _ai,
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text('AI सहायक से जानकारी भरें'),
+            ),
+            const Text(
+              'AI सहायक में पाठ लिखें या दस्तावेज़ चुनें। वही सुरक्षित मॉडल और मोड सेटिंग्स लागू होंगी। हर अपलोड से पहले अनुमति ली जाएगी।',
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            if (_progress.isNotEmpty) ...[
+              Text(_progress),
+              TextButton(
+                onPressed: () => setState(() => _cancelOcr = true),
+                child: const Text('दस्तावेज़ पढ़ना रद्द करें'),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              key: const ValueKey('dak-save'),
+              onPressed: _busy ? null : _save,
+              icon: const Icon(Icons.save),
+              label: const Text('डाक सुरक्षित करें'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _leave,
+              child: const Text('वापस जाएँ'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  TextEditingController _dateController(String key) =>
+      key == 'deadline' ? _deadline : _fields[key]!;
+
+  Widget _dateField(String key, {String? label, String? fieldKey}) =>
+      TextFormField(
+        key: ValueKey('dak-field-${fieldKey ?? key}'),
+        controller: _dateController(key),
+        readOnly: true,
+        onTap: _busy ? null : () => _date(key),
+        decoration: InputDecoration(
+          labelText: label ?? DakRecord.fieldLabels[key],
+          hintText: 'तारीख चुनें (वैकल्पिक)',
+          suffixIcon: IconButton(
+            tooltip: 'तारीख हटाएँ',
+            onPressed: _busy
+                ? null
+                : () => setState(() => _dateController(key).clear()),
+            icon: const Icon(Icons.clear),
+          ),
+        ),
+        validator: (value) =>
+            value == null || value.isEmpty || DakRecord.validDate(value)
+            ? null
+            : 'मान्य तारीख चुनें।',
+      );
+
+  Widget _documentCard(
+    String name,
+    String path,
+    String type, {
+    AttachmentItem? staged,
+  }) => Card(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          title: Text(name),
+          subtitle: Text(
+            staged == null
+                ? 'पहले से सुरक्षित'
+                : 'नई फ़ाइल — डाक सुरक्षित करना बाकी',
+          ),
+          leading: Icon(type == 'pdf' ? Icons.picture_as_pdf : Icons.image),
+          onTap: _busy
+              ? null
+              : () => showDakAttachment(
+                  context,
+                  filePath: path,
+                  fileName: name,
+                  fileType: type,
+                ),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton(
+              onPressed: _busy ? null : () => _scan(path, name, type),
+              child: const Text('Cloud OCR से पढ़ें'),
+            ),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => _aiFromAttachment(path, name, type),
+              child: const Text('AI से पढ़ें'),
+            ),
+            if (type == 'pdf')
+              TextButton(
+                onPressed: _busy ? null : () => _readPdfText(path, name),
+                child: const Text('PDF पाठ पढ़ें'),
+              ),
+            if (staged != null) ...[
+              TextButton(
+                onPressed: _busy ? null : () => _renameStaged(staged),
+                child: const Text('नाम बदलें'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => _discardFile(staged),
+                child: const Text('हटाएँ'),
+              ),
+            ],
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+class _DakCasePicker extends StatefulWidget {
+  const _DakCasePicker();
+  @override
+  State<_DakCasePicker> createState() => _DakCasePickerState();
+}
+
+class _DakCasePickerState extends State<_DakCasePicker> {
+  final _query = TextEditingController();
+  List<CaseModel> _cases = [];
+  bool _busy = false, _failed = false;
+  int _request = 0;
+  @override
+  void initState() {
+    super.initState();
+    _search();
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final request = ++_request;
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      final cases = await DatabaseHelper.instance.getFilteredCases(
+        query: _query.text,
+      );
+      if (mounted && request == _request)
+        setState(() {
+          _cases = cases;
+          _busy = false;
+        });
+    } catch (_) {
+      if (mounted && request == _request)
+        setState(() {
+          _busy = false;
+          _failed = true;
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('मुकदमा चुनें')),
+    body: Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: TextField(
+            controller: _query,
+            decoration: InputDecoration(
+              labelText: 'मुकदमा / अपराध संख्या या नाम',
+              suffixIcon: IconButton(
+                tooltip: 'खोजें',
+                onPressed: _search,
+                icon: const Icon(Icons.search),
+              ),
+            ),
+            onSubmitted: (_) => _search(),
+          ),
+        ),
+        if (_busy) const LinearProgressIndicator(),
+        if (_failed)
+          TextButton(
+            onPressed: _search,
+            child: const Text('खोज नहीं हुई। दोबारा प्रयास करें'),
+          ),
+        if (!_busy && !_failed && _cases.isEmpty)
+          const Text('कोई सक्रिय मुकदमा नहीं मिला।'),
+        Expanded(
+          child: ListView.builder(
+            itemCount: _cases.length,
+            itemBuilder: (ctx, index) {
+              final item = _cases[index];
+              return ListTile(
+                title: Text('${item.mukadmaNo} • ${item.parties}'),
+                subtitle: Text(
+                  '${item.courtName} • अपराध ${item.crimeNo}/${item.year}',
+                ),
+                onTap: () => Navigator.pop(ctx, item),
+              );
+            },
+          ),
+        ),
+      ],
+    ),
+  );
+}

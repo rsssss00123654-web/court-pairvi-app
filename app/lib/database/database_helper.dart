@@ -20,6 +20,8 @@ import '../utils/attachment_storage.dart';
 import '../services/document_vault_storage.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/audit_trail_service.dart';
+import 'dak_repository.dart';
+import 'gd_repository.dart';
 
 class DashboardSummary {
   final int totalCount;
@@ -52,7 +54,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 18;
+  static const int _dbVersion = 20;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -65,6 +67,93 @@ class DatabaseHelper {
   static const String tableCaseChecklistItems = 'case_checklist_items';
   static const String tableCaseDrafts = 'case_drafts';
   static const String tableRelatedCases = 'case_related_cases';
+
+  // Full backups contain the authenticated, append-only audit chain. Retain
+  // audited record IDs after restore even when their rows were deleted, so a
+  // new record cannot inherit another record's history. This whitelist maps
+  // only events with a known canonical entity ID to their owning table.
+  // Parent-owned checklist/group events must never advance child-table IDs;
+  // attachment staging events use vault UUIDs and are deliberately excluded.
+  static const restoreAuditedRecordIdWatermarksSql = '''
+    WITH audit_ids AS (
+      SELECT CASE
+          WHEN entity_type IN ('case','witness_group','accused_group') THEN 'cases'
+          WHEN entity_type = 'witness' THEN 'witnesses'
+          WHEN entity_type = 'attachment' THEN 'case_attachments'
+          WHEN entity_type = 'task' THEN 'pairvi_tasks'
+          WHEN entity_type = 'hearing' THEN 'hearing_history'
+          WHEN entity_type = 'case_draft' THEN 'case_drafts'
+          WHEN entity_type = 'dak' THEN 'dak_records'
+          WHEN entity_type = 'gd_report' THEN 'gd_reports'
+        END AS table_name, CAST(entity_id AS INTEGER) AS value
+      FROM audit_events
+      WHERE CAST(entity_id AS INTEGER) > 0
+        AND entity_id = CAST(CAST(entity_id AS INTEGER) AS TEXT)
+        AND (
+          (entity_type = 'case' AND event_type IN (
+            'case.created','case.updated','case.imported','case.ocr_confirmed',
+            'case.transferred','case.reopened','case.archived','case.unarchived',
+            'case.deleted','case.restored','case.purged',
+            'case.related_linked','case.related_unlinked',
+            'case_checklist.initialized','case_checklist.item_added',
+            'case_checklist.item_updated','case_checklist.item_deleted'))
+          OR (entity_type = 'witness_group' AND event_type = 'witnesses.replaced')
+          OR (entity_type = 'accused_group' AND event_type = 'accused.replaced')
+          OR (entity_type = 'witness' AND event_type IN (
+            'witness.created','witness.updated','witness.archived',
+            'witness.restored','witness.purged',
+            'witness.observation_recorded','witness.reminder_updated'))
+          OR (entity_type = 'attachment' AND event_type IN (
+            'attachment.created','attachment.renamed','attachment.deleted'))
+          OR (entity_type = 'task' AND event_type IN (
+            'task.created','task.updated','task.completed','task.reopened','task.deleted'))
+          OR (entity_type = 'hearing' AND event_type = 'hearing.created')
+          OR (entity_type = 'case_draft' AND event_type IN (
+            'case_draft.created','case_draft.updated','case_draft.deleted','case_draft.activated'))
+          OR (entity_type = 'dak' AND event_type IN (
+            'dak.created','dak.updated','dak.deleted','dak.case_unlinked',
+            'dak.attachment_renamed','dak.attachment_deleted'))
+          OR (entity_type = 'gd_report' AND event_type IN (
+            'gd.draft_created','gd.draft_updated','gd.draft_deleted',
+            'gd.entered','gd.voided','gd.source_unlinked'))
+        )
+    ), known_ids AS (
+      SELECT 'cases' AS table_name, COALESCE(MAX(id), 0) AS value FROM cases
+      UNION ALL SELECT 'witnesses', COALESCE(MAX(id), 0) FROM witnesses
+      UNION ALL SELECT 'case_attachments', COALESCE(MAX(id), 0) FROM case_attachments
+      UNION ALL SELECT 'pairvi_tasks', COALESCE(MAX(id), 0) FROM pairvi_tasks
+      UNION ALL SELECT 'hearing_history', COALESCE(MAX(id), 0) FROM hearing_history
+      UNION ALL SELECT 'case_drafts', COALESCE(MAX(id), 0) FROM case_drafts
+      UNION ALL SELECT 'dak_records', COALESCE(MAX(id), 0) FROM dak_records
+      UNION ALL SELECT 'gd_reports', COALESCE(MAX(id), 0) FROM gd_reports
+      UNION ALL SELECT name, seq FROM sqlite_sequence WHERE name IN (
+        'cases','witnesses','case_attachments','pairvi_tasks',
+        'hearing_history','case_drafts','dak_records','gd_reports')
+      UNION ALL SELECT table_name, value FROM audit_ids
+    )
+    SELECT table_name, MAX(value) AS watermark FROM known_ids GROUP BY table_name
+  ''';
+
+  /// Run inside restore, after authenticated audit rows have been inserted.
+  /// Current rows/existing sequences remain floors when old backups have no
+  /// corresponding audit IDs; unaudited deleted IDs are never guessed.
+  static Future<void> restoreAuditedRecordIdWatermarks(DatabaseExecutor txn) async {
+    final rows = await txn.rawQuery(restoreAuditedRecordIdWatermarksSql);
+    for (final row in rows) {
+      final table = row['table_name'] as String;
+      final watermark = row['watermark'] as int;
+      if (watermark <= 0) continue;
+      final changed = await txn.update(
+        'sqlite_sequence',
+        {'seq': watermark},
+        where: 'name = ?',
+        whereArgs: [table],
+      );
+      if (changed == 0) {
+        await txn.insert('sqlite_sequence', {'name': table, 'seq': watermark});
+      }
+    }
+  }
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -426,6 +515,8 @@ class DatabaseHelper {
     await _createCaseChecklistTable(db);
     await _createCaseDraftsTable(db);
     await _createRelatedCasesTable(db);
+    await DakRepository.createSchema(db);
+    await GdRepository.createSchema(db);
     await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
@@ -639,6 +730,10 @@ class DatabaseHelper {
     await _createCaseChecklistTable(db);
     await _createCaseDraftsTable(db);
     await _createRelatedCasesTable(db);
+    await DakRepository.createSchema(db);
+    await _ensureColumn(db, DakRepository.tableRecords, 'information_text',
+      DakRepository.informationColumnDefinition);
+    await GdRepository.createSchema(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -1754,6 +1849,25 @@ class DatabaseHelper {
       }
 
       final status = (operation['status'] ?? '').toString();
+      final dakLinks = await db.query(DakRepository.tableAttachments,
+        where: 'vault_id = ?', whereArgs: [vaultId]);
+      if (dakLinks.isNotEmpty) {
+        // A normal DAK commit consumes its journal atomically. If an old or
+        // interrupted process left one, never discard a live document.
+        final caseLinks = await db.query(tableAttachments, columns: ['id'],
+          where: 'vault_id = ?', whereArgs: [vaultId]);
+        if (dakLinks.length != 1 || caseLinks.isNotEmpty || status == 'discard_pending' ||
+            operation['case_id'] != null ||
+            dakLinks.single['file_path'] != expectedFile ||
+            dakLinks.single['file_name'] != operation['file_name'] ||
+            dakLinks.single['file_type'] != operation['file_type'] ||
+            !await vault.isAvailableVaultFile(expectedFile)) {
+          throw StateError('डाक अटैचमेंट recovery metadata मेल नहीं खाता; डेटा सुरक्षित रखा गया।');
+        }
+        await db.delete(tableAttachmentWriteJournal,
+          where: 'vault_id = ?', whereArgs: [vaultId]);
+        continue;
+      }
       if (status == 'discard_pending') {
         await vault.deleteVaultArtifacts(vaultId);
         final removed = await db.delete(
@@ -1998,6 +2112,16 @@ class DatabaseHelper {
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
+      final linkedDak = await txn.query(DakRepository.tableRecords,
+        columns: ['id'], where: 'case_id = ?', whereArgs: [id]);
+      await txn.update(DakRepository.tableRecords,
+        {'case_id': null, 'updated_at_utc': DateTime.now().toUtc().toIso8601String()},
+        where: 'case_id = ?', whereArgs: [id]);
+      for (final dak in linkedDak) {
+        await AuditTrailService.append(txn, eventType: 'dak.case_unlinked',
+          entityType: 'dak', entityId: '${dak['id']}',
+          details: const {'reason': 'case_purged'});
+      }
       final deleted = await txn.delete(tableCases, where: 'id = ?', whereArgs: [id]);
       if (deleted != 1) throw StateError('रिकॉर्ड स्थायी रूप से हटाया नहीं जा सका।');
       return deleted;
@@ -2028,6 +2152,10 @@ class DatabaseHelper {
       if (unresolvedWrites.isNotEmpty) {
         throw StateError('Pending attachment recovery must finish before exporting a backup.');
       }
+      if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
+          (await txn.query(GdRepository.tableReports, limit: 1)).isNotEmpty) {
+        throw StateError('डाक सहित डेटा के लिए पूर्ण सुरक्षित बैकअप बनाएँ।');
+      }
       await AuditTrailService.append(txn, eventType: 'backup.export', entityType: 'backup',
         details: const {'format': 'database_snapshot'});
       final cases = await txn.query(tableCases, orderBy: 'id ASC');
@@ -2055,7 +2183,10 @@ class DatabaseHelper {
 
   Future<List<String>> getAllAttachmentPaths() async {
     final db = await database;
-    final rows = await db.query(tableAttachments, columns: ['file_path']);
+    final rows = [
+      ...await db.query(tableAttachments, columns: ['file_path']),
+      ...await db.query(DakRepository.tableAttachments, columns: ['file_path']),
+    ];
     return rows.map((row) => (row['file_path'] ?? '').toString())
         .where((path) => path.isNotEmpty).toList();
   }
@@ -2092,6 +2223,16 @@ class DatabaseHelper {
         : rows('case_related_cases');
 
     await db.transaction((txn) async {
+      if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
+          (await txn.query(DakRepository.tableAttachments, limit: 1)).isNotEmpty ||
+          (await txn.query(GdRepository.tableReports, limit: 1)).isNotEmpty ||
+          (await txn.query(GdRepository.tableItems, limit: 1)).isNotEmpty) {
+        throw StateError('डाक वाले रजिस्टर में पुराना overwrite restore उपलब्ध नहीं है; पूर्ण सुरक्षित बैकअप इस्तेमाल करें।');
+      }
+      if (data['dak_records'] != null || data['dak_attachments'] != null ||
+          data['gd_reports'] != null || data['gd_report_items'] != null) {
+        throw const FormatException('डाक डेटा के लिए पूर्ण सुरक्षित बैकअप restore इस्तेमाल करें।');
+      }
       await txn.delete(tablePairviTasks);
       await txn.delete(tableRelatedCases);
       await txn.delete(tableCaseChecklistItems);

@@ -63,6 +63,9 @@ class OcrDraft {
   final int unresolvedPersonRows;
   final Set<String> repeatedPhotoDocuments;
   final Map<int, OcrPagePreview> previews;
+  /// Original 1-based PDF pages for an explicitly selected subset. Candidate
+  /// and preview page indexes remain local to this draft for compatibility.
+  final List<int> sourcePageNumbers;
   const OcrDraft(
     this.candidates,
     this.rawText, {
@@ -71,6 +74,7 @@ class OcrDraft {
     this.unresolvedPersonRows = 0,
     this.repeatedPhotoDocuments = const {},
     this.previews = const {},
+    this.sourcePageNumbers = const [],
   });
 
   OcrDraft withSourceDocuments(
@@ -92,7 +96,19 @@ class OcrDraft {
       unresolvedPersonRows: unresolvedPersonRows,
       repeatedPhotoDocuments: Set.unmodifiable(repeated),
       previews: Map.unmodifiable(previews),
+      sourcePageNumbers: sourcePageNumbers,
     );
+  }
+
+  OcrDraft withSourcePageNumbers(List<int> pages) {
+    if (pages.length != pageCount || pages.toSet().length != pages.length ||
+        pages.any((page) => page < 1)) {
+      throw const FormatException('OCR source page mapping is invalid');
+    }
+    return OcrDraft(candidates, rawText, pageCount: pageCount,
+      sourceDocuments: sourceDocuments, unresolvedPersonRows: unresolvedPersonRows,
+      repeatedPhotoDocuments: repeatedPhotoDocuments, previews: previews,
+      sourcePageNumbers: List.unmodifiable(pages));
   }
 
   bool get hasRecognizedText => rawText

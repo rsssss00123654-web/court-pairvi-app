@@ -1,0 +1,362 @@
+import 'dart:convert';
+
+/// Stable IDs are persisted; Hindi labels may change independently.
+enum DakCategory {
+  surrenderApplication,
+  surrenderNotice,
+  highCourt,
+  mediation,
+  suretyVerification,
+  witnessSummons,
+  anticipatoryBail,
+  application1734,
+  vehicleRelease,
+  other;
+
+  String get label => switch (this) {
+    surrenderApplication => 'प्रार्थना पत्र आत्मसमर्पण / आत्मसमर्पण',
+    surrenderNotice => 'सूचना आत्मसमर्पण / आत्मसमर्पण सूचना',
+    highCourt => 'उच्च न्यायालय से संबंधित',
+    mediation => 'मध्यस्थता केन्द्र के नोटिस',
+    suretyVerification => 'जमानतदार सत्यापन',
+    witnessSummons => 'साक्षी सम्मन',
+    anticipatoryBail => 'अग्रिम जमानत',
+    application1734 => 'धारा 173(4) प्रार्थना पत्र',
+    vehicleRelease => 'वाहन रिलीज आदेश',
+    other => 'अन्य डाक',
+  };
+
+  List<String> get fieldKeys => switch (this) {
+    surrenderApplication => const [
+      'crime_no',
+      'sections',
+      'applicant_name',
+      'court_name',
+      'next_date',
+    ],
+    surrenderNotice => const [
+      'crime_no',
+      'sections',
+      'applicant_name',
+      'court_name',
+      'next_date',
+    ],
+    highCourt => const ['appeal_no', 'parties', 'opponent_name', 'next_date'],
+    mediation => const [
+      'court_name',
+      'recipient_name',
+      'father_name',
+      'address',
+      'next_date',
+    ],
+    suretyVerification => const [
+      'crime_no',
+      'sections',
+      'court_name',
+      'accused_name',
+      'surety_name',
+      'next_date',
+    ],
+    witnessSummons => const [
+      'court_name',
+      'case_no',
+      'crime_no',
+      'sections',
+      'parties',
+      'recipient_name',
+      'father_name',
+      'address',
+      'next_date',
+    ],
+    anticipatoryBail => const [
+      'crime_no',
+      'sections',
+      'court_name',
+      'applicant_name',
+      'next_date',
+    ],
+    application1734 => const [
+      'applicant_name',
+      'father_name',
+      'address',
+      'opponent_name',
+      'opponent_address',
+      'next_date',
+    ],
+    vehicleRelease => const ['vehicle_no', 'applicant_name'],
+    other => const ['subject', 'court_name', 'recipient_name', 'next_date'],
+  };
+
+  Map<String, String> get defaultFields =>
+      this == mediation ? const {'court_name': 'ADR'} : const {};
+}
+
+enum DakStatus {
+  received,
+  pending,
+  actionCompleted,
+  disposed;
+
+  String get label => switch (this) {
+    received => 'प्राप्त',
+    pending => 'लंबित',
+    actionCompleted => 'कार्रवाई पूर्ण',
+    disposed => 'निस्तारित',
+  };
+
+  bool get isOpen => this == received || this == pending;
+}
+
+/// A correspondence record is independent of a case; linking never copies or
+/// silently changes case/hearing data. Documents belong to this record.
+class DakRecord {
+  const DakRecord({
+    this.id,
+    this.serialNumber = '',
+    required this.receivedDate,
+    this.category = DakCategory.other,
+    this.status = DakStatus.received,
+    this.fields = const {},
+    this.dueDate = '',
+    this.caseId,
+    this.notes = '',
+    this.informationText = '',
+    this.reminderAtUtc,
+    this.createdAt = '',
+    this.updatedAt = '',
+  });
+
+  static const fieldLabels = <String, String>{
+    'crime_no': 'अपराध संख्या',
+    'sections': 'धारा',
+    'applicant_name': 'आवेदक का नाम',
+    'court_name': 'न्यायालय का नाम',
+    'next_date': 'तारीख पेशी / अग्रिम तिथि',
+    'appeal_no': 'अपील नंबर',
+    'parties': 'वादी बनाम',
+    'opponent_name': 'विपक्षी का नाम',
+    'opponent_address': 'विपक्षी का पता',
+    'recipient_name': 'प्राप्तकर्ता / साक्षी का नाम',
+    'father_name': 'पिता का नाम',
+    'address': 'पता',
+    'case_no': 'मुकदमा संख्या',
+    'accused_name': 'अभियुक्त का नाम',
+    'surety_name': 'जमानतदार का नाम',
+    'vehicle_no': 'वाहन संख्या',
+    'subject': 'विषय',
+  };
+  static const maxInformationLength = 20000;
+
+  final int? id;
+  final String serialNumber;
+  final String receivedDate;
+  final DakCategory category;
+  final DakStatus status;
+  final Map<String, String> fields;
+  final String dueDate;
+  final int? caseId;
+  final String notes;
+
+  /// Canonical user-reviewed सूचना. Whitespace and paragraphs are preserved.
+  final String informationText;
+  final DateTime? reminderAtUtc;
+  final String createdAt;
+  final String updatedAt;
+
+  String get title {
+    for (final key in const [
+      'subject',
+      'applicant_name',
+      'recipient_name',
+      'parties',
+      'accused_name',
+      'vehicle_no',
+    ]) {
+      final value = fields[key]?.trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return category.label;
+  }
+
+  String value(String key) => fields[key] ?? '';
+  String get effectiveDueDate => dueDate.isEmpty ? value('next_date') : dueDate;
+
+  DakRecord copyWith({
+    int? id,
+    String? serialNumber,
+    String? receivedDate,
+    DakCategory? category,
+    DakStatus? status,
+    Map<String, String>? fields,
+    String? dueDate,
+    int? caseId,
+    bool clearCase = false,
+    String? notes,
+    String? informationText,
+    DateTime? reminderAtUtc,
+    bool clearReminder = false,
+    String? createdAt,
+    String? updatedAt,
+  }) => DakRecord(
+    id: id ?? this.id,
+    serialNumber: serialNumber ?? this.serialNumber,
+    receivedDate: receivedDate ?? this.receivedDate,
+    category: category ?? this.category,
+    status: status ?? this.status,
+    fields: Map.unmodifiable(fields ?? this.fields),
+    dueDate: dueDate ?? this.dueDate,
+    caseId: clearCase ? null : caseId ?? this.caseId,
+    notes: notes ?? this.notes,
+    informationText: informationText ?? this.informationText,
+    reminderAtUtc: clearReminder ? null : reminderAtUtc ?? this.reminderAtUtc,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+
+  static bool validDate(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
+    final parsed = DateTime.tryParse(value);
+    return parsed != null &&
+        parsed.year >= 1900 &&
+        parsed.year <= 2100 &&
+        parsed.toIso8601String().substring(0, 10) == value;
+  }
+
+  /// No category fields are invented or required when absent in the source.
+  /// In particular crime number/sections remain optional for surrender forms.
+  void validate() {
+    if (id != null && id! <= 0)
+      throw const FormatException('डाक पहचान अमान्य है।');
+    if (!validDate(receivedDate))
+      throw const FormatException('प्राप्ति तिथि अमान्य है।');
+    if (effectiveDueDate.isNotEmpty && !validDate(effectiveDueDate)) {
+      throw const FormatException('डाक की पेशी तिथि अमान्य है।');
+    }
+    if (value('next_date').isNotEmpty &&
+        dueDate.isNotEmpty &&
+        value('next_date') != dueDate) {
+      throw const FormatException('डाक की पेशी तिथियाँ मेल नहीं खातीं।');
+    }
+    if (caseId != null && caseId! <= 0)
+      throw const FormatException('डाक केस लिंक अमान्य है।');
+    if (notes.length > 5000 ||
+        informationText.length > maxInformationLength ||
+        serialNumber.length > 80 ||
+        fields.keys.any((key) => !category.fieldKeys.contains(key)) ||
+        fields.values.any((value) => value.length > 2000)) {
+      throw const FormatException(
+        'डाक फॉर्म की जानकारी अमान्य या बहुत लंबी है।',
+      );
+    }
+    if (reminderAtUtc != null &&
+        (reminderAtUtc!.year < 1900 || reminderAtUtc!.year > 2100)) {
+      throw const FormatException('डाक रिमाइंडर समय अमान्य है।');
+    }
+  }
+
+  Map<String, Object?> toMap() => {
+    if (id != null) 'id': id,
+    'serial_number': serialNumber,
+    'received_date': receivedDate,
+    'category': category.name,
+    'status': status.name,
+    'fields_json': jsonEncode(fields),
+    'due_date': effectiveDueDate,
+    'case_id': caseId,
+    'notes': notes,
+    'information_text': informationText,
+    'reminder_at_utc': reminderAtUtc?.toUtc().toIso8601String(),
+    'created_at_utc': createdAt,
+    'updated_at_utc': updatedAt,
+  };
+
+  factory DakRecord.fromMap(Map<String, Object?> map) {
+    final encoded = map['fields_json'];
+    if (encoded is! String || encoded.length > 40000) {
+      throw const FormatException('डाक फॉर्म का डेटा अमान्य है।');
+    }
+    final rawFields = jsonDecode(encoded);
+    if (rawFields is! Map ||
+        rawFields.keys.any((k) => k is! String) ||
+        rawFields.values.any((v) => v is! String)) {
+      throw const FormatException('डाक फॉर्म का डेटा अमान्य है।');
+    }
+    final reminder = map['reminder_at_utc'];
+    if (reminder != null &&
+        (reminder is! String || DateTime.tryParse(reminder) == null)) {
+      throw const FormatException('डाक रिमाइंडर समय अमान्य है।');
+    }
+    late final DakCategory category;
+    late final DakStatus status;
+    try {
+      category = DakCategory.values.byName(map['category'] as String);
+      status = DakStatus.values.byName(map['status'] as String);
+    } catch (_) {
+      throw const FormatException('डाक श्रेणी या स्थिति अमान्य है।');
+    }
+    final record = DakRecord(
+      id: map['id'] as int?,
+      serialNumber: map['serial_number'] as String? ?? '',
+      receivedDate: map['received_date'] as String? ?? '',
+      category: category,
+      status: status,
+      fields: Map.unmodifiable(Map<String, String>.from(rawFields)),
+      dueDate: map['due_date'] as String? ?? '',
+      caseId: map['case_id'] as int?,
+      notes: map['notes'] as String? ?? '',
+      informationText: map['information_text'] as String? ?? '',
+      reminderAtUtc: reminder == null
+          ? null
+          : DateTime.parse(reminder as String).toUtc(),
+      createdAt: map['created_at_utc'] as String? ?? '',
+      updatedAt: map['updated_at_utc'] as String? ?? '',
+    );
+    record.validate();
+    return record;
+  }
+}
+
+class DakAttachment {
+  const DakAttachment({
+    required this.id,
+    required this.dakId,
+    required this.fileName,
+    required this.filePath,
+    required this.fileType,
+    required this.vaultId,
+  });
+  final int id;
+  final int dakId;
+  final String fileName;
+  final String filePath;
+  final String fileType;
+  final String vaultId;
+  String get storageKind => 'vault';
+  factory DakAttachment.fromMap(Map<String, Object?> row) => DakAttachment(
+    id: row['id'] as int,
+    dakId: row['dak_id'] as int,
+    fileName: row['file_name'] as String,
+    filePath: row['file_path'] as String,
+    fileType: row['file_type'] as String,
+    vaultId: row['vault_id'] as String,
+  );
+}
+
+class DakSummary {
+  const DakSummary({
+    required this.total,
+    required this.receivedToday,
+    required this.pending,
+    required this.dueToday,
+    required this.disposed,
+  });
+  final int total;
+  final int receivedToday;
+  final int pending;
+  final int dueToday;
+  final int disposed;
+}
+
+class DakFields {
+  static const labels = DakRecord.fieldLabels;
+}

@@ -13,10 +13,11 @@ import '../ui/app_choices.dart';
 /// Saving a credential is offline. Only an explicit successful generation
 /// request can show the verified state; it is never restored from storage.
 class PairviAiSettingsScreen extends StatefulWidget {
-  const PairviAiSettingsScreen({super.key, this.store, this.transport});
+  const PairviAiSettingsScreen({super.key, this.store, this.transport, this.chatGptActions});
 
   final PairviAiSettingsStore? store;
   final PairviAiTransport? transport;
+  final ChatGptPlanSettingsActions? chatGptActions;
 
   @override
   State<PairviAiSettingsScreen> createState() => _PairviAiSettingsScreenState();
@@ -29,6 +30,7 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
   bool _busy = true, _obscure = true, _verified = false, _error = false;
   String _status = '';
   int? _dailyLimit;
+  bool _openingChatGpt = false;
 
   bool get _dirty =>
       PairviAiSettings.normalizeKey(_key.text) != (_savedKey ?? '');
@@ -211,6 +213,18 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
     _error = false;
     _status = '';
   });
+
+  Future<void> _openChatGpt() async {
+    if (_busy || _openingChatGpt) return;
+    setState(() => _openingChatGpt = true);
+    try {
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ChatGptPlanSettingsScreen(actions: widget.chatGptActions),
+      ));
+    } finally {
+      if (mounted) setState(() => _openingChatGpt = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -416,7 +430,7 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
           _section(
             title: '4. दैनिक AI सीमा',
             children: [
-              const Text('Gemini, Groq और OpenRouter के सभी प्रयास और कनेक्शन टेस्ट इसमें गिने जाते हैं।'),
+              const Text('Gemini, Groq, OpenRouter और ChatGPT के सभी प्रयास और कनेक्शन टेस्ट इसमें गिने जाते हैं।'),
               DropdownButtonFormField<int>(
                 key: const ValueKey('ai-daily-limit'),
                 initialValue: _dailyLimit,
@@ -440,16 +454,14 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
             ],
           ),
           _section(
-            title: 'ChatGPT प्लान (परीक्षण)',
+            title: 'ChatGPT प्लान',
             children: [
-              const Text('अपने ChatGPT अकाउंट से काल्पनिक AI अनुरोध की जाँच करें। मौजूदा API Keys यथावत हैं।'),
+              const Text('अपना ChatGPT अकाउंट और मॉडल जाँचकर सुरक्षित करें। फिर AI कार्यप्रणाली में ChatGPT चुनकर Pairvi AI के अनुरोध चलाएँ।'),
               OutlinedButton.icon(
                 key: const ValueKey('ai-chatgpt-plan-settings'),
-                onPressed: _busy ? null : () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(builder: (_) => const ChatGptPlanSettingsScreen()),
-                ),
+                onPressed: _busy || _openingChatGpt ? null : _openChatGpt,
                 icon: const Icon(Icons.account_circle_outlined),
-                label: const Text('ChatGPT कनेक्शन'),
+                label: const Text('ChatGPT अकाउंट और मॉडल'),
               ),
             ],
           ),
