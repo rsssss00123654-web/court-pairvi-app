@@ -468,7 +468,6 @@ class PairviAiSettings {
   static const _limitKey = 'pairvi_ai_daily_limit_v1';
   static const _usageKey = 'pairvi_ai_daily_count_v1';
   static const _defaultStore = _PairviAiSecureStore();
-  static bool _reserving = false;
   static Future<void>? _configurationTail;
   static const _storageError = PairviAiException(
     'सुरक्षित स्टोरेज उपलब्ध नहीं है। Key और मॉडल की सेटिंग दोबारा जाँचें।',
@@ -542,9 +541,8 @@ class PairviAiSettings {
     PairviAiSettingsStore? store,
     DateTime? now,
   }) async {
-    if (_reserving)
-      throw const PairviAiException('एक अनुरोध पहले से चल रहा है।');
-    _reserving = true;
+    // The existing configuration queue serializes quota reservations,
+    // while independent provider HTTP requests may run concurrently.
     try {
       await _configuration(() async {
         final target = store ?? _defaultStore;
@@ -569,8 +567,6 @@ class PairviAiSettings {
       rethrow;
     } catch (_) {
       throw _storageError;
-    } finally {
-      _reserving = false;
     }
   }
 
