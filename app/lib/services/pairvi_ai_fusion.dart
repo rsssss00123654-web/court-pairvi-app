@@ -15,17 +15,19 @@ enum PairviAiMode {
 }
 
 enum PairviAiProvider {
-  gemini, groq, openRouter;
+  gemini, groq, openRouter, cloudflare;
 
   String get label => switch (this) {
     gemini => 'Gemini',
     groq => 'Groq',
     openRouter => 'OpenRouter Free',
+    cloudflare => 'Cloudflare Workers AI',
   };
   PairviFallbackProvider? get alternative => switch (this) {
     gemini => null,
     groq => PairviFallbackProvider.groq,
     openRouter => PairviFallbackProvider.openRouter,
+    cloudflare => PairviFallbackProvider.cloudflare,
   };
   bool supports(List<PairviAiAttachment> files) =>
       alternative?.supports(files) ?? true;
@@ -82,14 +84,27 @@ class PairviAiPolicy {
       }
       return List.unmodifiable(items);
     }
-    final order = parse(raw['order']);
+    var order = parse(raw['order']);
+    var combined = parse(raw['combined']);
+    // Migrate v1 settings without losing the selected single provider or
+    // fallback priorities. Only expand an old all-provider combined set.
+    const oldProviders = {
+      PairviAiProvider.gemini, PairviAiProvider.groq, PairviAiProvider.openRouter,
+    };
+    if (order.length == oldProviders.length && order.toSet().containsAll(oldProviders)) {
+      order = List.unmodifiable([...order, PairviAiProvider.cloudflare]);
+      if (combined.length == oldProviders.length &&
+          combined.toSet().containsAll(oldProviders)) {
+        combined = List.unmodifiable([...combined, PairviAiProvider.cloudflare]);
+      }
+    }
     if (order.length != PairviAiProvider.values.length) {
       throw const FormatException('AI order');
     }
     return PairviAiPolicy(
       mode: PairviAiMode.values.byName(raw['mode'] as String),
       single: PairviAiProvider.values.byName(raw['single'] as String),
-      order: order, combined: parse(raw['combined']),
+      order: order, combined: combined,
       deepVerify: raw['deepVerify'] == true,
     );
   }

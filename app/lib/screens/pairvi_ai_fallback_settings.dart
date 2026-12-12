@@ -14,14 +14,12 @@ class PairviFallbackSettingsScreen extends StatelessWidget {
     body: ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        const Text('Gemini → Groq → OpenRouter Free. Key न होने पर सेवा छोड़ दी जाएगी। हर वैकल्पिक सेवा को भेजने से पहले अलग अनुमति ली जाएगी।'),
+        const Text('Gemini, Groq, OpenRouter और Cloudflare की उपलब्ध Keys जोड़ें।'),
         const SizedBox(height: 8),
-        const Text('Groq: टेक्स्ट के लिए GPT-OSS, फोटो/PDF के लिए Qwen (कुल 3 पृष्ठ तक)। OpenRouter: टेक्स्ट और समर्थित फोटो। वास्तविक गोपनीय न्यायालय रिकॉर्ड मुफ्त AI सेवाओं पर न भेजें।'),
+        const Text('Groq और Cloudflare: फोटो/PDF (कुल 3 पृष्ठ तक)। OpenRouter: टेक्स्ट और समर्थित फोटो।'),
         for (final provider in PairviFallbackProvider.values)
           _ProviderCard(provider: provider, store: store, transport: transport),
-        const Text('OpenRouter में केवल मुफ्त मॉडल और ZDR / डेटा संग्रह निषेध की शर्त माँगी जाती है। उपयुक्त मॉडल न मिलने पर अनुरोध असफल हो सकता है। Groq खाते की billing और डेटा नीति जाँचें। ऐप मुफ्त quota की गारंटी नहीं देता।'),
-        const SizedBox(height: 8),
-        const Text('सभी AI अनुरोध, fallback प्रयास और परीक्षण AI सेटिंग्स में चुनी साझा दैनिक सीमा में गिने जाते हैं। Key कभी GitHub में न डालें।'),
+        const Text('हर AI का सेवा कोटा अलग है। ऐप की दैनिक सीमा AI सेटिंग्स में बदल सकते हैं।'),
       ],
     ),
   );
@@ -39,6 +37,8 @@ class _ProviderCard extends StatefulWidget {
 
 class _ProviderCardState extends State<_ProviderCard> {
   final _editor = TextEditingController();
+  final _account = TextEditingController();
+  bool get _isCloudflare => widget.provider == PairviFallbackProvider.cloudflare;
   bool _busy = true;
   bool _configured = false;
   bool _verified = false;
@@ -50,7 +50,12 @@ class _ProviderCardState extends State<_ProviderCard> {
     super.initState();
     _run(() async {
       final key = await PairviFallbackSettings.read(widget.provider, store: widget.store);
-      if (mounted) _configured = key != null;
+      if (!mounted) return;
+      _configured = key != null;
+      if (_isCloudflare) {
+        final saved = await PairviFallbackSettings.readCloudflare(store: widget.store);
+        if (mounted && saved != null) _account.text = saved.accountId;
+      }
     });
   }
 
@@ -70,7 +75,8 @@ class _ProviderCardState extends State<_ProviderCard> {
 
   Future<void> _save() => _run(() async {
     _verified = false;
-    await PairviFallbackSettings.save(widget.provider, _editor.text, store: widget.store);
+    await PairviFallbackSettings.save(widget.provider, _editor.text, store: widget.store,
+      accountId: _isCloudflare ? _account.text : null);
     if (!mounted) return;
     _editor.clear();
     _configured = true;
@@ -82,6 +88,7 @@ class _ProviderCardState extends State<_ProviderCard> {
     await PairviFallbackSettings.remove(widget.provider, store: widget.store);
     if (!mounted) return;
     _editor.clear();
+    _account.clear();
     _configured = false;
     _status = 'Key हटाई गई।';
   });
@@ -117,6 +124,7 @@ class _ProviderCardState extends State<_ProviderCard> {
   void dispose() {
     _testCancellation?.cancel();
     _editor.dispose();
+    _account.dispose();
     super.dispose();
   }
 
@@ -134,6 +142,15 @@ class _ProviderCardState extends State<_ProviderCard> {
             const Text('Vision: ${PairviFallbackProvider.groqVisionModel}'),
           Text(_configured ? 'Key सुरक्षित है' : 'Key नहीं जोड़ी गई'),
           const SizedBox(height: 8),
+          if (_isCloudflare) TextField(
+            key: const ValueKey('cloudflare-account-id'),
+            controller: _account,
+            enabled: !_busy,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(labelText: 'Cloudflare Account ID'),
+            onChanged: (_) => setState(() { _verified = false; }),
+          ),
           TextField(
             key: ValueKey('fallback-key-${widget.provider.name}'),
             controller: _editor,
@@ -141,7 +158,7 @@ class _ProviderCardState extends State<_ProviderCard> {
             obscureText: true,
             autocorrect: false,
             enableSuggestions: false,
-            decoration: const InputDecoration(labelText: 'नई API Key पेस्ट करें'),
+            decoration: InputDecoration(labelText: _isCloudflare ? 'Workers AI API Token पेस्ट करें' : 'नई API Key पेस्ट करें'),
             onChanged: (_) => setState(() { _verified = false; }),
           ),
           Wrap(
@@ -149,7 +166,7 @@ class _ProviderCardState extends State<_ProviderCard> {
             children: [
               FilledButton(
                 key: ValueKey('fallback-save-${widget.provider.name}'),
-                onPressed: _busy || _editor.text.trim().isEmpty ? null : _save,
+                onPressed: _busy || _editor.text.trim().isEmpty || (_isCloudflare && !PairviFallbackSettings.validAccountId(_account.text.trim())) ? null : _save,
                 child: const Text('सुरक्षित करें')),
               OutlinedButton(
                 key: ValueKey('fallback-test-${widget.provider.name}'),

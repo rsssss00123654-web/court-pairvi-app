@@ -12,30 +12,58 @@ import '../utils/pdf_ocr_document.dart';
 /// A fixed list of endpoints and models; arbitrary server URLs are not accepted.
 enum PairviFallbackProvider {
   groq,
-  openRouter;
+  openRouter,
+  cloudflare;
 
-  String get label => this == groq ? 'Groq' : 'OpenRouter Free';
+  String get label => switch (this) {
+    groq => 'Groq',
+    openRouter => 'OpenRouter Free',
+    cloudflare => 'Cloudflare Workers AI',
+  };
   static const groqVisionModel = 'qwen/qwen3.8-27b';
   static const groqMaxImages = 3;
+  static const cloudflareModel = '@cf/qwen/qwen3.8-27b';
+  // A conservative app-side bound for local PDF rendering, not a claimed
+  // Cloudflare platform limit.
+  static const cloudflareMaxImages = 3;
 
-  String get model => this == groq ? 'openai/gpt-oss-120b' : 'openrouter/free';
+  String get model => switch (this) {
+    groq => 'openai/gpt-oss-120b',
+    openRouter => 'openrouter/free',
+    cloudflare => cloudflareModel,
+  };
   String modelFor(List<PairviAiAttachment> files) =>
       this == groq && files.isNotEmpty ? groqVisionModel : model;
   String labelFor(List<PairviAiAttachment> files) =>
       this == groq
           ? (files.isEmpty ? 'Groq · GPT-OSS 120B' : 'Groq · Qwen 3.8 27B')
-          : label;
-  Uri get endpoint => this == groq
-      ? Uri.https('api.groq.com', '/openai/v1/chat/completions')
-      : Uri.https('openrouter.ai', '/api/v1/chat/completions');
+          : this == cloudflare ? 'Cloudflare · Qwen 3.8 27B' : label;
+
+  Uri endpointFor({String? accountId}) {
+    if (this == groq) return Uri.https('api.groq.com', '/openai/v1/chat/completions');
+    if (this == openRouter) return Uri.https('openrouter.ai', '/api/v1/chat/completions');
+    if (accountId == null || !PairviFallbackSettings.validAccountId(accountId)) {
+      throw const PairviAiException('Cloudflare Account ID जोड़ें।',
+        code: PairviAiErrorCode.missingKey);
+    }
+    return Uri.https('api.cloudflare.com',
+      '/client/v4/accounts/$accountId/ai/v1/chat/completions');
+  }
+
+  int? get maxImages => switch (this) {
+    groq => groqMaxImages,
+    cloudflare => cloudflareMaxImages,
+    openRouter => null,
+  };
 
   bool supports(List<PairviAiAttachment> files) {
     if (files.isEmpty) return true;
     if (files.any((f) => f.pages < 1 ||
         !const {'image/jpeg', 'image/png', 'application/pdf'}.contains(f.mimeType) ||
         (f.mimeType != 'application/pdf' && f.pages != 1))) return false;
-    if (this == groq) {
-      return files.fold<int>(0, (n, f) => n + f.pages) <= groqMaxImages;
+    final limit = maxImages;
+    if (limit != null) {
+      return files.fold<int>(0, (n, f) => n + f.pages) <= limit;
     }
     return files.every((f) => f.mimeType != 'application/pdf');
   }
@@ -50,8 +78,36 @@ class PairviFallbackSettings {
       key.length >= 12 && key.length <= 512 &&
       RegExp(r'^[!-~]+$').hasMatch(key);
 
+  static bool validAccountId(String value) =>
+      RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(value);
+
+  /// Store the Cloudflare token and its account together to avoid mismatched
+  /// credentials after a partial settings update.
+  static Future<({String token, String accountId})?> readCloudflare({
+    PairviAiSettingsStore? store,
+  }) async {
+    try {
+      final slot = _slot(PairviFallbackProvider.cloudflare);
+      final raw = await (store == null ? SecureSettings.read(slot) : store.read(slot));
+      if (raw == null) return null;
+      final value = jsonDecode(raw);
+      if (value is! Map || value['token'] is! String ||
+          value['accountId'] is! String) return null;
+      final token = value['token'] as String;
+      final accountId = value['accountId'] as String;
+      return validKey(token) && validAccountId(accountId)
+          ? (token: token, accountId: accountId) : null;
+    } catch (_) {
+      throw const PairviAiException('Cloudflare सेटिंग्स उपलब्ध नहीं हैं।',
+        code: PairviAiErrorCode.storage);
+    }
+  }
+
   static Future<String?> read(PairviFallbackProvider p,
       {PairviAiSettingsStore? store}) async {
+    if (p == PairviFallbackProvider.cloudflare) {
+      return (await readCloudflare(store: store))?.token;
+    }
     try {
       final key = await (store == null
           ? SecureSettings.read(_slot(p))
@@ -64,15 +120,24 @@ class PairviFallbackSettings {
   }
 
   static Future<void> save(PairviFallbackProvider p, String input,
-      {PairviAiSettingsStore? store}) async {
+      {PairviAiSettingsStore? store, String? accountId}) async {
     final key = input.trim();
     if (!validKey(key)) {
       throw const PairviAiException('मान्य API Key लिखें।',
         code: PairviAiErrorCode.invalidKeyFormat);
     }
+    var value = key;
+    if (p == PairviFallbackProvider.cloudflare) {
+      final account = accountId?.trim() ?? '';
+      if (!validAccountId(account)) {
+        throw const PairviAiException('Cloudflare का 32-अक्षर Account ID लिखें।',
+          code: PairviAiErrorCode.invalidKeyFormat);
+      }
+      value = jsonEncode({'token': key, 'accountId': account.toLowerCase()});
+    }
     try {
-      await (store == null ? SecureSettings.write(_slot(p), key)
-          : store.write(_slot(p), key));
+      await (store == null ? SecureSettings.write(_slot(p), value)
+          : store.write(_slot(p), value));
     } catch (_) {
       throw const PairviAiException('Key सुरक्षित नहीं हुई।',
         code: PairviAiErrorCode.storage);
@@ -121,7 +186,7 @@ class PairviFallbackClient {
     PairviAiClient.validateAttachments(attachments);
     if (!provider.supports(attachments)) {
       throw const PairviAiException(
-        'Groq में एक अनुरोध में कुल तीन फोटो/PDF पृष्ठ ही भेज सकते हैं। OpenRouter में PDF समर्थित नहीं है।',
+        'इस AI की फोटो/PDF सीमा से अधिक दस्तावेज़ हैं।',
         code: PairviAiErrorCode.requestRejected,
       );
     }
@@ -243,6 +308,10 @@ class PairviFallbackClient {
       if (provider == PairviFallbackProvider.groq) ...{
         'max_completion_tokens': 3072,
         if (attachments.isNotEmpty) 'reasoning_effort': 'none',
+      } else if (provider == PairviFallbackProvider.cloudflare) ...{
+        'max_completion_tokens': 4096,
+        'reasoning_effort': 'low',
+        'stream': false,
       } else ...{
         'max_tokens': 4096,
         'provider': {
@@ -274,19 +343,24 @@ class PairviFallbackClient {
     cancellation?.throwIfCancelled();
     final body = requestBody(provider, instruction, caseOnly: caseOnly,
       attachments: prepared, history: history, form: form, eventKind: eventKind);
-    final current = await PairviFallbackSettings.read(provider, store: store);
+    final cloud = provider == PairviFallbackProvider.cloudflare
+        ? await PairviFallbackSettings.readCloudflare(store: store) : null;
+    final current = provider == PairviFallbackProvider.cloudflare
+        ? cloud?.token
+        : await PairviFallbackSettings.read(provider, store: store);
     cancellation?.throwIfCancelled();
     if (current == null || current != apiKey) {
       throw const PairviAiException('Fallback Key बदल गई है।',
         code: PairviAiErrorCode.settingsChanged);
     }
+    final endpoint = provider.endpointFor(accountId: cloud?.accountId);
     await PairviAiSettings.reserveRequest(store: store);
     cancellation?.throwIfCancelled();
     final PairviAiHttpResponse response;
     try {
       final pending = transport == null
-          ? _send(provider.endpoint, apiKey, utf8.encode(jsonEncode(body)), cancellation)
-          : transport.send(method: 'POST', uri: provider.endpoint,
+          ? _send(endpoint, apiKey, utf8.encode(jsonEncode(body)), cancellation)
+          : transport.send(method: 'POST', uri: endpoint,
               headers: {'Authorization': 'Bearer $apiKey'},
               body: utf8.encode(jsonEncode(body)), timeout: _timeout,
               maxResponseBytes: _maxResponse);
@@ -308,7 +382,7 @@ class PairviFallbackClient {
         401 => PairviAiErrorCode.invalidKey,
         403 => PairviAiErrorCode.keyRestricted,
         402 => PairviAiErrorCode.projectPrerequisite,
-        404 => PairviAiErrorCode.modelUnavailable,
+        404 || 410 => PairviAiErrorCode.modelUnavailable,
         429 => PairviAiErrorCode.quotaExceeded,
         408 || 504 => PairviAiErrorCode.timeout,
         >= 500 => PairviAiErrorCode.serviceUnavailable,
@@ -321,7 +395,13 @@ class PairviFallbackClient {
         throw const PairviAiException('AI उत्तर बहुत बड़ा है।');
       }
       final root = jsonDecode(utf8.decode(response.bytes));
-      final choices = root is Map ? root['choices'] : null;
+      // Cloudflare's compatible API normally returns choices at the root.
+      // Accept the documented REST envelope as well when it contains the
+      // same complete chat-completion schema; never accept a failed envelope.
+      final envelope = provider == PairviFallbackProvider.cloudflare &&
+          root is Map && root['success'] == true && root['result'] is Map
+          ? root['result'] : root;
+      final choices = envelope is Map ? envelope['choices'] : null;
       if (choices is! List || choices.length != 1) {
         throw const PairviAiException('AI का पूर्ण उत्तर नहीं मिला।');
       }
