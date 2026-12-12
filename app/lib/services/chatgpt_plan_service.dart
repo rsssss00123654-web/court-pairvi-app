@@ -489,7 +489,62 @@ class ChatGptPlanService {
       form: form, eventKind: eventKind);
     final output = await _infer(selection, body, cancellation: cancellation, store: store);
     var text = output.trim();
-    final fenced = RegExp(r'^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60
+    final fenced = RegExp(r'^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$', caseSensitive: false).firstMatch(text);
+    if (fenced != null) text = fenced.group(1)!;
+    return PairviAiDecoder.decode(text, instruction: instruction,
+      caseOnly: caseOnly, operatorSources: [for (final t in history) t.instruction, instruction],
+      hasDocument: attachments.isNotEmpty,
+      documentPages: attachments.fold<int>(0, (n, f) => n + f.pages),
+      form: form, eventKind: eventKind);
+  }
+
+  /// Plain chat is separate from structured case proposals. The caller passes
+  /// explicitly approved in-memory history. No tools or local database access.
+  Future<String> chat(ChatGptPlanSelection selection, List<Map<String, String>> input, {
+    PairviAiCancellation? cancellation,
+  }) {
+    if (input.isEmpty || input.length > 24 ||
+        input.any((m) => !const {'user', 'assistant'}.contains(m['role']) ||
+          (m['content'] ?? '').isEmpty) ||
+        input.fold<int>(0, (n, m) => n + m['content']!.length) > 32000) {
+      throw const PairviAiException('बातचीत की सीमा पूरी हुई। नई बातचीत शुरू करें।',
+        code: PairviAiErrorCode.requestRejected);
+    }
+    return _infer(selection, {'model': selection.model, 'input': input,
+      'store': false, 'stream': true},
+      cancellation: cancellation);
+  }
+
+  Future<String> _infer(ChatGptPlanSelection selection, Map<String, dynamic> body, {
+    PairviAiCancellation? cancellation, PairviAiSettingsStore? store,
+  }) async {
+    try {
+      return await _exclusive(() async {
+        cancellation?.throwIfCancelled();
+        final saved = await ChatGptPlanSelection.read(store: store);
+        if (saved == null || !saved.sameAs(selection)) {
+          throw const PairviAiException('ChatGPT अकाउंट या मॉडल बदल गया है। फिर अनुमति दें।',
+            code: PairviAiErrorCode.settingsChanged);
+        }
+        final entries = await _read();
+        final token = await _access(entries, selection.id);
+        cancellation?.throwIfCancelled();
+        await PairviAiSettings.reserveRequest(store: store);
+        cancellation?.throwIfCancelled();
+        final result = await _request('POST', Uri.parse('$_resource/responses'),
+          bearer: token, payload: body, cancellation: cancellation);
+        cancellation?.throwIfCancelled();
+        return chatGptCompletedText(result);
+      });
+    } on ChatGptPlanException catch (error) {
+      cancellation?.throwIfCancelled();
+      // Explicit recognized quota/transient failures may use an already
+      // consented fallback. Unknown, policy and rejected responses stop.
+      throw PairviAiException(error.message, code: error.code);
+    }
+  }
+
+  Future<bool> signOut(String id) => _exclusive(() async {
     final entries = await _read();
     final entry = _find(entries, id);
     var revoked = entry['refresh_token'] == null;
@@ -577,133 +632,6 @@ class ChatGptPlanService {
       throw const ChatGptPlanException('ChatGPT से नेटवर्क कनेक्शन नहीं बना।', code: PairviAiErrorCode.network);
     } finally {
       removeListener?.call();
-      client.close(force: true);
-    }
-  }
-}
-, caseSensitive: false).firstMatch(text);
-    if (fenced != null) text = fenced.group(1)!;
-    return PairviAiDecoder.decode(text, instruction: instruction,
-      caseOnly: caseOnly, operatorSources: [for (final t in history) t.instruction, instruction],
-      hasDocument: attachments.isNotEmpty,
-      documentPages: attachments.fold<int>(0, (n, f) => n + f.pages),
-      form: form, eventKind: eventKind);
-  }
-
-  /// Plain chat is separate from structured case proposals. The caller passes
-  /// explicitly approved in-memory history. No tools or local database access.
-  Future<String> chat(ChatGptPlanSelection selection, List<Map<String, String>> input, {
-    PairviAiCancellation? cancellation,
-  }) {
-    if (input.isEmpty || input.length > 24 ||
-        input.any((m) => !const {'user', 'assistant'}.contains(m['role']) ||
-          (m['content'] ?? '').isEmpty) ||
-        input.fold<int>(0, (n, m) => n + m['content']!.length) > 32000) {
-      throw const PairviAiException('बातचीत की सीमा पूरी हुई। नई बातचीत शुरू करें।',
-        code: PairviAiErrorCode.requestRejected);
-    }
-    return _infer(selection, {'model': selection.model, 'input': input,
-      'store': false, 'stream': true},
-      cancellation: cancellation);
-  }
-
-  Future<String> _infer(ChatGptPlanSelection selection, Map<String, dynamic> body, {
-    PairviAiCancellation? cancellation, PairviAiSettingsStore? store,
-  }) async {
-    try {
-      return await _exclusive(() async {
-        cancellation?.throwIfCancelled();
-        final saved = await ChatGptPlanSelection.read(store: store);
-        if (saved == null || !saved.sameAs(selection)) {
-          throw const PairviAiException('ChatGPT अकाउंट या मॉडल बदल गया है। फिर अनुमति दें।',
-            code: PairviAiErrorCode.settingsChanged);
-        }
-        final entries = await _read();
-        final token = await _access(entries, selection.id);
-        cancellation?.throwIfCancelled();
-        await PairviAiSettings.reserveRequest(store: store);
-        cancellation?.throwIfCancelled();
-        final result = await _request('POST', Uri.parse('$_resource/responses'),
-          bearer: token, payload: body, cancellation: cancellation);
-        cancellation?.throwIfCancelled();
-        return chatGptCompletedText(result);
-      });
-    } on ChatGptPlanException catch (error) {
-      cancellation?.throwIfCancelled();
-      // Explicit recognized quota/transient failures may use an already
-      // consented fallback. Unknown, policy and rejected responses stop.
-      throw PairviAiException(error.message, code: error.code);
-    }
-  }
-
-  Future<bool> signOut(String id) => _exclusive(() async {
-    final entries = await _read();
-    final entry = _find(entries, id);
-    var revoked = entry['refresh_token'] == null;
-    if (!revoked) {
-      try {
-        final metadata = _json(await _request('GET',
-            Uri.parse('$_issuer/.well-known/openid-configuration')));
-        final endpoint = Uri.parse(_required(metadata, 'revocation_endpoint'));
-        if (endpoint.origin != _issuer || endpoint.userInfo.isNotEmpty) {
-          throw const FormatException('Unexpected revocation endpoint');
-        }
-        await _request('POST', endpoint, form: {
-          'token': _required(entry, 'refresh_token'),
-          'token_type_hint': 'refresh_token',
-          'client_id': id,
-        });
-        revoked = true;
-      } catch (_) {
-        revoked = false;
-      }
-    }
-    for (final key in ['id_token', 'access_token', 'refresh_token', 'scope', 'expires_at']) {
-      entry.remove(key);
-    }
-    await _save(entries);
-    return revoked;
-  });
-
-  Future<String> _request(String method, Uri uri, {
-    String? bearer, Map<String, String>? form, Map<String, dynamic>? payload,
-  }) async {
-    if (uri.scheme != 'https' || uri.port != 443 || uri.userInfo.isNotEmpty ||
-        !['auth.openai.com', 'api.openai.com'].contains(uri.host) ||
-        (bearer != null && uri.host != 'api.openai.com')) {
-      throw const FormatException('Unexpected endpoint');
-    }
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-    try {
-      return await (() async {
-        final request = await client.openUrl(method, uri);
-        request.followRedirects = false;
-        if (bearer != null) request.headers.set('Authorization', 'Bearer $bearer');
-        if (form != null) {
-          request.headers.contentType = ContentType('application', 'x-www-form-urlencoded');
-          request.write(Uri(queryParameters: form).query);
-        } else if (payload != null) {
-          request.headers.contentType = ContentType.json;
-          request.headers.set('Accept', 'text/event-stream');
-          request.write(jsonEncode(payload));
-        }
-        final response = await request.close();
-        final bytes = <int>[];
-        await for (final chunk in response) {
-          if (bytes.length + chunk.length > 1024 * 1024) {
-            throw const ChatGptPlanException('ChatGPT का जवाब बहुत बड़ा है।');
-          }
-          bytes.addAll(chunk);
-        }
-        if (response.statusCode == 429) {
-          throw const ChatGptPlanException('ChatGPT उपयोग सीमा पूरी हुई। Manage usage देखें।');
-        }
-        if (response.statusCode != 200) {
-          throw ChatGptPlanException('ChatGPT अनुरोध असफल (HTTP ${response.statusCode}). अनुमति जाँचें।');
-        }
-        return utf8.decode(bytes);
-      })().timeout(const Duration(seconds: 120));
-    } finally {
       client.close(force: true);
     }
   }
