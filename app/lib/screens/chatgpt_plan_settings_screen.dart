@@ -16,6 +16,7 @@ class _ChatGptPlanSettingsScreenState extends State<ChatGptPlanSettingsScreen> {
   List<ChatGptPlanProfile> _profiles = [];
   List<ChatGptPlanModel> _models = [];
   String? _id, _model;
+  ChatGptPlanSelection? _saved;
   bool _busy = true, _verified = false;
   String _status = '';
 
@@ -35,7 +36,12 @@ class _ChatGptPlanSettingsScreenState extends State<ChatGptPlanSettingsScreen> {
   Future<void> _reload() async {
     try {
       _profiles = await _service.profiles();
-      if (_active == null) _id = _profiles.isEmpty ? null : _profiles.first.id;
+      _saved = await ChatGptPlanSelection.read();
+      if (_active == null) {
+        final saved = _saved;
+        _id = saved != null && _profiles.any((p) => p.id == saved.id)
+            ? saved.id : _profiles.isEmpty ? null : _profiles.first.id;
+      }
     } catch (_) {
       _status = 'ChatGPT कनेक्शन सुरक्षित स्टोरेज से नहीं पढ़ा जा सका।';
     } finally {
@@ -81,14 +87,17 @@ class _ChatGptPlanSettingsScreenState extends State<ChatGptPlanSettingsScreen> {
   Future<void> _loadModels() => _run(() async {
     _clearModels();
     _models = await _service.models(_id!);
-    _model = _models.isEmpty ? null : _models.first.slug;
+    final saved = _saved;
+    _model = saved != null && saved.id == _id && _models.any((m) => m.slug == saved.model)
+        ? saved.model : _models.isEmpty ? null : _models.first.slug;
     _status = _models.isEmpty ? 'कोई उपलब्ध मॉडल नहीं मिला।' : 'मॉडल सूची प्राप्त हुई।';
   });
 
   Future<void> _test() => _run(() async {
     await _service.testConnection(_id!, _model!);
+    await _service.saveSelection(_id!, _model!);
     _verified = true;
-    _status = 'ChatGPT प्लान से काल्पनिक परीक्षण सफल हुआ।';
+    _status = 'परीक्षण सफल। ChatGPT अकाउंट और मॉडल Pairvi AI के लिए सुरक्षित हैं।';
   });
 
   Future<void> _signOut() => _run(() async {
@@ -114,7 +123,7 @@ class _ChatGptPlanSettingsScreenState extends State<ChatGptPlanSettingsScreen> {
     final connected = _active?.connected == true;
     final enabled = _active?.planEnabled == true;
     return Scaffold(
-      appBar: AppBar(title: const Text('ChatGPT प्लान (परीक्षण)')),
+      appBar: AppBar(title: const Text('ChatGPT प्लान')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -139,6 +148,8 @@ class _ChatGptPlanSettingsScreenState extends State<ChatGptPlanSettingsScreen> {
                 _status = '';
               }),
             ),
+          if (_saved != null)
+            Text('Pairvi AI का सुरक्षित मॉडल: ${_saved!.model}'),
           if (_active != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -178,7 +189,7 @@ class _ChatGptPlanSettingsScreenState extends State<ChatGptPlanSettingsScreen> {
           FilledButton(
             key: const ValueKey('chatgpt.plan.test'),
             onPressed: _busy || !enabled || _model == null ? null : _test,
-            child: const Text('काल्पनिक अनुरोध से जाँचें'),
+            child: const Text('जाँचें और मॉडल सुरक्षित करें'),
           ),
           OutlinedButton(
             onPressed: _busy || !connected ? null : _signOut,
@@ -194,7 +205,7 @@ class _ChatGptPlanSettingsScreenState extends State<ChatGptPlanSettingsScreen> {
             Semantics(liveRegion: true, child: Text(_status)),
           const SizedBox(height: 12),
           const Text('इस परीक्षण में कोई केस, डाक, फोटो, PDF या न्यायालय का रिकॉर्ड नहीं भेजा जाता। पात्रता, उपयोग सीमा और उपलब्ध मॉडल आपके ChatGPT अकाउंट पर निर्भर हैं। परीक्षण फोन की दैनिक AI सीमा में गिना जाता है।'),
-          const Text('अभी यह OCR अथवा अन्य AI कार्यप्रणालियों से नहीं जुड़ा है। फोन पर सत्यापन आवश्यक है।'),
+          const Text('Pairvi AI → AI कार्यप्रणाली में ChatGPT चुनें। फोटो और PDF का समर्थन चुने हुए मॉडल पर निर्भर है। अन्य AI का चयन और अनुमति अलग रहेगी।'),
         ],
       ),
     );
