@@ -164,12 +164,11 @@ Future<void> _send(WidgetTester tester, String instruction) async {
 }
 
 Future<void> _consent(WidgetTester tester) async {
-  final checkbox = find.byKey(const ValueKey('pairvi-ai-upload-consent'));
+  final dialog = find.byKey(const ValueKey('pairvi-ai-upload-consent'));
   final confirm = find.byKey(const ValueKey('pairvi-ai-upload-confirm'));
-  await _until(tester, checkbox);
-  expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
-  await tester.tap(checkbox);
-  await tester.pump();
+  await _until(tester, dialog);
+  expect(find.descendant(of: dialog, matching: find.byType(CheckboxListTile)), findsNothing);
+  expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
   await tester.tap(confirm);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 350));
@@ -275,6 +274,21 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('cancelling the one send dialog sends no cloud data', (tester) async {
+    final store = _Store();
+    final transport = _Transport();
+    await _open(tester, store: store, transport: transport);
+    await _send(tester, _instruction);
+    final dialog = find.byKey(const ValueKey('pairvi-ai-upload-consent'));
+    await _until(tester, dialog);
+    expect(transport.requests, isEmpty);
+    await tester.tap(find.descendant(of: dialog, matching: find.text('रद्द')));
+    await tester.pumpAndSettle();
+    expect(transport.requests, isEmpty);
+    expect(find.byKey(const ValueKey('pairvi-ai-proposal-1-0')), findsNothing);
+    expect(find.byKey(const ValueKey('pairvi-ai-retry-1')), findsOneWidget);
+  });
 
   testWidgets('Stop cancels the request and ignores a late provider result', (
     tester,
