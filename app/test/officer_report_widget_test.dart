@@ -11,11 +11,25 @@ Finder key(String value) => find.byKey(ValueKey(value));
 
 Future<void> reveal(WidgetTester tester, Finder finder) async {
   if (finder.evaluate().isEmpty) {
-    await tester.scrollUntilVisible(finder, 240,
-        scrollable: find.byType(Scrollable).last, maxScrolls: 40);
-  } else {
-    await tester.ensureVisible(finder);
+    // Lazy lists may have disposed a target ABOVE the current viewport.
+    // Start from the top before searching downwards, rather than assuming
+    // every missing target is below the current scroll offset.
+    final picker = key('report-column-list');
+    final root = picker.evaluate().isNotEmpty ? picker : key('screen-report');
+    final scrollable = find.descendant(
+      of: root,
+      matching: find.byType(Scrollable),
+    );
+    expect(scrollable, findsOneWidget);
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(position.minScrollExtent);
+    await tester.pumpAndSettle();
+    if (finder.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(finder, 240,
+          scrollable: scrollable, maxScrolls: 60);
+    }
   }
+  await tester.ensureVisible(finder);
   await tester.pumpAndSettle();
 }
 
@@ -33,9 +47,14 @@ void main() {
     await tester.pumpAndSettle();
     await reveal(tester, key('report-column-caseNo'));
     expect(tester.widget<CheckboxListTile>(key('report-column-caseNo')).value, isTrue);
+    // Check a distant field too, then return to the top of the lazy list.
+    await reveal(tester, key('report-column-nextAction'));
+    expect(tester.widget<CheckboxListTile>(key('report-column-nextAction')).value, isTrue);
     await reveal(tester, key('report-columns-none'));
     await tester.tap(key('report-columns-none'));
     await tester.pumpAndSettle();
+    await reveal(tester, key('report-column-nextAction'));
+    expect(tester.widget<CheckboxListTile>(key('report-column-nextAction')).value, isFalse);
     await reveal(tester, key('report-column-caseNo'));
     expect(tester.widget<CheckboxListTile>(key('report-column-caseNo')).value, isFalse);
     await tester.tap(key('report-column-caseNo'));
@@ -44,6 +63,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, {OfficerReportColumn.caseNo});
     await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(key('report-columns-all'));
     await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();
