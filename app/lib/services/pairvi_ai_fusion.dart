@@ -168,6 +168,13 @@ class PairviAiFusion {
     c.fields.map(_fieldFingerprint).toList()..sort(),
     c.people.map(_personFingerprint).toList()..sort(),
   ]);
+  static bool compareRecheck(PairviAiPlan a, PairviAiPlan b) {
+    if (a.action != b.action || a.query != b.query) return false;
+    final left = a.cases.map(_recordFingerprint).toList()..sort();
+    final right = b.cases.map(_recordFingerprint).toList()..sort();
+    return jsonEncode(left) == jsonEncode(right);
+  }
+
   static bool _matches(PairviAiCase a, PairviAiCase b, PairviAiForm form) {
     if (form != PairviAiForm.caseDraft) {
       return _recordFingerprint(a) == _recordFingerprint(b);
