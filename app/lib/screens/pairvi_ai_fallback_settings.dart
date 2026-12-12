@@ -38,6 +38,12 @@ class _ProviderCard extends StatefulWidget {
 class _ProviderCardState extends State<_ProviderCard> {
   final _editor = TextEditingController();
   final _account = TextEditingController();
+  final _modelEditor = TextEditingController();
+  String _savedModel = PairviFallbackSettings.automaticOpenRouterModel;
+  bool _customModel = false;
+  bool get _isOpenRouter => widget.provider == PairviFallbackProvider.openRouter;
+  String get _selectedModel => _customModel
+      ? _modelEditor.text.trim() : PairviFallbackSettings.automaticOpenRouterModel;
   bool get _isCloudflare => widget.provider == PairviFallbackProvider.cloudflare;
   bool _busy = true;
   bool _configured = false;
@@ -52,6 +58,13 @@ class _ProviderCardState extends State<_ProviderCard> {
       final key = await PairviFallbackSettings.read(widget.provider, store: widget.store);
       if (!mounted) return;
       _configured = key != null;
+      if (_isOpenRouter) {
+        final saved = await PairviFallbackSettings.readOpenRouterModel(store: widget.store);
+        if (!mounted) return;
+        _savedModel = saved;
+        _customModel = saved != PairviFallbackSettings.automaticOpenRouterModel;
+        _modelEditor.text = _customModel ? saved : '';
+      }
       if (_isCloudflare) {
         final saved = await PairviFallbackSettings.readCloudflare(store: widget.store);
         if (mounted && saved != null) _account.text = saved.accountId;
@@ -81,6 +94,15 @@ class _ProviderCardState extends State<_ProviderCard> {
     _editor.clear();
     _configured = true;
     _status = 'Key सुरक्षित हुई। कनेक्शन जाँच अभी बाकी है।';
+  });
+
+  Future<void> _saveModel() => _run(() async {
+    _verified = false;
+    final model = _selectedModel;
+    await PairviFallbackSettings.saveOpenRouterModel(model, store: widget.store);
+    if (!mounted) return;
+    _savedModel = model;
+    _status = 'मॉडल सुरक्षित हुआ।';
   });
 
   Future<void> _remove() => _run(() async {
@@ -125,6 +147,7 @@ class _ProviderCardState extends State<_ProviderCard> {
     _testCancellation?.cancel();
     _editor.dispose();
     _account.dispose();
+    _modelEditor.dispose();
     super.dispose();
   }
 
@@ -137,7 +160,42 @@ class _ProviderCardState extends State<_ProviderCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(widget.provider.label, style: Theme.of(context).textTheme.titleMedium),
-          Text(widget.provider.model),
+          Text(_isOpenRouter ? _savedModel : widget.provider.model),
+          if (_isOpenRouter) ...[
+            RadioListTile<bool>(
+              title: const Text('Automatic Free'),
+              value: false, groupValue: _customModel,
+              onChanged: _busy ? null : (v) => setState(() {
+                _customModel = false; _verified = false;
+              }),
+            ),
+            RadioListTile<bool>(
+              title: const Text('अपना मुफ्त मॉडल (Model ID)'),
+              value: true, groupValue: _customModel,
+              onChanged: _busy ? null : (v) => setState(() {
+                _customModel = true; _verified = false;
+              }),
+            ),
+            if (_customModel) TextField(
+              key: const ValueKey('openrouter-model-id'),
+              controller: _modelEditor,
+              enabled: !_busy,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                labelText: 'OpenRouter Model ID (:free)',
+                helperText: 'फोटो के लिए Vision समर्थित मॉडल चुनें।',
+              ),
+              onChanged: (_) => setState(() { _verified = false; }),
+            ),
+            OutlinedButton(
+              key: const ValueKey('openrouter-save-model'),
+              onPressed: _busy || _selectedModel == _savedModel ||
+                  !PairviFallbackSettings.validOpenRouterModel(_selectedModel)
+                  ? null : _saveModel,
+              child: const Text('मॉडल सुरक्षित करें'),
+            ),
+          ],
           if (widget.provider == PairviFallbackProvider.groq)
             const Text('Vision: ${PairviFallbackProvider.groqVisionModel}'),
           Text(_configured ? 'Key सुरक्षित है' : 'Key नहीं जोड़ी गई'),
@@ -170,7 +228,7 @@ class _ProviderCardState extends State<_ProviderCard> {
                 child: const Text('सुरक्षित करें')),
               OutlinedButton(
                 key: ValueKey('fallback-test-${widget.provider.name}'),
-                onPressed: _busy || !_configured || _editor.text.isNotEmpty ? null : _verify,
+                onPressed: _busy || !_configured || _editor.text.isNotEmpty || (_isOpenRouter && _selectedModel != _savedModel) ? null : _verify,
                 child: const Text('टेस्ट करें')),
               TextButton(
                 key: ValueKey('fallback-remove-${widget.provider.name}'),
