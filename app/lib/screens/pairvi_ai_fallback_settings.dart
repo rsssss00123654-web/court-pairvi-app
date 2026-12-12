@@ -18,7 +18,10 @@ class PairviFallbackSettingsScreen extends StatelessWidget {
         const SizedBox(height: 8),
         const Text('Groq और Cloudflare: फोटो/PDF (कुल 3 पृष्ठ तक)। OpenRouter: टेक्स्ट और समर्थित फोटो।'),
         for (final provider in PairviFallbackProvider.values)
-          _ProviderCard(provider: provider, store: store, transport: transport),
+          if (provider.isCustom)
+            _CustomProviderCard(provider: provider, store: store, transport: transport)
+          else
+            _ProviderCard(provider: provider, store: store, transport: transport),
         const Text('हर AI का सेवा कोटा अलग है। ऐप की दैनिक सीमा AI सेटिंग्स में बदल सकते हैं।'),
       ],
     ),
@@ -247,4 +250,156 @@ class _ProviderCardState extends State<_ProviderCard> {
       ),
     ),
   );
+}
+
+class _CustomProviderCard extends StatefulWidget {
+  const _CustomProviderCard({required this.provider, this.store, this.transport});
+  final PairviFallbackProvider provider;
+  final PairviAiSettingsStore? store;
+  final PairviAiTransport? transport;
+  @override
+  State<_CustomProviderCard> createState() => _CustomProviderCardState();
+}
+
+class _CustomProviderCardState extends State<_CustomProviderCard> {
+  final _name = TextEditingController();
+  final _url = TextEditingController();
+  final _model = TextEditingController();
+  final _key = TextEditingController();
+  PairviCustomAiConfig? _saved;
+  PairviAiCancellation? _cancel;
+  bool _vision = false, _json = false, _busy = true, _verified = false;
+  String _message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _run(() async {
+      final config = await PairviFallbackSettings.readCustom(widget.provider, store: widget.store);
+      if (!mounted || config == null) return;
+      _saved = config;
+      _name.text = config.name;
+      _url.text = config.baseUrl;
+      _model.text = config.model;
+      _vision = config.vision;
+      _json = config.jsonMode;
+    });
+  }
+
+  Future<void> _run(Future<void> Function() task) async {
+    if (!mounted) return;
+    setState(() { _busy = true; _message = ''; _verified = false; });
+    try {
+      await task();
+    } on PairviAiException catch (e) {
+      if (mounted) _message = e.message;
+    } catch (_) {
+      if (mounted) _message = 'Custom AI अनुरोध पूरा नहीं हुआ।';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  PairviCustomAiConfig get _draft => PairviCustomAiConfig(
+    name: _name.text.trim(), baseUrl: _url.text.trim(),
+    model: _model.text.trim(), apiKey: _key.text.trim().isNotEmpty
+        ? _key.text.trim()
+        : (_url.text.trim() == _saved?.baseUrl ? _saved?.apiKey ?? '' : ''),
+    vision: _vision, jsonMode: _json);
+  bool get _unchanged => _saved != null && _draft.sameAs(_saved!);
+
+  Future<void> _save() => _run(() async {
+    final config = _draft;
+    await PairviFallbackSettings.saveCustom(widget.provider, config, store: widget.store);
+    if (!mounted) return;
+    _saved = config;
+    _key.clear();
+    _message = 'सेटिंग सुरक्षित हुई।';
+  });
+
+  Future<void> _remove() => _run(() async {
+    await PairviFallbackSettings.remove(widget.provider, store: widget.store);
+    if (!mounted) return;
+    _saved = null;
+    _key.clear();
+    _message = 'Custom AI हटाया गया।';
+  });
+
+  Future<void> _test() => _run(() async {
+    final config = _saved;
+    if (config == null) return;
+    final cancel = PairviAiCancellation();
+    _cancel = cancel;
+    try {
+      final result = await PairviFallbackClient.propose(
+        provider: widget.provider, apiKey: config.apiKey, expectedCustom: config,
+        instruction: 'मुकदमा संख्या 123/2026', caseOnly: true,
+        store: widget.store, transport: widget.transport, cancellation: cancel);
+      if (result.action != PairviAiAction.caseDraft ||
+          !result.cases.any((c) => c.value('case_no') == '123/2026')) {
+        throw const PairviAiException('मॉडल ने अपेक्षित केस नंबर नहीं लौटाया।');
+      }
+      if (mounted) {
+        _verified = true;
+        _message = 'काल्पनिक टेक्स्ट और फॉर्म JSON का परीक्षण सफल। Vision अलग से जाँचें।';
+      }
+    } finally {
+      _cancel = null;
+    }
+  });
+
+  void _preset() => setState(() {
+    _name.text = 'BluesMinds';
+    _url.text = 'https://api.bluesminds.com/v1';
+    _model.text = 'nvidia/nemotron-3-ultra-550b-a55b';
+    _key.clear();
+    _vision = false; _json = false; _verified = false;
+  });
+
+  Widget _field(TextEditingController c, String label, {bool secret = false}) => TextField(
+    key: ValueKey('custom-${widget.provider.name}-$label'),
+    controller: c, enabled: !_busy, obscureText: secret,
+    autocorrect: false, enableSuggestions: false,
+    decoration: InputDecoration(labelText: label),
+    onChanged: (_) => setState(() => _verified = false));
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.symmetric(vertical: 8),
+    child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(widget.provider.label, style: Theme.of(context).textTheme.titleMedium),
+        OutlinedButton(onPressed: _busy ? null : _preset, child: const Text('BluesMinds preset')),
+        _field(_name, 'Provider Name'),
+        _field(_url, 'HTTPS Base URL'),
+        _field(_model, 'Model ID'),
+        _field(_key, 'API Key', secret: true),
+        Text(_saved == null ? 'Key नहीं जोड़ी गई' : 'Key सुरक्षित है। URL बदलने पर नई Key दें।'),
+        SwitchListTile(value: _vision, title: const Text('Vision + Text'),
+          subtitle: const Text('बंद: केवल टेक्स्ट; चालू: समर्थित फोटो/PDF (3 पृष्ठ तक)'),
+          onChanged: _busy ? null : (v) => setState(() { _vision = v; _verified = false; })),
+        SwitchListTile(value: _json, title: const Text('Native JSON Mode'),
+          onChanged: _busy ? null : (v) => setState(() { _json = v; _verified = false; })),
+        const Text('Custom API का शुल्क, उपलब्धता और डेटा नीति provider पर निर्भर है।'),
+        Wrap(spacing: 8, children: [
+          FilledButton(onPressed: _busy || !_draft.valid || _unchanged ? null : _save,
+            child: const Text('सुरक्षित करें')),
+          OutlinedButton(onPressed: _busy || !_unchanged ? null : _test,
+            child: const Text('टेस्ट करें')),
+          TextButton(onPressed: _busy || _saved == null ? null : _remove,
+            child: const Text('हटाएँ')),
+        ]),
+        if (_busy) const LinearProgressIndicator(),
+        if (_verified) const Icon(Icons.check_circle_outline),
+        if (_message.isNotEmpty) Semantics(liveRegion: true, child: Text(_message)),
+      ],
+    )),
+  );
+
+  @override
+  void dispose() {
+    _cancel?.cancel();
+    _name.dispose(); _url.dispose(); _model.dispose(); _key.dispose();
+    super.dispose();
+  }
 }
