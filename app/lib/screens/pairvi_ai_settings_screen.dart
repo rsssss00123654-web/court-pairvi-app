@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/pairvi_ai.dart';
+import 'pairvi_ai_fallback_settings.dart';
 import '../ui/app_choices.dart';
 
 /// Saving a credential is offline. Only an explicit successful generation
@@ -367,6 +368,22 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
               ),
             ],
           ),
+          _section(
+            title: '3. वैकल्पिक AI (Fallback)',
+            children: [
+              const Text('Gemini के बाद Groq और OpenRouter Free का विकल्प। हर सेवा को भेजने से पहले अलग अनुमति ली जाएगी।'),
+              OutlinedButton.icon(
+                key: const ValueKey('ai-fallback-settings'),
+                onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => PairviFallbackSettingsScreen(
+                    store: widget.store, transport: widget.transport,
+                  )),
+                ),
+                icon: const Icon(Icons.swap_horiz),
+                label: const Text('Fallback API Keys जोड़ें'),
+              ),
+            ],
+          ),
           if (_busy) const LinearProgressIndicator(),
           if (_verified)
             Semantics(
@@ -408,7 +425,7 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
               ),
             ),
           Text(
-            'मॉडल की उपलब्धता, कोटा और शुल्क आपके Google project पर निर्भर हैं। ऐप billing नहीं बदलता। फोन की सीमा 10 AI अनुरोध प्रति UTC दिन है; परीक्षण भी इसमें गिना जाता है।',
+            'मॉडल की उपलब्धता, कोटा और शुल्क आपके Google project पर निर्भर हैं। ऐप billing नहीं बदलता। फोन की साझा सीमा 10 AI अनुरोध प्रति UTC दिन है; fallback प्रयास और परीक्षण भी इसमें गिने जाते हैं।',
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
