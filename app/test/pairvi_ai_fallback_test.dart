@@ -65,7 +65,91 @@ Future<PairviAiPlan> _propose(_Store store, _Transport transport, {
   caseOnly: true, store: store, transport: transport, cancellation: token,
 );
 
+List<dynamic> _actionEnum(Map schema) =>
+    ((schema['properties'] as Map)['action'] as Map)['enum'] as List;
+
+Map _compatibleSchema(Map body) {
+  final content = (body['messages'] as List).first['content'] as String;
+  const marker = '\nJSON schema: ';
+  final offset = content.lastIndexOf(marker);
+  expect(offset, greaterThanOrEqualTo(0));
+  return jsonDecode(content.substring(offset + marker.length)) as Map;
+}
+
 void main() {
+  test('draft-only schema matches decoder restrictions for every receiving form', () {
+    final photo = PairviAiAttachment(name: 'synthetic.png', bytes: Uint8List(3),
+      mimeType: 'image/png', pages: 1);
+    for (final body in [
+      PairviAiClient.requestBody(_instruction, caseOnly: true),
+      PairviAiClient.requestBody(_instruction, caseOnly: false,
+        attachments: [photo]),
+      for (final form in PairviAiForm.values)
+        if (form != PairviAiForm.caseDraft)
+          PairviAiClient.requestBody(_instruction, caseOnly: false, form: form),
+    ]) {
+      final schema = (body['generationConfig'] as Map)['responseJsonSchema'] as Map;
+      expect(_actionEnum(schema), ['caseDraft']);
+      final prompt = ((body['systemInstruction'] as Map)['parts'] as List).first['text'] as String;
+      final allowedLine = prompt.split('\n').singleWhere((line) => line.startsWith('Allowed actions: '));
+      final allowed = jsonDecode(allowedLine.substring('Allowed actions: '.length, allowedLine.length - 1)) as Map;
+      expect(allowed.keys, ['caseDraft']);
+    }
+    final navigation = PairviAiClient.requestBody('Open register.', caseOnly: false);
+    expect(_actionEnum((navigation['generationConfig'] as Map)['responseJsonSchema'] as Map),
+      containsAll(['caseDraft', 'register', 'search']));
+  });
+
+  test('compatible providers advertise exactly the permitted actions', () {
+    for (final provider in PairviFallbackProvider.values) {
+      final custom = provider.isCustom ? const PairviCustomAiConfig(
+        name: 'Test provider', baseUrl: 'https://api.example.com/v1',
+        apiKey: _synthetic, model: 'test/model') : null;
+      final body = PairviFallbackClient.requestBody(provider,
+        _instruction, caseOnly: true, custom: custom);
+      expect(_actionEnum(_compatibleSchema(body)), ['caseDraft']);
+      final navigation = PairviFallbackClient.requestBody(provider,
+        'Open register.', caseOnly: false, custom: custom);
+      expect(_actionEnum(_compatibleSchema(navigation)), containsAll(['caseDraft', 'register', 'search']));
+    }
+  });
+
+  test('Cloudflare accepts synthetic draft and rejects navigation in a case form', () async {
+    final store = _Store();
+    await PairviFallbackSettings.save(PairviFallbackProvider.cloudflare,
+      _synthetic, accountId: '0123456789abcdef0123456789abcdef', store: store);
+    final transport = _Transport(() async => _reply());
+    final plan = await _propose(store, transport, provider: PairviFallbackProvider.cloudflare);
+    expect(plan.action, PairviAiAction.caseDraft);
+    expect(plan.cases.single.value('case_no'), '123/2026');
+    expect(_actionEnum(_compatibleSchema(transport.payload!)), ['caseDraft']);
+    final unexpectedAction = _Transport(() async => PairviAiHttpResponse(200,
+      utf8.encode(jsonEncode({'choices': [{
+        'finish_reason': 'stop',
+        'message': {'content': jsonEncode({'action': 'search', 'query': '123/2026', 'cases': []})},
+      }]}))));
+    await expectLater(_propose(store, unexpectedAction, provider: PairviFallbackProvider.cloudflare),
+      throwsA(_error(PairviAiErrorCode.invalidResponse)));
+    expect(store.values['pairvi_ai_daily_count_v1'], endsWith(':2'));
+  });
+
+  test('custom provider verifies a valid draft with native JSON disabled', () async {
+    final store = _Store();
+    const provider = PairviFallbackProvider.custom2;
+    const config = PairviCustomAiConfig(name: 'Synthetic custom AI',
+      baseUrl: 'https://api.example.com/v1', apiKey: _synthetic,
+      model: 'test/model');
+    await PairviFallbackSettings.saveCustom(provider, config, store: store);
+    final transport = _Transport(() async => _reply());
+    final plan = await PairviFallbackClient.propose(provider: provider,
+      apiKey: config.apiKey, expectedCustom: config, instruction: _instruction,
+      caseOnly: true, store: store, transport: transport);
+    expect(plan.action, PairviAiAction.caseDraft);
+    expect(plan.cases.single.value('case_no'), '123/2026');
+    expect(transport.payload!.containsKey('response_format'), isFalse);
+    expect(_actionEnum(_compatibleSchema(transport.payload!)), ['caseDraft']);
+  });
+
   test('OpenRouter custom free model persists independently and routes requests', () async {
     final store = _Store();
     const model = 'nvidia/example-vision:free';
