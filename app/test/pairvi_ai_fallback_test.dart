@@ -98,17 +98,16 @@ void main() {
     expect((body['messages'] as List).last['content'], _instruction);
   });
 
-  test('photos only on compatible provider; PDF never forwarded', () {
+  test('Groq selects vision for photos and OpenRouter keeps free routing', () {
     final photo = PairviAiAttachment(name: 'synthetic.png', bytes: Uint8List(3),
       mimeType: 'image/png', pages: 1);
-    final pdf = PairviAiAttachment(name: 'synthetic.pdf', bytes: Uint8List(5),
-      mimeType: 'application/pdf', pages: 1);
-    expect(PairviFallbackProvider.groq.supports([photo]), isFalse);
-    for (final p in PairviFallbackProvider.values) {
-      expect(p.supports([pdf]), isFalse);
-      expect(() => PairviFallbackClient.requestBody(p, _instruction,
-        caseOnly: true, attachments: [pdf]), throwsA(_error(PairviAiErrorCode.requestRejected)));
-    }
+    expect(PairviFallbackProvider.groq.supports([photo]), isTrue);
+    final groq = PairviFallbackClient.requestBody(PairviFallbackProvider.groq,
+      _instruction, caseOnly: true, attachments: [photo]);
+    expect(groq['model'], PairviFallbackProvider.groqVisionModel);
+    expect(groq['response_format'], {'type': 'json_object'});
+    expect((groq['messages'] as List).last['content'], contains(
+      containsPair('type', 'image_url')));
     final body = PairviFallbackClient.requestBody(PairviFallbackProvider.openRouter,
       _instruction, caseOnly: true, attachments: [photo]);
     expect(body['model'], 'openrouter/free');
@@ -116,6 +115,60 @@ void main() {
     expect(body['provider'], containsPair('data_collection', 'deny'));
     expect((body['messages'] as List).last['content'], contains(
       containsPair('type', 'image_url')));
+  });
+
+  test('Groq PDF preparation preserves every page and original order', () async {
+    final photo = PairviAiAttachment(name: 'first.png',
+      bytes: Uint8List.fromList([1]), mimeType: 'image/png', pages: 1);
+    final pdf = PairviAiAttachment(name: 'synthetic.pdf',
+      bytes: Uint8List.fromList([37, 80, 68, 70, 45]),
+      mimeType: 'application/pdf', pages: 2);
+    expect(PairviFallbackProvider.groq.supports([photo, pdf]), isTrue);
+    expect(PairviFallbackProvider.openRouter.supports([pdf]), isFalse);
+    for (final p in PairviFallbackProvider.values) {
+      expect(() => PairviFallbackClient.requestBody(p, _instruction,
+        caseOnly: true, attachments: [pdf]), throwsA(_error(PairviAiErrorCode.requestRejected)));
+    }
+    final prepared = await PairviFallbackClient.prepareAttachments(
+      PairviFallbackProvider.groq, [photo, pdf],
+      rasterizePdf: (source, _) async {
+        expect(source, same(pdf));
+        return [Uint8List.fromList([2]), Uint8List.fromList([3])];
+      },
+    );
+    expect(prepared.map((p) => p.bytes.single), [1, 2, 3]);
+    expect(prepared.every((p) => p.mimeType == 'image/png' && p.pages == 1), isTrue);
+    final body = PairviFallbackClient.requestBody(PairviFallbackProvider.groq,
+      _instruction, caseOnly: true, attachments: prepared);
+    final parts = (body['messages'] as List).last['content'] as List;
+    expect(parts.where((p) => p['type'] == 'image_url').map((p) => p['image_url']['url']),
+      ['data:image/png;base64,AQ==', 'data:image/png;base64,Ag==', 'data:image/png;base64,Aw==']);
+    expect(jsonEncode(body), isNot(contains(base64Encode(pdf.bytes))));
+    await expectLater(PairviFallbackClient.prepareAttachments(
+      PairviFallbackProvider.groq, [photo, pdf],
+      rasterizePdf: (_, _) async => [Uint8List.fromList([2])]),
+      throwsA(_error(PairviAiErrorCode.requestRejected)));
+  });
+
+  test('Groq rejects more than three pages before rendering or upload', () async {
+    final pdf = PairviAiAttachment(name: 'four.pdf', bytes: Uint8List(5),
+      mimeType: 'application/pdf', pages: 4);
+    expect(PairviFallbackProvider.groq.supports([pdf]), isFalse);
+    var rendered = false;
+    await expectLater(PairviFallbackClient.prepareAttachments(
+      PairviFallbackProvider.groq, [pdf], rasterizePdf: (_, _) async {
+        rendered = true;
+        return [];
+      }), throwsA(_error(PairviAiErrorCode.requestRejected)));
+    expect(rendered, isFalse);
+    final store = _Store();
+    final transport = _Transport(() async => _reply());
+    await expectLater(PairviFallbackClient.propose(provider: PairviFallbackProvider.groq,
+      apiKey: _synthetic, instruction: _instruction, caseOnly: true,
+      attachments: [pdf], store: store, transport: transport),
+      throwsA(_error(PairviAiErrorCode.requestRejected)));
+    expect(transport.endpoint, isNull);
+    expect(store.values.containsKey('pairvi_ai_daily_count_v1'), isFalse);
   });
 
   test('valid response uses shared decoder and shared daily quota', () async {
