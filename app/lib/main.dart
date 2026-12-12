@@ -96,41 +96,51 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    debugShowCheckedModeBanner: false,
-    locale: const Locale('hi'),
-    supportedLocales: const [Locale('hi'), Locale('en')],
-    localizationsDelegates: const [
-      GlobalMaterialLocalizations.delegate,
-      GlobalWidgetsLocalizations.delegate,
-      GlobalCupertinoLocalizations.delegate,
-    ],
-    home: Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.lock_outline, size: 48),
-              const SizedBox(height: 16),
-              const Text(
-                'सुरक्षा जाँच पूरी नहीं हुई। आपका डेटा सुरक्षित रखा गया है। रजिस्टर खोलने से पहले फिर कोशिश करें।',
-                textAlign: TextAlign.center,
+  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
+    valueListenable: AppAppearance.instance.mode,
+    builder: (context, mode, _) => MaterialApp(
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('hi'),
+      supportedLocales: const [Locale('hi'), Locale('en')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: mode,
+      builder: (context, child) =>
+          AppTextPreference(child: child ?? const SizedBox.shrink()),
+      home: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.lock_outline, size: 48),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'सुरक्षा जाँच पूरी नहीं हुई। आपका डेटा सुरक्षित रखा गया है। रजिस्टर खोलने से पहले फिर कोशिश करें।',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: _retrying ? null : _retry,
+                    icon: _retrying
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh),
+                    label: const Text('फिर कोशिश करें'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: _retrying ? null : _retry,
-                icon: _retrying
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh),
-                label: const Text('फिर कोशिश करें'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -156,6 +166,8 @@ class CourtPairviApp extends StatelessWidget {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: mode,
+      builder: (context, child) =>
+          AppTextPreference(child: child ?? const SizedBox.shrink()),
       home: const MainShell(),
     ),
   );
@@ -239,7 +251,7 @@ class _MainShellState extends State<MainShell> {
         ),
       );
       if (!mounted || result == null) return;
-      // Navigation is dispatched only after the operator confirms the plan.
+      // The operator confirms a typed plan or taps a labelled quick action.
       // The model cannot call the database, export, restore, or save records.
       switch (result.plan.action) {
         case PairviAiAction.caseDraft:
@@ -521,7 +533,7 @@ class _MainShellState extends State<MainShell> {
       3 => CalendarScreen(embedded: true, onDataChanged: _triggerRefresh),
       _ => _moreActions(),
     };
-    final largeText = MediaQuery.textScalerOf(context).scale(14) > 20;
+    final bottomLabelHeight = MediaQuery.textScalerOf(context).scale(12) * 1.4;
     return Scaffold(
       appBar: AppBar(
         title: Text(titles[_tabIndex]),
@@ -550,7 +562,7 @@ class _MainShellState extends State<MainShell> {
             )
           : null,
       bottomNavigationBar: NavigationBar(
-        height: largeText ? 100 : 80,
+        height: 48 + bottomLabelHeight,
         selectedIndex: _tabIndex,
         onDestinationSelected: _selectDestination,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,

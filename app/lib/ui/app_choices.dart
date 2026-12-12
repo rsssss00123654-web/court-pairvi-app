@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 /// Labels may change; values and field identifiers remain stable for saved data,
 /// accessibility and the reviewed AI form contract.
@@ -36,27 +39,212 @@ class AppChoiceGroup<T> extends StatelessWidget {
   final bool allowClear;
   final String? helperText, errorText;
 
+  double? _twoColumnMinimumWidth(BuildContext context) {
+    if (options.length < 2) return null;
+    final style = _choiceLabelStyle(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    if (scaler.scale(style.fontSize ?? 14) > 18) return null;
+    var widestLabel = 0.0;
+    for (final option in options) {
+      // Explanations keep a full row; a compact choice must fit on one line.
+      if ((option.description?.trim().isNotEmpty ?? false) ||
+          option.label.contains('\n'))
+        return null;
+      final painter = TextPainter(
+        text: TextSpan(text: option.label, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        locale: Localizations.maybeLocaleOf(context),
+      )..layout();
+      widestLabel = math.max(widestLabel, painter.width);
+      painter.dispose();
+    }
+    // Each tile needs 48 pixels for its horizontal padding, icon and gap.
+    return math.max(320, (widestLabel + 48) * 2 + 8);
+  }
+
+  Widget _option(AppChoiceOption<T> option) => _ChoiceTile<T>(
+    id: id,
+    groupLabel: label,
+    option: option,
+    selected: value == option.value,
+    exclusive: true,
+    onTap: onChanged == null || !option.enabled
+        ? null
+        : () => onChanged!(
+            allowClear && value == option.value ? null : option.value,
+          ),
+  );
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _ChoiceHeading(label: label, helperText: helperText ?? 'एक विकल्प चुनें'),
-      for (final option in options)
-        _ChoiceTile<T>(
-          id: id,
-          groupLabel: label,
-          option: option,
-          selected: value == option.value,
-          exclusive: true,
-          onTap: onChanged == null || !option.enabled
-              ? null
-              : () => onChanged!(
-                  allowClear && value == option.value ? null : option.value,
-                ),
-        ),
+      _ChoiceRows(
+        twoColumnMinimumWidth: _twoColumnMinimumWidth(context),
+        textDirection: Directionality.of(context),
+        children: [for (final option in options) _option(option)],
+      ),
       if (errorText != null) _ChoiceError(errorText!),
     ],
   );
+}
+
+/// Responsive option rows also participate in AlertDialog's intrinsic width
+/// and height measurement. LayoutBuilder cannot answer either intrinsic query.
+class _ChoiceRows extends MultiChildRenderObjectWidget {
+  const _ChoiceRows({
+    required this.twoColumnMinimumWidth,
+    required this.textDirection,
+    required super.children,
+  });
+
+  final double? twoColumnMinimumWidth;
+  final TextDirection textDirection;
+
+  @override
+  _RenderChoiceRows createRenderObject(BuildContext context) =>
+      _RenderChoiceRows(twoColumnMinimumWidth, textDirection);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderChoiceRows renderObject,
+  ) {
+    renderObject
+      ..twoColumnMinimumWidth = twoColumnMinimumWidth
+      ..textDirection = textDirection;
+  }
+}
+
+class _ChoiceRowsParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderChoiceRows extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _ChoiceRowsParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _ChoiceRowsParentData> {
+  _RenderChoiceRows(this._twoColumnMinimumWidth, this._textDirection);
+
+  double? _twoColumnMinimumWidth;
+  TextDirection _textDirection;
+
+  set twoColumnMinimumWidth(double? value) {
+    if (_twoColumnMinimumWidth == value) return;
+    _twoColumnMinimumWidth = value;
+    markNeedsLayout();
+  }
+
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _ChoiceRowsParentData) {
+      child.parentData = _ChoiceRowsParentData();
+    }
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    var width = 0.0;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      width = math.max(width, child.getMinIntrinsicWidth(double.infinity));
+    }
+    return width;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    var width = 0.0;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      width = math.max(width, child.getMaxIntrinsicWidth(double.infinity));
+    }
+    final minimum = _twoColumnMinimumWidth;
+    return minimum != null && childCount > 1
+        ? math.max(minimum, width * 2 + 8)
+        : width;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      getDryLayout(BoxConstraints(maxWidth: width)).height;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      getDryLayout(BoxConstraints(maxWidth: width)).height;
+
+  // The same measurement handles both intrinsic/dry queries and real layout,
+  // so a dialog's preferred height agrees with the final responsive rows.
+  Size _layoutRows(BoxConstraints constraints, {required bool dry}) {
+    if (firstChild == null) return constraints.constrain(Size.zero);
+    final width = constraints.hasBoundedWidth
+        ? constraints.maxWidth
+        : constraints.constrainWidth(computeMaxIntrinsicWidth(double.infinity));
+    final minimum = _twoColumnMinimumWidth;
+    final columns = minimum != null && childCount > 1 && width >= minimum
+        ? 2
+        : 1;
+    final childWidth = (width - (columns - 1) * 8) / columns;
+    final childConstraints = BoxConstraints.tightFor(width: childWidth);
+    var top = 0.0, rowHeight = 0.0;
+    var column = 0;
+    for (
+      RenderBox? child = firstChild;
+      child != null;
+      child = childAfter(child)
+    ) {
+      final Size childSize;
+      if (dry) {
+        childSize = child.getDryLayout(childConstraints);
+      } else {
+        child.layout(childConstraints, parentUsesSize: true);
+        childSize = child.size;
+        final left = column * (childWidth + 8);
+        (child.parentData! as _ChoiceRowsParentData).offset = Offset(
+          _textDirection == TextDirection.ltr
+              ? left
+              : width - childWidth - left,
+          top,
+        );
+      }
+      rowHeight = math.max(rowHeight, childSize.height);
+      column++;
+      if (column == columns) {
+        top += rowHeight;
+        if (columns == 2 && childAfter(child) != null) top += 4;
+        rowHeight = 0;
+        column = 0;
+      }
+    }
+    return constraints.constrain(Size(width, top + rowHeight));
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _layoutRows(constraints, dry: true);
+
+  @override
+  void performLayout() => size = _layoutRows(constraints, dry: false);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
 }
 
 class AppMultiChoiceGroup<T> extends StatelessWidget {
@@ -170,12 +358,10 @@ class AppChoiceField<T> extends StatelessWidget {
           identifier: id,
           child: OutlinedButton.icon(
             key: ValueKey('$id.open'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
             onPressed: onChanged == null ? null : () => _choose(context),
             icon: Icon(value == null ? Icons.checklist : Icons.check_circle),
-            label: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text('$current · बदलें / चुनें'),
-            ),
+            label: Text('$current · बदलें / चुनें'),
           ),
         ),
         if (errorText != null) _ChoiceError(errorText!),
@@ -300,7 +486,7 @@ class _ChoiceHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 12, bottom: 6),
+    padding: const EdgeInsets.only(top: 8, bottom: 4),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -311,6 +497,10 @@ class _ChoiceHeading extends StatelessWidget {
     ),
   );
 }
+
+TextStyle _choiceLabelStyle(BuildContext context) =>
+    Theme.of(context).textTheme.bodyMedium!
+        .copyWith(fontWeight: FontWeight.w600);
 
 class _ChoiceError extends StatelessWidget {
   const _ChoiceError(this.message);
@@ -347,7 +537,7 @@ class _ChoiceTile<T> extends StatelessWidget {
         ? colors.onSurfaceVariant
         : colors.onSurface;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Semantics(
         key: ValueKey('$id.option.${option.value}'),
         identifier: '$id.option.${option.value}',
@@ -371,11 +561,11 @@ class _ChoiceTile<T> extends StatelessWidget {
             child: InkWell(
               onTap: onTap,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 52),
+                constraints: const BoxConstraints(minHeight: 48),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
+                    horizontal: 10,
+                    vertical: 8,
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
@@ -384,21 +574,20 @@ class _ChoiceTile<T> extends StatelessWidget {
                         selected
                             ? Icons.check_box
                             : Icons.check_box_outline_blank,
+                        size: 20,
                         color: selected
                             ? colors.primary
                             : colors.onSurfaceVariant,
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               option.label,
-                              style: TextStyle(
-                                color: foreground,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              style: _choiceLabelStyle(context)
+                                  .copyWith(color: foreground),
                             ),
                             if (option.description != null)
                               Text(

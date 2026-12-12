@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../models/person_details.dart';
 import '../services/pairvi_ai.dart';
+import '../services/pairvi_ai_context.dart';
 import '../services/pairvi_ai_form_policy.dart';
 import '../utils/legal_alias_parser.dart';
 import 'pairvi_ai_screen.dart';
 
 /// Review-only bridge. The receiving form retains responsibility for Save and
-/// its database transaction. Current values are used locally after returning
-/// from the AI screen; they are never inserted into the request text.
+/// its database transaction. Current values identify the form and its empty
+/// fields locally, and are never inserted into the request text.
 Future<PairviAiSelection?> requestPairviFormDraft(
   BuildContext context, {
   required PairviAiForm form,
@@ -29,6 +30,14 @@ Future<PairviAiSelection?> requestPairviFormDraft(
         allowedFields: editable,
         personKind: form == PairviAiForm.witness ? 'witness' : null,
         eventKind: eventKind,
+        aiContext: PairviAiContext(
+          form: form,
+          currentValues: currentValues,
+          caseIdentity: caseIdentity,
+          witnessName: witnessName,
+          eventKind: eventKind,
+          allowedFields: editable,
+        ),
       ),
     ),
   );

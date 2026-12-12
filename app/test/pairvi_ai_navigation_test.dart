@@ -53,10 +53,7 @@ Future<void> scrollToAiControl(WidgetTester tester, Finder target) async {
 
 Future<void> proposeLocalCommand(WidgetTester tester, String command) async {
   await tester.tap(find.byTooltip('Pairvi AI'));
-  final input = find.descendant(
-    of: find.byType(PairviAiScreen),
-    matching: find.byType(TextField),
-  );
+  final input = find.byKey(const ValueKey('pairvi-ai-input'));
   await pumpUntil(
     tester,
     () => input.hitTestable().evaluate().isNotEmpty,
@@ -64,11 +61,11 @@ Future<void> proposeLocalCommand(WidgetTester tester, String command) async {
   );
   expect(find.byType(PairviAiScreen), findsOneWidget);
   await tester.enterText(input, command);
-  final local = find.byKey(const ValueKey('pairvi-ai-local-submit'));
-  await scrollToAiControl(tester, local);
-  await tester.tap(local);
+  final send = find.byKey(const ValueKey('pairvi-ai-send'));
+  await scrollToAiControl(tester, send);
+  await tester.tap(send);
   await tester.pump();
-  // Proposal controls are built lazily below the expanded voice choices.
+  // Typed instructions still need explicit confirmation before navigation.
   final confirm = find.byKey(const ValueKey('pairvi-ai-confirm-action'));
   await scrollToAiControl(tester, confirm);
   expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
@@ -104,6 +101,42 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(databaseChannel, null);
   });
+  testWidgets('explicit today shortcut opens its destination directly', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: MainShell()));
+    await pumpUntil(
+      tester,
+      () => find.byTooltip('Pairvi AI').hitTestable().evaluate().isNotEmpty,
+      reason: 'Main AI entry is unavailable',
+    );
+    await tester.tap(find.byTooltip('Pairvi AI'));
+    final shortcut = find.byKey(const ValueKey('ai.command.hearing.today'));
+    await pumpUntil(
+      tester,
+      () => shortcut.hitTestable().evaluate().isNotEmpty,
+      reason: 'Today shortcut did not open',
+    );
+    await tester.tap(shortcut);
+    await pumpUntil(
+      tester,
+      () => find.byType(PairviAiScreen).evaluate().isEmpty,
+      reason: 'Explicit shortcut did not navigate directly',
+    );
+    expect(
+      tester
+          .widget<RegisterScreen>(find.byType(RegisterScreen))
+          .initialFilter
+          .preset,
+      'today',
+    );
+    expect(
+      find.byKey(const ValueKey('pairvi-ai-confirm-action')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'AI navigation waits for confirmation and resets register views',
     (tester) async {
@@ -209,15 +242,15 @@ void main() {
         ),
       ),
     );
-    await tester.enterText(find.byType(TextField), 'नया केस जोड़ें');
-    final local = find.byKey(const ValueKey('pairvi-ai-local-submit'));
-    await scrollToAiControl(tester, local);
-    await tester.tap(local);
-    await tester.pump();
-    final proposal = find.descendant(
-      of: find.byType(Card),
-      matching: find.byType(ListTile),
+    await tester.enterText(
+      find.byKey(const ValueKey('pairvi-ai-input')),
+      'नया केस जोड़ें',
     );
+    final send = find.byKey(const ValueKey('pairvi-ai-send'));
+    await scrollToAiControl(tester, send);
+    await tester.tap(send);
+    await tester.pump();
+    final proposal = find.byKey(const ValueKey('pairvi-ai-proposal-1-0'));
 
     Future<void> review() async {
       await scrollToAiControl(tester, proposal);

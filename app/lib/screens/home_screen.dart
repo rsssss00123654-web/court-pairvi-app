@@ -148,14 +148,17 @@ class _HomeScreenState extends State<HomeScreen> {
       child: ListView(
         key: const ValueKey('screen-home'),
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(12),
         children: [
           Text(
             'आज क्या करना है?',
-            style: Theme.of(context).textTheme.headlineSmall,
+            style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 6),
-          const Text('काम चुनें। भरी जानकारी जाँचने के बाद ही सुरक्षित होगी।'),
+          Text(
+            'काम चुनें। भरी जानकारी जाँचने के बाद ही सुरक्षित होगी।',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
           const SizedBox(height: 12),
           _quickActionsSection(),
           const SizedBox(height: 16),
@@ -167,7 +170,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Card(
               color: colors.errorContainer,
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -190,7 +193,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Card(
                 color: colors.errorContainer,
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   child: Text(
                     'जाँचें: ${s.unknownStatusCount} मुकदमों की स्थिति और ${s.unknownDateCount} मुकदमों की अगली तारीख स्पष्ट नहीं है।',
                     style: TextStyle(color: colors.onErrorContainer),
@@ -199,16 +202,16 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             const SizedBox(height: 16),
             _tasksSection(),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
             Text(
               'आज की पेशियाँ (${s.todayCases.length})',
-              style: Theme.of(context).textTheme.titleLarge,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
             if (s.todayCases.isNotEmpty)
               Card(
                 color: colors.secondaryContainer,
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -232,22 +235,22 @@ class _HomeScreenState extends State<HomeScreen> {
             if (s.todayCases.isEmpty)
               const Card(
                 child: Padding(
-                  padding: EdgeInsets.all(16),
+                  padding: EdgeInsets.all(12),
                   child: Text('आज कोई पेशी तय नहीं है।'),
                 ),
               )
             else
               ...s.todayCases.map((c) => _todayChecklistTile(c, today)),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
             Text(
               'अगले 7 दिन (${s.upcomingCases.length})',
-              style: Theme.of(context).textTheme.titleLarge,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
             if (s.upcomingCases.isEmpty)
               const Card(
                 child: Padding(
-                  padding: EdgeInsets.all(16),
+                  padding: EdgeInsets.all(12),
                   child: Text('अगले 7 दिन में कोई और पेशी तय नहीं है।'),
                 ),
               )
@@ -280,16 +283,31 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
     return LayoutBuilder(
       builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final columns = constraints.maxWidth < 360 || scale > 1.35
-            ? 1
-            : constraints.maxWidth >= 800
+        final fontSize = Theme.of(context).textTheme.bodyMedium!.fontSize ?? 14;
+        var columns = constraints.maxWidth >= 720
             ? 3
-            : 2;
-        final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+            : constraints.maxWidth >= 320
+            ? 2
+            : 1;
+        if (MediaQuery.textScalerOf(context).scale(fontSize) > 18) columns = 1;
+        final minimumWidth = actions
+            .map(
+              (entry) => AppActionTile.minimumWidth(
+                context,
+                AppActionRegistry.byId(entry.$1)!,
+              ),
+            )
+            .reduce((previous, width) => previous > width ? previous : width);
+        while (columns > 1 &&
+            (constraints.maxWidth - (columns - 1) * 8) / columns <
+                minimumWidth) {
+          columns--;
+        }
+        final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
         return Wrap(
-          spacing: 12,
-          runSpacing: 12,
+          key: const ValueKey('home-quick-actions'),
+          spacing: 8,
+          runSpacing: 4,
           children: [
             for (final (id, callback) in actions)
               SizedBox(
@@ -318,17 +336,18 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _summaryCards(DashboardSummary summary) => LayoutBuilder(
     builder: (context, constraints) {
       final colors = Theme.of(context).colorScheme;
+      final fontSize = Theme.of(context).textTheme.bodyMedium!.fontSize ?? 14;
       final columns =
-          constraints.maxWidth < 360 ||
-              MediaQuery.textScalerOf(context).scale(14) > 20
+          constraints.maxWidth < 320 ||
+              MediaQuery.textScalerOf(context).scale(fontSize) > 18
           ? 1
           : 2;
-      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+      final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
       return Padding(
         padding: const EdgeInsets.only(top: 16),
         child: Wrap(
-          spacing: 12,
-          runSpacing: 12,
+          spacing: 8,
+          runSpacing: 8,
           children: [
             SizedBox(
               width: width,
@@ -549,7 +568,7 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Text(
                   'मेरे कार्य',
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
                 FilledButton.tonalIcon(
                   key: const ValueKey('action-task.add'),
@@ -610,13 +629,14 @@ class _HomeScreenState extends State<HomeScreen> {
             onChanged: (value) => _toggleTask(task, value ?? false),
             title: Text(
               task.title,
-              style: TextStyle(
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(
                 fontWeight: FontWeight.w600,
                 decoration: task.isDone ? TextDecoration.lineThrough : null,
               ),
             ),
             subtitle: Text(
               'प्राथमिकता: $priorityLabel · ${AppConstants.formatDisplayDate(task.dueDate)}$reminder',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
           Padding(
@@ -659,15 +679,14 @@ class _HomeScreenState extends State<HomeScreen> {
     child: Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
               title,
-              style: TextStyle(
-                fontSize: 16,
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
               ),
@@ -676,8 +695,8 @@ class _HomeScreenState extends State<HomeScreen> {
             Text(
               value,
               style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w800,
+                fontSize: 24,
+                fontWeight: FontWeight.w700,
                 color: color,
               ),
             ),
@@ -696,8 +715,8 @@ class _HomeScreenState extends State<HomeScreen> {
         leading: Checkbox(value: done, onChanged: (_) => _toggleDone(c)),
         title: Text(
           c.parties,
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
+          style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+            fontWeight: FontWeight.w600,
             decoration: done ? TextDecoration.lineThrough : null,
           ),
         ),
@@ -723,10 +742,11 @@ class _HomeScreenState extends State<HomeScreen> {
     margin: const EdgeInsets.only(bottom: 8),
     child: ListTile(
       key: ValueKey('home-upcoming-${item.id}'),
-      minVerticalPadding: 16,
+      minVerticalPadding: 8,
       title: Text(
         item.parties,
-        style: const TextStyle(fontWeight: FontWeight.bold),
+        style: Theme.of(context).textTheme.bodyMedium!
+            .copyWith(fontWeight: FontWeight.w600),
       ),
       subtitle: Text(
         '${AppConstants.formatDisplayDate(item.nextDate)} · ${item.courtName}\nमुकदमा ${item.mukadmaNo} · ${item.sections}\nकार्यवाही: ${AppFieldRegistry.optionLabel('stage', item.caseStage)}',

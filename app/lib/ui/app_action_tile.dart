@@ -16,23 +16,119 @@ class AppActionTile extends StatelessWidget {
   final IconData icon;
   final Widget? trailing;
 
+  /// Give dashboard columns enough width for a whole Hindi word. Labels are
+  /// measured with the same font and accessibility scale as the visible tile.
+  static double minimumWidth(BuildContext context, AppActionSpec action) {
+    final theme = Theme.of(context).textTheme;
+    final title = theme.bodyMedium!.copyWith(fontWeight: FontWeight.w600);
+    final titleWidth = _widestWord(context, action.label, title) + 52;
+    final descriptionWidth =
+        _widestWord(context, action.description, theme.bodySmall!) + 24;
+    return [
+      156.0,
+      titleWidth,
+      descriptionWidth,
+    ].reduce((previous, width) => previous > width ? previous : width);
+  }
+
+  static double _widestWord(
+    BuildContext context,
+    String text,
+    TextStyle style,
+  ) {
+    var width = 0.0;
+    for (final word in text.split(RegExp(r'\s+'))) {
+      if (word.isEmpty) continue;
+      final painter = TextPainter(
+        text: TextSpan(text: word, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        locale: Localizations.maybeLocaleOf(context),
+      )..layout();
+      if (painter.width > width) width = painter.width;
+      painter.dispose();
+    }
+    return width;
+  }
+
   @override
-  Widget build(BuildContext context) => Semantics(
-    identifier: action.id,
-    child: Card(
-      child: ListTile(
-        key: ValueKey(action.id),
-        enabled: onTap != null,
-        minVerticalPadding: 14,
-        leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
-        title: Text(
-          action.label,
-          style: const TextStyle(fontWeight: FontWeight.w600),
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final titleStyle = text.bodyMedium!.copyWith(
+      fontWeight: FontWeight.w600,
+      color: onTap == null ? colors.onSurfaceVariant : colors.onSurface,
+    );
+    final largeText =
+        MediaQuery.textScalerOf(context).scale(titleStyle.fontSize ?? 14) > 18;
+    final leading = Icon(
+      icon,
+      size: 20,
+      color: onTap == null ? colors.onSurfaceVariant : colors.primary,
+    );
+    final title = Text(action.label, style: titleStyle);
+    return Semantics(
+      identifier: action.id,
+      button: true,
+      enabled: onTap != null,
+      label: action.label,
+      hint: action.description,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Card(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          child: InkWell(
+            key: ValueKey(action.id),
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (largeText) ...[
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: leading,
+                      ),
+                      const SizedBox(height: 4),
+                      title,
+                      if (trailing != null)
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: trailing!,
+                        ),
+                    ] else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          leading,
+                          const SizedBox(width: 8),
+                          Expanded(child: title),
+                          if (trailing != null) ...[
+                            const SizedBox(width: 8),
+                            trailing!,
+                          ],
+                        ],
+                      ),
+                    if (action.description.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        action.description,
+                        style: text.bodySmall!.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
-        subtitle: Text(action.description),
-        trailing: trailing ?? const Icon(Icons.chevron_right),
-        onTap: onTap,
       ),
-    ),
-  );
+    );
+  }
 }
