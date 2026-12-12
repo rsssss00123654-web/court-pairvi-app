@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../services/pairvi_ai.dart';
 import 'pairvi_ai_fallback_settings.dart';
+import 'pairvi_ai_policy_editor.dart';
+import '../services/pairvi_ai_fusion.dart';
 import '../ui/app_choices.dart';
 
 /// Saving a credential is offline. Only an explicit successful generation
@@ -384,6 +386,29 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
                 ),
                 icon: const Icon(Icons.swap_horiz),
                 label: const Text('Fallback API Keys जोड़ें'),
+              ),
+            ],
+          ),
+          _section(
+            title: 'AI कार्यप्रणाली',
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('ai-mode-settings'),
+                onPressed: _busy ? null : () async {
+                  try {
+                    final policy = await PairviAiPolicySettings.read(store: widget.store);
+                    if (!mounted) return;
+                    await Navigator.of(context).push<PairviAiPolicy>(
+                      MaterialPageRoute(builder: (_) => PairviPolicyEditor(
+                        initial: policy, persist: true, store: widget.store,
+                      )),
+                    );
+                  } on PairviAiException catch (e) {
+                    if (mounted) setState(() { _status = e.message; _error = true; });
+                  }
+                },
+                icon: const Icon(Icons.tune),
+                label: const Text('Single / Fallback / Combined'),
               ),
             ],
           ),
