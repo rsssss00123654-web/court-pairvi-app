@@ -378,9 +378,6 @@ class PairviFallbackClient {
     String? openRouterModel,
     PairviCustomAiConfig? custom,
   }) {
-    if (provider.isCustom && (custom == null || !custom.valid || (!custom.vision && attachments.isNotEmpty))) {
-      throw const PairviAiException('Custom AI मॉडल/दस्तावेज़ समर्थित नहीं है।', code: PairviAiErrorCode.modelNotSelected);
-    }
     if (openRouterModel != null &&
         (provider != PairviFallbackProvider.openRouter ||
          !PairviFallbackSettings.validOpenRouterModel(openRouterModel))) {
@@ -390,6 +387,14 @@ class PairviFallbackClient {
     if (!provider.supports(attachments) ||
         attachments.any((a) => a.mimeType == 'application/pdf')) {
       throw const PairviAiException('इस AI सेवा में यह दस्तावेज़ समर्थित नहीं है।',
+        code: PairviAiErrorCode.requestRejected);
+    }
+    if (provider.isCustom && (custom == null || !custom.valid)) {
+      throw const PairviAiException('Custom AI की मान्य सेटिंग जोड़ें।',
+        code: PairviAiErrorCode.modelNotSelected);
+    }
+    if (provider.isCustom && !custom!.vision && attachments.isNotEmpty) {
+      throw const PairviAiException('Custom AI केवल टेक्स्ट के लिए है।',
         code: PairviAiErrorCode.requestRejected);
     }
     final source = PairviAiClient.requestBody(instruction,
@@ -474,7 +479,7 @@ class PairviFallbackClient {
       throw const PairviAiException('Custom AI सेटिंग बदल गई है।', code: PairviAiErrorCode.settingsChanged);
     }
     if (custom != null && !custom.vision && attachments.isNotEmpty) {
-      throw const PairviAiException('Custom AI केवल टेक्स्ट के लिए है।', code: PairviAiErrorCode.modelNotSelected);
+      throw const PairviAiException('Custom AI केवल टेक्स्ट के लिए है।', code: PairviAiErrorCode.requestRejected);
     }
     final prepared = await prepareAttachments(provider, attachments,
       cancellation: cancellation);
