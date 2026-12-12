@@ -511,7 +511,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   children: [
                     Text(fallback == null
                       ? 'चुना निर्देश और दस्तावेज सीधे Google के सर्वर पर जाएँगे। Free API पर इनका उपयोग सेवा सुधार में हो सकता है। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।'
-                      : 'पिछली AI सेवा उपलब्ध नहीं है। वही निर्देश, चुने फोटो और बातचीत का संदर्भ ${fallback.label} को भेजा जाएगा। अलग डेटा नीति और quota लागू हैं। केवल पूरी तरह पहचान-रहित सामग्री भेजें। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।'),
+                      : 'पिछली AI सेवा उपलब्ध नहीं है। वही निर्देश, चुने दस्तावेज़ों के चित्र और बातचीत का संदर्भ ${fallback.label} को भेजा जाएगा। अलग डेटा नीति और quota लागू हैं। केवल पूरी तरह पहचान-रहित सामग्री भेजें। कोई स्थानीय केस डेटाबेस स्वतः नहीं भेजा जाएगा।'),
                     if (request.history.isNotEmpty)
                       Text(
                         'इसी बातचीत के ${request.history.length} पिछले संदेश भी संदर्भ में जाएँगे।',
@@ -521,9 +521,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     if (request.attachments.any(
                       (d) => d.mimeType == 'application/pdf',
                     ))
-                      const Text(
-                        'पूरी PDF (छिपे हुए टेक्स्ट, मेटाडेटा और annotations सहित) भेजी जाएगी। केवल पूरी तरह पहचान-रहित PDF चुनें।',
-                      ),
+                      Text(fallback == PairviFallbackProvider.groq
+                        ? 'PDF के सभी पृष्ठ फोन पर फोटो में बदलेंगे। केवल पृष्ठों के चित्र भेजे जाएँगे, मूल PDF नहीं। कुल तीन फोटो/पृष्ठ की सीमा है।'
+                        : 'पूरी PDF (छिपे हुए टेक्स्ट, मेटाडेटा और annotations सहित) भेजी जाएगी। केवल पूरी तरह पहचान-रहित PDF चुनें।'),
                     CheckboxListTile(
                       key: const ValueKey('pairvi-ai-upload-consent'),
                       value: checked,
@@ -694,7 +694,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               return;
             }
             if (!current()) return;
-            setState(() => turn.providerLabel = provider.label);
+            setState(() => turn.providerLabel = provider.labelFor(request.attachments));
             try {
               plan = await PairviFallbackClient.propose(
                 provider: provider, apiKey: key,
@@ -1017,7 +1017,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           ),
           const SizedBox(height: 4),
           const Text(
-            'लिखें, बोलें या फोटो / PDF जोड़ें। सामान्य काम फोन पर होंगे; ज़रूरत पर Gemini की अनुमति ली जाएगी।',
+            'लिखें, बोलें या फोटो / PDF जोड़ें। सामान्य काम फोन पर होंगे; जरूरत पर चुनी AI सेवा को भेजने की अनुमति ली जाएगी।',
           ),
           const SizedBox(height: 8),
         ],
