@@ -18,6 +18,7 @@ import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_scan_upload.dart';
 import '../utils/constants.dart';
 import '../utils/dak_ocr_parser.dart';
+import '../utils/gd_text_builder.dart';
 import '../utils/notification_helper.dart';
 import '../utils/ocr_helper.dart';
 import '../utils/pdf_ocr_document.dart';
@@ -72,6 +73,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
     for (final key in DakRecord.fieldLabels.keys) key: TextEditingController(),
   };
   final _notes = TextEditingController();
+  final _information = TextEditingController();
+  final _deadline = TextEditingController();
   DakFormPersistence get _persistence =>
       widget.persistence ?? DakFormPersistence.live;
   final _staged = <AttachmentItem>[];
@@ -102,13 +105,23 @@ class _DakFormScreenState extends State<DakFormScreen> {
       _fields[key]!.text =
           record?.value(key) ?? _category.defaultFields[key] ?? '';
     }
-    if (record != null && record.effectiveDueDate.isNotEmpty)
-      _fields['next_date']!.text = record.effectiveDueDate;
+    _deadline.text = record != null && record.value('next_date').isEmpty
+        ? record.effectiveDueDate
+        : '';
+    _deadline.addListener(_changed);
     for (final controller in _fields.values) {
       controller.addListener(_changed);
     }
+    _fields['next_date']!.addListener(() {
+      if (_category.fieldKeys.contains('next_date') &&
+          _fields['next_date']!.text.isNotEmpty) {
+        _deadline.clear();
+      }
+    });
     _notes.text = record?.notes ?? '';
     _notes.addListener(_changed);
+    _information.text = record?.informationText ?? '';
+    _information.addListener(_changed);
     if (record?.id != null) _loadAttachments();
   }
 
@@ -136,6 +149,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
       field.dispose();
     }
     _notes.dispose();
+    _information.dispose();
+    _deadline.dispose();
     super.dispose();
   }
 
@@ -207,6 +222,14 @@ class _DakFormScreenState extends State<DakFormScreen> {
       return;
     }
     if (!mounted) return;
+    if (_category.fieldKeys.contains('next_date') &&
+        !value.fieldKeys.contains('next_date')) {
+      final date = _fields['next_date']!.text;
+      if (date.isNotEmpty) {
+        _fields['next_date']!.clear();
+        _deadline.text = date;
+      }
+    }
     setState(() {
       _category = value;
       _dirty = true;
@@ -218,14 +241,16 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _date(String key) async {
-    final current = key == 'received' ? _receivedDate : _fields[key]!.text;
+    final current = key == 'received'
+        ? _receivedDate
+        : _dateController(key).text;
     final value = await pickDakDate(context, current);
     if (!mounted || value == null) return;
     setState(() {
       if (key == 'received')
         _receivedDate = value;
       else
-        _fields[key]!.text = value;
+        _dateController(key).text = value;
       _dirty = true;
     });
   }
@@ -1120,31 +1145,66 @@ class _DakFormScreenState extends State<DakFormScreen> {
     }
   }
 
+  DakRecord _draftRecord() {
+    final values = {
+      for (final key in _category.fieldKeys)
+        if (_fields[key]!.text.trim().isNotEmpty)
+          key: _fields[key]!.text.trim(),
+    };
+    final original = widget.record;
+    return DakRecord(
+      id: original?.id,
+      serialNumber: original?.serialNumber ?? '',
+      receivedDate: _receivedDate,
+      category: _category,
+      status: _status,
+      fields: values,
+      dueDate:
+          _category.fieldKeys.contains('next_date') &&
+              _fields['next_date']!.text.trim().isNotEmpty
+          ? _fields['next_date']!.text.trim()
+          : _deadline.text.trim(),
+      caseId: _caseId,
+      notes: _notes.text.trim(),
+      informationText: _information.text,
+      reminderAtUtc: _status.isOpen ? _reminder : null,
+      createdAt: original?.createdAt ?? '',
+      updatedAt: original?.updatedAt ?? '',
+    );
+  }
+
+  Future<void> _prepareInformation() async {
+    if (_busy || _committed || _choosingText) return;
+    setState(() => _busy = true);
+    try {
+      final text = GdTextBuilder.fromFields(_draftRecord());
+      if (text.isEmpty) {
+        dakMessage(context, 'सूचना तैयार करने के लिए डाक की जानकारी भरें।');
+        return;
+      }
+      if (text == _information.text) return;
+      if (_information.text.trim().isNotEmpty &&
+          !await confirmDakAction(
+            context,
+            title: 'सूचना का पाठ बदलें?',
+            message: 'पहले से लिखी सूचना की जगह वर्तमान फ़ील्ड से तैयार पाठ आएगा। अपने जोड़े हुए नाम, पते और विवरण पहले जाँच लें।',
+            action: 'नया पाठ भरें',
+          ))
+        return;
+      if (mounted) _information.text = text;
+    } on FormatException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _save() async {
     if (_busy || _choosingText || _committed || _allowPop) return;
     if (!_form.currentState!.validate()) return;
     setState(() => _busy = true);
     try {
-      final values = {
-        for (final key in _category.fieldKeys)
-          if (_fields[key]!.text.trim().isNotEmpty)
-            key: _fields[key]!.text.trim(),
-      };
-      final original = widget.record;
-      final record = DakRecord(
-        id: original?.id,
-        serialNumber: original?.serialNumber ?? '',
-        receivedDate: _receivedDate,
-        category: _category,
-        status: _status,
-        fields: values,
-        dueDate: _fields['next_date']!.text.trim(),
-        caseId: _caseId,
-        notes: _notes.text.trim(),
-        reminderAtUtc: _status.isOpen ? _reminder : null,
-        createdAt: original?.createdAt ?? '',
-        updatedAt: original?.updatedAt ?? '',
-      );
+      final record = _draftRecord();
       record.validate();
       final duplicates = await _persistence.findDuplicates(record);
       if (!mounted) return;
@@ -1270,9 +1330,24 @@ class _DakFormScreenState extends State<DakFormScreen> {
                         decoration: InputDecoration(
                           labelText: DakRecord.fieldLabels[key],
                         ),
-                        maxLength: key.contains('address') ? 2000 : 500,
-                        minLines: key.contains('address') ? 2 : 1,
-                        maxLines: key.contains('address') ? 4 : 2,
+                        maxLength:
+                            key.contains('address') ||
+                                key == 'opponent_name' ||
+                                key == 'recipient_name'
+                            ? 2000
+                            : 500,
+                        minLines:
+                            key.contains('address') ||
+                                key == 'opponent_name' ||
+                                key == 'recipient_name'
+                            ? 2
+                            : 1,
+                        maxLines:
+                            key.contains('address') ||
+                                key == 'opponent_name' ||
+                                key == 'recipient_name'
+                            ? 6
+                            : 2,
                         validator: (value) => (value?.length ?? 0) > 2000
                             ? 'जानकारी बहुत लंबी है।'
                             : null,
@@ -1282,10 +1357,47 @@ class _DakFormScreenState extends State<DakFormScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: _dateField(
-                  'next_date',
+                  'deadline',
                   label: 'काम की नियत तिथि (वैकल्पिक)',
+                  fieldKey: 'next_date',
                 ),
               ),
+            if (_category.fieldKeys.contains('next_date') &&
+                _fields['next_date']!.text.isEmpty &&
+                _deadline.text.isNotEmpty) ...[
+              _dateField('deadline', label: 'पहले सुरक्षित काम की नियत तिथि'),
+              const Text(
+                'यह काम की नियत तिथि है; इसे GD में पेशी की तिथि नहीं माना जाएगा। पेशी की तारीख ऊपर स्पष्ट रूप से भरें।',
+              ),
+            ],
+            const Divider(),
+            TextFormField(
+              key: const ValueKey('dak-information'),
+              controller: _information,
+              enabled: !_busy,
+              minLines: 5,
+              maxLines: 16,
+              maxLength: DakRecord.maxInformationLength,
+              decoration: const InputDecoration(
+                labelText: 'सूचना (GD विवरण)',
+                alignLabelWithHint: true,
+                helperText: 'सभी संबंधित व्यक्तियों का पूरा विवरण लिखें। यही पाठ GD रिपोर्ट में लिया जाएगा।',
+                helperMaxLines: 3,
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const ValueKey('dak-information-prepare'),
+                onPressed: _busy ? null : _prepareInformation,
+                icon: const Icon(Icons.article_outlined),
+                label: const Text('फ़ील्ड से तैयार करें'),
+              ),
+            ),
+            const Text(
+              'फ़ील्ड या श्रेणी बदलने से लिखी हुई सूचना अपने आप नहीं बदलेगी। तैयार पाठ को मूल पत्र से मिलाकर संपादित कर सकते हैं।',
+            ),
+            const Divider(),
             DropdownButtonFormField<DakStatus>(
               value: _status,
               isExpanded: true,
@@ -1462,25 +1574,31 @@ class _DakFormScreenState extends State<DakFormScreen> {
     ),
   );
 
-  Widget _dateField(String key, {String? label}) => TextFormField(
-    key: ValueKey('dak-field-$key'),
-    controller: _fields[key],
-    readOnly: true,
-    onTap: _busy ? null : () => _date(key),
-    decoration: InputDecoration(
-      labelText: label ?? DakRecord.fieldLabels[key],
-      hintText: 'तारीख चुनें (वैकल्पिक)',
-      suffixIcon: IconButton(
-        tooltip: 'तारीख हटाएँ',
-        onPressed: _busy ? null : () => _fields[key]!.clear(),
-        icon: const Icon(Icons.clear),
-      ),
-    ),
-    validator: (value) =>
-        value == null || value.isEmpty || DakRecord.validDate(value)
-        ? null
-        : 'मान्य तारीख चुनें।',
-  );
+  TextEditingController _dateController(String key) =>
+      key == 'deadline' ? _deadline : _fields[key]!;
+
+  Widget _dateField(String key, {String? label, String? fieldKey}) =>
+      TextFormField(
+        key: ValueKey('dak-field-${fieldKey ?? key}'),
+        controller: _dateController(key),
+        readOnly: true,
+        onTap: _busy ? null : () => _date(key),
+        decoration: InputDecoration(
+          labelText: label ?? DakRecord.fieldLabels[key],
+          hintText: 'तारीख चुनें (वैकल्पिक)',
+          suffixIcon: IconButton(
+            tooltip: 'तारीख हटाएँ',
+            onPressed: _busy
+                ? null
+                : () => setState(() => _dateController(key).clear()),
+            icon: const Icon(Icons.clear),
+          ),
+        ),
+        validator: (value) =>
+            value == null || value.isEmpty || DakRecord.validDate(value)
+            ? null
+            : 'मान्य तारीख चुनें।',
+      );
 
   Widget _documentCard(
     String name,

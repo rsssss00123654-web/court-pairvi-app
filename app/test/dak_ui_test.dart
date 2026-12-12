@@ -99,6 +99,150 @@ Future<void> _waitForReview(WidgetTester tester) async {
 
 void main() {
   testWidgets(
+    'cleared hearing date stays cleared after a category change or ordinary edit',
+    (tester) async {
+      for (final changeCategory in [false, true]) {
+        DakRecord? saved;
+        await _openForm(
+          tester,
+          DakFormScreen(
+            record: const DakRecord(
+              id: 9,
+              receivedDate: '2026-12-12',
+              category: DakCategory.surrenderApplication,
+              fields: {'next_date': '2027-01-02'},
+              dueDate: '2027-01-02',
+            ),
+            persistence: _persistence((record) async {
+              saved = record;
+              return 9;
+            }),
+            onDataChanged: () {},
+          ),
+          (_) {},
+        );
+        if (changeCategory) {
+          final category = tester.widget<DropdownButtonFormField<DakCategory>>(
+            find.byType(DropdownButtonFormField<DakCategory>),
+          );
+          category.onChanged!(DakCategory.vehicleRelease);
+          await tester.pumpAndSettle();
+        }
+        final date = find.byKey(const ValueKey('dak-field-next_date'));
+        await _reveal(tester, date);
+        expect(
+          tester.widget<TextFormField>(date).controller!.text,
+          '2027-01-02',
+        );
+        await tester.tap(
+          find.descendant(of: date, matching: find.byTooltip('तारीख हटाएँ')),
+        );
+        await tester.pumpAndSettle();
+        final save = find.byKey(const ValueKey('dak-save'));
+        await _reveal(tester, save);
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(saved!.dueDate, isEmpty);
+        expect(saved!.value('next_date'), isEmpty);
+        expect(
+          saved!.category,
+          changeCategory
+              ? DakCategory.vehicleRelease
+              : DakCategory.surrenderApplication,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'manual GD information keeps exact text after field edits and cancelled regeneration',
+    (tester) async {
+      const information =
+          '  पूरी सूचना, यथावत।\nअतिरिक्त व्यक्ति और पूरा पता।  ';
+      DakRecord? saved;
+      await _openForm(
+        tester,
+        DakFormScreen(
+          record: const DakRecord(
+            receivedDate: '2026-12-12',
+            category: DakCategory.application1734,
+            fields: {'applicant_name': 'उदाहरण आवेदक'},
+            informationText: information,
+          ),
+          persistence: _persistence((record) async {
+            saved = record;
+            return 1;
+          }),
+          onDataChanged: () {},
+        ),
+        (_) {},
+      );
+      final name = find.byKey(const ValueKey('dak-field-applicant_name'));
+      await _reveal(tester, name);
+      await tester.enterText(name, 'बदला हुआ उदाहरण नाम');
+      final info = find.byKey(const ValueKey('dak-information'));
+      await _reveal(tester, info);
+      expect(tester.widget<TextFormField>(info).controller!.text, information);
+      final prepare = find.byKey(const ValueKey('dak-information-prepare'));
+      await _reveal(tester, prepare);
+      await tester.tap(prepare);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('सूचना का पाठ बदलें?'), findsOneWidget);
+      await tester.tap(find.text('रद्द'));
+      await tester.pumpAndSettle();
+      final save = find.byKey(const ValueKey('dak-save'));
+      await _reveal(tester, save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saved!.informationText, information);
+      expect(saved!.value('applicant_name'), 'बदला हुआ उदाहरण नाम');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'legacy common deadline is not silently promoted into a new hearing-date field',
+    (tester) async {
+      DakRecord? saved;
+      await _openForm(
+        tester,
+        DakFormScreen(
+          record: const DakRecord(
+            id: 9,
+            receivedDate: '2026-12-12',
+            category: DakCategory.application1734,
+            dueDate: '2027-01-02',
+          ),
+          persistence: _persistence((record) async {
+            saved = record;
+            return 9;
+          }),
+          onDataChanged: () {},
+        ),
+        (_) {},
+      );
+      final hearing = find.byKey(const ValueKey('dak-field-next_date'));
+      await _reveal(tester, hearing);
+      expect(tester.widget<TextFormField>(hearing).controller!.text, isEmpty);
+      final deadline = find.byKey(const ValueKey('dak-field-deadline'));
+      await _reveal(tester, deadline);
+      expect(
+        tester.widget<TextFormField>(deadline).controller!.text,
+        '2027-01-02',
+      );
+      final save = find.byKey(const ValueKey('dak-save'));
+      await _reveal(tester, save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saved!.dueDate, '2027-01-02');
+      expect(saved!.value('next_date'), isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'repeated save callbacks commit once and a refresh failure cannot reopen saving',
     (tester) async {
       final pending = Completer<int>();

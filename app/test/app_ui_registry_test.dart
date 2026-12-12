@@ -53,6 +53,18 @@ void main() {
         reason: 'A discoverable action must not grant AI restore execution',
       );
       expect(PairviLocalCommands.interpret('backup.restore'), isNull);
+      for (final query in ['GD', 'जीडी', 'रोज़नामचा', 'daily report']) {
+        expect(
+          AppActionRegistry.searchable(query).map((action) => action.id),
+          contains('gd.open'),
+        );
+      }
+      expect(
+        AppActionRegistry.byId('gd.open')!.aiActionName,
+        isNull,
+        reason: 'Finding GD reports must not authorize automated GD entry',
+      );
+      expect(PairviLocalCommands.interpret('GD में दर्ज करें'), isNull);
     },
   );
 

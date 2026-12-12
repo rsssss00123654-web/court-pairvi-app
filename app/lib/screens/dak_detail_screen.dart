@@ -3,11 +3,14 @@ import 'package:flutter/material.dart';
 import '../database/dak_repository.dart';
 import '../database/database_helper.dart';
 import '../models/dak_record.dart';
+import '../models/gd_report.dart';
 import '../services/dak_reminder_service.dart';
 import '../utils/constants.dart';
+import '../utils/gd_text_builder.dart';
 import 'case_detail_screen.dart';
 import 'dak_form_screen.dart';
 import 'dak_widgets.dart';
+import 'gd_editor_screen.dart';
 
 class DakDetailScreen extends StatefulWidget {
   const DakDetailScreen({
@@ -189,6 +192,33 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
     }
   }
 
+  Future<void> _createGd() async {
+    if (_busy || _record == null) return;
+    setState(() => _busy = true);
+    try {
+      final record = _record!;
+      final text = GdTextBuilder.information(record);
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => GdEditorScreen(
+            onDataChanged: widget.onDataChanged,
+            initialDraft: GdReport(
+              reportDate: AppConstants.todayYmd(),
+              rangeFrom: record.receivedDate,
+              rangeTo: record.receivedDate,
+              bodyText: text,
+              items: [GdReportItem.fromDak(record, informationText: text)],
+            ),
+          ),
+        ),
+      );
+    } on FormatException catch (error) {
+      if (mounted) dakMessage(context, error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   String _auditLabel(String type) =>
       const {
         'dak.created': 'डाक बनाई गई',
@@ -269,6 +299,24 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
                   ],
                 ),
                 const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('सूचना (GD विवरण)'),
+                  subtitle: SelectableText(
+                    record.informationText.isEmpty
+                        ? 'सूचना अभी नहीं लिखी गई है।'
+                        : record.informationText,
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('dak-create-gd'),
+                    onPressed: _busy ? null : _createGd,
+                    icon: const Icon(Icons.article_outlined),
+                    label: const Text('इस सूचना से GD ड्राफ्ट'),
+                  ),
+                ),
                 for (final key in record.category.fieldKeys)
                   ListTile(
                     contentPadding: EdgeInsets.zero,

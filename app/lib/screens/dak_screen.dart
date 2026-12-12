@@ -9,6 +9,7 @@ import '../utils/constants.dart';
 import 'dak_detail_screen.dart';
 import 'dak_form_screen.dart';
 import 'dak_widgets.dart';
+import 'gd_screen.dart';
 
 class DakScreen extends StatefulWidget {
   const DakScreen({
@@ -36,6 +37,7 @@ class _DakScreenState extends State<DakScreen> {
   String? _from, _to, _due;
   bool _busy = true, _failed = false, _more = false, _exporting = false;
   int _request = 0;
+  bool _openingGd = false;
 
   @override
   void initState() {
@@ -111,6 +113,26 @@ class _DakScreenState extends State<DakScreen> {
       ),
     );
     if (mounted) await _load();
+  }
+
+  Future<void> _openGd() async {
+    if (_openingGd || _exporting) return;
+    setState(() => _openingGd = true);
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => GdScreen(
+            onDataChanged: widget.onDataChanged,
+            caseId: widget.caseId,
+            initialFrom: _from,
+            initialTo: _to,
+          ),
+        ),
+      );
+      if (mounted) await _load();
+    } finally {
+      if (mounted) setState(() => _openingGd = false);
+    }
   }
 
   Future<void> _dateFilter(bool from) async {
@@ -206,6 +228,18 @@ class _DakScreenState extends State<DakScreen> {
           if (widget.caseId != null) Text('केस #${widget.caseId} से जुड़ी डाक'),
           const SizedBox(height: 8),
           const Text('प्राप्त डाक, दस्तावेज़ और पेशी की जानकारी एक जगह।'),
+          Card(
+            child: ListTile(
+              key: const ValueKey('dak-gd-reports'),
+              leading: const Icon(Icons.article_outlined),
+              title: const Text('GD रिपोर्ट'),
+              subtitle: const Text(
+                'चुनी डाक की सूचना से सादा पृष्ठ, ड्राफ्ट और दर्ज रिपोर्ट का इतिहास',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _openingGd || _exporting ? null : _openGd,
+            ),
+          ),
           const SizedBox(height: 12),
           if (summary != null && widget.caseId == null)
             Wrap(

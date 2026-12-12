@@ -62,7 +62,9 @@ enum DakCategory {
       'case_no',
       'crime_no',
       'sections',
+      'parties',
       'recipient_name',
+      'father_name',
       'address',
       'next_date',
     ],
@@ -75,9 +77,11 @@ enum DakCategory {
     ],
     application1734 => const [
       'applicant_name',
+      'father_name',
       'address',
       'opponent_name',
       'opponent_address',
+      'next_date',
     ],
     vehicleRelease => const ['vehicle_no', 'applicant_name'],
     other => const ['subject', 'court_name', 'recipient_name', 'next_date'],
@@ -116,6 +120,7 @@ class DakRecord {
     this.dueDate = '',
     this.caseId,
     this.notes = '',
+    this.informationText = '',
     this.reminderAtUtc,
     this.createdAt = '',
     this.updatedAt = '',
@@ -140,6 +145,7 @@ class DakRecord {
     'vehicle_no': 'वाहन संख्या',
     'subject': 'विषय',
   };
+  static const maxInformationLength = 20000;
 
   final int? id;
   final String serialNumber;
@@ -150,6 +156,9 @@ class DakRecord {
   final String dueDate;
   final int? caseId;
   final String notes;
+
+  /// Canonical user-reviewed सूचना. Whitespace and paragraphs are preserved.
+  final String informationText;
   final DateTime? reminderAtUtc;
   final String createdAt;
   final String updatedAt;
@@ -183,6 +192,7 @@ class DakRecord {
     int? caseId,
     bool clearCase = false,
     String? notes,
+    String? informationText,
     DateTime? reminderAtUtc,
     bool clearReminder = false,
     String? createdAt,
@@ -197,6 +207,7 @@ class DakRecord {
     dueDate: dueDate ?? this.dueDate,
     caseId: clearCase ? null : caseId ?? this.caseId,
     notes: notes ?? this.notes,
+    informationText: informationText ?? this.informationText,
     reminderAtUtc: clearReminder ? null : reminderAtUtc ?? this.reminderAtUtc,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -229,6 +240,7 @@ class DakRecord {
     if (caseId != null && caseId! <= 0)
       throw const FormatException('डाक केस लिंक अमान्य है।');
     if (notes.length > 5000 ||
+        informationText.length > maxInformationLength ||
         serialNumber.length > 80 ||
         fields.keys.any((key) => !category.fieldKeys.contains(key)) ||
         fields.values.any((value) => value.length > 2000)) {
@@ -252,6 +264,7 @@ class DakRecord {
     'due_date': effectiveDueDate,
     'case_id': caseId,
     'notes': notes,
+    'information_text': informationText,
     'reminder_at_utc': reminderAtUtc?.toUtc().toIso8601String(),
     'created_at_utc': createdAt,
     'updated_at_utc': updatedAt,
@@ -291,6 +304,7 @@ class DakRecord {
       dueDate: map['due_date'] as String? ?? '',
       caseId: map['case_id'] as int?,
       notes: map['notes'] as String? ?? '',
+      informationText: map['information_text'] as String? ?? '',
       reminderAtUtc: reminder == null
           ? null
           : DateTime.parse(reminder as String).toUtc(),

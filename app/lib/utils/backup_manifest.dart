@@ -21,6 +21,8 @@ class BackupInspection {
     required this.auditEventCount,
     this.dakCount = 0,
     this.dakAttachmentCount = 0,
+    this.gdReportCount = 0,
+    this.gdItemCount = 0,
   });
 
   final String backupId;
@@ -36,6 +38,8 @@ class BackupInspection {
   final int auditEventCount;
   final int dakCount;
   final int dakAttachmentCount;
+  final int gdReportCount;
+  final int gdItemCount;
 }
 
 /// Versioned, per-table integrity manifest. The manifest is embedded inside
@@ -59,6 +63,8 @@ class BackupManifest {
     'dak_records',
     'dak_attachments',
     'dak_sequences',
+    'gd_reports',
+    'gd_report_items',
     AuditTrailService.tableName,
   ];
 
@@ -184,8 +190,10 @@ class BackupManifest {
     for (final table in tableNames) {
       final rows = rawTables[table];
       final entry = manifestEntries[table];
-      if (table.startsWith('dak_') &&
-          (payload['schemaVersion'] as int) < 19 &&
+      if (((table.startsWith('dak_') &&
+                  (payload['schemaVersion'] as int) < 19) ||
+              (table.startsWith('gd_') &&
+                  (payload['schemaVersion'] as int) < 20)) &&
           rows == null &&
           entry == null)
         continue;
@@ -238,6 +246,8 @@ class BackupManifest {
       attachmentCount: counts['case_attachments']! + counts['dak_attachments']!,
       dakCount: counts['dak_records']!,
       dakAttachmentCount: counts['dak_attachments']!,
+      gdReportCount: counts['gd_reports']!,
+      gdItemCount: counts['gd_report_items']!,
       taskCount: counts['pairvi_tasks']!,
       auditEventCount: counts[AuditTrailService.tableName]!,
     );

@@ -541,6 +541,8 @@ class PortableBackupService {
       attachmentCount: attachmentCount,
       dakCount: rows('dak_records').length,
       dakAttachmentCount: rows('dak_attachments').length,
+      gdReportCount: rows('gd_reports').length,
+      gdItemCount: rows('gd_report_items').length,
       taskCount: rows('pairvi_tasks').length,
       auditEventCount: rows('audit_trail').length,
     );

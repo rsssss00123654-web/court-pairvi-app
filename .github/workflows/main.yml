@@ -10,7 +10,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery']
+    branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery', 'feat/dak-register']
 
 permissions:
   contents: read
@@ -440,6 +440,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/test_dak_migration.py
+
+      - name: Test GD migration, retained history and duplicate integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test_gd_migration.py
 
       - name: Test in-app update and Android installer contract
         shell: bash
