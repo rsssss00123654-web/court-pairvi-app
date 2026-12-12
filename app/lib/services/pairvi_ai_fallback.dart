@@ -8,6 +8,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'pairvi_ai.dart';
 import '../utils/secure_settings.dart';
 import '../utils/pdf_ocr_document.dart';
+import '../utils/scan_compression.dart';
 
 /// A fixed list of endpoints and models; arbitrary server URLs are not accepted.
 enum PairviFallbackProvider {
@@ -205,7 +206,7 @@ class PairviFallbackClient {
       }
       for (var i = 0; i < images.length; i++) {
         result.add(PairviAiAttachment(name: '${attachment.name} · ${i + 1}',
-          bytes: images[i], mimeType: 'image/png', pages: 1));
+          bytes: images[i], mimeType: ScanCompression.isJpeg(images[i]) ? 'image/jpeg' : 'image/png', pages: 1));
       }
     }
     PairviAiClient.validateAttachments(result);
@@ -230,18 +231,24 @@ class PairviFallbackClient {
       var bytes = 0;
       for (final page in document.pages) {
         cancellation?.throwIfCancelled();
-        final image = await PdfOcrDocument.renderPage(page, maxSide: 1800);
+        final image = await PdfOcrDocument.renderPage(page, maxSide: 2400);
         cancellation?.throwIfCancelled();
-        bytes += image.length;
+        final copy = await ScanCompression.optimize(image,
+          maxBytes: PairviAiClient.maxFileBytes - bytes);
+        cancellation?.throwIfCancelled();
+        bytes += copy.bytes.length;
         if (bytes > PairviAiClient.maxFileBytes) {
           throw const PairviAiException('PDF के चित्र 7 MB की सीमा से बड़े हैं।',
             code: PairviAiErrorCode.requestRejected);
         }
-        images.add(image);
+        images.add(copy.bytes);
       }
       return images;
     } on PairviAiException {
       rethrow;
+    } on ScanCompressionException catch (e) {
+      cancellation?.throwIfCancelled();
+      throw PairviAiException(e.message, code: PairviAiErrorCode.requestRejected);
     } catch (_) {
       cancellation?.throwIfCancelled();
       throw const PairviAiException('PDF को फोन पर फोटो में नहीं बदला जा सका।',
