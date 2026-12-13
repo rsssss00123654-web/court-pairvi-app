@@ -518,7 +518,7 @@ class CaseSpreadsheetImport {
           if (remarks.isNotEmpty) remarks,
           if (extra.isNotEmpty) 'मूल तालिका से:\n${extra.join('\n')}',
         ].join('\n\n');
-        if (!_blank(get('remarks'))) knownFields.add('remarks');
+        if (data['remarks'].toString().trim().isNotEmpty) knownFields.add('remarks');
         result.add(
           CaseImportRow(
             location,

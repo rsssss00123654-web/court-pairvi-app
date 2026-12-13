@@ -15,6 +15,7 @@ import '../database/database_helper.dart';
 import '../utils/portable_backup_service.dart';
 import '../services/backup_restore_file_service.dart';
 import '../services/case_spreadsheet_import.dart';
+import 'case_import_review_screen.dart';
 import 'package:flutter/foundation.dart';
 import '../utils/full_backup.dart';
 import '../utils/health_check_service.dart';
@@ -382,80 +383,31 @@ class _BackupScreenState extends State<BackupScreen> {
           (bytes: bytes, extension: extension));
       if (!mounted) return;
 
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('मुकदमे जोड़ने से पहले जाँचें'),
-          content: SizedBox(
-            width: double.maxFinite,
-            height: 360,
-            child: ListView.builder(
-              itemCount: 1 + preview.issues.length + preview.rows.length,
-              itemBuilder: (_, index) {
-                if (index == 0) {
-                  return Text('${preview.rows.length} मुकदमे पढ़े गए। '
-                      '${preview.issues.length} पंक्तियों / शीट में समस्या है।\n'
-                      'दोहराए गए पहचान योग्य मुकदमे छोड़े जाएँगे। '
-                      'अलग कॉलम में न बैठने वाला मूल विवरण टिप्पणी में रहेगा। '
-                      'गवाह/अभियुक्त की संयुक्त सूची से अलग व्यक्ति रिकॉर्ड नहीं बनेंगे। '
-                      'दो अंकों के वर्ष 00–49 को 2000–2049 और 50–99 को 1950–1999 मानकर जाँचें।');
-                }
-                final issueIndex = index - 1;
-                if (issueIndex < preview.issues.length) {
-                  return ListTile(
-                    leading: const Icon(Icons.error_outline),
-                    title: Text(preview.issues[issueIndex]),
-                  );
-                }
-                final row = preview.rows[issueIndex - preview.issues.length];
-                final c = row.item;
-                return ExpansionTile(
-                  title: Text('${c.thana} · ${c.crimeNo}/${c.year}'),
-                  subtitle: Text('${row.location}\nवाद: ${c.mukadmaNo.isEmpty ? "उपलब्ध नहीं" : c.mukadmaNo}\n'
-                      'पेशी: ${AppConstants.formatDisplayDate(c.nextDate)}'
-                      '${row.notes.isEmpty ? "" : "\nजाँच आवश्यक"}'),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text([
-                        'न्यायालय: ${c.courtName}',
-                        'धारा: ${c.sections}',
-                        'पक्षकार: ${c.parties}',
-                        'संज्ञान: ${AppConstants.formatDisplayDate(c.cognizanceDate)}',
-                        'आरोप तय: ${AppConstants.formatDisplayDate(c.chargeFrameDate)}',
-                        ...row.notes,
-                        c.remarks,
-                      ].join('\n')),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('रद्द करें'),
-            ),
-            FilledButton(
-              onPressed: preview.rows.isEmpty ? null :
-                  () => Navigator.pop(dialogContext, true),
-              child: Text('${preview.rows.length} मुकदमे जोड़ें'),
-            ),
-          ],
-        ),
+      final existing = await DatabaseHelper.instance.spreadsheetImportExistingCases();
+      if (!mounted) return;
+      final reviewed = await Navigator.of(context).push<List<CaseImportRow>>(
+        MaterialPageRoute(builder: (_) => CaseImportReviewScreen(
+          preview: preview, existing: existing)),
       );
-      if (!mounted || confirmed != true) return;
-      final count = await DatabaseHelper.instance.importCases(
-        preview.rows.map((row) => row.item).toList(),
-        skipDuplicates: true,
-        source: extension,
+      if (!mounted || reviewed == null || reviewed.isEmpty) return;
+      final result = await DatabaseHelper.instance.importReviewedSpreadsheet(
+        reviewed, source: extension,
       );
       if (!mounted) return;
       widget.onDataChanged();
-      _snack('$count मुकदमे जुड़े। '
-          '${preview.rows.length - count} दोहराव छोड़े। '
-          '${preview.issues.length} समस्याग्रस्त पंक्तियाँ / शीट नहीं जोड़ी गईं।');
+      _snack('${result.inserted} नए, ${result.updated} अपडेट, '
+          '${result.unchanged} अपरिवर्तित। ${result.witnesses} गवाह, '
+          '${result.accused} अभियुक्त जुड़े।');
+      if (result.issues.isNotEmpty) {
+        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('Import में समीक्षा आवश्यक'),
+          content: SizedBox(width: double.maxFinite, child: ListView(
+            shrinkWrap: true,
+            children: result.issues.map((s) => ListTile(title: Text(s))).toList(),
+          )),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ठीक'))],
+        ));
+      }
     } catch (_) {
       _snack('फ़ाइल से मुकदमे नहीं जुड़े। CSV UTF-8 या वैध XLS/XLSX जाँचें; पुराना डेटा सुरक्षित है।');
     } finally {
@@ -825,7 +777,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'CSV, XLS या XLSX से मुकदमे जोड़ें। हिंदी और अंग्रेज़ी कॉलम पहचाने जाते हैं। पहले जानकारी जाँचें। संयुक्त नाम/पते टिप्पणी में सुरक्षित रहेंगे। पुराना डेटा नहीं मिटेगा।',
+                  'CSV, XLS या XLSX से मुकदमे जोड़ें। हिंदी और अंग्रेज़ी कॉलम पहचाने जाते हैं। पहले जानकारी जाँचें। गवाह और अभियुक्त की पहचान की समीक्षा करें। बाकी जानकारी टिप्पणी में सुरक्षित रहेगी। पुराना डेटा नहीं मिटेगा।',
                   style: TextStyle(fontSize: 14),
                 ),
                 const SizedBox(height: 8),
