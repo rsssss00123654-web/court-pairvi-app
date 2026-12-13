@@ -166,8 +166,14 @@ void main() {
         [...row(4), '999'],
       ],
     });
-    expect(result.rows.length, 2);
+    expect(result.rows.length, 4);
     expect(result.issues.length, 3);
+    final invalidRow=result.rows[1];
+    expect(invalidRow.item.crimeNo,isEmpty);
+    expect(invalidRow.item.remarks,contains('broken'));
+    final duplicate=result.rows.last;
+    expect(duplicate.item.crimeNo,isEmpty);
+    expect(duplicate.item.remarks,contains('999'));
   });
 
   test('inconsistent explicit year is rejected, not guessed from court registration', () {
@@ -177,7 +183,8 @@ void main() {
         [...row(1), '2026'],
       ],
     });
-    expect(result.rows, isEmpty);
+    expect(result.rows.single.item.year,0);
+    expect(result.rows.single.item.remarks,contains('2026'));
     expect(result.issues.single, contains('वर्ष अलग'));
   });
 
@@ -263,4 +270,31 @@ void main() {
       expect(result.rows.single.item.remarks, isNot(contains('WEBSERVICE')));
     },
   );
+  test('repeated headers remap subsequent tables independently',(){
+    final preview=CaseSpreadsheetImport.fromSheets({'A':[
+      ['थाना','FIR No','धारा'],
+      ['नमूना','007/25','323'],
+      ['अपराध संख्या','धारा','थाना','विशेष सूचना'],
+      ['008/25','504','दूसरा थाना','मूल सूचना'],
+    ]});
+    expect(preview.rows.length,2);
+    expect(preview.rows.last.item.thana,'दूसरा थाना');
+    expect(preview.rows.last.item.crimeNo,'008');
+    expect(preview.rows.last.item.remarks,contains('विशेष सूचना: मूल सूचना'));
+  });
+
+  test('unknown headers may be manually mapped without losing raw cells',(){
+    final preview=CaseSpreadsheetImport.fromSheets({'A':[
+      ['स्थानीय प्रपत्र'],
+      ['क्षेत्र','क्रमांक अपराध','विधि','अन्य'],
+      ['नमूना','007/25','323','सुरक्षित रखें'],
+    ]});
+    expect(preview.rows,isEmpty);
+    final mapped=CaseSpreadsheetImport.remap(preview,{
+      'A':const CaseImportMapping(1,{0:'thana',1:'crime_no',2:'sections',3:null}),
+    });
+    expect(mapped.rows.single.item.crimeNo,'007');
+    expect(mapped.rows.single.item.remarks,contains('अन्य: सुरक्षित रखें'));
+  });
+
 }

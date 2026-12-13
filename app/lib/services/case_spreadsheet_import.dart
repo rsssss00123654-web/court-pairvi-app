@@ -20,10 +20,24 @@ class CaseImportRow {
   CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved);
 }
 
+/// A reviewed mapping for one sheet. Indexes are zero-based. A null field
+/// leaves the original cell in remarks. No source data is persisted here.
+class CaseImportMapping {
+  const CaseImportMapping(this.headerRow, this.columns);
+  final int headerRow;
+  final Map<int,String?> columns;
+}
+
 class CaseImportPreview {
-  const CaseImportPreview(this.rows, this.issues);
+  const CaseImportPreview(this.rows, this.issues, {
+    this.sourceSheets = const {}, this.sourceMerges = const {},
+    this.mappings = const {},
+  });
   final List<CaseImportRow> rows;
   final List<String> issues;
+  final Map<String,List<List<String>>> sourceSheets;
+  final Map<String,List<ImportCellMerge>> sourceMerges;
+  final Map<String,CaseImportMapping> mappings;
 }
 
 /// Local, read-only conversion. Nothing is written until the user confirms.
@@ -62,7 +76,7 @@ class CaseSpreadsheetImport {
       }.contains(value.trim().toLowerCase());
 
   static const _aliases = <String, List<String>>{
-    'thana': ['थाना', 'पुलिस स्टेशन', 'police station', 'PS', 'P.S.'],
+    'thana': ['थाना', 'पुलिस स्टेशन', 'police station', 'PS', 'P.S.', 'अपराध पंजीकृत थाना', 'FIR Police Station', 'अभियोग पंजीकृत थाना', 'मु0अ0सं0 का थाना'],
     'mukadma_no': [
       'वाद सं0/एसटी नं0',
       'मुकदमा संख्या',
@@ -71,7 +85,7 @@ class CaseSpreadsheetImport {
       'एसटी नं0',
       'case no',
       'case number',
-      'registration number',
+      'registration number', 'वाद सं0', 'वाद सं', 'ST No', 'एसटी संख्या', 'case registration number', 'court case no',
     ],
     'crime_no': [
       'मु0अ0सं0-', 'मु0 अ0 सं0', 'मु0 अ0 सं0-', 'क्राइम नंबर',
@@ -82,7 +96,7 @@ class CaseSpreadsheetImport {
       'अपराध संख्या (FIR)',
       'FIR number',
       'FIR no',
-      'crime number', 'अ0सं0', 'मु0 अ0 सं0', 'FIR', 'FIR No/Year',
+      'crime number', 'FIR no. and year', 'अपराध सं0 व वर्ष', 'अभियोग संख्या', 'मु0अ0सं0/वर्ष', 'अ0सं0', 'मु0 अ0 सं0', 'FIR', 'FIR No/Year',
     ],
     'year': ['वर्ष', 'अपराध वर्ष', 'FIR year', 'crime year'],
     'sections': [
@@ -106,20 +120,20 @@ class CaseSpreadsheetImport {
       'अगली तारीख पेशी', 'अगली पेशी की तारीख', 'next date',
       'तारीख पेशी',
       'next hearing date',
-      'hearing date',
+      'hearing date', 'अग्रिम नियत तिथि', 'अगली नियत तारीख', 'next hearing',
     ],
     'prosecution_officer': [
       'पैरवी हेतु नामित अधिकारी का नाम व मो0 नं0',
       'पैरवीकार',
       'अभियोजन अधिकारी',
-      'prosecution officer',
+      'prosecution officer', 'अभियोजन अधिकारी / पैरोकार', 'पैरोकार का नाम',
     ],
     'cognizance_date': [
       'मा0 न्या0 में संज्ञान का दिनांक',
       'मा0 न्यायालय में संज्ञान लेने का दिनांक',
       'न्यायालय संज्ञान दिनांक',
       'संज्ञान दिनांक',
-      'cognizance date',
+      'cognizance date', 'न्यायालय संज्ञान दिनांक',
     ],
     'charge_frame_date': [
       'चार्ज फ्रेम (आरोप तय) कराया गया दिनांक',
@@ -129,7 +143,7 @@ class CaseSpreadsheetImport {
     ],
     'chargesheet_date': [
       'आरोपपत्र प्रेषित दिनांक',
-      'आरोप पत्र प्रेषित का दिनांक',
+      'आरोप पत्र प्रेषित का दिनांक', 'chargesheet date', 'charge sheet date', 'आरोपपत्र दिनांक',
     ],
     'remaining_witnesses': ['परीक्षण हेतु शेष गवाहों की सं0', 'शेष गवाह', 'अपरीक्षित गवाह', 'अपरीक्षित साक्षी', 'परीक्षण शेष साक्षी की संख्या', 'परिक्षण शेष साक्षियो कि संख्या'],
     'total_witness_source': ['कुल गवाह', 'कुल गवाहों की संख्या', 'कुल साक्षी की संख्या', 'कुल साक्षियो कि संख्या'],
@@ -145,7 +159,15 @@ class CaseSpreadsheetImport {
     're_exam': ['पुनः परीक्षा'],
     'next_action': ['अग्रिम कार्यवाही'],
     'cnr_no': ['CNR', 'CNR number', 'CNR नंबर'],
-    'remarks': ['अन्य विवरण', 'टिप्पणी', 'पैरवी की टिप्पणी'],
+    'remarks': ['अन्य विवरण', 'टिप्पणी', 'पैरवी की टिप्पणी', 'remarks', 'additional information'],
+    'priority': ['मुकदमे की प्राथमिकता', 'प्राथमिकता'],
+    'priority_reason': ['प्राथमिकता का कारण'],
+    'pending_since_date': ['लंबित अवधि की आधार तारीख'],
+    'pairvi_done_date': ['पैरवी पूर्ण दिनांक'],
+    'file_category': ['फाइल श्रेणी'],
+    'suchna_tag': ['सूचना श्रेणी'],
+    'summon_status': ['मुकदमे की समन / वारंट स्थिति'],
+    'custody_status': ['मुकदमे की हिरासत स्थिति'],
     'accused_source': ['अभियुक्त का नाम', 'अभियुक्त', 'accused name', 'नाम पता अभियुक्त', 'नाम पता अभि0', 'नाम पता अभि', 'नाम पता अभियुक्तगण', 'नाम/पता अभियुक्त', 'अभियुक्त का नाम / दर्ज पहचान', 'अभियुक्त का नाम पता', 'Total Accused', 'बनाम'],
     'witness_source': [
       'समस्त गवाहों का विवरण नाम/पता',
@@ -160,6 +182,37 @@ class CaseSpreadsheetImport {
     for (final entry in _aliases.entries)
       for (final label in entry.value) _header(label): entry.key,
   };
+
+  /// Explicit allowlist shared by automatic and manually reviewed mappings.
+  static const fieldLabels = <String,String>{
+    'thana':'थाना (FIR वाला)', 'crime_no':'अपराध संख्या (FIR)',
+    'year':'अपराध वर्ष', 'mukadma_no':'वाद / मुकदमा संख्या', 'cnr_no':'CNR',
+    'sections':'धारा', 'parties':'पक्षकार', 'court_name':'न्यायालय',
+    'case_stage':'मुकदमे की अवस्था', 'next_date':'तारीख पेशी',
+    'prosecution_officer':'पैरोकार', 'file_category':'फाइल श्रेणी',
+    'summon_status':'मुकदमे की समन स्थिति', 'custody_status':'हिरासत स्थिति',
+    'disposal_status':'निस्तारण स्थिति', 'disposal_note':'निस्तारण विवरण',
+    'chargesheet_date':'आरोपपत्र दिनांक', 'cognizance_date':'संज्ञान दिनांक',
+    'charge_frame_date':'आरोप तय दिनांक', 'chief_exam':'मुख्य परीक्षा',
+    'cross_exam':'प्रति परीक्षा', 're_exam':'पुनः परीक्षा',
+    'remaining_witnesses':'शेष गवाह', 'next_action':'अग्रिम कार्यवाही',
+    'pairvi_done_date':'पैरवी पूर्ण दिनांक', 'suchna_tag':'सूचना श्रेणी',
+    'priority':'प्राथमिकता', 'priority_reason':'प्राथमिकता कारण',
+    'pending_since_date':'लंबित अवधि आधार दिनांक', 'remarks':'पैरवी की टिप्पणी',
+    'accused_source':'अभियुक्तों के नाम / विवरण',
+    'witness_source':'गवाहों के नाम / विवरण',
+    'scheduled_witness_source':'नियत तारीख पर तलब गवाह',
+    'total_witness_source':'कुल गवाह संख्या',
+    'examined_witness_source':'परीक्षित गवाह संख्या',
+    'police_report_source':'CS / FR / पुलिस रिपोर्ट',
+    'conviction_source':'सजा विवरण', 'acquittal_source':'दोषमुक्ति विवरण',
+  };
+
+  static String? detectColumn(String label) => _keys[_header(label)];
+
+  static CaseImportPreview remap(CaseImportPreview preview,
+      Map<String,CaseImportMapping> mappings) =>
+      fromSheets(preview.sourceSheets, merges:preview.sourceMerges,mappings:mappings);
 
   static String _date(String raw) {
     if (_blank(raw)) return '';
@@ -290,7 +343,9 @@ class CaseSpreadsheetImport {
 
   static bool _headerCandidate(List<String?> keys) {
     final set = keys.whereType<String>().toSet();
-    return (set.contains('crime_no') && set.length >= 3) || (set.contains('cnr_no') && set.length >= 2);
+    return (set.contains('crime_no') && set.length >= 2) ||
+        (set.contains('cnr_no') && set.length >= 2) ||
+        (set.contains('mukadma_no') && set.contains('court_name') && set.length>=3);
   }
 
   static List<String> _combinedHeader(List<String> top, List<String> bottom) {
@@ -311,8 +366,30 @@ class CaseSpreadsheetImport {
     ];
   }
 
+  static ({int row,List<String> labels})? _detectHeader(List<List<String>> rows,int i) {
+    final direct=rows[i];
+    final directKeys=direct.map(detectColumn).toList();
+    final directCount=directKeys.whereType<String>().toSet().length;
+    // Combining two rows requires evidence that both rows contain labels.
+    // A title alone or an ordinary data row must never eat the next record.
+    if(i+1<rows.length && directCount>=1){
+      final next=rows[i+1];
+      final nextCount=next.map(detectColumn).whereType<String>().toSet().length;
+      final combined=_combinedHeader(direct,next);
+      final keys=combined.map(detectColumn).toList();
+      if(nextCount>=2 && _headerCandidate(keys) &&
+          keys.whereType<String>().toSet().length>directCount &&
+          keys.whereType<String>().toSet().length>nextCount &&
+          !direct.any((v)=>RegExp(r'^\s*\d+\s*/\s*\d{2,4}\s*$').hasMatch(v))){
+        return (row:i+1,labels:combined);
+      }
+    }
+    return _headerCandidate(directKeys)?(row:i,labels:direct):null;
+  }
+
   static CaseImportPreview fromSheets(Map<String, List<List<String>>> sheets, {
     Map<String,List<ImportCellMerge>> merges = const {},
+    Map<String,CaseImportMapping> mappings = const {},
   }) {
     final result = <CaseImportRow>[];
     final issues = <String>[];
@@ -323,59 +400,82 @@ class CaseSpreadsheetImport {
       sheetIndex++;
       total += rows.length;
       if (total > maxRows ||
-          rows.any(
-            (r) =>
-                r.length > maxColumns || r.any((v) => v.length > maxCellLength),
-          )) {
+          rows.any((r)=>r.length>maxColumns||r.any((v)=>v.length>maxCellLength))) {
         throw const FormatException('तालिका में बहुत अधिक जानकारी है।');
       }
-      if (rows.every((r) => r.every((v) => v.trim().isEmpty))) continue;
-      var headerIndex = -1;
-      var headers = <String>[];
-      for (var i = 0; i < rows.length && i < 200; i++) {
-        final direct = rows[i];
-        final directKeys = direct.map((v) => _keys[_header(v)]).toList();
-        if (i + 1 < rows.length) {
-          final combined = _combinedHeader(direct, rows[i+1]);
-          final keys = combined.map((v) => _keys[_header(v)]).toList();
-          if (_headerCandidate(keys) &&
-              rows[i+1].where((v) => _keys.containsKey(_header(v))).length >= 2 &&
-              keys.whereType<String>().toSet().length > directKeys.whereType<String>().toSet().length) {
-            headerIndex = i + 1;
-            headers = combined;
-            break;
-          }
+      if (rows.every((r)=>r.every((v)=>v.trim().isEmpty))) continue;
+      final manual=mappings[sheet.key];
+      var headerIndex=-1;
+      var headers=<String>[];
+      if(manual!=null){
+        if(manual.headerRow<0||manual.headerRow>=rows.length ||
+            manual.columns.entries.any((e)=>e.key<0||e.key>=maxColumns||
+                (e.value!=null&&!fieldLabels.containsKey(e.value)))){
+          issues.add('शीट $sheetIndex: कॉलम चयन अमान्य है।');
+          continue;
         }
-        if (_headerCandidate(directKeys)) {
-          headerIndex = i;
-          headers = direct;
+        headerIndex=manual.headerRow;
+        headers=rows[headerIndex];
+      }else{
+        for(var i=0;i<rows.length;i++){
+          final header=_detectHeader(rows,i);
+          if(header==null)continue;
+          headerIndex=header.row;
+          headers=header.labels;
           break;
         }
       }
-      if (headerIndex < 0) {
-        issues.add('शीट $sheetIndex: मुकदमों के कॉलम नहीं मिले (संख्यात्मक सारांश हो सकता है)।');
+      if(headerIndex<0){
+        issues.add('शीट $sheetIndex (${sheet.key}): शीर्षक नहीं मिला। कॉलम पहचान में स्वयं चुनें।');
         continue;
       }
-      final keys = headers.map((h) => _keys[_header(h)]).toList();
-      final mapped = keys.whereType<String>().toList();
-      if (mapped.toSet().length != mapped.length) {
-        issues.add('शीट $sheetIndex: एक ही प्रकार के कॉलम दो बार हैं।');
-        continue;
+      List<String?> keysFor(List<String> labels,{CaseImportMapping? override}) {
+        final n=override==null?labels.length:override.columns.keys.fold<int>(
+            labels.length,(n,k)=>k>=n?k+1:n);
+        return List.generate(n,(c)=>override!=null&&override.columns.containsKey(c)
+            ?override.columns[c] : c<labels.length?detectColumn(labels[c]):null);
       }
-      CaseImportDocument.fillMergedContext(rows, merges[sheet.key] ?? const [],
-        headerRow: headerIndex, columns: {
-          for(var c=0;c<keys.length;c++)
-            if(const {'thana','accused_source','court_name'}.contains(keys[c])) c,
-        });
-      for (var i = headerIndex + 1; i < rows.length; i++) {
+      var keys=keysFor(headers,override:manual);
+      void applyMerges(int header,int end){
+        final contextColumns=<int>{};
+        for(var c=0;c<keys.length;c++){
+          final key=keys[c];
+          // Do not copy a potentially conflicting duplicate header.
+          if(const {'thana','accused_source','court_name'}.contains(key) &&
+              keys.where((v)=>v==key).length==1)contextColumns.add(c);
+        }
+        CaseImportDocument.fillMergedContext(rows,merges[sheet.key]??const [],
+          headerRow:header,endRow:end,columns:contextColumns);
+      }
+      // Identify every independent table before filling any merged context.
+      // A manual mapping applies to the first chosen table; later explicit
+      // headers are mapped independently.
+      final blocks=<({int start,int header,List<String> labels,List<String?> keys})>[
+        (start:headerIndex,header:headerIndex,labels:headers,keys:keys),
+      ];
+      for(var i=headerIndex+1;i<rows.length;i++){
+        final header=_detectHeader(rows,i);
+        if(header==null)continue;
+        blocks.add((start:i,header:header.row,labels:header.labels,keys:keysFor(header.labels)));
+        i=header.row;
+      }
+      for(var blockIndex=0;blockIndex<blocks.length;blockIndex++){
+        final block=blocks[blockIndex];
+        headers=block.labels;
+        keys=block.keys;
+        final end=blockIndex+1<blocks.length?blocks[blockIndex+1].start:rows.length;
+        applyMerges(block.header,end);
+        for(var i=block.header+1;i<end;i++){
         final row = rows[i];
         if (row.every((v) => v.trim().isEmpty)) continue;
-        if (_headerCandidate(row.map((v) => _keys[_header(v)]).toList())) continue;
+
         if (row.take(3).any((v) => RegExp(r'^\s*(कुल योग|योग|कुल|total|grand total)\s*$', caseSensitive: false).hasMatch(v))) continue;
-        final location = 'शीट $sheetIndex, पंक्ति ${i + 1}';
+        final location = 'शीट $sheetIndex (${sheet.key}), पंक्ति ${i + 1}';
         final data = <String, dynamic>{};
         final notes = <String>[];
         final extra = <String>[];
+        final origins=<String,String>{};
+        final conflicts=<String>{};
         for (var j = 0; j < row.length; j++) {
           final value = row[j].trim();
           if (value.isEmpty) continue;
@@ -384,7 +484,21 @@ class CaseSpreadsheetImport {
               ? headers[j].replaceAll(RegExp(r'\s+'), ' ').trim()
               : 'कॉलम ${j + 1}';
           if (key != null) {
-            data[key] = value;
+            if(conflicts.contains(key)){
+              extra.add('$label: $value');
+            }else if(!data.containsKey(key)||_blank(data[key].toString())){
+              data[key]=value;
+              origins[key]=label;
+            }else if(!_blank(value)&&data[key]!=value){
+              if(key=='remarks'){
+                data[key]='${data[key]}\n$label: $value';
+              }else{
+                extra.add('${origins[key]}: ${data.remove(key)}');
+                extra.add('$label: $value');
+                conflicts.add(key);
+                notes.add('कॉलम टकराव: ${fieldLabels[key]??key}; मूल मान टिप्पणी में हैं।');
+              }
+            }
             if (key.endsWith('_source') && key != 'accused_source' && key != 'witness_source') {
               extra.add('$label: $value');
             }
@@ -393,6 +507,14 @@ class CaseSpreadsheetImport {
           }
         }
         String get(String key) => (data[key] ?? '').toString().trim();
+        if(!['crime_no','cnr_no','mukadma_no','sections','accused_source','witness_source']
+            .any((k)=>!_blank(get(k))) && conflicts.isEmpty){
+          // Empty, title and count-only rows are not individual court cases.
+          continue;
+        }
+        if(conflicts.isNotEmpty){
+          issues.add('$location: दोहराए हुए कॉलमों में अलग मान हैं; समीक्षा करें।');
+        }
         var crime = _digits(get('crime_no'));
         var year = int.tryParse(_digits(get('year')).replaceFirst(RegExp(r'\.0+$'), ''));
         crime = crime.replaceFirst(RegExp(r'\.0+$'), '');
@@ -404,28 +526,29 @@ class CaseSpreadsheetImport {
               : suffix;
           if (year != null && year != inferred) {
             issues.add('$location: अपराध वर्ष और अपराध संख्या का वर्ष अलग है।');
-            continue;
+            extra.add('मूल अपराध वर्ष: $year');
+            notes.add('दो अलग अपराध वर्ष मिले; सही वर्ष भरें।');
+            year=null;
+          }else{
+            year=inferred;
           }
           extra.add('मूल अपराध संख्या: $crime');
           crime = fir[1]!;
-          year = inferred;
         }
         final validCnr = CnrCaseImport.normalizeCnr(get('cnr_no')) != null;
         final validCrime = RegExp(r'^\d+$').hasMatch(crime) && !_blank(crime);
         final validYear = year != null && year >= 1900 && year <= 2100;
         if (!validCnr && !validCrime && !_blank(crime)) {
-          issues.add(
-            '$location: थाना, अपराध संख्या या वैध अपराध वर्ष नहीं मिला।',
-          );
-          continue;
+          issues.add('$location: अपराध संख्या स्पष्ट नहीं; मूल मान समीक्षा में है।');
         }
         if (!validCrime && !_blank(crime)) extra.add('मूल अपराध संख्या: $crime');
         if (!validYear && !_blank(get('year'))) extra.add('मूल अपराध वर्ष: ${get('year')}');
         data['crime_no'] = validCrime ? crime : '';
-        data['year'] = validYear ? year : 0;
+        data['year'] = validYear && !conflicts.contains('year') ? year : 0;
         if (!validCnr && (!validCrime || !validYear || _blank(get('thana')))) {
           notes.add('पहचान अधूरी है; सुरक्षित करने से पहले थाना, FIR/वर्ष या CNR भरें।');
         }
+        if(_blank(get('thana')))data['thana']='';
         if (_blank(get('mukadma_no'))) {
           data['mukadma_no'] = '';
           notes.add('वाद संख्या उपलब्ध नहीं; बाद में भरें।');
@@ -539,17 +662,17 @@ class CaseSpreadsheetImport {
         };
         final accused = get('accused_source');
         final witnesses = get('witness_source');
-        if (!_blank(accused)) {
-          extra.add('अभियुक्त का मूल विवरण: $accused');
-          if (_blank(get('parties'))) data['parties'] = 'अभियुक्त: $accused';
-        }
-        if (!_blank(witnesses)) {
-          extra.add('समस्त गवाहों का मूल विवरण: $witnesses');
-        }
         final people = <ImportedCasePerson>[
           ...ImportedCasePerson.parse(accused, witness: false),
           ...ImportedCasePerson.parse(witnesses, witness: true),
         ];
+        if (!_blank(accused)) {
+          extra.add('अभियुक्त का मूल विवरण: $accused');
+          if (_blank(get('parties')) && people.any((p)=>!p.witness)) data['parties'] = 'अभियुक्त: ${people.where((p)=>!p.witness).map((p)=>p.name).join(', ')}';
+        }
+        if (!_blank(witnesses)) {
+          extra.add('समस्त गवाहों का मूल विवरण: $witnesses');
+        }
         final scheduled = ImportedCasePerson.parse(get('scheduled_witness_source'), witness: true);
         if (scheduled.isNotEmpty && get('next_date').isNotEmpty) {
           for (final person in scheduled) {
@@ -575,6 +698,8 @@ class CaseSpreadsheetImport {
           if (extra.isNotEmpty) 'मूल तालिका से:\n${extra.join('\n')}',
         ].join('\n\n');
         if (data['remarks'].toString().trim().isNotEmpty) knownFields.add('remarks');
+        knownFields.removeAll(conflicts.where((k)=>k!='remarks'));
+        if(data['year']==0)knownFields.remove('year');
         result.add(
           CaseImportRow(
             location,
@@ -584,11 +709,15 @@ class CaseSpreadsheetImport {
             sourceFields: Set.unmodifiable(knownFields),
           ),
         );
+        }
       }
     }
     return CaseImportPreview(
       List.unmodifiable(result),
       List.unmodifiable(issues),
+      sourceSheets: sheets,
+      sourceMerges: merges,
+      mappings: Map.unmodifiable(mappings),
     );
   }
 }

@@ -170,9 +170,9 @@ class CaseImportDocument {
   }
 
   static void fillMergedContext(List<List<String>> rows,List<ImportCellMerge> merges,
-      {required int headerRow,required Set<int> columns}){
+      {required int headerRow,required int endRow,required Set<int> columns}){
     for(final merge in merges){
-      if(merge.firstRow<=headerRow||merge.lastRow>=rows.length||
+      if(merge.firstRow<=headerRow||merge.lastRow>=endRow||merge.lastRow>=rows.length||
           !columns.contains(merge.column))continue;
       final source=rows[merge.firstRow];
       if(merge.column>=source.length||source[merge.column].trim().isEmpty)continue;
