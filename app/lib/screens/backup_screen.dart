@@ -14,6 +14,8 @@ import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 import '../utils/portable_backup_service.dart';
 import '../services/backup_restore_file_service.dart';
+import '../services/case_spreadsheet_import.dart';
+import 'package:flutter/foundation.dart';
 import '../utils/full_backup.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
@@ -356,84 +358,104 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Future<void> _importCsv() async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['csv'],
+        allowedExtensions: ['csv', 'xls', 'xlsx'],
+        allowMultiple: false,
       );
-      if (!mounted ||
-          picked == null ||
-          picked.files.isEmpty ||
-          picked.files.single.path == null) {
+      if (!mounted || picked == null || picked.files.isEmpty ||
+          picked.files.single.path == null) return;
+      final selected = picked.files.single;
+      final file = File(selected.path!);
+      if (await file.length() > CaseSpreadsheetImport.maxBytes) {
+        _snack('अधिकतम 8 MB की फ़ाइल चुनें।');
         return;
       }
+      final bytes = await file.readAsBytes();
+      final extension = selected.extension?.toLowerCase() ?? '';
+      final preview = await compute(_decodeCaseSpreadsheet,
+          (bytes: bytes, extension: extension));
+      if (!mounted) return;
 
-      final raw = await File(picked.files.single.path!)
-          .readAsString(encoding: utf8);
-      final clean = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
-      final rows = const CsvToListConverter().convert(clean);
-
-      if (rows.length < 2) {
-        _snack('CSV खाली है या उसमें केस रिकॉर्ड नहीं हैं।');
-        return;
-      }
-
-      final headers = rows.first
-          .map((value) => value.toString().trim().toLowerCase())
-          .toList();
-
-      const requiredHeaders = [
-        'thana',
-        'mukadma_no',
-        'crime_no',
-        'year',
-        'sections',
-        'parties',
-        'court_name',
-        'case_stage',
-        'next_date',
-      ];
-
-      if (headers.toSet().length != headers.length ||
-          requiredHeaders.any((name) => !headers.contains(name))) {
-        _snack('यह CSV इस ऐप के बैकअप प्रारूप से मेल नहीं खाती।');
-        return;
-      }
-
-      final importedCases = <CaseModel>[];
-      for (int i = 1; i < rows.length; i++) {
-        final row = rows[i];
-        if (row.every((value) => value.toString().trim().isEmpty)) continue;
-
-        if (row.length < headers.length) {
-          throw FormatException('CSV की पंक्ति ${i + 1} अधूरी है।');
-        }
-
-        final data = <String, dynamic>{};
-        for (int j = 0; j < headers.length; j++) {
-          data[headers[j]] = row[j].toString().trim();
-        }
-
-        // Never reuse database IDs from an external CSV file.
-        data.remove('id');
-        importedCases.add(CaseModel.fromMap(data));
-      }
-
-      if (importedCases.isEmpty) {
-        _snack('CSV में कोई वैध केस रिकॉर्ड नहीं मिला।');
-        return;
-      }
-
-      final count = await DatabaseHelper.instance.importCases(importedCases);
-
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('मुकदमे जोड़ने से पहले जाँचें'),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 360,
+            child: ListView.builder(
+              itemCount: 1 + preview.issues.length + preview.rows.length,
+              itemBuilder: (_, index) {
+                if (index == 0) {
+                  return Text('${preview.rows.length} मुकदमे पढ़े गए। '
+                      '${preview.issues.length} पंक्तियों / शीट में समस्या है।\n'
+                      'दोहराए गए पहचान योग्य मुकदमे छोड़े जाएँगे। '
+                      'अलग कॉलम में न बैठने वाला मूल विवरण टिप्पणी में रहेगा। '
+                      'गवाह/अभियुक्त की संयुक्त सूची से अलग व्यक्ति रिकॉर्ड नहीं बनेंगे। '
+                      'दो अंकों के वर्ष 00–49 को 2000–2049 और 50–99 को 1950–1999 मानकर जाँचें।');
+                }
+                final issueIndex = index - 1;
+                if (issueIndex < preview.issues.length) {
+                  return ListTile(
+                    leading: const Icon(Icons.error_outline),
+                    title: Text(preview.issues[issueIndex]),
+                  );
+                }
+                final row = preview.rows[issueIndex - preview.issues.length];
+                final c = row.item;
+                return ExpansionTile(
+                  title: Text('${c.thana} · ${c.crimeNo}/${c.year}'),
+                  subtitle: Text('${row.location}\nवाद: ${c.mukadmaNo.isEmpty ? "उपलब्ध नहीं" : c.mukadmaNo}\n'
+                      'पेशी: ${AppConstants.formatDisplayDate(c.nextDate)}'
+                      '${row.notes.isEmpty ? "" : "\nजाँच आवश्यक"}'),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text([
+                        'न्यायालय: ${c.courtName}',
+                        'धारा: ${c.sections}',
+                        'पक्षकार: ${c.parties}',
+                        'संज्ञान: ${AppConstants.formatDisplayDate(c.cognizanceDate)}',
+                        'आरोप तय: ${AppConstants.formatDisplayDate(c.chargeFrameDate)}',
+                        ...row.notes,
+                        c.remarks,
+                      ].join('\n')),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('रद्द करें'),
+            ),
+            FilledButton(
+              onPressed: preview.rows.isEmpty ? null :
+                  () => Navigator.pop(dialogContext, true),
+              child: Text('${preview.rows.length} मुकदमे जोड़ें'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      final count = await DatabaseHelper.instance.importCases(
+        preview.rows.map((row) => row.item).toList(),
+        skipDuplicates: true,
+        source: extension,
+      );
+      if (!mounted) return;
       widget.onDataChanged();
-      _snack(
-        '$count केस इम्पोर्ट हुए। CSV में केवल केस विवरण होते हैं; '
-        'गवाह, आरोपी, सुनवाई इतिहास और अटैचमेंट शामिल नहीं होते।',
-      );
-    } catch (e) {
-      _snack('CSV इम्पोर्ट नहीं हुआ: $e');
+      _snack('$count मुकदमे जुड़े। '
+          '${preview.rows.length - count} दोहराव छोड़े। '
+          '${preview.issues.length} समस्याग्रस्त पंक्तियाँ / शीट नहीं जोड़ी गईं।');
+    } catch (_) {
+      _snack('फ़ाइल से मुकदमे नहीं जुड़े। CSV UTF-8 या वैध XLS/XLSX जाँचें; पुराना डेटा सुरक्षित है।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -796,12 +818,12 @@ class _BackupScreenState extends State<BackupScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'मुकदमों की तालिका (CSV)',
+                  'मुकदमों की तालिका (CSV / Excel)',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'इस CSV में केवल केस विवरण आते हैं। गवाह, आरोपी, सुनवाई इतिहास और अटैचमेंट शामिल नहीं होते। इम्पोर्ट पुराने डेटा को नहीं मिटाता।',
+                  'CSV, XLS या XLSX से मुकदमे जोड़ें। हिंदी और अंग्रेज़ी कॉलम पहचाने जाते हैं। पहले जानकारी जाँचें। संयुक्त नाम/पते टिप्पणी में सुरक्षित रहेंगे। पुराना डेटा नहीं मिटेगा।',
                   style: TextStyle(fontSize: 14),
                 ),
                 const SizedBox(height: 8),
@@ -813,7 +835,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _importCsv,
                   icon: const Icon(Icons.upload_file),
-                  label: const Text('CSV से मुकदमे जोड़ें'),
+                  label: const Text('CSV / Excel से मुकदमे जोड़ें'),
                 ),
               ],
             ),
@@ -823,3 +845,6 @@ class _BackupScreenState extends State<BackupScreen> {
     );
   }
 }
+
+CaseImportPreview _decodeCaseSpreadsheet(({List<int> bytes, String extension}) input) =>
+    CaseSpreadsheetImport.decode(input.bytes, input.extension);

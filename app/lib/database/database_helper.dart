@@ -2270,13 +2270,34 @@ class DatabaseHelper {
     });
   }
 
-  // CSV contains case rows only. Never delete related records during CSV import.
-  Future<int> importCases(List<CaseModel> items) async {
+  // Spreadsheet imports contain case rows only; never delete related records.
+  Future<int> importCases(List<CaseModel> items, {
+    bool skipDuplicates = false,
+    String source = 'csv',
+  }) async {
+    if (!const {'csv', 'xls', 'xlsx', 'xl'}.contains(source)) {
+      throw ArgumentError('Unsupported import format');
+    }
     final db = await database;
     return db.transaction((txn) async {
       int count = 0;
       for (final item in items) {
-        await _rejectDuplicate(txn, item);
+        if (skipDuplicates) {
+          if ((await _findDuplicateCases(txn, item)).isNotEmpty) continue;
+          // An incomplete case identity cannot match the standard guard.
+          // Skip only an exact previously imported row, not another case
+          // arising from the same FIR.
+          if (item.mukadmaNo.isEmpty && item.cnrNo.isEmpty) {
+            final existing = await txn.query(tableCases,
+              where: 'deleted_at_utc IS NULL AND thana = ? AND crime_no = ? AND year = ? AND mukadma_no = ?',
+              whereArgs: [item.thana, item.crimeNo, item.year, '']);
+            final candidate = item.toMap()..remove('id');
+            if (existing.any((row) => candidate.entries.every((entry) =>
+                row[entry.key] == entry.value))) continue;
+          }
+        } else {
+          await _rejectDuplicate(txn, item);
+        }
         final map = item.toMap()..remove('id');
         final caseId = await txn.insert(
           tableCases,
@@ -2288,7 +2309,7 @@ class DatabaseHelper {
           eventType: 'case.imported',
           entityType: 'case',
           entityId: '$caseId',
-          details: const {'source': 'csv'},
+          details: {'source': source},
         );
         count++;
       }
