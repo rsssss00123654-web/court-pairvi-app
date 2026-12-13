@@ -1532,7 +1532,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                                   ? null
                                   : () => _openIntake(sourceAction: 'pdf'),
                               icon: const Icon(Icons.picture_as_pdf),
-                              label: const Text('PDF जोड़कर भरें'),
+                              label: const Text('PDF का स्थानीय पाठ'),
                             ),
                             OutlinedButton.icon(
                               onPressed: _busy

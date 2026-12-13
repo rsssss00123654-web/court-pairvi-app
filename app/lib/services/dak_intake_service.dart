@@ -175,6 +175,49 @@ class DakIntakeCandidate {
 class DakIntakeService {
   static const maxCandidates = 100;
 
+  /// One local PDF page becomes one reviewable proposal. Scanned/empty pages
+  /// retain the source identity without inventing fields; users may merge pages.
+  static List<DakIntakeCandidate> fromLocalPdf(
+    OcrDraft draft, {
+    required String name,
+    required List<int> originalPages,
+    DakLearning learning = DakLearning.empty,
+  }) {
+    final localPages = draft.sourcePageNumbers.isEmpty
+      ? List<int>.generate(draft.pageCount, (i) => i + 1)
+      : draft.sourcePageNumbers;
+    if (localPages.any((p) => p < 1 || p > originalPages.length)) {
+      throw const FormatException('PDF के मूल पृष्ठ मेल नहीं खाते।');
+    }
+    final parsed = DakOcrParser.parseDraft(draft,
+      fallbackToOther: true, learning: learning);
+    final byPage = {for (final page in parsed) page.page: page};
+    return [
+      for (final local in localPages)
+        _localPdfPage(byPage[local], name, originalPages[local - 1], local),
+    ];
+  }
+
+  static DakIntakeCandidate _localPdfPage(DakOcrResult? page,
+      String name, int original, int local) {
+    final text = page?.rawText ?? '';
+    return DakIntakeCandidate(
+      category: page?.category ?? DakCategory.other,
+      fields: page?.fields ?? const {},
+      originalText: text,
+      evidence: page?.evidence ?? const {},
+      warnings: [
+        ...?page?.warnings,
+        if (text.trim().isEmpty)
+          'इस पृष्ठ में PDF का पढ़ने योग्य पाठ नहीं है। मूल देखकर स्वयं भरें या अपनी अनुमति से OCR/AI चुनें।',
+        'मूल पृष्ठ $original अलग ड्राफ्ट है। एक ही पत्र के पृष्ठ समीक्षा के बाद जोड़ें।',
+      ],
+      sourcePages: [DakIntakeSourcePage(attachmentIndex: 0,
+        documentName: name, page: original, uploadedPage: local)],
+      requiresSource: true,
+    );
+  }
+
   static List<DakIntakeCandidate> fromText(String text, {DakLearning learning = DakLearning.empty}) {
     final letters = DakOcrParser.splitLetters(text);
     if (letters.length > maxCandidates) {

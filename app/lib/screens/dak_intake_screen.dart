@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
+import 'package:pdfrx/pdfrx.dart';
+import '../utils/pdf_ocr_document.dart';
+import '../services/attachment_vault_service.dart';
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +13,7 @@ import '../models/dak_intake.dart';
 import '../models/dak_record.dart';
 import '../services/dak_intake_service.dart';
 import '../utils/dak_learning.dart';
+import '../utils/printed_ocr_parser.dart';
 import '../services/dak_reminder_service.dart';
 import '../services/pairvi_ai.dart';
 import 'dak_form_screen.dart';
@@ -73,7 +79,9 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         await _store.retainSources(id, widget.initialAttachments);
       await _reload(id, replaceText: true);
       if (mounted) setState(() => _busy = false);
-      if (widget.initialSourceAction != null && mounted) {
+      if (widget.initialSourceAction == 'pdf' && mounted) {
+        await _localPdf();
+      } else if (widget.initialSourceAction != null && mounted) {
         await _ai(
           sourceAction: widget.initialSourceAction,
           chooseSources: false,
@@ -149,6 +157,96 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  /// PDF text intake never calls a provider. Preserve exact source bytes first,
+  /// then process each file independently; already reviewed pages are skipped.
+  Future<void> _localPdf() => _guard(() async {
+    await _persistInput();
+    final selected = await FilePicker.platform.pickFiles(
+      type: FileType.custom, allowedExtensions: ['pdf'],
+      allowMultiple: true, withData: false,
+    );
+    if (!mounted || selected == null || selected.files.isEmpty) return;
+    if (selected.files.length > PairviAiClient.maxAttachments) {
+      throw const FormatException('एक बार में अधिकतम 6 PDF चुनें।');
+    }
+    final batchId = _batch!.id;
+    var added = 0, failed = 0;
+    for (final entry in selected.files) {
+      if (!mounted) return;
+      try {
+        final path = entry.path;
+        if (path == null) throw const FormatException('PDF फ़ाइल का पथ उपलब्ध नहीं है।');
+        final file = File(path);
+        final size = await file.length();
+        if (size < 5 || size > PairviAiClient.maxFileBytes) {
+          throw const FormatException('इस ड्राफ्ट समूह में हर PDF की सीमा 7 MB है।');
+        }
+        await pdfrxFlutterInitialize();
+        final document = await PdfDocument.openFile(path);
+        final int count;
+        try {
+          count = document.pages.length;
+          if (document.isEncrypted || count < 1 ||
+              count > PairviAiClient.maxDocumentPages) {
+            throw const FormatException('बिना पासवर्ड की 1 से 20 पृष्ठ वाली PDF चुनें।');
+          }
+        } finally { await document.dispose(); }
+        final attachment = PairviAiAttachment(name: entry.name,
+          bytes: await file.readAsBytes(), mimeType: 'application/pdf', pages: count);
+        final sources = await _store.retainSources(batchId, [attachment]);
+        final source = sources.single;
+        if (mounted) await _reload(batchId);
+        added += await _readLocalSourcePages(source);
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (!mounted) return;
+    await _reload(batchId);
+    if (mounted) setState(() => _message =
+      'स्थानीय PDF से $added पृष्ठों के ड्राफ्ट तैयार।'
+      '${failed == 0 ? '' : ' $failed PDF पूरी नहीं पढ़ी गईं। 7 MB/20 पृष्ठ सीमा या फ़ाइल जाँचें; जुड़ी PDF फिर पढ़ सकते हैं।'}');
+  });
+
+  Future<int> _readLocalSourcePages(DakIntakeSource source) async {
+    if (source.fileType != 'pdf') return 0;
+    final batch = await _store.get(source.batchId);
+    final handled = <int>{
+      for (final draft in batch.drafts)
+        ...?draft.sourcePages[source.id],
+    };
+    final remaining = [
+      for (var i = 0; i < source.originalPages.length; i++)
+        if (!handled.contains(source.originalPages[i])) i + 1,
+    ];
+    if (remaining.isEmpty || !mounted) return 0;
+    final preview = await AttachmentVaultService.instance.createPreview(
+      vaultPath: source.filePath, originalFileName: source.name);
+    try {
+      final draft = await PdfOcrDocument.read(preview.file,
+        selectedPages: remaining,
+        recognizePage: (_) async => '',
+        onProgress: (_, __) {
+          if (!mounted) throw const OcrScanCancelled();
+        });
+      if (!mounted) return 0;
+      final candidates = DakIntakeService.fromLocalPdf(draft, name: source.name,
+        originalPages: source.originalPages, learning: await DakLearning.load());
+      if (!mounted) return 0;
+      await _store.addCandidates(source.batchId, candidates, requestSources: [source]);
+      return candidates.length;
+    } finally { await preview.dispose(); }
+  }
+
+  Future<void> _retryLocalPdf(DakIntakeSource source) => _guard(() async {
+    final count = await _readLocalSourcePages(source);
+    if (!mounted) return;
+    await _reload(source.batchId);
+    if (mounted) setState(() => _message = count == 0
+      ? 'इस PDF के सभी पृष्ठ पहले से ड्राफ्ट में हैं।'
+      : '$count पृष्ठों के स्थानीय ड्राफ्ट तैयार।');
+  });
 
   Future<void> _readText() => _guard(() async {
     await _persistInput();
@@ -656,9 +754,9 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                   label: const Text('AI से पहचानें / फिर जाँचें'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _ai(sourceAction: 'pdf'),
+                  onPressed: _busy ? null : _localPdf,
                   icon: const Icon(Icons.picture_as_pdf),
-                  label: const Text('PDF जोड़ें'),
+                  label: const Text('PDF का स्थानीय पाठ'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _ai(sourceAction: 'image'),
@@ -686,6 +784,10 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                 ),
                 title: Text(source.name),
                 subtitle: Text('मूल पृष्ठ: ${source.originalPages.join(", ")}'),
+                trailing: source.fileType == 'pdf' ? IconButton(
+                  tooltip: 'स्थानीय PDF पाठ फिर पढ़ें', icon: const Icon(Icons.text_snippet_outlined),
+                  onPressed: _busy ? null : () => _retryLocalPdf(source),
+                ) : null,
                 onTap: () => showDakAttachment(
                   context,
                   filePath: source.filePath,
