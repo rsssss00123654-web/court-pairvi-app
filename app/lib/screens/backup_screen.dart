@@ -223,7 +223,11 @@ class _BackupScreenState extends State<BackupScreen> {
     return eligibleTasks;
   }
 
-  Future<void> _fullBackup(bool restore, {bool verifyOnly = false}) async {
+  // Keep restore/export entry points stable; verification shares the bounded
+  // picker and authenticated inspection, but never writes into the register.
+  Future<void> _fullBackup(bool restore) => _backupOperation(restore);
+
+  Future<void> _backupOperation(bool restore, {bool verifyOnly = false}) async {
     String password = '';
     final accepted = await showDialog<bool>(
       context: context,
@@ -833,7 +837,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('backup.verify'),
-                  onPressed: _busy ? null : () => _fullBackup(false, verifyOnly: true),
+                  onPressed: _busy ? null : () => _backupOperation(false, verifyOnly: true),
                   icon: const Icon(Icons.verified_outlined),
                   label: const Text('बैकअप की जाँच करें (Restore नहीं)'),
                 ),
