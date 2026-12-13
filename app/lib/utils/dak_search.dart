@@ -30,25 +30,11 @@ class DakSearch {
     final exact = normalize(query);
     if (exact.isEmpty) return [];
     final tokens = query.trim().toLowerCase().split(RegExp(r'\s+'));
-    if (tokens.every((token) => _roman.containsKey(token) ||
-        RegExp(r'^[0-9०-९/.-]+
-  static String sqlNormalize(String expression) {
-    var result = 'lower($expression)';
-    for (final space in [' ', '\u200b', '\u200c', '\u200d']) {
-      result = "replace($result, '$space', '')";
-    }
-    for (final code in [9, 10, 13]) {
-      result = "replace($result, char($code), '')";
-    }
-    for (var i = 0; i < 10; i++) {
-      final digit = '०१२३४५६७८९'[i];
-      result = "replace($result, '$digit', '$i')";
-    }
-    return result;
-  }
-}
-).hasMatch(token))) {
-      final hindi = normalize(tokens.map((token) => _roman[token] ?? token).join(' '));
+    if (tokens.every((token) =>
+        _roman.containsKey(token) || RegExp(r'^[0-9०-९/.-]+$').hasMatch(token))) {
+      final hindi = normalize(
+        tokens.map((token) => _roman[token] ?? token).join(' '),
+      );
       if (hindi != exact) return [exact, hindi];
     }
     return [exact];
