@@ -549,7 +549,7 @@ class _BackupScreenState extends State<BackupScreen> {
             const SizedBox(height: 5),
             const Text(
               'डेटाबेस, केस लिंक, encrypted फ़ाइलें, बैकअप की उम्र और खाली जगह जाँचें। जाँच केवल पढ़ती है; डेटा अपने-आप repair या delete नहीं होता।',
-              style: TextStyle(fontSize: 12),
+              style: TextStyle(fontSize: 14),
             ),
             const SizedBox(height: 8),
             FilledButton.icon(
@@ -713,7 +713,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 const SizedBox(height: 5),
                 const Text(
                   'मुकदमे, कार्यवाही, साक्षी, अभियुक्त, कार्य और दस्तावेजों की पूरी प्रति। इसे खोलने के लिए आपका बैकअप पासवर्ड जरूरी है। वापस लाने से पहले जानकारी जाँची और दिखाई जाएगी। डेटा केवल खाली रजिस्टर में वापस आएगा।',
-                  style: TextStyle(fontSize: 12),
+                  style: TextStyle(fontSize: 14),
                 ),
                 const SizedBox(height: 8),
                 AppChoiceGroup<int>(
@@ -751,17 +751,17 @@ class _BackupScreenState extends State<BackupScreen> {
                 const SizedBox(height: 4),
                 Text(
                   'फोन में रखी प्रतियाँ: $_localBackupCount / $_backupRetentionCount',
-                  style: const TextStyle(fontSize: 12),
+                  style: const TextStyle(fontSize: 14),
                 ),
                 Text(
                   'अंतिम सफल बैकअप: ${_formatBackupTimestamp(_lastBackupSuccess)}',
-                  style: const TextStyle(fontSize: 12),
+                  style: const TextStyle(fontSize: 14),
                 ),
                 if (_lastBackupError != null && _lastBackupError!.isNotEmpty)
                   Text(
                     'बैकअप में अंतिम समस्या: ${_formatBackupTimestamp(_lastBackupError)}',
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 14,
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
@@ -802,7 +802,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 const SizedBox(height: 4),
                 const Text(
                   'इस CSV में केवल केस विवरण आते हैं। गवाह, आरोपी, सुनवाई इतिहास और अटैचमेंट शामिल नहीं होते। इम्पोर्ट पुराने डेटा को नहीं मिटाता।',
-                  style: TextStyle(fontSize: 12),
+                  style: TextStyle(fontSize: 14),
                 ),
                 const SizedBox(height: 8),
                 FilledButton.icon(

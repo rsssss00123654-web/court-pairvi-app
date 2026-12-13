@@ -102,6 +102,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _identitySectionKey = GlobalKey();
   final _courtSectionKey = GlobalKey();
+  final _peopleKey = GlobalKey();
+  final _notesKey = GlobalKey();
+  final _extraKey = GlobalKey();
+  final _filesKey = GlobalKey();
+  static const _peopleTitle = '2. अभियुक्त और साक्षी';
+  static const _notesTitle = '4. पैरवी की टिप्पणी और अतिरिक्त जानकारी';
+  static const _extraTitle = 'अधिक विवरण (वैकल्पिक)';
+  static const _filesTitle = '5. फोटो और दस्तावेज़';
   static const _identityTitle = '1. मुकदमे की जानकारी';
   static const _courtTitle = '3. न्यायालय और अगली पेशी';
   final Set<String> _expandedSections = {_identityTitle};
@@ -2191,6 +2199,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         children: [
           ListTile(
             key: ValueKey('case-form-section-$title'),
+            tileColor: expanded ? Theme.of(context).colorScheme.primaryContainer : null,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             title: Text(title, style: Theme.of(context).textTheme.titleMedium),
             subtitle: status == null ? null : Text(status),
             trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
@@ -2228,6 +2238,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existingCase != null;
+    final sections = <String, GlobalKey>{
+      _identityTitle: _identitySectionKey,
+      _peopleTitle: _peopleKey,
+      _courtTitle: _courtSectionKey,
+      _notesTitle: _notesKey,
+      _extraTitle: _extraKey,
+      _filesTitle: _filesKey,
+    };
     return PopScope<Object?>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -2237,6 +2255,25 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       appBar: AppBar(
         title: Text(AppActionRegistry.label(isEdit ? 'case.edit' : 'case.create')),
         leading: BackButton(onPressed: _handleBack),
+        actions: [
+          PopupMenuButton<String>(
+            key: const ValueKey('case-section-jump'),
+            tooltip: 'सीधे भाग पर जाएँ',
+            icon: const Icon(Icons.format_list_bulleted),
+            enabled: !_saving && (!isEdit || _loadedWitnessIds != null),
+            onSelected: (title) {
+              FocusManager.instance.primaryFocus?.unfocus();
+              _showSection(title, sections[title]!);
+            },
+            itemBuilder: (_) => [
+              for (final title in sections.keys)
+                PopupMenuItem(
+                  value: title,
+                  child: Text(title, softWrap: true),
+                ),
+            ],
+          ),
+        ],
       ),
       bottomNavigationBar: SafeArea(
         top: false,
@@ -2315,7 +2352,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               ],
             ),
             _formSection(
-              title: '2. अभियुक्त और साक्षी',
+              sectionKey: _peopleKey, title: _peopleTitle,
               status: '${_accusedDrafts.length} अभियुक्त · ${_witnessDrafts.length} साक्षी',
               help: 'नाम के साथ पिता / संबंधी और पूरा पता लिखें।',
               children: [
@@ -2474,7 +2511,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             _drop('case.stage', AppFieldRegistry.label('stage'), _caseStage, AppConstants.stages, (v) => setState(() => _caseStage = v)),
             ListTile(
               key: const ValueKey('case.next_date'),
-              shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(6)),
+              shape: RoundedRectangleBorder(side: BorderSide(color: Theme.of(context).colorScheme.outline), borderRadius: BorderRadius.circular(12)),
               title: const Text('अगली नियत तारीख़ (अग्रिम तिथि)'),
               subtitle: Text(_nextDate == null ? 'अज्ञात / निर्धारित नहीं' : AppConstants.formatDisplayDate(AppConstants.toYmd(_nextDate!))),
               trailing: const Icon(Icons.calendar_month),
@@ -2572,7 +2609,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   widget.existingCase!.disposalStatus == 'लंबित',
             ),
             ]),
-            _formSection(title: '4. पैरवी की टिप्पणी और अतिरिक्त जानकारी', children: [
+            _formSection(sectionKey: _notesKey, title: _notesTitle, children: [
             _field(_officerCtrl, 'अभियोजन अधिकारी / पैरोकार'),
             Wrap(
               spacing: 6,
@@ -2598,7 +2635,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             // section, as before the nested expansion regression.
             ]),
             _formSection(
-              title: 'अधिक विवरण (वैकल्पिक)',
+              sectionKey: _extraKey, title: _extraTitle,
               status: 'आरोपपत्र, संज्ञान और गवाही का विवरण',
               children: [
                 _dateTile('chargesheet_date', 'आरोप पत्र प्रेषित दिनांक', _csDateCtrl),
@@ -2614,7 +2651,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
             // सीधा पत्रावली फ़ोटो / PDF अटैचमेंट
             _formSection(
-              title: '5. फोटो और दस्तावेज़',
+              sectionKey: _filesKey, title: _filesTitle,
               status: '${_savedAttachments.length + _pendingAttachments.length} दस्तावेज़',
               children: [
                     const SizedBox(height: 6),
@@ -2724,7 +2761,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           ListTile(
             key: ValueKey('case.$id'),
-            shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(6)),
+            shape: RoundedRectangleBorder(side: BorderSide(color: Theme.of(context).colorScheme.outline), borderRadius: BorderRadius.circular(12)),
             title: Text(label),
             subtitle: Text(ctrl.text.isEmpty ? 'तारीख़ चुनें' : AppConstants.formatDisplayDate(ctrl.text)),
             trailing: const Icon(Icons.calendar_today),
@@ -2771,12 +2808,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           children: [
             // Keep long Hindi labels outside the floating border so they wrap
             // normally on narrow screens and cannot be clipped by the section.
-            Text(label, style: Theme.of(context).textTheme.bodyMedium),
+            Text(label, style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 4),
             Semantics(label: label, child: TextFormField(
               key: ValueKey('case.${_ocrTextFields.entries.where((entry) => identical(entry.value, ctrl)).firstOrNull?.key ?? 'custom_court'}'),
               controller: ctrl,
               keyboardType: keyboard,
+              textInputAction: maxLines == 1 ? TextInputAction.next : TextInputAction.newline,
               maxLines: maxLines,
               enabled: enabled && !_saving && !_scanning,
               decoration: const InputDecoration(

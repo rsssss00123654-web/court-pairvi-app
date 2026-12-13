@@ -244,27 +244,74 @@ class _DakScreenState extends State<DakScreen> {
   @override
   Widget build(BuildContext context) {
     final summary = _summary;
+    final applied = <String>[
+      if (_category != null) _category!.label,
+      if (_openOnly) 'लंबित / प्राप्त',
+      if (_status != null) _status!.label,
+      if (_from != null) 'से ${AppConstants.formatDisplayDate(_from!)}',
+      if (_to != null) 'तक ${AppConstants.formatDisplayDate(_to!)}',
+      if (_due != null) 'नियत ${AppConstants.formatDisplayDate(_due!)}',
+    ];
     final body = RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         key: const ValueKey('screen-dak'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
-          Text('डाक रजिस्टर', style: Theme.of(context).textTheme.headlineSmall),
           if (widget.caseId != null) Text('केस #${widget.caseId} से जुड़ी डाक'),
-          const SizedBox(height: 8),
-          const Text('प्राप्त डाक, दस्तावेज़ और पेशी की जानकारी एक जगह।'),
-          Card(
-            child: ListTile(
-              key: const ValueKey('dak-gd-reports'),
-              leading: const Icon(Icons.article_outlined),
-              title: const Text('GD रिपोर्ट'),
-              subtitle: const Text(
-                'चुनी डाक की सूचना से सादा पृष्ठ, ड्राफ्ट और दर्ज रिपोर्ट का इतिहास',
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                key: const ValueKey('dak-add'),
+                onPressed: _exporting ? null : _add,
+                icon: const Icon(Icons.add),
+                label: const Text('नई डाक जोड़ें'),
               ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _openingGd || _exporting ? null : _openGd,
+              OutlinedButton.icon(
+                key: const ValueKey('dak-gd-reports'),
+                onPressed: _openingGd || _exporting ? null : _openGd,
+                icon: const Icon(Icons.article_outlined),
+                label: const Text('GD रिपोर्ट'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('dak-search'),
+            controller: _search,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => _load(),
+            decoration: InputDecoration(
+              labelText: 'डाक खोजें',
+              hintText: 'नाम, क्रमांक, अपराध या अपील संख्या',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _search.text.isEmpty ? null : IconButton(
+                tooltip: 'खोज साफ़ करें',
+                icon: const Icon(Icons.clear),
+                onPressed: () {
+                  _search.clear();
+                  _load();
+                },
+              ),
             ),
+            onChanged: (_) {
+              _debounce?.cancel();
+              ++_request;
+              setState(() {
+                _busy = true;
+                _failed = false;
+                _records = [];
+                _more = false;
+              });
+              _debounce = Timer(
+                const Duration(milliseconds: 300),
+                () => _load(),
+              );
+            },
           ),
           const SizedBox(height: 12),
           if (summary != null && widget.caseId == null)
@@ -283,142 +330,125 @@ class _DakScreenState extends State<DakScreen> {
                 _metric('कुल डाक', summary.total, () => _showSummary()),
               ],
             ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                key: const ValueKey('dak-add'),
-                onPressed: _exporting ? null : _add,
-                icon: const Icon(Icons.add),
-                label: const Text('नई डाक जोड़ें'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _exporting || _busy ? null : () => _export(true),
-                icon: const Icon(Icons.picture_as_pdf),
-                label: const Text('PDF रिपोर्ट'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _exporting || _busy ? null : () => _export(false),
-                icon: const Icon(Icons.table_view),
-                label: const Text('CSV / Excel'),
-              ),
-            ],
+          Card(
+            child: ExpansionTile(
+              key: const PageStorageKey('dak-filters-export'),
+              tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+              childrenPadding: const EdgeInsets.all(12),
+              title: const Text('फ़िल्टर और रिपोर्ट'),
+              subtitle: Text(applied.isEmpty
+                  ? 'श्रेणी, स्थिति, तारीख • PDF / Excel'
+                  : applied.join(' • ')),
+              children: [
+                DropdownButtonFormField<DakCategory?>(
+                  key: ValueKey(_category),
+                  value: _category,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'श्रेणी'),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('सभी श्रेणियाँ')),
+                    for (final category in DakCategory.values)
+                      DropdownMenuItem(
+                        value: category,
+                        child: Text(
+                          category.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    setState(() => _category = value);
+                    _load();
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: ValueKey((_status, _openOnly)),
+                  value: _openOnly ? 'open' : _status?.name ?? 'all',
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'स्थिति'),
+                  items: [
+                    const DropdownMenuItem(value: 'all', child: Text('सभी स्थितियाँ')),
+                    const DropdownMenuItem(value: 'open', child: Text('केवल लंबित / प्राप्त')),
+                    for (final status in DakStatus.values)
+                      DropdownMenuItem(value: status.name, child: Text(status.label)),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    _openOnly = value == 'open';
+                    _status = _openOnly || value == 'all'
+                        ? null
+                        : DakStatus.values.byName(value);
+                    _load();
+                  },
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => _dateFilter(true),
+                      child: Text(
+                        _from == null
+                            ? 'प्राप्ति तिथि से'
+                            : 'से: ${AppConstants.formatDisplayDate(_from!)}',
+                      ),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _dateFilter(false),
+                      child: Text(
+                        _to == null
+                            ? 'प्राप्ति तिथि तक'
+                            : 'तक: ${AppConstants.formatDisplayDate(_to!)}',
+                      ),
+                    ),
+                    if (_due == null)
+                      OutlinedButton(
+                        onPressed: () async {
+                          final date = await pickDakDate(context, '');
+                          if (!mounted || date == null) return;
+                          _due = date;
+                          _load();
+                        },
+                        child: const Text('पेशी / नियत तिथि'),
+                      ),
+                    if (_due != null)
+                      Chip(
+                        label: Text('पेशी: ${AppConstants.formatDisplayDate(_due!)}'),
+                        onDeleted: () {
+                          setState(() => _due = null);
+                          _load();
+                        },
+                      ),
+                    TextButton(
+                      onPressed: () => _showSummary(),
+                      child: const Text('फिल्टर हटाएँ'),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _exporting || _busy ? null : () => _export(true),
+                      icon: const Icon(Icons.picture_as_pdf),
+                      label: const Text('PDF रिपोर्ट'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _exporting || _busy ? null : () => _export(false),
+                      icon: const Icon(Icons.table_view),
+                      label: const Text('CSV / Excel'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           if (_exporting) const LinearProgressIndicator(),
-          const SizedBox(height: 16),
-          TextField(
-            key: const ValueKey('dak-search'),
-            controller: _search,
-            decoration: const InputDecoration(
-              labelText: 'डाक क्रमांक, नाम, अपराध / अपील संख्या खोजें',
-              prefixIcon: Icon(Icons.search),
-            ),
-            onChanged: (_) {
-              _debounce?.cancel();
-              ++_request;
-              setState(() {
-                _busy = true;
-                _failed = false;
-                _records = [];
-                _more = false;
-              });
-              _debounce = Timer(
-                const Duration(milliseconds: 300),
-                () => _load(),
-              );
-            },
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<DakCategory?>(
-            key: ValueKey(_category),
-            value: _category,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'श्रेणी'),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('सभी श्रेणियाँ')),
-              for (final category in DakCategory.values)
-                DropdownMenuItem(
-                  value: category,
-                  child: Text(
-                    category.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
-            onChanged: (value) {
-              setState(() => _category = value);
-              _load();
-            },
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            key: ValueKey((_status, _openOnly)),
-            value: _openOnly ? 'open' : _status?.name ?? 'all',
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'स्थिति'),
-            items: [
-              const DropdownMenuItem(value: 'all', child: Text('सभी स्थितियाँ')),
-              const DropdownMenuItem(value: 'open', child: Text('केवल लंबित / प्राप्त')),
-              for (final status in DakStatus.values)
-                DropdownMenuItem(value: status.name, child: Text(status.label)),
-            ],
-            onChanged: (value) {
-              if (value == null) return;
-              _openOnly = value == 'open';
-              _status = _openOnly || value == 'all'
-                  ? null
-                  : DakStatus.values.byName(value);
-              _load();
-            },
-          ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton(
-                onPressed: () => _dateFilter(true),
-                child: Text(
-                  _from == null
-                      ? 'प्राप्ति तिथि से'
-                      : 'से: ${AppConstants.formatDisplayDate(_from!)}',
-                ),
-              ),
-              OutlinedButton(
-                onPressed: () => _dateFilter(false),
-                child: Text(
-                  _to == null
-                      ? 'प्राप्ति तिथि तक'
-                      : 'तक: ${AppConstants.formatDisplayDate(_to!)}',
-                ),
-              ),
-              if (_due == null)
-                OutlinedButton(
-                  onPressed: () async {
-                    final date = await pickDakDate(context, '');
-                    if (!mounted || date == null) return;
-                    _due = date;
-                    _load();
-                  },
-                  child: const Text('पेशी / नियत तिथि'),
-                ),
-              if (_due != null)
-                Chip(
-                  label: Text('पेशी: ${AppConstants.formatDisplayDate(_due!)}'),
-                  onDeleted: () {
-                    setState(() => _due = null);
-                    _load();
-                  },
-                ),
-              TextButton(
-                onPressed: () => _showSummary(),
-                child: const Text('फिल्टर हटाएँ'),
-              ),
-            ],
-          ),
           if (_busy) const LinearProgressIndicator(),
           if (_failed)
             Card(
@@ -463,22 +493,9 @@ class _DakScreenState extends State<DakScreen> {
           );
   }
 
-  Widget _metric(String label, int count, VoidCallback? tap) => SizedBox(
-    width: 150,
-    child: Card(
-      child: InkWell(
-        onTap: tap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('$count', style: Theme.of(context).textTheme.headlineSmall),
-              Text(label),
-            ],
-          ),
-        ),
-      ),
-    ),
+  Widget _metric(String label, int count, VoidCallback? tap) => ActionChip(
+    label: Text('$label ($count)'),
+    onPressed: tap,
+    materialTapTargetSize: MaterialTapTargetSize.padded,
   );
 }

@@ -28,14 +28,14 @@ abstract final class HindTextTheme {
       headlineMedium: style(20, weight: FontWeight.w600),
       headlineSmall: style(20, weight: FontWeight.w600),
       titleLarge: style(20, weight: FontWeight.w600),
-      titleMedium: style(16, weight: FontWeight.w600),
-      titleSmall: style(14, weight: FontWeight.w600),
-      bodyLarge: style(14),
-      bodyMedium: style(14),
-      bodySmall: style(12, color: colors.onSurfaceVariant),
-      labelLarge: style(14, weight: FontWeight.w600),
-      labelMedium: style(12, weight: FontWeight.w600),
-      labelSmall: style(12),
+      titleMedium: style(18, weight: FontWeight.w600),
+      titleSmall: style(16, weight: FontWeight.w600),
+      bodyLarge: style(16),
+      bodyMedium: style(16),
+      bodySmall: style(14, color: colors.onSurfaceVariant),
+      labelLarge: style(15, weight: FontWeight.w600),
+      labelMedium: style(14, weight: FontWeight.w600),
+      labelSmall: style(13, weight: FontWeight.w600),
     );
   }
 }
@@ -94,6 +94,18 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationThemeData(
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        filled: true,
+        fillColor: colors.surfaceContainerLowest,
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: colors.outline),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: colors.primary, width: 2),
+        ),
+        errorMaxLines: 4,
+        helperMaxLines: 4,
         isDense: true,
         constraints: const BoxConstraints(minHeight: 48),
         contentPadding: const EdgeInsets.symmetric(
@@ -101,7 +113,7 @@ class AppTheme {
           vertical: 12,
         ),
         labelStyle: textTheme.bodyLarge,
-        floatingLabelStyle: textTheme.bodySmall,
+        floatingLabelStyle: textTheme.bodyLarge,
         hintStyle: textTheme.bodyLarge?.copyWith(
           color: colors.onSurfaceVariant,
         ),
@@ -116,13 +128,20 @@ class AppTheme {
       ),
       listTileTheme: ListTileThemeData(
         minTileHeight: 48,
-        minVerticalPadding: 8,
+        minVerticalPadding: 10,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12),
         titleTextStyle: textTheme.bodyLarge,
         subtitleTextStyle: textTheme.bodySmall,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        labelTextStyle: WidgetStatePropertyAll(textTheme.labelSmall),
+        indicatorColor: colors.primaryContainer,
+        labelTextStyle: WidgetStateProperty.resolveWith<TextStyle?>((states) {
+          final selected = states.contains(WidgetState.selected);
+          return textTheme.labelSmall?.copyWith(
+            color: selected ? colors.primary : colors.onSurfaceVariant,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          );
+        }),
       ),
       dividerTheme: DividerThemeData(color: colors.outlineVariant),
       appBarTheme: AppBarTheme(
@@ -138,7 +157,8 @@ class AppTheme {
 enum AppTextSize {
   small(0.9, 'छोटा'),
   normal(1, 'सामान्य'),
-  large(1.15, 'बड़ा');
+  large(1.15, 'बड़ा'),
+  extraLarge(1.3, 'बहुत बड़ा');
 
   const AppTextSize(this.factor, this.label);
 
@@ -297,34 +317,12 @@ class _AppAppearancePickerState extends State<AppAppearancePicker> {
     builder: (context, mode, _) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AppChoiceGroup<ThemeMode>(
-          id: 'settings.theme',
-          label: 'ऐप का रूप',
-          helperText: 'अपनी सुविधा के अनुसार चुनें',
-          errorText: _error,
-          options: const [
-            AppChoiceOption(
-              value: ThemeMode.system,
-              label: 'फोन जैसा',
-              description: 'फोन की हल्की या गहरी थीम अपनाएँ',
-            ),
-            AppChoiceOption(value: ThemeMode.light, label: 'हल्की थीम'),
-            AppChoiceOption(value: ThemeMode.dark, label: 'गहरी थीम'),
-          ],
-          value: mode,
-          onChanged: _saving
-              ? null
-              : (value) {
-                  if (value != null) _save(() => _appearance.setMode(value));
-                },
-        ),
-        const SizedBox(height: 16),
         ValueListenableBuilder<AppTextSize>(
           valueListenable: _appearance.textSize,
           builder: (context, size, _) => AppChoiceGroup<AppTextSize>(
             id: 'settings.text_size',
             label: 'अक्षरों का आकार',
-            helperText: 'सामान्य डिफ़ॉल्ट आकार है। फोन में चुना बड़ा अक्षर आकार भी लागू रहेगा।',
+            helperText: 'आकार चुनते ही पूरे ऐप में अक्षर बदलेंगे। फोन की सेटिंग भी लागू रहेगी।',
             errorText: _textSizeError,
             options: AppTextSize.values
                 .map((size) => AppChoiceOption(value: size, label: size.label))
@@ -374,6 +372,28 @@ class _AppAppearancePickerState extends State<AppAppearancePicker> {
               );
             },
           ),
+        ),
+        const SizedBox(height: 16),
+        AppChoiceGroup<ThemeMode>(
+          id: 'settings.theme',
+          label: 'ऐप का रूप',
+          helperText: 'अपनी सुविधा के अनुसार चुनें',
+          errorText: _error,
+          options: const [
+            AppChoiceOption(
+              value: ThemeMode.system,
+              label: 'फोन जैसा',
+              description: 'फोन की हल्की या गहरी थीम अपनाएँ',
+            ),
+            AppChoiceOption(value: ThemeMode.light, label: 'हल्की थीम'),
+            AppChoiceOption(value: ThemeMode.dark, label: 'गहरी थीम'),
+          ],
+          value: mode,
+          onChanged: _saving
+              ? null
+              : (value) {
+                  if (value != null) _save(() => _appearance.setMode(value));
+                },
         ),
       ],
     ),

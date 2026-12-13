@@ -87,6 +87,19 @@ void main() {
         .setMockMethodCallHandler(databaseChannel, null);
   });
 
+  testWidgets('Home opens text size directly on a narrow phone', (tester) async {
+    await pumpPhone(tester, const MainShell());
+    await tester.tap(find.byKey(const ValueKey('home-appearance')));
+    await waitFor(
+      tester,
+      () => find.byType(AppAppearancePicker).evaluate().isNotEmpty,
+      reason: 'Home appearance shortcut did not open',
+    );
+    expect(find.text('अक्षरों का आकार'), findsOneWidget);
+    expect(find.text('बहुत बड़ा'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('calendar refresh is safe after its shell instance is replaced', (
     tester,
   ) async {

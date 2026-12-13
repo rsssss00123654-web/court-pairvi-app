@@ -64,10 +64,10 @@ void main() {
 
   const actions = [
     'case.create',
+    'case.search',
     'witness.add',
     'hearing.add',
     'ai.open',
-    'case.search',
     'summons.pending',
     'report.open',
     'backup.open',

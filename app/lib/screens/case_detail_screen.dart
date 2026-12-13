@@ -332,7 +332,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
               const SizedBox(height: 8),
               const Text(
                 'पुराना निस्तारण विवरण इतिहास में सुरक्षित रहेगा। फिर खोलने का कारण अनिवार्य है।',
-                style: TextStyle(fontSize: 12),
+                style: TextStyle(fontSize: 14),
               ),
               const SizedBox(height: 10),
               TextFormField(
@@ -515,8 +515,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 ? 'मुकदमा ${widget.caseItem.mukadmaNo}'
                 : widget.caseItem.parties,
           ),
-          backgroundColor: AppConstants.primaryColor,
-          foregroundColor: Colors.white,
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          foregroundColor: Theme.of(context).colorScheme.onSurface,
           actions: [
             if (!_isReadOnly)
               PopupMenuButton<String>(
@@ -546,8 +546,10 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
           ],
           bottom: TabBar(
             isScrollable: true,
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.white70,
+            tabAlignment: TabAlignment.start,
+            labelColor: Theme.of(context).colorScheme.primary,
+            unselectedLabelColor: Theme.of(context).colorScheme.onSurfaceVariant,
+            indicatorColor: Theme.of(context).colorScheme.primary,
             tabs: [
               const Tab(
                 key: ValueKey('case.tab.proceedings'),
@@ -1182,7 +1184,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
           padding: EdgeInsets.symmetric(horizontal: 4),
           child: Text(
             'यह केवल तैयारी की व्यक्तिगत सूची है; टिक करना न्यायालयी आदेश या कार्यवाही का विकल्प नहीं है।',
-            style: TextStyle(fontSize: 12, color: Colors.black54),
+            style: TextStyle(fontSize: 14),
           ),
         ),
         const SizedBox(height: 20),
