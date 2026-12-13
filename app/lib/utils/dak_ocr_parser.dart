@@ -303,7 +303,7 @@ class DakOcrParser {
   static final _labelPattern = _buildLabelPattern(const {});
 
   static bool isBuiltInLabel(String label) {
-    final key = label.toLowerCase().trim();
+    final key = DakLearning.labelKey(label);
     return _aliases.containsKey(key) || DakRecord.fieldLabels.containsKey(key) ||
       DakRecord.fieldLabels.values.any((value) => value.toLowerCase() == key);
   }
@@ -324,6 +324,75 @@ class DakOcrParser {
     );
   }
 
+  static String? _labelKey(String label, Map<String,String> learned) {
+    final normalized = DakLearning.labelKey(label);
+    return _aliases[normalized] ??
+      (DakRecord.fieldLabels.containsKey(normalized) ? normalized : null) ??
+      DakRecord.fieldLabels.entries.where((e) =>
+        DakLearning.labelKey(e.value) == normalized).firstOrNull?.key ??
+      learned[normalized];
+  }
+
+  /// Explicitly delimited table recognition only. A single row with a
+  /// complete header can establish fields; multiple rows cannot be merged
+  /// into one correspondence. Whitespace alone is never a table delimiter.
+  static ({String scalarText, List<DakLabelledValue> facts, bool ambiguous})
+      _explicitTable(String text, Map<String,String> learned) {
+    final lines = text.split(RegExp(r'\r\n|\r|\n'));
+    final remaining = <String>[];
+    final facts = <DakLabelledValue>[];
+    var ambiguous = false, tables = 0;
+    List<String> cells(String line, String delimiter) {
+      var value = line.trim();
+      if (delimiter == '|') {
+        if (value.startsWith('|')) value = value.substring(1);
+        if (value.endsWith('|')) value = value.substring(0,value.length-1);
+      }
+      return value.split(delimiter).map((part) => part.trim()).toList();
+    }
+    const ignored = {'क्र.सं.','क्रमांक','क्रम संख्या','क्र सं','s.no','s.no.','serial',
+      'थाना','थाना का नाम','police station','आदेश तिथि','आदेश दिनांक','जारी दिनांक'};
+    for (var i=0; i<lines.length; i++) {
+      final line=lines[i];
+      final delimiter=line.contains('|') ? '|' : line.contains('\t') ? '\t' : '';
+      if (delimiter.isEmpty) { remaining.add(line); continue; }
+      final labels=cells(line,delimiter);
+      if (labels.length<2 || labels.length>16) { remaining.add(line); continue; }
+      final keys=labels.map((label) => _labelKey(label,learned)).toList();
+      final known=keys.whereType<String>().toList();
+      if (known.length<2 || known.toSet().length!=known.length ||
+          List.generate(labels.length,(j)=>j).any((j)=>keys[j]==null &&
+            !ignored.contains(DakLearning.labelKey(labels[j])))) {
+        remaining.add(line); continue;
+      }
+      // Optional Markdown-style separator; OCR generally emits plain rows.
+      var cursor=i+1;
+      if (cursor<lines.length && lines[cursor].contains(delimiter) &&
+          cells(lines[cursor],delimiter).every((v)=>RegExp(r'^:?-{2,}:?$').hasMatch(v))) cursor++;
+      final rows=<String>[];
+      while(cursor<lines.length && lines[cursor].trim().isNotEmpty &&
+          lines[cursor].contains(delimiter)) {
+        rows.add(lines[cursor++]);
+      }
+      if(rows.isEmpty) { remaining.add(line); continue; }
+      tables++;
+      if(tables>1 || rows.length!=1) ambiguous=true;
+      final values=cells(rows.first,delimiter);
+      if(values.length!=labels.length) {
+        ambiguous=true;
+      } else if(rows.length==1) {
+        for(var j=0;j<keys.length;j++) {
+          final key=keys[j];
+          if(key==null || values[j].isEmpty) continue;
+          facts.add(DakLabelledValue(key, DakLearning.labelKey(labels[j]),
+            values[j], '$line\n${rows.first}'));
+        }
+      }
+      i=cursor-1;
+    }
+    return (scalarText:remaining.join('\n'),facts:facts,ambiguous:ambiguous);
+  }
+
   /// Source-preserving labelled facts, shared by the batch intake parser.
   /// List order is the order in the letter. Conflicts remain visible to parse.
   static List<DakLabelledValue> labelledValues(String text, {
@@ -335,14 +404,7 @@ class DakOcrParser {
     for (var i = 0; i < matches.length; i++) {
       final match = matches[i];
       final label = DakLearning.labelKey(match.group(2)!);
-      final key =
-          _aliases[label] ??
-          (DakRecord.fieldLabels.containsKey(label) ? label : null) ??
-          DakRecord.fieldLabels.entries
-              .where((entry) => entry.value == label)
-              .firstOrNull
-              ?.key ??
-          learned[label];
+      final key = _labelKey(label, learned);
       if (key == null) continue;
       var end = i + 1 < matches.length ? matches[i + 1].start : text.length;
       // A following free-standing line is prose, never part of the scalar
@@ -350,10 +412,29 @@ class DakOcrParser {
       // a whole subsequent document heading.
       final newline = text.indexOf(RegExp(r'[\r\n]'), match.end);
       if (newline >= 0 && newline < end) end = newline;
-      final value = text
+      var value = text
           .substring(match.end, end)
           .replaceFirst(RegExp(r'[\s,;।]+$'), '')
           .trim();
+      // Handwritten/printed OCR often moves the value to the next line.
+      // Only an explicit colon and a narrow set of unambiguous fields may
+      // consume exactly one adjacent value line.
+      if (value.isEmpty && newline == end &&
+          const {'crime_no','case_no','next_date','court_name','sections'}.contains(key) &&
+          RegExp(r'[:：]\s*$').hasMatch(text.substring(match.start,match.end))) {
+        final nextStart=newline+1;
+        final nextBreak=text.indexOf(RegExp(r'[\r\n]'),nextStart);
+        final nextEnd=nextBreak<0 ? text.length : nextBreak;
+        final nextValue=text.substring(nextStart,nextEnd).trim();
+        final nextMatch=i+1<matches.length ? matches[i+1].start : text.length;
+        if(nextValue.isNotEmpty && nextEnd<=nextMatch &&
+            !nextValue.contains('|') && categoriesIn(nextValue).isEmpty &&
+            _normalize(key,nextValue)!=null &&
+            (key!='court_name' || DakLearning.validCourt(nextValue))) {
+          value=nextValue;
+          end=nextEnd;
+        }
+      }
       final evidence = text
           .substring(match.start, end)
           .replaceFirst(RegExp(r'^[\s,;।]+'), '')
@@ -483,9 +564,13 @@ class DakOcrParser {
             : fallbackToOther
             ? DakCategory.other
             : null);
+    final learned = chosen == null ? const <String,String>{} : learning.forCategory(chosen);
+    final table = _explicitTable(text, learned);
+    final multipleHeadings = _hasMultipleHeadings(text);
+    final requiresDocumentSplit = multipleHeadings || table.ambiguous;
     final warnings = <String>[];
-    final requiresDocumentSplit = _hasMultipleHeadings(text);
-    if (requiresDocumentSplit) {
+    if (table.ambiguous) warnings.add('तालिका में कई पंक्तियाँ या अस्पष्ट कॉलम हैं। एक डाक की पंक्ति चुनकर अलग समीक्षा करें।');
+    if (multipleHeadings) {
       warnings.add(
         'एक पृष्ठ में कई डाक शीर्षक मिले। एक पत्र का हिस्सा काटकर जाँचें या जानकारी स्वयं भरें।',
       );
@@ -518,8 +603,8 @@ class DakOcrParser {
     // only a separator when followed by another registered label, so comma-
     // separated sections, names and addresses stay intact. Evidence remains
     // a verbatim slice of the source rather than a rewritten synthetic line.
-    final learned = chosen == null ? const <String, String>{} : learning.forCategory(chosen);
-    for (final item in labelledValues(text, learned: learned)) {
+    final labelled = labelledValues(table.scalarText, learned: learned);
+    for (final item in [...labelled, ...table.facts]) {
       final key = item.key;
       if (!allowed.contains(key)) continue;
       if ((item.label == 'प्रार्थी का पता' || item.label == 'आवेदक का पता') &&
@@ -530,14 +615,14 @@ class DakOcrParser {
         ? learning.courtValue(chosen, parsedValue) : parsedValue;
       if (value == null ||
           (key == 'next_date' &&
-              !hasHearingDateRole(item.evidence, expectedDate: value)))
+              !hasHearingDateRole(table.facts.contains(item) ? '${item.label}: ${item.value}' : item.evidence, expectedDate: value)))
         continue;
       values.putIfAbsent(key, () => {})[value] = item.evidence;
     }
     // Preserve the existing parser's supported FIR shorthand, court headers,
     // dashed labels and date validation. Only category-allowed scalar fields
     // enter this draft; case/person/status data stays out of correspondence.
-    for (final candidate in PrintedOcrParser.parse(text).candidates) {
+    for (final candidate in PrintedOcrParser.parse(table.scalarText).candidates) {
       if (candidate.alternative || candidate.superseded || candidate.isPerson)
         continue;
       final key = candidate.key == 'court' ? 'court_name' : candidate.key;
