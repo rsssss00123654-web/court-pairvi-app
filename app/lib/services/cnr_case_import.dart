@@ -1,7 +1,19 @@
 /// Local, fail-closed parser for a single user-opened eCourts result.
 /// No network, OCR, AI, or database writes are performed here.
 class CnrCaseImport {
-  CnrCaseImport._(this.fields, this.accused, this.stage);
+  CnrCaseImport._(this.fields, this.accused, this.stage, this.source);
+
+  /// Fixed local diagnostic label, never page content.
+  final String source;
+  static const optionalFields = [
+    'registration_date', 'next_date', 'crime_no', 'year', 'thana',
+    'court', 'sections', 'parties',
+  ];
+  List<String> get missingFields =>
+      optionalFields.where((key) => !fields.containsKey(key)).toList(growable: false);
+
+  static String nameKey(String value) =>
+      value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
   final Map<String, String> fields;
   final List<String> accused;
   final String stage;
@@ -83,7 +95,13 @@ class CnrCaseImport {
     'ia details', 'history of case hearing', 'case history details',
     'order details', 'orders/judgments', 'orders / judgments',
     'orders/judgements', 'orders / judgements', 'interlocutory applications',
+    'processes', 'process', 'process status', 'process history', 'processes details',
+    'summons', 'notices', 'applications', 'interim applications', 'case proceedings',
+    'proceedings', 'case orders', 'case transfer history', 'documents', 'connected cases',
   };
+
+  static List<String> get domHeadings =>
+      <String>{..._importHeadings, ..._otherHeadings}.toList(growable: false);
 
   static String _labelKey(String value) =>
       _key(value).replaceFirst(RegExp(r'\s*:$'), '').trim();
@@ -126,9 +144,9 @@ class CnrCaseImport {
 
   /// Read only the requested label from its own section. A missing cell
   /// followed by another recognized label is not that label's value.
-  static String _field(List<String>? section, String label) {
-    if (section == null) return '';
-    final values = <String>{};
+  static Map<String, String> _fieldValues(List<String>? section, String label) {
+    final values = <String, String>{};
+    if (section == null) return values;
     for (var i = 0; i < section.length; i++) {
       final match = _labelAt(section, i);
       if (match == null) continue;
@@ -137,55 +155,271 @@ class CnrCaseImport {
       final value = match.value ??
           (i + 1 < section.length && _labelAt(section, i + 1) == null
               ? section[i + 1] : '');
-      if (_usable(value)) values.add(value);
+      if (_usable(value)) {
+        values.putIfAbsent(_canonicalField(label, value), () => value);
+      }
     }
-    return values.length == 1 ? values.single : '';
+    return values;
   }
 
-  /// Visible table cells are separated by tabs and rows by newlines.
-  /// Do not merge independent case results. Empty repeated headings and
-  /// token-identical copies of sections are harmless; conflicting imported
-  /// sections, including Case Details, are not. Exact copies cannot add any
-  /// new information; the retained CNR must still match the requested CNR.
-  static CnrCaseImport parse(String text, String requestedCnr) {
+  static String _field(List<String>? section, String label) {
+    final values = _fieldValues(section, label);
+    return values.length == 1 ? values.values.single : '';
+  }
+
+  static String _canonicalField(String label, String value) {
+    if (label.endsWith('date')) {
+      final date = parseDate(value);
+      if (date != null) return _ymd(date);
+    }
+    if (label == 'cnr number') {
+      final m = RegExp(r'^([A-Za-z0-9]{16})(?:\s*\(note\b[^)]*\))?$',
+          caseSensitive: false).firstMatch(value);
+      if (m != null) return m[1]!.toUpperCase();
+    }
+    if (label == 'court number and judge') {
+      return _key(value).replaceAll(RegExp(r'\s*-\s*'), '-');
+    }
+    return _key(value);
+  }
+
+  static List<String> _names(List<String>? section) {
+    final unique = <String, String>{};
+    for (final token in section ?? const <String>[]) {
+      final name = RegExp(r'^\d+\s*[.)]\s*(.+)$').firstMatch(token)?.group(1)?.trim();
+      if (name == null || !_usable(name, max: 200) ||
+          _key(name).startsWith('advocate')) continue;
+      final clean = name.split(RegExp(r'\s+Advocate\s*[-:]', caseSensitive: false)).first.trim();
+      if (_usable(clean, max: 200)) unique.putIfAbsent(nameKey(clean), () => clean);
+    }
+    return unique.length <= 100 ? unique.values.toList() : <String>[];
+  }
+
+  static String _actName(String value) {
+    switch (_key(value)) {
+      case 'indian penal code':
+      case 'ipc':
+        return 'IPC';
+      case 'bharatiya nyaya sanhita':
+      case 'bharatiya nyaya sanhita, 2023':
+      case 'bns':
+        return 'BNS';
+      default:
+        return _clean(value);
+    }
+  }
+
+  // Deduplicate simple section numbers within the same statute only.
+  // Preserve nonstandard expressions intact rather than inventing a mapping.
+  static List<String> _actPairs(List<String>? section) {
+    final tokens = section ?? const <String>[];
+    final start = tokens.indexWhere((s) => _key(s) == 'under act(s)');
+    if (start < 0 || start + 1 >= tokens.length ||
+        _key(tokens[start + 1]) != 'under section(s)') return [];
+    final groups = <String, Map<String, String>>{};
+    final labels = <String, String>{};
+    if ((tokens.length - start - 2).isOdd) return [];
+    for (var i = start + 2; i + 1 < tokens.length; i += 2) {
+      final act = tokens[i], numbers = tokens[i + 1];
+      if (_key(act) == 'under act(s)' && _key(numbers) == 'under section(s)') continue;
+      if (!_usable(act, max: 150) || !_usable(numbers, max: 150) ||
+          !RegExp(r'[a-zA-Z]').hasMatch(act) || !RegExp(r'^\s*\d').hasMatch(numbers)) return [];
+      final label = _actName(act), key = _key(label);
+      labels.putIfAbsent(key, () => label);
+      final values = groups.putIfAbsent(key, () => <String, String>{});
+      final parts = numbers.split(RegExp(r'[,;]')).map(_clean).toList();
+      final simple = parts.every((s) =>
+          RegExp(r'^\d+[A-Za-z]*(?:\s*\([0-9A-Za-z]+\))*$').hasMatch(s));
+      for (final value in simple ? parts : [_clean(numbers)]) {
+        final normalized = simple ? value.replaceAll(RegExp(r'\s+'), '') : value;
+        values.putIfAbsent(_key(normalized), () => normalized);
+      }
+    }
+    if (groups.length > 20) return [];
+    return [
+      for (final entry in groups.entries)
+        if (entry.value.isNotEmpty)
+          '${labels[entry.key]} ${entry.value.values.join(',')}',
+    ];
+  }
+
+  static Never _conflict(String heading) => throw FormatException(
+      'एक से अधिक परिणाम या अलग जानकारी वाला अनुभाग: $heading।');
+
+  static bool _sameSet(List<String> a, List<String> b) {
+    final first = a.map(_key).toSet(), second = b.map(_key).toSet();
+    return first.length == second.length && first.containsAll(second);
+  }
+
+  // Repeated sections may differ in formatting, unused labels and
+  // available fields. Never silently overwrite contradictory source values.
+  static void _addSection(Map<String, List<String>> sections,
+      String heading, List<String> content) {
+    if (!_importHeadings.contains(heading) || content.isEmpty) return;
+    final previous = sections[heading];
+    if (previous == null) {
+      sections[heading] = List.of(content);
+      return;
+    }
+    if (_sameTokens(previous, content)) return;
+    if (heading == 'petitioner and advocate' || heading == 'respondent and advocate') {
+      if (_sameSet(_names(previous), _names(content)) && _names(previous).isNotEmpty) return;
+      _conflict(heading);
+    }
+    if (heading == 'acts') {
+      if (_sameSet(_actPairs(previous), _actPairs(content)) && _actPairs(previous).isNotEmpty) return;
+      _conflict(heading);
+    }
+    final labels = switch (heading) {
+      'case details' => const ['case type', 'filing number', 'filing date',
+        'registration number', 'registration date', 'cnr number'],
+      'case status' => const ['first hearing date', 'next hearing date',
+        'case stage', 'court number and judge', 'decision date', 'disposal date',
+        'nature of disposal', 'case status'],
+      'fir details' => const ['police station', 'fir number', 'year'],
+      _ => const <String>[],
+    };
+    if (heading == 'case details') {
+      for (final label in ['cnr number', 'registration number']) {
+        final a = _field(previous, label), b = _field(content, label);
+        if (a.isEmpty || b.isEmpty ||
+            _canonicalField(label, a) != _canonicalField(label, b)) _conflict(heading);
+      }
+    }
+    var shared = false, aCount = 0, bCount = 0;
+    for (final label in labels) {
+      final a = _fieldValues(previous, label).keys.toSet();
+      final b = _fieldValues(content, label).keys.toSet();
+      if (a.isNotEmpty) aCount++;
+      if (b.isNotEmpty) bCount++;
+      if (a.isNotEmpty && b.isNotEmpty) {
+        if (a.length != b.length || !a.containsAll(b)) _conflict(heading);
+        shared = true;
+      }
+    }
+    // Fragments with no usable values are harmless. Keep the original
+    // tokens for ambiguous optional values, rather than choosing a winner.
+    if (bCount == 0) return;
+    if (aCount > 0 && !shared) _conflict(heading);
+    sections[heading] = [...previous, ...content];
+  }
+
+  static String _validate(String requestedCnr, String text) {
     final expected = normalizeCnr(requestedCnr);
     if (expected == null || text.length > 250000) {
       throw const FormatException('अमान्य CNR या बहुत बड़ा परिणाम।');
     }
-    final tokens = text.split(RegExp(r'[\t\r\n]+'))
-        .map(_clean).where((s) => s.isNotEmpty).toList();
-    final sections = <String, List<String>>{};
-    String? activeHeading;
-    List<String> current = <String>[];
-
-    void finishSection() {
-      final heading = activeHeading;
-      if (heading == null || current.isEmpty) return;
-      final previous = sections[heading];
-      if (previous == null) {
-        sections[heading] = current;
-      } else if (!_sameTokens(previous, current)) {
-        // The heading is from a fixed allowlist, never arbitrary page text.
-        throw FormatException('एक से अधिक परिणाम या अलग जानकारी वाला अनुभाग: ${heading}।');
+    final cnrLabels = RegExp(r'\bCNR\s+Number\s*:?\s*([A-Za-z0-9]{16})\b',
+        caseSensitive: false);
+    for (final match in cnrLabels.allMatches(text)) {
+      if (normalizeCnr(match[1]!) != expected) {
+        throw const FormatException('खोले गए केस का CNR दर्ज CNR से मेल नहीं खाता।');
       }
     }
+    final registrations = RegExp(r'\bRegistration\s+Number\s*:?\s*(\d{1,12}/\d{4})\b',
+        caseSensitive: false);
+    if (registrations.allMatches(text).map((m) => m[1]).toSet().length > 1) {
+      _conflict('case details');
+    }
+    return expected;
+  }
 
-    for (final token in tokens) {
-      final key = _labelKey(token);
-      if (_importHeadings.contains(key) || _otherHeadings.contains(key)) {
+  /// Null means unsupported DOM structure, not an identity failure.
+  /// FormatException must never be bypassed by text fallback.
+  static CnrCaseImport? parseDom(List<dynamic> blocks, String requestedCnr,
+      {required String visibleText}) {
+    final expected = _validate(requestedCnr, visibleText);
+    if (blocks.length > 300) throw const FormatException('परिणाम बहुत बड़ा है।');
+    final sections = <String, List<String>>{};
+    var size = 0;
+    for (final block in blocks) {
+      if (block is! Map || block['heading'] is! String || block['rows'] is! List) return null;
+      final heading = _labelKey(block['heading'] as String);
+      if (!_importHeadings.contains(heading)) continue;
+      final tokens = <String>[];
+      for (final row in block['rows'] as List) {
+        if (row is! List || row.length > 100) return null;
+        final cells = <String>[];
+        for (final cell in row) {
+          if (cell is! String) return null;
+          size += cell.length;
+          if (size > 250000) throw const FormatException('परिणाम बहुत बड़ा है।');
+          cells.add(_clean(cell));
+        }
+        // A blank or label-only row must not borrow the next row's value.
+        if (heading == 'case details' || heading == 'case status' || heading == 'fir details') {
+          final label = cells.isEmpty ? null : _labelAt(cells, 0);
+          if (label != null && label.value == null &&
+              (label.end == cells.length - 1 || cells[label.end + 1].isEmpty)) {
+            if (label.end == cells.length - 1) cells.add('-');
+            else cells[label.end + 1] = '-';
+          }
+        }
+        tokens.addAll(cells.where((s) => s.isNotEmpty));
+      }
+      _addSection(sections, heading, tokens);
+    }
+    final details = sections['case details'];
+    if (details == null) return null;
+    bool hasLabel(String label) {
+      for (var i = 0; i < details.length; i++) {
+        if (_labelAt(details, i)?.name == label) return true;
+      }
+      return false;
+    }
+    if (hasLabel('cnr number')) {
+      final value = _field(details, 'cnr number');
+      if (value.isEmpty || _canonicalField('cnr number', value) != expected) {
+        throw const FormatException('खोले गए केस का CNR स्पष्ट नहीं है या मेल नहीं खाता।');
+      }
+    }
+    if (hasLabel('registration number') && _field(details, 'registration number').isEmpty) {
+      throw const FormatException('पंजीकरण संख्या स्पष्ट नहीं है।');
+    }
+    if (!hasLabel('cnr number') || !hasLabel('registration number')) return null;
+    return _build(sections, expected, 'DOM');
+  }
+
+  /// Text fallback preserves row boundaries: Case Status plus a value
+  /// on the same row is a field, not an independent result heading.
+  static CnrCaseImport parse(String text, String requestedCnr) {
+    final expected = _validate(requestedCnr, text);
+    final lines = text.split(RegExp(r'[\r\n]+'))
+        .map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    final sections = <String, List<String>>{};
+    String? activeHeading;
+    var current = <String>[];
+    void finishSection() {
+      final heading = activeHeading;
+      if (heading != null) _addSection(sections, heading, current);
+    }
+    for (var i = 0; i < lines.length; i++) {
+      final cells = lines[i].split('\t').map(_clean).where((s) => s.isNotEmpty).toList();
+      if (cells.isEmpty) continue;
+      final key = _labelKey(cells.first);
+      final heading = cells.length == 1 &&
+          (_importHeadings.contains(key) || _otherHeadings.contains(key));
+      final statusField = key == 'case status' && activeHeading != null &&
+          i + 1 < lines.length &&
+          RegExp(r'^(pending|disposed|decided|closed|active|not disposed)$',
+              caseSensitive: false).hasMatch(_clean(lines[i + 1]));
+      if (heading && !statusField) {
         finishSection();
-        // Repeated order/history headings must end the current import
-        // section, but their content is never retained or validated.
         activeHeading = _importHeadings.contains(key) ? key : null;
         current = <String>[];
       } else if (activeHeading != null) {
-        current.add(token);
+        current.addAll(cells);
       }
     }
     finishSection();
+    return _build(sections, expected, 'TEXT');
+  }
+
+  static CnrCaseImport _build(Map<String, List<String>> sections,
+      String expected, String source) {
     final details = sections['case details'];
     final status = sections['case status'];
-    if (details == null || status == null) {
+    if (details == null) {
       throw const FormatException('पहले eCourts पर अंग्रेज़ी में पूरा केस परिणाम खोलें।');
     }
 
@@ -229,43 +463,11 @@ class CnrCaseImport {
       put('next_date', _ymd(date));
     }
 
-    final acts = sections['acts'] ?? const <String>[];
-    final actHeader = acts.indexWhere((s) => _key(s) == 'under act(s)');
-    final sectionHeader = acts.indexWhere((s) => _key(s) == 'under section(s)');
-    if (actHeader >= 0 && sectionHeader == actHeader + 1) {
-      final rows = acts.skip(sectionHeader + 1).toList();
-      final pairs = <String>[];
-      if (rows.isNotEmpty && rows.length.isEven && rows.length <= 40) {
-        for (var i = 0; i < rows.length; i += 2) {
-          final act = rows[i], numbers = rows[i + 1];
-          if (!_usable(act, max: 150) || !_usable(numbers, max: 150) ||
-              !RegExp(r'\d').hasMatch(numbers)) {
-            pairs.clear();
-            break;
-          }
-          final label = _key(act) == 'indian penal code' ? 'IPC' : act;
-          pairs.add('${label} ${numbers}');
-        }
-      }
-      if (pairs.isNotEmpty) put('sections', pairs.join('; '), max: 1000);
-    }
+    final pairs = _actPairs(sections['acts']);
+    if (pairs.isNotEmpty) put('sections', pairs.join('; '), max: 1000);
 
-    List<String> names(String section) {
-      final result = <String>[];
-      for (final token in sections[section] ?? const <String>[]) {
-        final name = RegExp(r'^\d+\s*[.)]\s*(.+)$').firstMatch(token)?.group(1)?.trim();
-        if (name != null && _usable(name, max: 200) &&
-            !_key(name).startsWith('advocate')) {
-          // Do not guess translations, identities, addresses or custody.
-          final clean = name.split(RegExp(r'\s+Advocate\s*[-:]', caseSensitive: false)).first.trim();
-          if (_usable(clean, max: 200)) result.add(clean);
-        }
-      }
-      return result.length <= 100 ? result : <String>[];
-    }
-
-    final petitioners = names('petitioner and advocate');
-    final respondents = names('respondent and advocate');
+    final petitioners = _names(sections['petitioner and advocate']);
+    final respondents = _names(sections['respondent and advocate']);
     if (petitioners.isNotEmpty && respondents.isNotEmpty) {
       put('parties', '${petitioners.join(', ')} बनाम ${respondents.join(', ')}', max: 1500);
     }
@@ -273,6 +475,6 @@ class CnrCaseImport {
     final criminal = RegExp(r'\bcriminal\b').hasMatch(caseType);
     return CnrCaseImport._(Map.unmodifiable(fields),
         List.unmodifiable(criminal ? respondents : <String>[]),
-        _field(status, 'case stage'));
+        _field(status, 'case stage'), source);
   }
 }

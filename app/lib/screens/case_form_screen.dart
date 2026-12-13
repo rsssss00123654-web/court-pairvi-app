@@ -150,6 +150,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   DateTime? _nextDate;
   bool _cnrDateEdited = false;
   bool _cnrRegistrationDateEdited = false;
+  bool _cnrCourtEdited = false;
   bool _cnrImporting = false;
 
   final List<_AccusedDraft> _accusedDrafts = [];
@@ -938,6 +939,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (!mounted || data == null || _saving ||
           CnrCaseImport.normalizeCnr(_cnrCtrl.text) != cnr) return;
 
+      if (data.fields['cnr'] != cnr) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('खोले गए केस का CNR दर्ज CNR से मेल नहीं खाता।')));
+        return;
+      }
+
       // A partially filled or saved case must not silently become another case.
       for (final key in ['case_no', 'crime_no', 'year']) {
         final old = _ocrTextFields[key]!.text.trim();
@@ -985,15 +992,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             selected.add(key);
           }
         } else if (old.isEmpty ||
-            (key == 'court' && old == AppConstants.courts.first)) {
+            (key == 'court' && old == AppConstants.courts.first &&
+             widget.existingCase == null && widget.initialDraft == null &&
+             !_cnrCourtEdited)) {
           selected.add(key);
         }
       }
 
       final names = <String>[];
-      final seen = _accusedDrafts.map((a) => _ocrNameKey(_personName(a.nameCtrl.text))).toSet();
+      final seen = _accusedDrafts.map((a) =>
+          CnrCaseImport.nameKey(_personName(a.nameCtrl.text))).toSet();
       for (final name in data.accused) {
-        if (seen.add(_ocrNameKey(name))) names.add(name);
+        if (seen.add(CnrCaseImport.nameKey(name))) names.add(name);
       }
       final selectedNames = <int>{
         if (widget.existingCase == null && _accusedDrafts.every((a) => a.nameCtrl.text.trim().isEmpty))
@@ -1005,7 +1015,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           content: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('केवल चुनी जानकारी मौजूदा फॉर्म में आएगी। तारीखों को बाद में उसी कॉलम में सुधार सकते हैं। पहले से भरी तारीख बदलने के लिए स्वयं चुनें।'),
+              const Text('केवल चुनी जानकारी आएगी। पहले से भरी तारीख बदलने के लिए स्वयं चुनें।'),
+              if (data.missingFields.isNotEmpty)
+                Text('कुछ जानकारी स्पष्ट नहीं मिली: ${data.missingFields.map((key) => labels[key] ?? key).join(', ')}। पुरानी जानकारी सुरक्षित रहेगी।'),
+              Text(data.source == 'DOM' ? 'स्रोत: वेबसाइट की टेबल' : 'स्रोत: वेबसाइट का दिखाई देने वाला टेक्स्ट'),
               if (fields.containsKey('registration_date'))
                 const Text('eCourts की Registration Date (पंजीकरण दिनांक) और वास्तविक संज्ञान दिनांक अलग हो सकते हैं। संज्ञान दिनांक में भरने से पहले न्यायालय के रिकॉर्ड से मिलाएँ। गलत होने पर इस विकल्प का चयन हटाएँ।'),
               if (data.stage.isNotEmpty) Text('eCourts अवस्था (संदर्भ): ${data.stage}'),
@@ -1053,6 +1066,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             _nextDate = CnrCaseImport.parseDate(value);
             _cnrDateEdited = true;
           } else if (key == 'court') {
+            _cnrCourtEdited = true;
             if (AppConstants.courts.contains(value)) {
               _courtName = value;
             } else {
@@ -1068,8 +1082,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             _accusedDrafts.remove(person);
             _retireControllers([person.nameCtrl]);
           }
+          final already = _accusedDrafts.map((a) =>
+              CnrCaseImport.nameKey(_personName(a.nameCtrl.text))).toSet();
           for (final i in selectedNames) {
-            _accusedDrafts.add(_AccusedDraft(name: names[i]));
+            if (already.add(CnrCaseImport.nameKey(names[i]))) {
+              _accusedDrafts.add(_AccusedDraft(name: names[i]));
+            }
           }
         }
       });
@@ -2491,7 +2509,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               'न्यायालय *',
               _courtName,
               AppConstants.courts,
-              (v) => setState(() => _courtName = v),
+              (v) => setState(() { _courtName = v; _cnrCourtEdited = true; }),
               enabled: widget.existingCase == null,
             ),
             if (_courtName == 'अन्य (मैन्युअल लिखें)')

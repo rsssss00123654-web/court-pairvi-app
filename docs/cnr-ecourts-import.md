@@ -14,3 +14,12 @@
 - Ignore empty duplicate headings and token-identical repetitions of import sections, including identical Case Details. Reject conflicting repeated import sections (including different registration details), and mismatched or ambiguous CNRs. Do not concatenate conflicting section contents.
 - Support colon-separated values and labels wrapped into up to four tokens; never use the next recognized field label as a missing value. The CNR remains an exact 16-character match, optionally followed by the standard note in parentheses.
 - The new tests are synthetic reproductions of possible visible-text layouts, not a captured live DOM. The reported error is explained by the old global duplicate-heading rejection, but the actual repeated heading on the device is not yet known. Re-test the same case on Android; no real court record or CNR is committed.
+
+## CNR-01–10 follow-up (DOM-first)
+
+- Read visible table rows and section headings, not only flattened text. Separate Case Status headings from field labels; exclude process/history/order sections. Row-spanning segments are accepted only when their label/value alignment is unambiguous; otherwise omit the unclear fields.
+- Unknown DOM markup may fall back to visible text. Mismatched or ambiguous identity errors never trigger fallback. Visible CNR Number labels must agree with the requested CNR. A verified CNR and registration number are required; absent optional values are omitted and listed in review.
+- Normalize equivalent repeated dates and courts; deduplicate party names and simple statute sections. Reject conflicting independent case details or overlapping source fields. Preserve existing case safeguards and the single editable hearing date; no new stored fields or dependencies.
+- Review shows extraction source and missing fields. No telemetry, raw case logging, hidden requests or CAPTCHA automation.
+- Synthetic parser tests cover repeated status fields, date formats, structured DOM, Processes isolation, mismatched CNR, partial import and deduplication. A form widget regression checks repeated import of the same accused.
+- Device acceptance (pending): update signed APK without clearing data; open the previously failing CNR and manually complete CAPTCHA; verify court, party, sections and dates; import twice and check no duplicate names or changes to manually corrected dates; check existing case, different CNR rejection, alternate court/format and incomplete result. Confirm actual DOM layout on Android before release. Never store real case records in tests or logs.

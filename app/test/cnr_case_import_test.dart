@@ -192,6 +192,93 @@ Acts''');
     expect(select(null, false, true), isFalse);
     expect(select(DateTime(2026, 12, 18), true, true), isFalse);
   });
+  test('Case Status table field is not a second result and Processes do not pollute Acts', () {
+    final page = fixture
+        .replaceFirst('Case Stage\t', 'Case Status\tPending\nCase Stage\t')
+        .replaceFirst('FIR Details', 'Processes\nProcess ID\tProcess Title\tProcess Date\n123\tSummons\t01-12-2026\nFIR Details');
+    final data = CnrCaseImport.parse(page, cnr);
+    expect(data.fields['sections'], 'IPC 323,504,506');
+    expect(data.fields['court'], 'CJM-18');
+    expect(data.fields['next_date'], '2026-12-15');
+  });
+
+  test('equivalent repeated status, people and legislation are not duplicated', () {
+    final page = fixture
+        .replaceFirst('Petitioner and Advocate', 'Case Status\nFirst Hearing Date\t05/05/2025\nNext Hearing Date\t15/12/2026\nCase Stage\tAwaiting execution of Service Summons/BW\nCourt Number and Judge\t18 - Chief Judicial Magistrate\nPetitioner and Advocate')
+        .replaceFirst('2) Synthetic Person B', '2) Synthetic Person B\n3) synthetic person a')
+        .replaceFirst('Indian Penal Code\t323,504,506', 'Indian Penal Code\t323,504,506,323\nIPC\t504,506');
+    final data = CnrCaseImport.parse(page, cnr);
+    expect(data.accused, ['Synthetic Person A', 'Synthetic Person B']);
+    expect(data.fields['sections'], 'IPC 323,504,506');
+    expect(data.fields['court'], 'CJM-18');
+  });
+
+  test('DOM cells isolate headings, repeated fragments and Processes', () {
+    final blocks = [
+      {'heading': 'Case Details', 'rows': [
+        ['Case Type', 'CRIMINAL CASE'],
+        ['Registration Number', '123/2025', 'Registration Date', '03-04-2025'],
+        ['CNR Number', cnr],
+      ]},
+      {'heading': 'Case Status', 'rows': [
+        ['Case Status', 'Pending'],
+        ['Next Hearing Date', '15th December 2026'],
+        ['Court Number and Judge', '18-Chief Judicial Magistrate'],
+        ['Case Stage', 'Awaiting services of notices/summons'],
+      ]},
+      {'heading': 'Case Status', 'rows': [
+        ['Next Hearing Date', '15/12/2026'],
+        ['Court Number and Judge', '18 - Chief Judicial Magistrate'],
+      ]},
+      {'heading': 'Petitioner and Advocate', 'rows': [['1) State Government']]},
+      {'heading': 'Respondent and Advocate', 'rows': [
+        ['1) Synthetic Person A'], ['2) synthetic person a'],
+      ]},
+      {'heading': 'Acts', 'rows': [
+        ['Under Act(s)', 'Under Section(s)'],
+        ['Bharatiya Nyaya Sanhita', '115(2),351(3),352'],
+        ['BNS', '351(3),352'],
+      ]},
+      {'heading': 'Processes', 'rows': [
+        ['Next Hearing Date', '31-12-2099'], ['Process', '999'],
+      ]},
+    ];
+    final data = CnrCaseImport.parseDom(blocks, cnr, visibleText: fixture)!;
+    expect(data.source, 'DOM');
+    expect(data.fields['sections'], 'BNS 115(2),351(3),352');
+    expect(data.fields['next_date'], '2026-12-15');
+    expect(data.fields['court'], 'CJM-18');
+    expect(data.accused, ['Synthetic Person A']);
+    expect(data.missingFields, containsAll(['crime_no', 'thana']));
+    expect(() => CnrCaseImport.parseDom(blocks, cnr,
+        visibleText: '$fixture\nCNR Number\tUPXX010012352026'), throwsFormatException);
+    expect(() => CnrCaseImport.parseDom([
+      ...blocks, {'heading': 'Case Status', 'rows': [['Next Hearing Date', '30-12-2026']]},
+    ], cnr, visibleText: fixture), throwsFormatException);
+  });
+
+  test('unknown DOM falls back; mismatched DOM identity does not', () {
+    expect(CnrCaseImport.parseDom([], cnr, visibleText: fixture), isNull);
+    expect(CnrCaseImport.parse(fixture, cnr).source, 'TEXT');
+    expect(() => CnrCaseImport.parseDom([
+      {'heading': 'Case Details', 'rows': [
+        ['CNR Number', 'UPXX010012352026'], ['Registration Number', '123/2025'],
+      ]},
+    ], cnr, visibleText: fixture), throwsFormatException);
+  });
+
+  test('valid identity allows partial import without guessed dates or people', () {
+    final result = CnrCaseImport.parse('Case Details\nCNR Number\t$cnr\nRegistration Number\t123/2025', cnr);
+    expect(result.fields, {'cnr': cnr, 'case_no': '123/2025'});
+    expect(result.accused, isEmpty);
+    expect(result.missingFields, contains('next_date'));
+  });
+
+  test('separate-line Case Status label is not a duplicate heading', () {
+    final page = fixture.replaceFirst('Case Stage\t', 'Case Status\nPending\nCase Stage\t');
+    expect(CnrCaseImport.parse(page, cnr).fields['court'], 'CJM-18');
+  });
+
   test('only official HTTPS origin and valid CNR allowed', () {
     expect(CnrCaseImport.normalizeCnr(' upxx010012342026 '), cnr);
     expect(CnrCaseImport.normalizeCnr('UPXX-010012342026'), isNull);
