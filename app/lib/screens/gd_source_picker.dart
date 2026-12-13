@@ -69,7 +69,12 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
   }
 
   Future<void> _load({bool append = false}) async {
+    _debounce?.cancel();
     final request = ++_request;
+    if (!append) {
+      _rows = [];
+      _more = false;
+    }
     setState(() {
       _busy = true;
       _failed = false;
@@ -238,6 +243,13 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
           ),
           onChanged: (_) {
             _debounce?.cancel();
+            ++_request;
+            setState(() {
+              _busy = true;
+              _failed = false;
+              _rows = [];
+              _more = false;
+            });
             _debounce = Timer(const Duration(milliseconds: 300), _load);
           },
         ),
@@ -285,7 +297,7 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
                 CheckboxListTile(
                   key: ValueKey('gd-source-${row.record.id}'),
                   value: _picked.containsKey(row.record.id),
-                  onChanged: (value) => _toggle(row, value == true),
+                  onChanged: _busy ? null : (value) => _toggle(row, value == true),
                   title: Text(
                     '${row.record.serialNumber} • ${row.record.title}',
                   ),

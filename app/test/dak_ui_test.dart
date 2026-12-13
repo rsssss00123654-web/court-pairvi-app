@@ -324,6 +324,36 @@ void main() {
     },
   );
 
+  testWidgets('failed document lookup can be retried in the same draft', (tester) async {
+    var attempts = 0;
+    await _openForm(
+      tester,
+      DakFormScreen(
+        record: const DakRecord(id: 9, receivedDate: '2026-12-12'),
+        persistence: DakFormPersistence(
+          attachments: (_) async {
+            if (++attempts == 1) throw StateError('temporary read failure');
+            return [];
+          },
+          findDuplicates: (_) async => [],
+          save: (_, files) async => 9,
+          reconcileReminders: () async {},
+        ),
+        onDataChanged: () {},
+      ),
+      (_) {},
+    );
+    final retry = find.byKey(const ValueKey('dak-retry-files'));
+    await _reveal(tester, retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(retry, findsNothing);
+    final attach = find.byKey(const ValueKey('dak-attach'));
+    await _reveal(tester, attach);
+    expect(tester.widget<OutlinedButton>(attach).onPressed, isNotNull);
+  });
+
   testWidgets('rapid text-import actions open only one input dialog', (
     tester,
   ) async {
