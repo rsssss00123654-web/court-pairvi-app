@@ -429,7 +429,7 @@ class _BackupScreenState extends State<BackupScreen> {
       widget.onDataChanged();
       _snack('${result.inserted} नए, ${result.updated} अपडेट, '
           '${result.unchanged} अपरिवर्तित। ${result.witnesses} गवाह, '
-          '${result.accused} अभियुक्त जुड़े।');
+          '${result.accused} अभियुक्त, ${result.drafts} ड्राफ्ट जुड़े।');
       if (result.issues.isNotEmpty) {
         await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
           title: const Text('Import में समीक्षा आवश्यक'),

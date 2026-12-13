@@ -285,15 +285,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
     }
     final stage = value('caseStage', AppConstants.stages.first);
-    _caseStage = AppConstants.stages.contains(stage) ? stage : AppConstants.stages.first;
+    _caseStage = stage.isEmpty||AppConstants.stages.contains(stage) ? stage : '';
     final category = value('fileCategory', AppConstants.fileCategories.first);
     _fileCategory = AppConstants.fileCategories.contains(category) ? category : AppConstants.fileCategories.first;
     final summon = value('summonStatus', AppConstants.caseSummonStatuses.first);
-    _summonStatus = AppConstants.caseSummonStatuses.contains(summon) ? summon : AppConstants.caseSummonStatuses.first;
+    _summonStatus = summon.isEmpty||AppConstants.caseSummonStatuses.contains(summon) ? summon : '';
     final custody = value('custodyStatus', AppConstants.custodyOptions.first);
-    _custodyStatus = AppConstants.custodyOptions.contains(custody) ? custody : AppConstants.custodyOptions.first;
+    _custodyStatus = custody.isEmpty||AppConstants.custodyOptions.contains(custody) ? custody : '';
     final disposal = value('disposalStatus', AppConstants.disposalOptions.first);
-    _disposalStatus = AppConstants.disposalOptions.contains(disposal) ? disposal : AppConstants.disposalOptions.first;
+    _disposalStatus = disposal.isEmpty||AppConstants.disposalOptions.contains(disposal) ? disposal : '';
     final priority = value('priority', 'normal');
     _priority = CaseModel.priorityLabels.containsKey(priority) ? priority : 'normal';
     _priorityReason = value('priorityReason');
@@ -320,9 +320,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           name: (row['name'] ?? '').toString(),
           details: PersonDetails.fromMap(row),
           ocrSource: OcrSourceSelection.fromDraft(row['ocrSource']),
-          custody: AppConstants.custodyOptions.contains(rawCustody)
+          custody: rawCustody.isEmpty||AppConstants.custodyOptions.contains(rawCustody)
               ? rawCustody
-              : AppConstants.custodyOptions.first,
+              : '',
         ));
       }
     }
@@ -342,10 +342,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           ocrSource: OcrSourceSelection.fromDraft(row['ocrSource']),
           role: (row['role'] ?? 'PW').toString(),
           phone: (row['phone'] ?? '').toString(),
-          examStatus: AppConstants.examStatuses.contains(exam) ? exam : 'अपरीक्षित',
-          summonStatus: AppConstants.summonStatuses.contains(summonValue)
+          examStatus: exam.isEmpty||AppConstants.examStatuses.contains(exam) ? exam : '',
+          summonStatus: summonValue.isEmpty||AppConstants.summonStatuses.contains(summonValue)
               ? summonValue
-              : AppConstants.summonStatuses.first,
+              : '',
         ));
       }
     }
@@ -2510,14 +2510,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               _courtName,
               AppConstants.courts,
               (v) => setState(() { _courtName = v; _cnrCourtEdited = true; }),
-              enabled: widget.existingCase == null,
+              enabled: widget.existingCase == null || widget.existingCase!.courtName.trim().isEmpty,
             ),
             if (_courtName == 'अन्य (मैन्युअल लिखें)')
               _field(
                 _customCourtCtrl,
                 'न्यायालय का नाम मैन्युअल लिखें (जैसे: ACJM-IV / ASJ-VII) *',
                 required: true,
-                enabled: widget.existingCase == null,
+                enabled: widget.existingCase == null || widget.existingCase!.courtName.trim().isEmpty,
               ),
             if (widget.existingCase != null)
               const Padding(

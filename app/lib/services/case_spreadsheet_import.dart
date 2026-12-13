@@ -9,7 +9,7 @@ import 'case_import_document.dart';
 import 'cnr_case_import.dart';
 
 class CaseImportRow {
-  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}});
+  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false});
   final String location;
   final CaseModel item;
   final List<String> notes;
@@ -17,7 +17,8 @@ class CaseImportRow {
   final Set<String> sourceFields;
   final int? targetCaseId;
   final Map<String, Object?> approvedPrevious;
-  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved);
+  final bool saveAsDraft;
+  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft);
 }
 
 /// A reviewed mapping for one sheet. Indexes are zero-based. A null field

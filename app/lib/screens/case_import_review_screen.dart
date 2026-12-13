@@ -19,9 +19,9 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
   late CaseImportPreview _preview=widget.preview;
   late final List<CaseImportRow> _rows=List.of(_preview.rows);
   late final Set<int> _selected={
-    for(var i=0;i<_rows.length;i++)if(CaseImportMerge.validIdentity(_rows[i].item))i,
+    for(var i=0;i<_rows.length;i++)i,
   };
-  bool _witnesses=true,_accused=true,_remarks=true;
+  bool _witnesses=true,_accused=true,_remarks=true,_drafts=true;
   static const _identity={'thana','crime_no','year','mukadma_no','cnr_no','court_name'};
   static final _labels={
     for(final e in CaseSpreadsheetImport.fieldLabels.entries)
@@ -37,7 +37,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       _preview=next;
       _rows..clear()..addAll(next.rows);
       _selected..clear()..addAll([
-        for(var i=0;i<_rows.length;i++)if(CaseImportMerge.validIdentity(_rows[i].item))i,
+        for(var i=0;i<_rows.length;i++)if(_drafts||CaseImportMerge.validIdentity(_rows[i].item))i,
       ]);
     });
   }
@@ -178,7 +178,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         final parsed=DateTime.tryParse(raw);
         return parsed!=null && parsed.toIso8601String().substring(0,10)==raw;
       });
-      if(!CaseImportMerge.validIdentity(candidate)||!validDates||
+      if(!validDates||
          (candidate.cnrNo.isNotEmpty&&!RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(candidate.cnrNo))){
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('पहचान, CNR या तारीख अमान्य है। संशोधन लागू नहीं हुआ।')));
       }else{
@@ -190,7 +190,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
               if(overridable.contains(k)&&values[k]!=old[k]&&!CaseImportMerge.blank(values[k]))k:old[k],
         };
         setState((){_rows[index]=row.withReview(candidate,
-          [for(var i=0;i<people.length;i++)if(kept.contains(i))people[i]],fields,targetId:target,approved:approved);_selected.add(index);});
+          [for(var i=0;i<people.length;i++)if(kept.contains(i))people[i]],fields,targetId:target,approved:approved);if(_drafts||CaseImportMerge.validIdentity(candidate)){_selected.add(index);}else{_selected.remove(index);}});
       }
     }
     for(final c in ctrls.values)c.dispose();
@@ -200,7 +200,8 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
     for(final i in _selected){
       final r=_rows[i];
       final fields=<String>{...r.sourceFields};
-      if(!CaseImportMerge.validIdentity(r.item))continue;
+      final draft=!CaseImportMerge.validIdentity(r.item);
+      if(draft&&!_drafts)continue;
       fields.retainAll({..._fields,..._identity,'remarks'});
       if(!_remarks)fields.remove('remarks');
       final map=r.item.toMap();
@@ -210,7 +211,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       }
       result.add(r.withReview(CaseModel.fromMap(map),
         r.people.where((p)=>p.witness?_witnesses:_accused).toList(),
-        fields,targetId:r.targetCaseId,approved:r.approvedPrevious));
+        fields,targetId:r.targetCaseId,approved:r.approvedPrevious,draft:draft));
     }
     Navigator.pop(context,result);
   }
@@ -227,9 +228,15 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
             ListTile(leading:const Icon(Icons.table_chart_outlined),title:const Text('कॉलम पहचान बदलें'),
               subtitle:const Text('नई पहचान लगाने पर पिछली Preview editing रीसेट होगी।'),
               onTap:_mapColumns),
-          CheckboxListTile(title:const Text('सभी वैध मुकदमे'),value:_selected.length==_rows.where((r)=>CaseImportMerge.validIdentity(r.item)).length&&_selected.isNotEmpty,
+          CheckboxListTile(title:const Text('अधूरी पहचान वाले रिकॉर्ड ड्राफ्ट में रखें'),value:_drafts,
+            subtitle:const Text('ड्राफ्ट सक्रिय मुकदमा नहीं बनेगा; बाद में पूरा करें।'),
+            onChanged:(v)=>setState((){
+              _drafts=v==true;
+              if(!_drafts)_selected.removeWhere((i)=>!CaseImportMerge.validIdentity(_rows[i].item));
+            })),
+          CheckboxListTile(title:const Text('सभी उपलब्ध रिकॉर्ड'),value:_selected.length==_rows.where((r)=>_drafts||CaseImportMerge.validIdentity(r.item)).length&&_selected.isNotEmpty,
             onChanged:(v)=>setState((){_selected.clear();if(v==true)_selected.addAll([
-              for(var i=0;i<_rows.length;i++)if(CaseImportMerge.validIdentity(_rows[i].item))i,
+              for(var i=0;i<_rows.length;i++)if(_drafts||CaseImportMerge.validIdentity(_rows[i].item))i,
             ]);})),
           ListTile(title:const Text('Import के कॉलम चुनें'),subtitle:Text('${_fields.length} मुख्य कॉलम'),trailing:const Icon(Icons.checklist),onTap:_selectFields),
           CheckboxListTile(title:const Text('गवाह'),value:_witnesses,onChanged:(v)=>setState(()=>_witnesses=v==true)),
@@ -241,9 +248,9 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         final r=_rows[index], c=r.item;
         final matches=CaseImportMerge.candidates(c,widget.existing);
         return ExpansionTile(
-          leading:Checkbox(value:_selected.contains(index),onChanged:!CaseImportMerge.validIdentity(c)?null:(v)=>setState(()=>v==true?_selected.add(index):_selected.remove(index))),
+          leading:Checkbox(value:_selected.contains(index),onChanged:!_drafts&&!CaseImportMerge.validIdentity(c)?null:(v)=>setState(()=>v==true?_selected.add(index):_selected.remove(index))),
           title:Text('${c.thana} · ${c.crimeNo}/${c.year}'),
-          subtitle:Text('${r.location} · ${!CaseImportMerge.validIdentity(c)?"पहचान अधूरी":matches.isEmpty?"नया":"समान रिकॉर्ड की समीक्षा"}\n${c.mukadmaNo} · ${c.nextDate}'),
+          subtitle:Text('${r.location} · ${!CaseImportMerge.validIdentity(c)?"अधूरा — ड्राफ्ट":matches.isEmpty?"नया":"समान रिकॉर्ड की समीक्षा"}\n${c.mukadmaNo} · ${c.nextDate}'),
           children:[
             ListTile(title:Text('${c.courtName} · ${c.sections}'),subtitle:Text(c.parties)),
             for(final p in r.people) ListTile(dense:true,title:Text(p.reviewText),subtitle:Text(p.witness?'गवाह':'अभियुक्त')),

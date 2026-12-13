@@ -41,8 +41,13 @@ class CaseImportMerge {
 
   static bool validIdentity(CaseModel item) =>
       RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(item.cnrNo.trim()) ||
-      (item.thana.trim().isNotEmpty && RegExp(r'^\d+$').hasMatch(item.crimeNo) &&
+      (!blank(item.thana) && RegExp(r'^\d+$').hasMatch(item.crimeNo) &&
       item.year >= 1900 && item.year <= 2100);
+
+  static bool identityConflict(CaseModel a,CaseModel b) =>
+      (!blank(a.thana)&&!blank(b.thana)&&CaseIdentity.normalize(a.thana)!=CaseIdentity.normalize(b.thana)) ||
+      (!blank(a.crimeNo)&&!blank(b.crimeNo)&&_number(a.crimeNo)!=_number(b.crimeNo)) ||
+      (a.year>0&&b.year>0&&a.year!=b.year);
 
   static bool blank(Object? value) =>
       const {'', '-', '--', '—', 'nil', 'null', 'n/a', 'na', 'नहीं', 'ना'}.contains(_text(value).toLowerCase());
@@ -105,7 +110,7 @@ class CaseImportMerge {
 class CaseImportResult {
   const CaseImportResult({required this.inserted, required this.updated,
     required this.unchanged, required this.witnesses, required this.accused,
-    required this.issues});
-  final int inserted, updated, unchanged, witnesses, accused;
+    required this.issues, this.drafts = 0});
+  final int inserted, updated, unchanged, witnesses, accused, drafts;
   final List<String> issues;
 }

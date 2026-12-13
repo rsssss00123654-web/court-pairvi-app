@@ -8,6 +8,7 @@ import '../models/case_model.dart';
 import '../services/case_spreadsheet_import.dart';
 import '../services/case_import_people.dart';
 import '../services/case_import_merge.dart';
+import '../services/case_import_draft.dart';
 import '../models/ocr_source_audit.dart';
 import '../models/case_register_tools.dart';
 import '../models/witness_edit_plan.dart';
@@ -1081,7 +1082,7 @@ class DatabaseHelper {
       final currentCourt = (current['court_name'] ?? '').toString();
       final currentDisposal = (current['disposal_status'] ?? '').toString();
       final currentDisposalNote = (current['disposal_note'] ?? '').toString();
-      if (currentCourt.trim() != item.courtName.trim()) {
+      if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
         throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
       }
       if (AppConstants.disposalOptions.contains(currentDisposal) &&
@@ -1275,7 +1276,7 @@ class DatabaseHelper {
         final currentCourt = (current['court_name'] ?? '').toString();
         final currentDisposal = (current['disposal_status'] ?? '').toString();
         final currentDisposalNote = (current['disposal_note'] ?? '').toString();
-        if (currentCourt.trim() != item.courtName.trim()) {
+        if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
           throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
         }
         if (AppConstants.disposalOptions.contains(currentDisposal) &&
@@ -2383,12 +2384,30 @@ class DatabaseHelper {
     return db.transaction((txn) async {
       final existing = (await txn.query(tableCases, where: 'deleted_at_utc IS NULL'))
           .map(CaseModel.fromMap).toList();
-      var inserted = 0, updated = 0, unchanged = 0, witnesses = 0, accused = 0;
+      var inserted = 0, updated = 0, unchanged = 0, witnesses = 0, accused = 0, drafts = 0;
       final issues = <String>[];
       for (final row in rows) {
         final item = row.item;
+        if(row.saveAsDraft){
+          final payload=jsonEncode(CaseImportDraft.payload(row));
+          if(payload.length>131072){
+            issues.add('${row.location}: ड्राफ्ट बहुत बड़ा है; विवरण छोटे करें।');
+            continue;
+          }
+          final same=await txn.query(tableCaseDrafts,columns:['id'],where:'payload_json = ?',whereArgs:[payload],limit:1);
+          if(same.isNotEmpty){unchanged++;continue;}
+          final now=DateTime.now().toUtc().toIso8601String();
+          final id=await txn.insert(tableCaseDrafts,{
+            'title':CaseImportDraft.title(item),'payload_json':payload,
+            'created_at_utc':now,'updated_at_utc':now,
+          },conflictAlgorithm:ConflictAlgorithm.abort);
+          await AuditTrailService.append(txn,eventType:'case_draft.created',
+            entityType:'case_draft',entityId:'$id',details:{'source':source});
+          drafts++;
+          continue;
+        }
         if (!CaseImportMerge.validIdentity(item)) {
-          issues.add('${row.location}: थाना, अपराध संख्या या वर्ष अमान्य है।');
+          issues.add('${row.location}: थाना, अपराध संख्या, वर्ष या CNR अमान्य है।');
           continue;
         }
         final candidates = CaseImportMerge.candidates(item, existing);
@@ -2401,7 +2420,7 @@ class DatabaseHelper {
             continue;
           }
           old = selected.single;
-        } else if (exact.length == 1 && candidates.length == 1) {
+        } else if (exact.length == 1 && candidates.length == 1 && !CaseImportMerge.identityConflict(item,exact.single)) {
           old = exact.single;
         } else if (candidates.isNotEmpty) {
           issues.add('${row.location}: संभावित समान मुकदमा है; पहले सही मुकदमा चुनें।');
@@ -2512,7 +2531,7 @@ class DatabaseHelper {
       }
       return CaseImportResult(inserted: inserted, updated: updated,
           unchanged: unchanged, witnesses: witnesses, accused: accused,
-          issues: List.unmodifiable(issues));
+          issues: List.unmodifiable(issues), drafts: drafts);
     });
   }
 
