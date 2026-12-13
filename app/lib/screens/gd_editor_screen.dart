@@ -5,6 +5,7 @@ import '../models/gd_report.dart';
 import '../utils/constants.dart';
 import '../utils/gd_text_builder.dart';
 import 'dak_widgets.dart';
+import 'dak_detail_screen.dart';
 import 'gd_source_picker.dart';
 import 'gd_ui.dart';
 
@@ -569,6 +570,26 @@ class _GdEditorScreenState extends State<GdEditorScreen> {
                           'मूल डाक हट चुकी है; सुरक्षित सूचना यहाँ है।',
                         ),
                       SelectableText(_report.items[i].informationText),
+                      if (_report.items[i].dakId != null)
+                        TextButton.icon(
+                          key: ValueKey('gd-open-source-${_report.items[i].sourceDakId}'),
+                          onPressed: _busy
+                              ? null
+                              : () {
+                                  final id = _report.items[i].dakId;
+                                  if (id == null) return;
+                                  Navigator.of(context).push<void>(
+                                    MaterialPageRoute(
+                                      builder: (_) => DakDetailScreen(
+                                        dakId: id,
+                                        onDataChanged: widget.onDataChanged,
+                                      ),
+                                    ),
+                                  );
+                                },
+                          icon: const Icon(Icons.open_in_new),
+                          label: const Text('मूल डाक खोलें'),
+                        ),
                       if (_draft)
                         Wrap(
                           children: [

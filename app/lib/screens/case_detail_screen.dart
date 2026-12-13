@@ -12,6 +12,7 @@ import '../models/case_model.dart';
 import 'case_hearing_editor_dialog.dart';
 import 'case_witness_editor_dialog.dart';
 import 'witness_history_screen.dart';
+import 'witness_summons_draft_screen.dart';
 import 'dak_screen.dart';
 import '../models/case_audit_timeline_item.dart';
 import '../models/case_checklist_item.dart';
@@ -1449,6 +1450,20 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   icon: const Icon(Icons.history),
                   label: const Text('उपस्थिति, गवाही और समन खोलें'),
                 ),
+                if (!_isReadOnly && !witness.isArchived)
+                  OutlinedButton.icon(
+                    key: ValueKey('witness.summons-draft.${witness.id}'),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => WitnessSummonsDraftScreen(
+                          caseItem: widget.caseItem,
+                          witness: witness,
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.description_outlined),
+                    label: const Text('साक्षी सम्मन का ड्राफ्ट'),
+                  ),
                 if (witness.phone.isNotEmpty)
                   Wrap(
                     spacing: 8,

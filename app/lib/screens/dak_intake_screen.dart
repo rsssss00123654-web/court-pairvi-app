@@ -724,6 +724,20 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                   ),
                 ],
               ),
+              if (_batch!.pendingCount > 0)
+                FilledButton.tonalIcon(
+                  key: const ValueKey('dak-intake-next-pending'),
+                  onPressed: _busy
+                      ? null
+                      : () => _edit(_batch!.drafts.firstWhere(
+                            (draft) => !draft.saved && !draft.reviewed,
+                            orElse: () => _batch!.drafts.firstWhere(
+                              (draft) => !draft.saved,
+                            ),
+                          )),
+                  icon: const Icon(Icons.navigate_next),
+                  label: const Text('अगली लंबित डाक जाँचें'),
+                ),
               for (final draft in _batch!.drafts) _draftCard(draft),
               FilledButton.icon(
                 key: const ValueKey('dak-intake-save-selected'),
