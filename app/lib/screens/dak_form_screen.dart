@@ -21,6 +21,8 @@ import '../services/pairvi_ai_scan_upload.dart';
 import '../utils/constants.dart';
 import '../utils/dak_ocr_parser.dart';
 import '../utils/dak_learning.dart';
+import '../utils/dak_court_match.dart';
+import '../models/dak_intake.dart';
 import 'dak_learning_screen.dart';
 import '../utils/gd_text_builder.dart';
 import '../utils/notification_helper.dart';
@@ -65,6 +67,7 @@ class DakFormScreen extends StatefulWidget {
     this.persistence,
     this.draftReview = false,
     this.originalSourceText = '',
+    this.originalSources = const [],
     this.onRetainDraft,
     required this.onDataChanged,
   });
@@ -73,6 +76,7 @@ class DakFormScreen extends StatefulWidget {
   final DakFormPersistence? persistence;
   final bool draftReview;
   final String originalSourceText;
+  final List<DakIntakeSource> originalSources;
   final Future<void> Function(DakRecord)? onRetainDraft;
   final VoidCallback onDataChanged;
   @override
@@ -371,6 +375,34 @@ class _DakFormScreenState extends State<DakFormScreen> {
           context,
           'रिमाइंडर अनुमति नहीं जाँची जा सकी। डाक बिना रिमाइंडर सुरक्षित कर सकते हैं।',
         );
+    }
+  }
+
+  Future<void> _suggestCourt() async {
+    if (_busy || !_category.fieldKeys.contains('court_name')) return;
+    try {
+      final courts = await DakRepository.instance.courtSuggestions();
+      if (!mounted) return;
+      final ranked = DakCourtMatch.suggestions(_fields['court_name']!.text, courts);
+      if (ranked.isEmpty) {
+        dakMessage(context, 'अभी पुराने मुकदमों में न्यायालय का नाम नहीं मिला।');
+        return;
+      }
+      final chosen = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('पहले से दर्ज न्यायालय चुनें'),
+          children: [
+            for (final name in ranked)
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, name),
+                child: Text(name)),
+          ],
+        ),
+      );
+      if (!mounted || chosen == null || !_category.fieldKeys.contains('court_name')) return;
+      _fields['court_name']!.text = chosen;
+    } catch (_) {
+      if (mounted) dakMessage(context, 'न्यायालय के सुझाव नहीं मिले। स्वयं लिख सकते हैं।');
     }
   }
 
@@ -1430,6 +1462,14 @@ class _DakFormScreenState extends State<DakFormScreen> {
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.all(16),
             children: [
+              if (widget.draftReview)
+                for (final source in widget.originalSources)
+                  TextButton.icon(
+                    icon: Icon(source.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
+                    label: Text('मूल दस्तावेज़: ${source.name}', overflow: TextOverflow.ellipsis),
+                    onPressed: _busy ? null : () => showDakAttachment(context,
+                      filePath: source.filePath, fileName: source.name, fileType: source.fileType),
+                  ),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
                 DakSourceSelection(category: _category, text: widget.originalSourceText,
                   onAssign: (key, value) async {
@@ -1567,6 +1607,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
                           enabled: !_busy,
                           decoration: InputDecoration(
                             labelText: DakRecord.fieldLabels[key],
+                            suffixIcon: key == 'court_name'
+                              ? IconButton(tooltip: 'पहले से दर्ज न्यायालय',
+                                  onPressed: _busy ? null : _suggestCourt,
+                                  icon: const Icon(Icons.list_alt))
+                              : null,
                           ),
                           maxLength:
                               key.contains('address') ||

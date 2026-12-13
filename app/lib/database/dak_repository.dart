@@ -269,6 +269,58 @@ class DakRepository {
     });
   }
 
+  /// A single safe, non-identity field. Optimistic version and old value are
+  /// checked inside the audit transaction; an undo cannot overwrite newer work.
+  Future<DakRecord> updateNote({
+    required DakRecord expected,
+    required String note,
+    bool undo = false,
+  }) async {
+    final id = expected.id;
+    if (id == null || expected.updatedAt.isEmpty) {
+      throw StateError('डाक फिर खोलकर जाँचें।');
+    }
+    final db = await DatabaseHelper.instance.database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableRecords,
+        where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.length != 1) throw StateError('डाक अब उपलब्ध नहीं है।');
+      final current = DakRecord.fromMap(rows.single);
+      if (current.updatedAt != expected.updatedAt || current.notes != expected.notes) {
+        throw StateError('डाक में नया बदलाव हो चुका है। पुराना मान वापस नहीं किया गया।');
+      }
+      if (current.notes == note) return current;
+      final now = DateTime.now().toUtc();
+      final last = DateTime.tryParse(current.updatedAt);
+      final version = (last != null && !now.isAfter(last)
+        ? last.toUtc().add(const Duration(microseconds: 1)) : now).toIso8601String();
+      final next = current.copyWith(notes: note, updatedAt: version);
+      next.validate();
+      final changed = await txn.update(tableRecords,
+        {'notes': next.notes, 'updated_at_utc': version},
+        where: 'id = ? AND updated_at_utc = ? AND notes = ?',
+        whereArgs: [id, current.updatedAt, current.notes]);
+      if (changed != 1) throw StateError('डाक बदल गई। फिर से खोलें।');
+      await AuditTrailService.append(txn,
+        eventType: 'dak.updated', entityType: 'dak', entityId: '$id',
+        details: {'category': current.category.name, 'status': current.status.name,
+          'field': 'notes', 'source': undo ? 'quick_undo' : 'quick_edit'});
+      return next;
+    });
+  }
+
+  /// Existing court spellings only. Never creates a new case or field.
+  Future<List<String>> courtSuggestions() async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery("""
+      SELECT DISTINCT TRIM(court_name) AS name FROM cases
+      WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
+        AND TRIM(court_name) <> ''
+      ORDER BY name LIMIT 200
+    """);
+    return rows.map((row) => row['name'] as String).toList();
+  }
+
   Future<DakRecord?> get(int id) async {
     final db = await DatabaseHelper.instance.database;
     final rows = await db.query(

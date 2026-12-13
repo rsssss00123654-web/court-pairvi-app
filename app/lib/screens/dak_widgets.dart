@@ -148,7 +148,10 @@ class DakRecordTile extends StatelessWidget {
       isThreeLine: true,
       title: Text('${record.serialNumber} • ${record.title}'),
       subtitle: Text(
-        '${record.category.label}\n${record.status.label} • प्राप्त ${AppConstants.formatDisplayDate(record.receivedDate)}'
+        '${record.category.label}'
+        '${record.value('court_name').isEmpty ? '' : ' • ${record.value('court_name')}'}'
+        '${record.value('crime_no').isEmpty ? '' : '\nअपराध संख्या: ${record.value('crime_no')}'}'
+        '\n${record.status.label} • प्राप्त ${AppConstants.formatDisplayDate(record.receivedDate)}'
         '${record.effectiveDueDate.isEmpty ? '' : '\n${record.value('next_date').isEmpty ? 'नियत तिथि' : 'पेशी'} ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'}',
       ),
       onTap: onTap,

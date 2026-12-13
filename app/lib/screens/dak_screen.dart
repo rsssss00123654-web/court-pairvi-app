@@ -157,10 +157,65 @@ class _DakScreenState extends State<DakScreen> {
 
   Future<void> _quickEdit(DakRecord item) async {
     if (_exporting || _busy) return;
-    await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => DakFormScreen(record: item, onDataChanged: widget.onDataChanged),
-    ));
-    if (mounted) await _load();
+    final controller = TextEditingController(text: item.notes);
+    final result = await showDialog<({bool full, String note})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('टिप्पणी जल्दी सुधारें'),
+        content: TextField(controller: controller, minLines: 3, maxLines: 6,
+          maxLength: 5000,
+          decoration: const InputDecoration(labelText: 'मौजूदा टिप्पणी')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx),
+            child: const Text('रद्द')),
+          TextButton(onPressed: () => Navigator.pop(ctx, (full: true, note: '')),
+            child: const Text('पूरा फॉर्म')),
+          FilledButton(onPressed: () => Navigator.pop(ctx,
+            (full: false, note: controller.text.trim())),
+            child: const Text('सुरक्षित करें')),
+        ],
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+    if (!mounted || result == null) return;
+    if (result.full) {
+      await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => DakFormScreen(record: item, onDataChanged: widget.onDataChanged),
+      ));
+      if (mounted) await _load();
+      return;
+    }
+    if (result.note == item.notes) return;
+    try {
+      final next = await _repository.updateNote(expected: item, note: result.note);
+      if (!mounted) return;
+      widget.onDataChanged();
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(
+        content: const Text('टिप्पणी सुरक्षित हुई।'),
+        duration: const Duration(seconds: 8),
+        action: SnackBarAction(label: 'वापस करें', onPressed: () => _undoNote(next, item.notes)),
+      ));
+      await _load();
+    } catch (_) {
+      if (mounted) dakMessage(context, 'टिप्पणी नहीं बदली। डाक दोबारा खोलकर जाँचें।');
+    }
+  }
+
+  Future<void> _undoNote(DakRecord saved, String previous) async {
+    try {
+      await _repository.updateNote(expected: saved, note: previous, undo: true);
+      if (!mounted) return;
+      widget.onDataChanged();
+      if (mounted) {
+        dakMessage(context, 'पुरानी टिप्पणी वापस आ गई।');
+        await _load();
+      }
+    } catch (_) {
+      if (mounted) dakMessage(context, 'नया बदलाव या त्रुटि मिली। पुरानी टिप्पणी नहीं लिखी गई।');
+    }
   }
 
   @override
