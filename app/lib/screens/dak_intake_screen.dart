@@ -7,6 +7,7 @@ import '../database/dak_repository.dart';
 import '../models/dak_intake.dart';
 import '../models/dak_record.dart';
 import '../services/dak_intake_service.dart';
+import '../utils/dak_learning.dart';
 import '../services/dak_reminder_service.dart';
 import '../services/pairvi_ai.dart';
 import 'dak_form_screen.dart';
@@ -151,7 +152,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
 
   Future<void> _readText() => _guard(() async {
     await _persistInput();
-    final candidates = DakIntakeService.fromText(_text.text);
+    final candidates = DakIntakeService.fromText(_text.text, learning: await DakLearning.load());
     await _store.addCandidates(_batch!.id, candidates);
     await _reload(_batch!.id);
     if (mounted)

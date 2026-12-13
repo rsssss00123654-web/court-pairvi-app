@@ -20,6 +20,8 @@ import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_scan_upload.dart';
 import '../utils/constants.dart';
 import '../utils/dak_ocr_parser.dart';
+import '../utils/dak_learning.dart';
+import 'dak_learning_screen.dart';
 import '../utils/gd_text_builder.dart';
 import '../utils/notification_helper.dart';
 import '../utils/ocr_helper.dart';
@@ -826,7 +828,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _reviewDraft(OcrDraft draft) async {
-    final pages = DakOcrParser.parseDraft(draft, fallbackToOther: true);
+    final learning = await DakLearning.load();
+    if (!mounted) return;
+    final pages = DakOcrParser.parseDraft(draft, fallbackToOther: true, learning: learning);
     if (pages.isEmpty) {
       dakMessage(context, 'पढ़ने योग्य जानकारी नहीं मिली। फॉर्म स्वयं भरें।');
       return;
@@ -866,6 +870,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       page = DakOcrParser.parseDraft(
         draft,
         category: selectedCategory,
+        learning: learning,
       ).firstWhere((candidate) => candidate.page == selectedPage);
     }
     final pageIndex = draft.sourcePageNumbers.isEmpty
@@ -1438,6 +1443,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     _fields[key]!.text = value;
                     return true;
                   }),
+              TextButton.icon(
+                onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => DakLearningScreen(category: _category))),
+                icon: const Icon(Icons.tune),
+                label: const Text('OCR के सीखे लेबल'),
+              ),
               if (_draftWriteError.isNotEmpty) Text(_draftWriteError),
               if (!widget.draftReview && widget.record?.id == null)
                 Card(

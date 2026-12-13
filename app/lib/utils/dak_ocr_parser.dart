@@ -1,5 +1,6 @@
 import '../models/dak_record.dart';
 import 'printed_ocr_parser.dart';
+import 'dak_learning.dart';
 
 /// A proposal for one source page, never a saved record. A page is deliberately
 /// not joined to the next page: the operator decides which pages are one letter.
@@ -286,11 +287,20 @@ class DakOcrParser {
     'subject': 'subject',
   };
 
-  static final _labelPattern = () {
+  static final _labelPattern = _buildLabelPattern(const {});
+
+  static bool isBuiltInLabel(String label) {
+    final key = label.toLowerCase().trim();
+    return _aliases.containsKey(key) || DakRecord.fieldLabels.containsKey(key) ||
+      DakRecord.fieldLabels.values.any((value) => value.toLowerCase() == key);
+  }
+
+  static RegExp _buildLabelPattern(Map<String, String> learned) {
     final aliases = <String>{
       ..._aliases.keys,
       ...DakRecord.fieldLabels.keys,
       ...DakRecord.fieldLabels.values,
+      ...learned.keys.where((label) => !isBuiltInLabel(label)),
     }.toList()..sort((a, b) => b.length.compareTo(a.length));
     return RegExp(
       '(^|[\\n\\r,;।])[ \\t]*('
@@ -299,12 +309,15 @@ class DakOcrParser {
       caseSensitive: false,
       multiLine: true,
     );
-  }();
+  }
 
   /// Source-preserving labelled facts, shared by the batch intake parser.
   /// List order is the order in the letter. Conflicts remain visible to parse.
-  static List<DakLabelledValue> labelledValues(String text) {
-    final matches = _labelPattern.allMatches(text).toList();
+  static List<DakLabelledValue> labelledValues(String text, {
+    Map<String, String> learned = const {},
+  }) {
+    final pattern = learned.isEmpty ? _labelPattern : _buildLabelPattern(learned);
+    final matches = pattern.allMatches(text).toList();
     final result = <DakLabelledValue>[];
     for (var i = 0; i < matches.length; i++) {
       final match = matches[i];
@@ -315,7 +328,8 @@ class DakOcrParser {
           DakRecord.fieldLabels.entries
               .where((entry) => entry.value == label)
               .firstOrNull
-              ?.key;
+              ?.key ??
+          learned[label];
       if (key == null) continue;
       var end = i + 1 < matches.length ? matches[i + 1].start : text.length;
       // A following free-standing line is prose, never part of the scalar
@@ -441,6 +455,7 @@ class DakOcrParser {
     int page = 1,
     String? sourceDocument,
     bool fallbackToOther = false,
+    DakLearning learning = DakLearning.empty,
   }) {
     if (text.length > PrintedOcrParser.maxTextChars ||
         page < 0 ||
@@ -490,7 +505,8 @@ class DakOcrParser {
     // only a separator when followed by another registered label, so comma-
     // separated sections, names and addresses stay intact. Evidence remains
     // a verbatim slice of the source rather than a rewritten synthetic line.
-    for (final item in labelledValues(text)) {
+    final learned = chosen == null ? const <String, String>{} : learning.forCategory(chosen);
+    for (final item in labelledValues(text, learned: learned)) {
       final key = item.key;
       if (!allowed.contains(key)) continue;
       if ((item.label == 'प्रार्थी का पता' || item.label == 'आवेदक का पता') &&
@@ -520,7 +536,7 @@ class DakOcrParser {
           }.contains(key) ||
           !allowed.contains(key) ||
           (values[key]?.values.contains(candidate.rawLine.trim()) ?? false) ||
-          labelledValues(candidate.rawLine).length > 1)
+          labelledValues(candidate.rawLine, learned: learned).length > 1)
         continue;
       final value = _normalize(key, candidate.value);
       if (value != null &&
@@ -564,6 +580,7 @@ class DakOcrParser {
     OcrDraft draft, {
     DakCategory? category,
     bool fallbackToOther = false,
+    DakLearning learning = DakLearning.empty,
   }) {
     final markers = _pageMarker.allMatches(draft.rawText).toList();
     if (draft.pageCount < 1 ||
@@ -579,6 +596,7 @@ class DakOcrParser {
         parse(
           draft.rawText,
           category: category,
+          learning: learning,
           page: draft.sourcePageNumbers.firstOrNull ?? 1,
           sourceDocument: draft.sourceDocuments.firstOrNull,
           fallbackToOther:
@@ -614,6 +632,7 @@ class DakOcrParser {
               : draft.sourcePageNumbers[page - 1],
           category: category,
           fallbackToOther: fallbackToOther,
+          learning: learning,
           sourceDocument: draft.sourceDocuments.length >= page
               ? draft.sourceDocuments[page - 1]
               : null,
@@ -627,6 +646,7 @@ class DakOcrParser {
     required DakCategory? category,
     required bool fallbackToOther,
     String? sourceDocument,
+    DakLearning learning = DakLearning.empty,
   }) {
     final categories = {for (final text in texts) ...categoriesIn(text)};
     final chosen =
@@ -642,6 +662,7 @@ class DakOcrParser {
             text,
             page: page,
             category: chosen,
+            learning: learning,
             sourceDocument: sourceDocument,
           ),
         )

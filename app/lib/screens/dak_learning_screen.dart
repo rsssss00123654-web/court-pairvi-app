@@ -1,0 +1,112 @@
+import 'package:flutter/material.dart';
+import '../models/dak_record.dart';
+import '../utils/dak_learning.dart';
+import '../utils/dak_ocr_parser.dart';
+import 'dak_widgets.dart';
+
+class DakLearningScreen extends StatefulWidget {
+  const DakLearningScreen({super.key, required this.category});
+  final DakCategory category;
+  @override
+  State<DakLearningScreen> createState() => _DakLearningScreenState();
+}
+
+class _DakLearningScreenState extends State<DakLearningScreen> {
+  DakLearning _rules = DakLearning.empty;
+  late DakCategory _category;
+  final _label = TextEditingController();
+  String? _field;
+  bool _busy = true;
+  @override
+  void initState() {
+    super.initState();
+    _category = widget.category;
+    _load();
+  }
+  Future<void> _load() async {
+    final value = await DakLearning.load();
+    if (mounted) setState(() { _rules = value; _busy = false; });
+  }
+  @override
+  void dispose() { _label.dispose(); super.dispose(); }
+
+  Future<void> _run(Future<void> Function() operation) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try { await operation(); }
+    on FormatException catch (e) { if (mounted) dakMessage(context, e.message); }
+    catch (_) { if (mounted) dakMessage(context, 'नियम सुरक्षित नहीं हो सके।'); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+  Future<void> _replace(DakLearning next) async {
+    await next.save();
+    if (mounted) setState(() => _rules = next);
+  }
+  Future<void> _add() => _run(() async {
+    final field = _field;
+    if (field == null) throw const FormatException('पहले कॉलम चुनें।');
+    final label = _label.text;
+    if (DakOcrParser.isBuiltInLabel(label)) {
+      throw const FormatException('यह लेबल पहले से पहचान में है; उसका नियम नहीं बदला जाएगा।');
+    }
+    final next = _rules.add(_category, label, field);
+    if (!await confirmDakAction(context, title: 'इस लेबल का अर्थ याद रखें?',
+      message: '${_category.label} में “${label.trim()}” का अर्थ ${DakRecord.fieldLabels[field]} रहेगा। व्यक्तिगत नाम, पता या वास्तविक संख्या सुरक्षित न करें।',
+      action: 'याद रखें')) return;
+    await _replace(next);
+    if (mounted) _label.clear();
+  });
+  @override
+  Widget build(BuildContext context) {
+    final fields = _category.fieldKeys.where(DakLearning.allowedFields.contains).toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('OCR के सीखे लेबल')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        const Text('केवल सामान्य छपे हुए कॉलम-शीर्षक याद रखें। नियम श्रेणी तक सीमित हैं और अगली स्थानीय पहचान में लागू होंगे।'),
+        if (_busy) const LinearProgressIndicator(),
+        DropdownButtonFormField<DakCategory>(
+          value: _category, isExpanded: true,
+          decoration: const InputDecoration(labelText: 'डाक श्रेणी'),
+          items: [for (final c in DakCategory.values)
+            DropdownMenuItem(value: c, child: Text(c.label, overflow: TextOverflow.ellipsis))],
+          onChanged: _busy ? null : (c) {
+            if (c != null) setState(() { _category = c; _field = null; });
+          }),
+        TextField(controller: _label, enabled: !_busy, maxLength: 48,
+          decoration: const InputDecoration(labelText: 'अलग छपा सामान्य लेबल')),
+        DropdownButtonFormField<String>(
+          key: ValueKey(_category),
+          value: fields.contains(_field) ? _field : null, isExpanded: true,
+          decoration: const InputDecoration(labelText: 'इसका सही कॉलम'),
+          items: [for (final key in fields)
+            DropdownMenuItem(value: key, child: Text(DakRecord.fieldLabels[key]!))],
+          onChanged: _busy ? null : (v) => setState(() => _field = v)),
+        FilledButton(onPressed: _busy ? null : _add, child: const Text('लेबल याद रखें')),
+        const Divider(),
+        for (final entry in _rules.forCategory(_category).entries)
+          ListTile(title: Text(entry.key), subtitle: Text(DakRecord.fieldLabels[entry.value]!),
+            trailing: IconButton(tooltip: 'नियम हटाएँ', icon: const Icon(Icons.delete_outline),
+              onPressed: _busy ? null : () => _run(() => _replace(_rules.remove(_category, entry.key))))),
+        Wrap(spacing: 8, children: [
+          OutlinedButton(onPressed: _busy ? null : () => _run(() async {
+            await _rules.backup();
+            if (mounted) dakMessage(context, 'इसी डिवाइस पर नियमों की प्रति सुरक्षित हुई।');
+          }), child: const Text('नियमों की स्थानीय प्रति')),
+          OutlinedButton(onPressed: _busy ? null : () => _run(() async {
+            final previous = await DakLearning.restoreBackup();
+            if (!mounted) return;
+            if (previous == null) { dakMessage(context, 'कोई स्थानीय प्रति नहीं है।'); return; }
+            if (await confirmDakAction(context, title: 'सीखे नियम वापस लाएँ?',
+              message: 'मौजूदा सीखे लेबल स्थानीय प्रति से बदलेंगे; डाक रिकॉर्ड नहीं बदलेंगे।',
+              action: 'वापस लाएँ')) await _replace(previous);
+          }), child: const Text('प्रति से वापस लाएँ')),
+          TextButton(onPressed: _busy ? null : () => _run(() async {
+            if (await confirmDakAction(context, title: 'सभी सीखे लेबल हटाएँ?',
+              message: 'मूल OCR नियम और डाक रिकॉर्ड सुरक्षित रहेंगे।', action: 'रीसेट'))
+              await _replace(DakLearning.empty);
+          }), child: const Text('सीखे नियम रीसेट करें')),
+        ]),
+      ]),
+    );
+  }
+}

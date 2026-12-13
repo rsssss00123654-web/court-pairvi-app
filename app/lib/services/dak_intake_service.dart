@@ -1,5 +1,6 @@
 import '../models/dak_record.dart';
 import '../utils/dak_ocr_parser.dart';
+import '../utils/dak_learning.dart';
 import '../utils/printed_ocr_parser.dart';
 import 'pairvi_ai.dart';
 
@@ -174,18 +175,18 @@ class DakIntakeCandidate {
 class DakIntakeService {
   static const maxCandidates = 100;
 
-  static List<DakIntakeCandidate> fromText(String text) {
+  static List<DakIntakeCandidate> fromText(String text, {DakLearning learning = DakLearning.empty}) {
     final letters = DakOcrParser.splitLetters(text);
     if (letters.length > maxCandidates) {
       throw const FormatException('एक बार में अधिकतम 100 डाक का पाठ डालें।');
     }
     return List.unmodifiable([
-      for (final letter in letters) _fromTextLetter(letter),
+      for (final letter in letters) _fromTextLetter(letter, learning),
     ]);
   }
 
-  static DakIntakeCandidate _fromTextLetter(String text) {
-    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true);
+  static DakIntakeCandidate _fromTextLetter(String text, DakLearning learning) {
+    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true, learning: learning);
     final category = parsed.category ?? DakCategory.other;
     final fields = Map<String, String>.of(parsed.fields);
     final evidence = Map<String, String>.of(parsed.evidence);
