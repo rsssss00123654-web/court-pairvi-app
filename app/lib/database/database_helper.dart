@@ -22,6 +22,7 @@ import '../services/attachment_vault_service.dart';
 import '../services/audit_trail_service.dart';
 import 'dak_repository.dart';
 import 'gd_repository.dart';
+import 'dak_intake_repository.dart';
 
 class DashboardSummary {
   final int totalCount;
@@ -54,7 +55,7 @@ class DatabaseHelper {
   static Database? _database;
   static Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
-  static const int _dbVersion = 20;
+  static const int _dbVersion = 21;
   static int get schemaVersion => _dbVersion;
   static const String tableCases = 'cases';
   static const String tableHistory = 'hearing_history';
@@ -517,6 +518,7 @@ class DatabaseHelper {
     await _createRelatedCasesTable(db);
     await DakRepository.createSchema(db);
     await GdRepository.createSchema(db);
+    await DakIntakeRepository.createSchema(db);
     await _createAuditTable(db);
 
     await db.execute('CREATE INDEX idx_cases_next_date ON $tableCases(next_date)');
@@ -733,7 +735,10 @@ class DatabaseHelper {
     await DakRepository.createSchema(db);
     await _ensureColumn(db, DakRepository.tableRecords, 'information_text',
       DakRepository.informationColumnDefinition);
+    await _ensureColumn(db, DakRepository.tableRecords, 'source_text',
+      DakRepository.sourceTextColumnDefinition);
     await GdRepository.createSchema(db);
+    await DakIntakeRepository.createSchema(db);
 
     const caseColumns = <String, String>{
       'thana': "TEXT DEFAULT ''",
@@ -1541,6 +1546,11 @@ class DatabaseHelper {
       if (operationId is! int || path.isEmpty) {
         throw StateError('Pending attachment deletion journal is malformed.');
       }
+      final liveDraftSources = await db.query(DakIntakeRepository.tableSources,
+        columns: ['id'], where: 'file_path = ?', whereArgs: [path], limit: 1);
+      if (liveDraftSources.isNotEmpty) {
+        throw StateError('यह दस्तावेज़ अभी डाक ड्राफ्ट से जुड़ा है; फ़ाइल सुरक्षित रखी गई।');
+      }
       final file = File(path);
       if (await file.exists()) {
         if (kind == 'vault') {
@@ -1849,6 +1859,24 @@ class DatabaseHelper {
       }
 
       final status = (operation['status'] ?? '').toString();
+      final draftLinks = await db.query(DakIntakeRepository.tableSources,
+        where: 'vault_id = ?', whereArgs: [vaultId]);
+      if (draftLinks.isNotEmpty) {
+        final caseLinks = await db.query(tableAttachments, columns: ['id'],
+          where: 'vault_id = ?', whereArgs: [vaultId]);
+        final savedDakLinks = await db.query(DakRepository.tableAttachments, columns: ['id'],
+          where: 'vault_id = ?', whereArgs: [vaultId]);
+        if (draftLinks.length != 1 || caseLinks.isNotEmpty || savedDakLinks.isNotEmpty ||
+            status == 'discard_pending' || operation['case_id'] != null ||
+            draftLinks.single['file_path'] != expectedFile ||
+            draftLinks.single['file_name'] != operation['file_name'] ||
+            draftLinks.single['file_type'] != operation['file_type'] ||
+            !await vault.isAvailableVaultFile(expectedFile)) {
+          throw StateError('डाक ड्राफ्ट स्रोत सत्यापित नहीं हुआ; दस्तावेज़ सुरक्षित रखा गया।');
+        }
+        await db.delete(tableAttachmentWriteJournal, where:'vault_id = ?',whereArgs:[vaultId]);
+        continue;
+      }
       final dakLinks = await db.query(DakRepository.tableAttachments,
         where: 'vault_id = ?', whereArgs: [vaultId]);
       if (dakLinks.isNotEmpty) {
@@ -2112,6 +2140,20 @@ class DatabaseHelper {
       await txn.delete(tableWitnesses, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAccused, where: 'case_id = ?', whereArgs: [id]);
       await txn.delete(tableAttachments, where: 'case_id = ?', whereArgs: [id]);
+      // Intake records are editable JSON snapshots, so SQLite cannot detach
+      // their case link. Keep drafts/backups valid when a case is purged.
+      final intakeDrafts = await txn.query(DakIntakeRepository.tableDrafts,
+        columns: ['id', 'record_json', 'saved_dak_id']);
+      for (final draft in intakeDrafts) {
+        final data = Map<String, dynamic>.from(jsonDecode(draft['record_json'] as String) as Map);
+        if (data['case_id'] != id) continue;
+        data['case_id'] = null;
+        await txn.update(DakIntakeRepository.tableDrafts, {
+          'record_json': jsonEncode(data),
+          if (draft['saved_dak_id'] == null) 'reviewed': 0,
+          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        }, where: 'id = ?', whereArgs: [draft['id']]);
+      }
       final linkedDak = await txn.query(DakRepository.tableRecords,
         columns: ['id'], where: 'case_id = ?', whereArgs: [id]);
       await txn.update(DakRepository.tableRecords,
@@ -2152,7 +2194,8 @@ class DatabaseHelper {
       if (unresolvedWrites.isNotEmpty) {
         throw StateError('Pending attachment recovery must finish before exporting a backup.');
       }
-      if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
+      if ((await txn.query(DakIntakeRepository.tableBatches, limit: 1)).isNotEmpty ||
+          (await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
           (await txn.query(GdRepository.tableReports, limit: 1)).isNotEmpty) {
         throw StateError('डाक सहित डेटा के लिए पूर्ण सुरक्षित बैकअप बनाएँ।');
       }
@@ -2186,6 +2229,7 @@ class DatabaseHelper {
     final rows = [
       ...await db.query(tableAttachments, columns: ['file_path']),
       ...await db.query(DakRepository.tableAttachments, columns: ['file_path']),
+      ...await db.query(DakIntakeRepository.tableSources, columns: ['file_path']),
     ];
     return rows.map((row) => (row['file_path'] ?? '').toString())
         .where((path) => path.isNotEmpty).toList();
@@ -2223,13 +2267,15 @@ class DatabaseHelper {
         : rows('case_related_cases');
 
     await db.transaction((txn) async {
-      if ((await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
+      if ((await txn.query(DakIntakeRepository.tableBatches, limit: 1)).isNotEmpty ||
+          (await txn.query(DakRepository.tableRecords, limit: 1)).isNotEmpty ||
           (await txn.query(DakRepository.tableAttachments, limit: 1)).isNotEmpty ||
           (await txn.query(GdRepository.tableReports, limit: 1)).isNotEmpty ||
           (await txn.query(GdRepository.tableItems, limit: 1)).isNotEmpty) {
         throw StateError('डाक वाले रजिस्टर में पुराना overwrite restore उपलब्ध नहीं है; पूर्ण सुरक्षित बैकअप इस्तेमाल करें।');
       }
-      if (data['dak_records'] != null || data['dak_attachments'] != null ||
+      if (data.keys.any((key) => key.startsWith('dak_intake_')) ||
+          data['dak_records'] != null || data['dak_attachments'] != null ||
           data['gd_reports'] != null || data['gd_report_items'] != null) {
         throw const FormatException('डाक डेटा के लिए पूर्ण सुरक्षित बैकअप restore इस्तेमाल करें।');
       }

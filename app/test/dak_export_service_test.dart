@@ -1,10 +1,145 @@
+import 'dart:convert';
+
 import 'package:csv/csv.dart';
+import 'package:excel_plus/excel_plus.dart' as excel;
+import 'package:court_pairvi_register/utils/secure_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/models/dak_record.dart';
 import 'package:court_pairvi_register/services/dak_export_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  const records = [
+    DakRecord(
+      id: 11,
+      receivedDate: '2026-12-13',
+      category: DakCategory.witnessSummons,
+      fields: {
+        'court_name': 'सीजेएम 18',
+        'crime_no': '001/2026',
+        'recipient_name': 'नमूना साक्षी',
+      },
+      notes: 'गोपनीय टिप्पणी',
+    ),
+    DakRecord(
+      id: 12,
+      receivedDate: '2026-12-12',
+      category: DakCategory.other,
+      fields: {'subject': 'छोड़ी हुई डाक', 'court_name': 'अचयनित न्यायालय'},
+    ),
+  ];
+
+  test(
+    'only selected record IDs and ordered columns reach the exported grid',
+    () {
+      final grid = DakExportService.table(
+        records,
+        recordIds: {11},
+        columns: ['crime_no', 'court_name'],
+      );
+      expect(grid, [
+        ['अपराध संख्या', 'न्यायालय का नाम'],
+        ['001/2026', 'सीजेएम 18'],
+      ]);
+      final csv = DakExportService.csv(
+        records,
+        recordIds: {11},
+        columns: ['crime_no', 'court_name'],
+      );
+      expect(
+        const CsvToListConverter(shouldParseNumbers: false)
+            .convert(csv.substring(1)),
+        grid,
+      );
+      expect(csv, isNot(contains('गोपनीय टिप्पणी')));
+      expect(csv, isNot(contains('छोड़ी हुई डाक')));
+    },
+  );
+
+  test('empty selections and stale unknown column keys fail without broadening selection', () {
+    expect(
+      () => DakExportService.table(records, columns: []),
+      throwsFormatException,
+    );
+    expect(
+      () => DakExportService.table(records, recordIds: {}),
+      throwsFormatException,
+    );
+    expect(
+      () => DakExportService.table(records, recordIds: {999}),
+      throwsFormatException,
+    );
+    expect(
+      () => DakExportService.table(records, columns: ['unknown']),
+      throwsFormatException,
+    );
+  });
+
+  test('XLSX round trip preserves only selected literal text, dates and leading zeroes', () {
+    const formulaText = '=HYPERLINK("https://example.invalid")';
+    final bytes = DakExportService.xlsx(
+      [records.first.copyWith(notes: formulaText), records.last],
+      recordIds: {11},
+      columns: ['crime_no', 'notes', 'received_date'],
+    );
+    expect(bytes.take(2), [0x50, 0x4b]);
+    final workbook = excel.Excel.decodeBytes(bytes);
+    expect(workbook.tables.keys, ['डाक']);
+    final rows = workbook['डाक'].rows;
+    expect(rows.length, 2);
+    expect(rows[0].map((cell) => cell!.value.toString()), [
+      'अपराध संख्या',
+      'टिप्पणी',
+      'प्राप्ति तिथि',
+    ]);
+    expect(rows[1].map((cell) => cell!.value.toString()), [
+      '001/2026',
+      formulaText,
+      '2026-12-13',
+    ]);
+    expect(rows[1].every((cell) => cell!.value is excel.TextCellValue), isTrue);
+  });
+
+  test('original source text exports only when selected, with an explicit XLSX cell limit', () {
+    final source = 'मूलपाठ' * 6000;
+    final record = records.first.copyWith(sourceText: source);
+    expect(DakExportService.table([record], columns: ['source_text']), [
+      ['मूल डाक का पाठ'],
+      [source],
+    ]);
+    final csv = DakExportService.csv([record], columns: ['source_text']);
+    expect(csv, contains(source));
+    expect(
+      () => DakExportService.xlsx([record], columns: ['source_text']),
+      throwsFormatException,
+    );
+    expect(DakExportService.xlsx([record], columns: ['crime_no']), isNotEmpty);
+    expect(
+      () => DakExportService.xlsx(
+        [record.copyWith(sourceText: List.filled(255, 'पंक्ति').join('\n'))],
+        columns: ['source_text'],
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'saved columns survive reopen and discard only obsolete preference keys',
+    () async {
+      final store = _MemoryStore();
+      final preferences = DakExportPreferences(store);
+      await preferences.save(['court_name', 'crime_no']);
+      expect(await DakExportPreferences(store).load(), [
+        'crime_no',
+        'court_name',
+      ]);
+      store.value = jsonEncode(['unknown_old_key', 'notes']);
+      expect(await preferences.load(), ['notes']);
+      store.value = 'invalid json';
+      expect(await preferences.load(), DakExportService.defaultColumns);
+    },
+  );
 
   test('Hindi CSV preserves multiline values without executing spreadsheet formulas', () {
     final csv = DakExportService.csv(const [
@@ -35,7 +170,10 @@ void main() {
         'टिप्पणी',
       ]),
     );
-    expect(rows[1][header.indexOf('सूचना')], "'=सूचना, पहली पंक्ति\nदूसरी पंक्ति");
+    expect(
+      rows[1][header.indexOf('सूचना')],
+      "'=सूचना, पहली पंक्ति\nदूसरी पंक्ति",
+    );
     expect(rows[1][header.indexOf('विषय')], startsWith("'=HYPERLINK"));
     expect(
       rows[1][header.indexOf('प्राप्तकर्ता / साक्षी का नाम')],
@@ -90,4 +228,12 @@ void main() {
     expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
     expect(bytes.length, greaterThan(1000));
   });
+}
+
+class _MemoryStore implements SecureValueStore {
+  String? value;
+  @override
+  Future<String?> read(String key) async => value;
+  @override
+  Future<void> write(String key, String value) async => this.value = value;
 }

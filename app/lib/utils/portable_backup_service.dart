@@ -23,9 +23,9 @@ class PortableBackupService {
     BackupStreamingCrypto? crypto,
     Directory? supportDirectory,
     Directory? temporaryDirectory,
-  })  : _crypto = crypto ?? MethodChannelBackupStreamingCrypto(),
-        _supportOverride = supportDirectory,
-        _temporaryOverride = temporaryDirectory;
+  }) : _crypto = crypto ?? MethodChannelBackupStreamingCrypto(),
+       _supportOverride = supportDirectory,
+       _temporaryOverride = temporaryDirectory;
 
   static final PortableBackupService instance = PortableBackupService();
 
@@ -37,7 +37,16 @@ class PortableBackupService {
   static const String _format = 'court-pairvi-encrypted-backup';
   static const String _kdf = 'PBKDF2-HMAC-SHA256';
   static const String _cipher = 'TINK-AES128-GCM-HKDF-1MB';
-  static const List<int> _magic = [0x43, 0x50, 0x41, 0x49, 0x52, 0x56, 0x32, 0x0a];
+  static const List<int> _magic = [
+    0x43,
+    0x50,
+    0x41,
+    0x49,
+    0x52,
+    0x56,
+    0x32,
+    0x0a,
+  ];
 
   final BackupStreamingCrypto _crypto;
   final Directory? _supportOverride;
@@ -50,13 +59,17 @@ class PortableBackupService {
       _temporaryOverride ?? await getTemporaryDirectory();
 
   Future<Directory> _backupDirectory() async {
-    final directory = Directory(p.join((await _supportDirectory()).path, 'court_pairvi_backups'));
+    final directory = Directory(
+      p.join((await _supportDirectory()).path, 'court_pairvi_backups'),
+    );
     await directory.create(recursive: true);
     return directory;
   }
 
   Future<Directory> _workDirectory() async {
-    final directory = Directory(p.join((await _supportDirectory()).path, 'court_pairvi_backup_work'));
+    final directory = Directory(
+      p.join((await _supportDirectory()).path, 'court_pairvi_backup_work'),
+    );
     await directory.create(recursive: true);
     return directory;
   }
@@ -75,7 +88,11 @@ class PortableBackupService {
 
   Future<void> setRetentionCount(int value) async {
     if (value < 1 || value > 10) {
-      throw ArgumentError.value(value, 'value', 'Backup retention must be 1..10.');
+      throw ArgumentError.value(
+        value,
+        'value',
+        'Backup retention must be 1..10.',
+      );
     }
     await SecureSettings.write('backup_retention_count', '$value');
     await _rotateBackups();
@@ -114,9 +131,7 @@ class PortableBackupService {
       plaintextFile = await FullBackup.exportPayload(
         password,
         backupId: backupId,
-        portableSettings: {
-          'backupRetentionCount': await retentionCount(),
-        },
+        portableSettings: {'backupRetentionCount': await retentionCount()},
       );
       final clearLength = await plaintextFile.length();
       if (clearLength == 0 || clearLength > _maxPayloadBytes) {
@@ -164,15 +179,15 @@ class PortableBackupService {
         throw StateError('बैकअप header का आकार अमान्य है।');
       }
 
-      stagedContainer = File(p.join(
-        backupDirectory.path,
-        '.staging_$backupId.pairvi',
-      ));
+      stagedContainer = File(
+        p.join(backupDirectory.path, '.staging_$backupId.pairvi'),
+      );
       final output = stagedContainer.openWrite();
       var outputClosed = false;
       try {
         output.add(_magic);
-        final lengthBytes = ByteData(4)..setUint32(0, headerBytes.length, Endian.big);
+        final lengthBytes = ByteData(4)
+          ..setUint32(0, headerBytes.length, Endian.big);
         output.add(lengthBytes.buffer.asUint8List());
         output.add(headerBytes);
         await output.addStream(ciphertextFile.openRead());
@@ -192,10 +207,12 @@ class PortableBackupService {
       // Verify the exact bytes that will be retained/shared before rotating
       // any older verified backups.
       await inspect(stagedContainer, password);
-      final finalFile = File(p.join(
-        backupDirectory.path,
-        'court-pairvi-${DateTime.now().toUtc().microsecondsSinceEpoch}.pairvi',
-      ));
+      final finalFile = File(
+        p.join(
+          backupDirectory.path,
+          'court-pairvi-${DateTime.now().toUtc().microsecondsSinceEpoch}.pairvi',
+        ),
+      );
       await stagedContainer.rename(finalFile.path);
       stagedContainer = null;
 
@@ -283,7 +300,9 @@ class PortableBackupService {
       final portableSettings = opened.payload['portableSettings'];
       if (portableSettings is Map) {
         final retention = portableSettings['backupRetentionCount'];
-        final localRetention = await SecureSettings.read('backup_retention_count');
+        final localRetention = await SecureSettings.read(
+          'backup_retention_count',
+        );
         if (localRetention == null &&
             retention is int &&
             retention >= 1 &&
@@ -299,7 +318,9 @@ class PortableBackupService {
   }
 
   /// Removes only stale files created by this service in its private work area.
-  Future<void> cleanupTemporaryFiles({Duration olderThan = const Duration(days: 1)}) async {
+  Future<void> cleanupTemporaryFiles({
+    Duration olderThan = const Duration(days: 1),
+  }) async {
     final now = DateTime.now();
     final work = await _workDirectory();
     await for (final entity in work.list(followLinks: false)) {
@@ -347,18 +368,19 @@ class PortableBackupService {
       // A staged Android document-picker file is encrypted input, not a
       // retained backup. cleanupTemporaryFiles runs during startup recovery,
       // so remove these leftovers immediately after an interrupted restore.
-      final ownedStagedRestore = name.startsWith('pairvi_restore_') &&
-          name.endsWith('.pairvi');
+      final ownedStagedRestore =
+          name.startsWith('pairvi_restore_') && name.endsWith('.pairvi');
       if (ownedStagedRestore) {
         await _deleteQuietly(entity);
         continue;
       }
-      final ownedPlaintext = name.startsWith('restore_') &&
+      final ownedPlaintext =
+          name.startsWith('restore_') &&
           (name.endsWith('.plain') || name.endsWith('.pairvi'));
-      final ownedLegacyExport = name.startsWith('court-pairvi-') &&
-          name.endsWith('.pairvi');
-      final ownedPayload = name.startsWith('pairvi_payload_') &&
-          name.endsWith('.json');
+      final ownedLegacyExport =
+          name.startsWith('court-pairvi-') && name.endsWith('.pairvi');
+      final ownedPayload =
+          name.startsWith('pairvi_payload_') && name.endsWith('.json');
       if (!ownedPlaintext && !ownedLegacyExport && !ownedPayload) continue;
       final modified = await entity.lastModified();
       if (now.difference(modified) >= olderThan) {
@@ -375,8 +397,15 @@ class PortableBackupService {
 
     final work = await _workDirectory();
     final temp = await _temporaryDirectory();
-    final importCopy = File(p.join(work.path, 'import_${DateTime.now().microsecondsSinceEpoch}.pairvi'));
-    final ciphertextFile = File(p.join(work.path, 'import_${DateTime.now().microsecondsSinceEpoch}.tink'));
+    final importCopy = File(
+      p.join(
+        work.path,
+        'import_${DateTime.now().microsecondsSinceEpoch}.pairvi',
+      ),
+    );
+    final ciphertextFile = File(
+      p.join(work.path, 'import_${DateTime.now().microsecondsSinceEpoch}.tink'),
+    );
     File? plaintextFile;
     await input.copy(importCopy.path);
 
@@ -390,14 +419,18 @@ class PortableBackupService {
           header['kdf'] != _kdf ||
           header['iterations'] != _iterations ||
           header['cipher'] != _cipher) {
-        throw const FormatException('यह समर्थित streamed backup फ़ाइल नहीं है।');
+        throw const FormatException(
+          'यह समर्थित streamed backup फ़ाइल नहीं है।',
+        );
       }
 
       final salt = _readBase64(header, 'salt');
       final nonce = _readBase64(header, 'wrapNonce');
       final mac = _readBase64(header, 'wrapMac');
       final wrappedKeyset = _readBase64(header, 'wrappedKeyset');
-      if (salt.length != 16 || nonce.length != 12 || mac.length != 16 ||
+      if (salt.length != 16 ||
+          nonce.length != 12 ||
+          mac.length != 16 ||
           wrappedKeyset.isEmpty) {
         throw const FormatException('Backup key envelope अमान्य है।');
       }
@@ -540,6 +573,9 @@ class PortableBackupService {
       accusedCount: rows('accused').length,
       attachmentCount: attachmentCount,
       dakCount: rows('dak_records').length,
+      dakBatchCount: rows('dak_intake_batches').length,
+      dakDraftCount: rows('dak_intake_drafts').length,
+      dakSourceCount: rows('dak_intake_sources').length,
       dakAttachmentCount: rows('dak_attachments').length,
       gdReportCount: rows('gd_reports').length,
       gdItemCount: rows('gd_report_items').length,
@@ -553,30 +589,52 @@ class PortableBackupService {
   int _validateLegacyAttachments(Map<String, dynamic> payload) {
     final tables = payload['tables'];
     if (tables is! Map || tables['case_attachments'] is! List) {
-      throw const FormatException('पुराने backup में attachment सूची उपलब्ध नहीं है।');
+      throw const FormatException(
+        'पुराने backup में attachment सूची उपलब्ध नहीं है।',
+      );
     }
-    if (tables['dak_attachments'] != null && tables['dak_attachments'] is! List) {
-      throw const FormatException('पुराने backup में डाक attachment सूची अमान्य है।');
+    if (tables['dak_attachments'] != null &&
+        tables['dak_attachments'] is! List) {
+      throw const FormatException(
+        'पुराने backup में डाक attachment सूची अमान्य है।',
+      );
     }
-    final attachments = [...tables['case_attachments'] as List,
-      ...?(tables['dak_attachments'] as List?)];
+    if (tables['dak_intake_sources'] != null &&
+        tables['dak_intake_sources'] is! List) {
+      throw const FormatException(
+        'पुराने backup में डाक स्रोत सूची अमान्य है।',
+      );
+    }
+    final attachments = [
+      ...tables['case_attachments'] as List,
+      ...?(tables['dak_attachments'] as List?),
+      ...?(tables['dak_intake_sources'] as List?),
+    ];
     var totalBytes = 0;
     for (final attachment in attachments) {
       if (attachment is! Map || attachment['content'] is! String) {
-        throw const FormatException('पुराने backup में attachment डेटा अमान्य है।');
+        throw const FormatException(
+          'पुराने backup में attachment डेटा अमान्य है।',
+        );
       }
       late final List<int> content;
       try {
         content = base64Decode(attachment['content'] as String);
       } on FormatException {
-        throw const FormatException('पुराने backup में attachment encoding अमान्य है।');
+        throw const FormatException(
+          'पुराने backup में attachment encoding अमान्य है।',
+        );
       }
       if (content.isEmpty) {
-        throw const FormatException('पुराने backup में खाली attachment डेटा मिला।');
+        throw const FormatException(
+          'पुराने backup में खाली attachment डेटा मिला।',
+        );
       }
       totalBytes += content.length;
       if (totalBytes > _maxAttachmentBytes) {
-        throw const FormatException('पुराने backup में attachment का कुल आकार 40 MB से अधिक है।');
+        throw const FormatException(
+          'पुराने backup में attachment का कुल आकार 40 MB से अधिक है।',
+        );
       }
     }
     return attachments.length;
@@ -637,10 +695,7 @@ class PortableBackupService {
       macAlgorithm: Hmac.sha256(),
       iterations: _iterations,
       bits: 256,
-    ).deriveKey(
-      secretKey: SecretKey(utf8.encode(password)),
-      nonce: salt,
-    );
+    ).deriveKey(secretKey: SecretKey(utf8.encode(password)), nonce: salt);
   }
 
   List<int> _readBase64(Map envelope, String key) {
@@ -666,9 +721,10 @@ class PortableBackupService {
     return List<int>.generate(length, (_) => random.nextInt(256));
   }
 
-  String _newId() => _randomBytes(16)
-      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-      .join();
+  String _newId() =>
+      _randomBytes(16)
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
 
   bool _isBackupId(String value) => RegExp(r'^[a-f0-9]{32}$').hasMatch(value);
 

@@ -126,6 +126,7 @@ class DakRecord {
     this.caseId,
     this.notes = '',
     this.informationText = '',
+    this.sourceText = '',
     this.reminderAtUtc,
     this.createdAt = '',
     this.updatedAt = '',
@@ -151,6 +152,7 @@ class DakRecord {
     'subject': 'विषय',
   };
   static const maxInformationLength = 20000;
+  static const maxSourceTextLength = 200000;
 
   final int? id;
   final String serialNumber;
@@ -164,6 +166,10 @@ class DakRecord {
 
   /// Canonical user-reviewed सूचना. Whitespace and paragraphs are preserved.
   final String informationText;
+
+  /// Original intake text remains intact even when the editable GD सूचना is
+  /// shorter or a completed draft group is later removed.
+  final String sourceText;
   final DateTime? reminderAtUtc;
   final String createdAt;
   final String updatedAt;
@@ -202,6 +208,7 @@ class DakRecord {
     bool clearCase = false,
     String? notes,
     String? informationText,
+    String? sourceText,
     DateTime? reminderAtUtc,
     bool clearReminder = false,
     String? createdAt,
@@ -217,6 +224,7 @@ class DakRecord {
     caseId: clearCase ? null : caseId ?? this.caseId,
     notes: notes ?? this.notes,
     informationText: informationText ?? this.informationText,
+    sourceText: sourceText ?? this.sourceText,
     reminderAtUtc: clearReminder ? null : reminderAtUtc ?? this.reminderAtUtc,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -250,6 +258,7 @@ class DakRecord {
       throw const FormatException('डाक केस लिंक अमान्य है।');
     if (notes.length > 5000 ||
         informationText.length > maxInformationLength ||
+        sourceText.length > maxSourceTextLength ||
         serialNumber.length > 80 ||
         fields.keys.any((key) => !category.fieldKeys.contains(key)) ||
         fields.values.any((value) => value.length > 2000)) {
@@ -274,6 +283,7 @@ class DakRecord {
     'case_id': caseId,
     'notes': notes,
     'information_text': informationText,
+    'source_text': sourceText,
     'reminder_at_utc': reminderAtUtc?.toUtc().toIso8601String(),
     'created_at_utc': createdAt,
     'updated_at_utc': updatedAt,
@@ -314,6 +324,7 @@ class DakRecord {
       caseId: map['case_id'] as int?,
       notes: map['notes'] as String? ?? '',
       informationText: map['information_text'] as String? ?? '',
+      sourceText: map['source_text'] as String? ?? '',
       reminderAtUtc: reminder == null
           ? null
           : DateTime.parse(reminder as String).toUtc(),

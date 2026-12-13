@@ -308,6 +308,16 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
                         : record.informationText,
                   ),
                 ),
+                if (record.sourceText.isNotEmpty)
+                  ExpansionTile(
+                    title: const Text('मूल डाक का पाठ'),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: SelectableText(record.sourceText),
+                      ),
+                    ],
+                  ),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton.icon(

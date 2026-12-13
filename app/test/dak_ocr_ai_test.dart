@@ -244,30 +244,119 @@ void main() {
         expect(selected.conflictedFields, contains('applicant_name'));
       },
     );
+
+    test('offline draft fallback retains unknown-page fields and source', () {
+      const text =
+          'अपरिचित पत्र\nन्यायालय: CJM-18\n'
+          'तारीख पेशी: 17/12/2026\nआवेदक: नमूना';
+      final source = PrintedOcrParser.parse(text)
+          .withSourceDocuments(['unknown-photo'])
+          .withSourcePageNumbers([7]);
+      final result = DakOcrParser.parseDraft(
+        source,
+        fallbackToOther: true,
+      ).single;
+      expect(result.category, DakCategory.other);
+      expect(result.needsCategoryReview, isFalse);
+      expect(result.fields, {
+        'court_name': 'CJM-18',
+        'next_date': '2026-12-17',
+      });
+      expect(result.rawText, text);
+      expect(result.page, 7);
+      expect(result.sourceDocument, 'unknown-photo');
+      expect(
+        result.warnings,
+        contains('श्रेणी उपलब्ध नहीं है; डाक अन्य में रखी गई है।'),
+      );
+    });
+
+    test(
+      'unknown alternate OCR pages use Other without resolving conflicts',
+      () {
+        final source = PrintedOcrParser.parseAlternatives([
+          [
+            'अपरिचित पत्र\nन्यायालय: CJM-18\nतारीख पेशी: 17/12/2026',
+            'अपरिचित पत्र\nन्यायालय: CJM-19\nतारीख पेशी: 17/12/2026',
+          ],
+          ['साक्षी सम्मन\nसाक्षी: नमूना व्यक्ति'],
+        ]).withSourcePageNumbers([3, 8]);
+        final result = DakOcrParser.parseDraft(source, fallbackToOther: true);
+        expect(result.map((page) => page.category), [
+          DakCategory.other,
+          DakCategory.witnessSummons,
+        ]);
+        expect(result.map((page) => page.page), [3, 8]);
+        expect(result.first.fields, {'next_date': '2026-12-17'});
+        expect(result.first.conflictedFields, contains('court_name'));
+        expect(result.last.fields['recipient_name'], 'नमूना व्यक्ति');
+      },
+    );
+
+    test(
+      'Other fallback preserves ambiguous known categories and manual choice',
+      () {
+        final source = PrintedOcrParser.parseAlternatives([
+          [
+            'प्रार्थना पत्र आत्मसमर्पण\nआवेदक: नमूना',
+            'साक्षी सम्मन\nसाक्षी: नमूना साक्षी',
+          ],
+        ]);
+        final ambiguous = DakOcrParser.parseDraft(
+          source,
+          fallbackToOther: true,
+        ).single;
+        expect(ambiguous.needsCategoryReview, isTrue);
+        expect(ambiguous.fields, isEmpty);
+        expect(
+          ambiguous.categories,
+          containsAll([
+            DakCategory.surrenderApplication,
+            DakCategory.witnessSummons,
+          ]),
+        );
+        final selected = DakOcrParser.parseDraft(
+          source,
+          category: DakCategory.surrenderApplication,
+          fallbackToOther: true,
+        ).single;
+        expect(selected.category, DakCategory.surrenderApplication);
+        expect(selected.fields, {'applicant_name': 'नमूना'});
+      },
+    );
   });
 
   group('existing AI pipeline DAK isolation', () {
-    test('name evidence preserves explicit applicant, surety and father roles', () {
-      final wrong = _decode([
-        _value('applicant_name', 'राम', 'जमानतदार का नाम: राम', 1),
-        _value('father_name', 'राम', 'राम पुत्र श्याम', 1),
-        _value('recipient_name', 'श्याम', 'आवेदक: श्याम', 1),
-      ], document: true);
-      expect(wrong.cases, isEmpty);
-      final correct = _decode([
-        _value('applicant_name', 'राम', 'आवेदक का नाम: राम', 1),
-        _value('father_name', 'श्याम', 'राम पुत्र श्याम', 1),
-        _value('surety_name', 'मोहन', 'जमानतदार का नाम: मोहन', 1),
-      ], document: true);
-      expect(correct.cases.single.value('applicant_name'), 'राम');
-      expect(correct.cases.single.value('father_name'), 'श्याम');
-      expect(correct.cases.single.value('surety_name'), 'मोहन');
-    });
+    test(
+      'name evidence preserves explicit applicant, surety and father roles',
+      () {
+        final wrong = _decode([
+          _value('applicant_name', 'राम', 'जमानतदार का नाम: राम', 1),
+          _value('father_name', 'राम', 'राम पुत्र श्याम', 1),
+          _value('recipient_name', 'श्याम', 'आवेदक: श्याम', 1),
+        ], document: true);
+        expect(wrong.cases, isEmpty);
+        final correct = _decode([
+          _value('applicant_name', 'राम', 'आवेदक का नाम: राम', 1),
+          _value('father_name', 'श्याम', 'राम पुत्र श्याम', 1),
+          _value('surety_name', 'मोहन', 'जमानतदार का नाम: मोहन', 1),
+        ], document: true);
+        expect(correct.cases.single.value('applicant_name'), 'राम');
+        expect(correct.cases.single.value('father_name'), 'श्याम');
+        expect(correct.cases.single.value('surety_name'), 'मोहन');
+      },
+    );
 
     test('hearing date role is bound to value, and issue/past/cancelled dates stay empty', () {
       const quote = 'जारी दिनांक: 01/12/2026; तारीख पेशी: 05/12/2026';
-      expect(DakOcrParser.hasHearingDateRole(quote, expectedDate: '2026-12-01'), isFalse);
-      expect(DakOcrParser.hasHearingDateRole(quote, expectedDate: '2026-12-05'), isTrue);
+      expect(
+        DakOcrParser.hasHearingDateRole(quote, expectedDate: '2026-12-01'),
+        isFalse,
+      );
+      expect(
+        DakOcrParser.hasHearingDateRole(quote, expectedDate: '2026-12-05'),
+        isTrue,
+      );
       for (final evidence in [
         quote,
         'पिछली पेशी: 01/12/2026',
@@ -279,9 +368,11 @@ void main() {
         ], document: true);
         expect(plan.cases, isEmpty, reason: evidence);
       }
-      final local = DakOcrParser.parse('आत्मसमर्पण सूचना\n'
+      final local = DakOcrParser.parse(
+        'आत्मसमर्पण सूचना\n'
         'पत्र जारी दिनांक: 01/12/2026\nपिछली पेशी: 02/12/2026\n'
-        'तारीख पेशी: 05/12/2026');
+        'तारीख पेशी: 05/12/2026',
+      );
       expect(local.fields['next_date'], '2026-12-05');
     });
 
@@ -476,18 +567,45 @@ void main() {
         ], form: PairviAiForm.dak);
         expect(same.cases.length, 1);
         expect(same.hasConflict, isFalse);
-      expect(PairviAiFusion.compareRecheck(letter(1), letter(2),
-        form: PairviAiForm.dak), isFalse);
-      expect(PairviAiFusion.compareRecheck(letter(1), letter(1),
-        form: PairviAiForm.dak), isTrue);
-      final changedQuote = PairviAiPlan(PairviAiAction.caseDraft,
-        cases: [const PairviAiCase([
-          PairviAiValue('applicant_name', 'राम', 'दूसरे पत्र में आवेदक राम', 1),
-        ], [])]);
-      expect(PairviAiFusion.compareRecheck(letter(1), changedQuote,
-        form: PairviAiForm.dak), isFalse);
-      // Existing case-only comparisons retain their original semantics.
-      expect(PairviAiFusion.compareRecheck(letter(1), letter(2)), isTrue);
+        expect(
+          PairviAiFusion.compareRecheck(
+            letter(1),
+            letter(2),
+            form: PairviAiForm.dak,
+          ),
+          isFalse,
+        );
+        expect(
+          PairviAiFusion.compareRecheck(
+            letter(1),
+            letter(1),
+            form: PairviAiForm.dak,
+          ),
+          isTrue,
+        );
+        final changedQuote = PairviAiPlan(
+          PairviAiAction.caseDraft,
+          cases: [
+            const PairviAiCase([
+              PairviAiValue(
+                'applicant_name',
+                'राम',
+                'दूसरे पत्र में आवेदक राम',
+                1,
+              ),
+            ], []),
+          ],
+        );
+        expect(
+          PairviAiFusion.compareRecheck(
+            letter(1),
+            changedQuote,
+            form: PairviAiForm.dak,
+          ),
+          isFalse,
+        );
+        // Existing case-only comparisons retain their original semantics.
+        expect(PairviAiFusion.compareRecheck(letter(1), letter(2)), isTrue);
       },
     );
 

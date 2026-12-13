@@ -1,0 +1,547 @@
+import '../models/dak_record.dart';
+import '../utils/dak_ocr_parser.dart';
+import '../utils/printed_ocr_parser.dart';
+import 'pairvi_ai.dart';
+
+/// Page identity refers to the original file, never merely its display name.
+/// Two uploads may have the same name; their indices remain distinct.
+class DakIntakeSourcePage {
+  const DakIntakeSourcePage({
+    required this.attachmentIndex,
+    required this.documentName,
+    required this.page,
+    required this.uploadedPage,
+  });
+
+  final int attachmentIndex;
+  final String documentName;
+  final int page;
+  final int uploadedPage;
+
+  Map<String, Object> toJson() => {
+    'attachmentIndex': attachmentIndex,
+    'documentName': documentName,
+    'page': page,
+    'uploadedPage': uploadedPage,
+  };
+
+  factory DakIntakeSourcePage.fromJson(Map<String, dynamic> json) {
+    final index = json['attachmentIndex'];
+    final name = json['documentName'];
+    final page = json['page'];
+    final uploaded = json['uploadedPage'];
+    if (index is! int ||
+        index < 0 ||
+        index > 10000 ||
+        name is! String ||
+        name.length > 1000 ||
+        page is! int ||
+        page < 1 ||
+        page > 100000 ||
+        uploaded is! int ||
+        uploaded < 1 ||
+        uploaded > 100000) {
+      throw const FormatException('डाक का मूल पृष्ठ विवरण अमान्य है।');
+    }
+    return DakIntakeSourcePage(
+      attachmentIndex: index,
+      documentName: name,
+      page: page,
+      uploadedPage: uploaded,
+    );
+  }
+}
+
+/// A proposal is separate from a saved Dak. Source text, facts that do not fit
+/// its category, and original page identities survive review and restart.
+class DakIntakeCandidate {
+  DakIntakeCandidate({
+    required this.category,
+    required Map<String, String> fields,
+    required this.originalText,
+    List<DakIntakeSourcePage> sourcePages = const [],
+    Map<String, String> evidence = const {},
+    Map<String, String> unmappedFields = const {},
+    List<String> warnings = const [],
+    this.requiresSource = false,
+  }) : fields = Map.unmodifiable(fields),
+       sourcePages = List.unmodifiable(sourcePages),
+       evidence = Map.unmodifiable(evidence),
+       unmappedFields = Map.unmodifiable(unmappedFields),
+       warnings = List.unmodifiable(warnings);
+
+  final DakCategory category;
+  final Map<String, String> fields;
+  final String originalText;
+  final List<DakIntakeSourcePage> sourcePages;
+  final Map<String, String> evidence;
+  final Map<String, String> unmappedFields;
+  final List<String> warnings;
+
+  /// A document-origin proposal cannot be saved after losing its source file.
+  /// Typed-only proposals remain independent even in a mixed intake batch.
+  final bool requiresSource;
+
+  DakIntakeCandidate copyWith({
+    DakCategory? category,
+    Map<String, String>? fields,
+    String? originalText,
+    List<DakIntakeSourcePage>? sourcePages,
+    Map<String, String>? evidence,
+    Map<String, String>? unmappedFields,
+    List<String>? warnings,
+    bool? requiresSource,
+  }) => DakIntakeCandidate(
+    category: category ?? this.category,
+    fields: fields ?? this.fields,
+    originalText: originalText ?? this.originalText,
+    sourcePages: sourcePages ?? this.sourcePages,
+    evidence: evidence ?? this.evidence,
+    unmappedFields: unmappedFields ?? this.unmappedFields,
+    warnings: warnings ?? this.warnings,
+    requiresSource: requiresSource ?? this.requiresSource,
+  );
+
+  Map<String, Object> toJson() => {
+    'category': category.name,
+    'fields': fields,
+    'originalText': originalText,
+    'sourcePages': sourcePages.map((source) => source.toJson()).toList(),
+    'evidence': evidence,
+    'unmappedFields': unmappedFields,
+    'warnings': warnings,
+    'requiresSource': requiresSource,
+  };
+
+  factory DakIntakeCandidate.fromJson(Map<String, dynamic> json) {
+    Map<String, String> stringMap(String key) {
+      final raw = json[key] ?? <String, String>{};
+      if (raw is! Map ||
+          raw.length > 80 ||
+          raw.entries.any(
+            (entry) =>
+                entry.key is! String ||
+                (entry.key as String).length > 80 ||
+                entry.value is! String ||
+                (entry.value as String).length > PrintedOcrParser.maxTextChars,
+          )) {
+        throw const FormatException('डाक ड्राफ्ट के कॉलम अमान्य हैं।');
+      }
+      return Map<String, String>.from(raw);
+    }
+
+    final category =
+        DakCategory.values
+            .where((category) => category.name == json['category'])
+            .firstOrNull ??
+        DakCategory.other;
+    final text = json['originalText'];
+    final pages = json['sourcePages'] ?? [];
+    final warnings = json['warnings'] ?? [];
+    final requiresSource = json['requiresSource'] ?? false;
+    if (text is! String ||
+        text.length > PrintedOcrParser.maxTextChars ||
+        pages is! List ||
+        pages.length > 1000 ||
+        pages.any((page) => page is! Map) ||
+        warnings is! List ||
+        requiresSource is! bool ||
+        warnings.length > 100 ||
+        warnings.any(
+          (warning) => warning is! String || warning.length > 5000,
+        )) {
+      throw const FormatException('डाक ड्राफ्ट का विवरण अमान्य है।');
+    }
+    return DakIntakeCandidate(
+      category: category,
+      fields: stringMap('fields'),
+      originalText: text,
+      sourcePages: [
+        for (final page in pages)
+          DakIntakeSourcePage.fromJson(Map<String, dynamic>.from(page as Map)),
+      ],
+      evidence: stringMap('evidence'),
+      unmappedFields: stringMap('unmappedFields'),
+      warnings: List<String>.from(warnings),
+      requiresSource: requiresSource,
+    );
+  }
+}
+
+/// Shared intake for typed text and the existing configured AI pipeline.
+/// This service does not make cloud calls, write records, infer missing facts,
+/// or discard a document merely because no category is recognized.
+class DakIntakeService {
+  static const maxCandidates = 100;
+
+  static List<DakIntakeCandidate> fromText(String text) {
+    final letters = DakOcrParser.splitLetters(text);
+    if (letters.length > maxCandidates) {
+      throw const FormatException('एक बार में अधिकतम 100 डाक का पाठ डालें।');
+    }
+    return List.unmodifiable([
+      for (final letter in letters) _fromTextLetter(letter),
+    ]);
+  }
+
+  static DakIntakeCandidate _fromTextLetter(String text) {
+    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true);
+    final category = parsed.category ?? DakCategory.other;
+    final fields = Map<String, String>.of(parsed.fields);
+    final evidence = Map<String, String>.of(parsed.evidence);
+    final unmapped = <String, String>{};
+    final unmappedConflicts = <String>{};
+    // Keep category-inapplicable facts as source context, without inserting
+    // them into a different legal role or a forbidden database column.
+    for (final item in DakOcrParser.labelledValues(text)) {
+      if (fields.containsKey(item.key) ||
+          parsed.conflictedFields.contains(item.key) ||
+          unmappedConflicts.contains(item.key))
+        continue;
+      final previous = unmapped[item.key];
+      if (previous == null || previous == item.value) {
+        unmapped[item.key] = item.value;
+      } else {
+        unmapped.remove(item.key);
+        unmappedConflicts.add(item.key);
+      }
+    }
+    if (category == DakCategory.other && !fields.containsKey('subject')) {
+      final heading = _heading(text);
+      if (heading.isNotEmpty) {
+        fields['subject'] = heading;
+        evidence['subject'] = heading;
+      }
+    }
+    return DakIntakeCandidate(
+      category: category,
+      fields: fields,
+      originalText: text,
+      evidence: evidence,
+      unmappedFields: unmapped,
+      warnings: parsed.warnings,
+    );
+  }
+
+  static String _heading(String text) {
+    final heading = text.trim().split(RegExp(r'[\r\n,;।]')).first.trim();
+    return heading.length <= 500 ? heading : heading.substring(0, 500);
+  }
+
+  static List<DakIntakeCandidate> fromPlan(
+    PairviAiPlan plan, {
+    String originalText = '',
+    List<PairviAiAttachment> attachments = const [],
+  }) {
+    if (plan.action != PairviAiAction.caseDraft ||
+        plan.cases.length > maxCandidates ||
+        originalText.length > PrintedOcrParser.maxTextChars ||
+        attachments.length > PairviAiClient.maxAttachments ||
+        attachments.fold<int>(0, (total, item) => total + item.pages) >
+            PairviAiClient.maxDocumentPages) {
+      throw const FormatException('डाक के लिए मान्य प्रस्ताव चुनें।');
+    }
+    final sourcePages = <int, DakIntakeSourcePage>{};
+    var global = 0;
+    for (var index = 0; index < attachments.length; index++) {
+      final source = attachments[index];
+      if (source.pages < 1 ||
+          source.pages > PairviAiClient.maxDocumentPages ||
+          source.name.length > 1000 ||
+          (source.sourcePages.isNotEmpty &&
+              (source.sourcePages.length != source.pages ||
+                  source.sourcePages.toSet().length != source.pages ||
+                  source.sourcePages.any(
+                    (page) => page < 1 || page > 100000,
+                  )))) {
+        throw const FormatException('दस्तावेज़ के मूल पृष्ठ उपलब्ध नहीं हैं।');
+      }
+      for (var local = 1; local <= source.pages; local++) {
+        final page = source.originalPage(local);
+        sourcePages[++global] = DakIntakeSourcePage(
+          attachmentIndex: index,
+          documentName: source.name,
+          page: page,
+          uploadedPage: global,
+        );
+      }
+    }
+    final candidates = <DakIntakeCandidate>[];
+    final typedLetters = DakOcrParser.splitLetters(originalText);
+    for (final record in plan.cases) {
+      final categoryValue = record.value('dak_category');
+      final category =
+          DakCategory.values
+              .where(
+                (category) =>
+                    category.name == categoryValue ||
+                    category.label == categoryValue,
+              )
+              .firstOrNull ??
+          DakCategory.other;
+      final warnings = <String>[];
+      if (category == DakCategory.other) {
+        warnings.add('श्रेणी अन्य डाक है; मूल जानकारी देखकर बदल सकते हैं।');
+      }
+      final fieldValues = <String, Set<String>>{};
+      final evidence = <String, String>{};
+      final quotes = <String>[];
+      final pages = <int>{};
+      for (final value in record.fields) {
+        if (value.page > 0) pages.add(value.page);
+        if (value.evidence.trim().isNotEmpty &&
+            !quotes.contains(value.evidence.trim())) {
+          quotes.add(value.evidence.trim());
+        }
+        if (value.key == 'dak_category' ||
+            !DakRecord.fieldLabels.containsKey(value.key))
+          continue;
+        final normalized = PairviAiRegistry.normalize(
+          value.key,
+          value.value,
+          form: PairviAiForm.dak,
+        );
+        if (normalized == null) continue;
+        fieldValues.putIfAbsent(value.key, () => {}).add(normalized);
+        evidence[value.key] = value.evidence;
+      }
+      final fields = <String, String>{}, unmapped = <String, String>{};
+      for (final entry in fieldValues.entries) {
+        if (entry.value.length != 1) {
+          evidence.remove(entry.key);
+          warnings.add(
+            '${DakRecord.fieldLabels[entry.key]} के अलग मान हैं; स्वयं जाँचें।',
+          );
+          continue;
+        }
+        (category.fieldKeys.contains(entry.key)
+                ? fields
+                : unmapped)[entry.key] =
+            entry.value.single;
+      }
+      final references = <DakIntakeSourcePage>[];
+      for (final page in pages.toList()..sort()) {
+        final reference = sourcePages[page];
+        if (reference != null) {
+          references.add(reference);
+        } else {
+          warnings.add(
+            'प्रस्ताव के पृष्ठ $page का मूल दस्तावेज़ नहीं मिला; दस्तावेज़ फिर जोड़ें।',
+          );
+        }
+      }
+      // A whole typed batch must never become every record's सूचना. Retain
+      // the single matching original letter, using verbatim evidence only.
+      var raw = quotes.join('\n');
+      var uniquelyMatchedTypedLetter = false;
+      if (pages.isEmpty && typedLetters.isNotEmpty) {
+        final matching = typedLetters
+            .where(
+              (letter) =>
+                  quotes.isNotEmpty &&
+                  quotes.every(
+                    (quote) =>
+                        PairviAiCase.compact(letter)
+                            .contains(PairviAiCase.compact(quote)),
+                  ),
+            )
+            .toList();
+        if (matching.length == 1) {
+          raw = matching.single;
+          uniquelyMatchedTypedLetter = true;
+        } else if (typedLetters.length == 1 && attachments.isEmpty) {
+          raw = typedLetters.single;
+        } else {
+          warnings.add(
+            'लिखे हुए पाठ में इस डाक का हिस्सा स्पष्ट नहीं है; मूल पाठ से जाँचें।',
+          );
+        }
+      }
+      if (category == DakCategory.other && !fields.containsKey('subject')) {
+        final heading = _heading(raw);
+        if (heading.isNotEmpty) {
+          fields['subject'] = heading;
+          evidence['subject'] = heading;
+        }
+      }
+      candidates.add(
+        DakIntakeCandidate(
+          category: category,
+          fields: fields,
+          originalText: raw,
+          sourcePages: references,
+          evidence: evidence,
+          unmappedFields: unmapped,
+          warnings: warnings,
+          requiresSource:
+              pages.isNotEmpty ||
+              (attachments.isNotEmpty && !uniquelyMatchedTypedLetter),
+        ),
+      );
+    }
+    // An unrecognized AI document is still retained as Other. The operator can
+    // retry it later, or enter its fields manually, with the same source file.
+    if (candidates.isEmpty &&
+        attachments.isEmpty &&
+        originalText.trim().isNotEmpty) {
+      candidates.addAll(fromText(originalText));
+    }
+    final coveredPages = {
+      for (final candidate in candidates)
+        for (final page in candidate.sourcePages) page.uploadedPage,
+    };
+    for (final source in sourcePages.values) {
+      if (coveredPages.contains(source.uploadedPage)) continue;
+      candidates.add(
+        DakIntakeCandidate(
+          category: DakCategory.other,
+          fields: const {},
+          originalText: '',
+          sourcePages: [source],
+          requiresSource: true,
+          warnings: const [
+            'इस पृष्ठ की जानकारी नहीं पहचानी गई। फिर पढ़ें या स्वयं भरें।',
+          ],
+        ),
+      );
+    }
+    if (candidates.length > maxCandidates) {
+      throw const FormatException('डाक प्रस्ताव अधिक हैं। कम दस्तावेज़ चुनें।');
+    }
+    return List.unmodifiable(candidates);
+  }
+
+  /// Called only after the operator selects pages belonging to one letter.
+  /// Same case number alone never triggers grouping. A conflict cannot be
+  /// resolved by silently keeping the first or last value.
+  static DakIntakeCandidate merge(List<DakIntakeCandidate> candidates) {
+    if (candidates.length < 2 || candidates.length > maxCandidates) {
+      throw const FormatException('एक ही डाक के कम से कम दो हिस्से चुनें।');
+    }
+    final categories = candidates
+        .map((item) => item.category)
+        .where((category) => category != DakCategory.other)
+        .toSet();
+    if (categories.length > 1) {
+      throw const FormatException(
+        'चुने हिस्सों की श्रेणी अलग है। पहले श्रेणी जाँचें।',
+      );
+    }
+    final category = categories.firstOrNull ?? DakCategory.other;
+    final combined = <String, String>{};
+    final evidence = <String, String>{};
+    final sources = <String, DakIntakeSourcePage>{};
+    final warnings = <String>{};
+    final text = <String>[];
+    for (final item in candidates) {
+      for (final entry in {...item.unmappedFields, ...item.fields}.entries) {
+        final current = combined[entry.key];
+        if (current != null &&
+            PairviAiCase.compact(current) !=
+                PairviAiCase.compact(entry.value)) {
+          throw FormatException(
+            '${DakRecord.fieldLabels[entry.key] ?? entry.key} अलग है। हिस्से जोड़ने से पहले मान जाँचें।',
+          );
+        }
+        combined[entry.key] = entry.value;
+      }
+      evidence.addAll(item.evidence);
+      for (final source in item.sourcePages) {
+        sources['${source.attachmentIndex}/${source.page}'] = source;
+      }
+      warnings.addAll(item.warnings);
+      if (item.originalText.isNotEmpty && !text.contains(item.originalText)) {
+        text.add(item.originalText);
+      }
+    }
+    final raw = text.join('\n\n');
+    if (raw.length > PrintedOcrParser.maxTextChars) {
+      throw const FormatException('संयुक्त डाक का पाठ बहुत लंबा है।');
+    }
+    final fields = <String, String>{}, unmapped = <String, String>{};
+    for (final entry in combined.entries) {
+      (category.fieldKeys.contains(entry.key) ? fields : unmapped)[entry.key] =
+          entry.value;
+    }
+    return DakIntakeCandidate(
+      category: category,
+      fields: fields,
+      originalText: raw,
+      sourcePages: sources.values.toList(),
+      evidence: evidence,
+      unmappedFields: unmapped,
+      warnings: warnings.toList(),
+      requiresSource: candidates.any((candidate) => candidate.requiresSource),
+    );
+  }
+
+  /// Combines the operator's current records after their source pages have
+  /// been grouped. A missing date/case link on one continuation page is not a
+  /// conflicting value. Edited information and notes survive the grouping.
+  static DakRecord mergeRecords(
+    List<DakRecord> records, {
+    required DakIntakeCandidate candidate,
+  }) {
+    if (records.length < 2 || records.length > maxCandidates) {
+      throw const FormatException('एक ही डाक के कम से कम दो हिस्से चुनें।');
+    }
+    for (final record in records) {
+      record.validate();
+    }
+    final common = records
+        .map(
+          (record) => (
+            record.receivedDate,
+            record.status,
+            record.reminderAtUtc?.toUtc().toIso8601String(),
+          ),
+        )
+        .toSet();
+    if (common.length > 1) {
+      throw const FormatException(
+        'चुने ड्राफ्ट की प्राप्ति तिथि, स्थिति या रिमाइंडर अलग हैं। पहले उनका मिलान करें।',
+      );
+    }
+    final dueDates = {
+      for (final record in records)
+        if (record.effectiveDueDate.isNotEmpty) record.effectiveDueDate,
+      if ((candidate.fields['next_date'] ?? '').isNotEmpty)
+        candidate.fields['next_date']!,
+    };
+    if (dueDates.length > 1) {
+      throw const FormatException(
+        'चुने ड्राफ्ट की पेशी / समय सीमा अलग है। पहले सही तिथि चुनें।',
+      );
+    }
+    final caseIds = records
+        .map((record) => record.caseId)
+        .whereType<int>()
+        .toSet();
+    if (caseIds.length > 1) {
+      throw const FormatException(
+        'चुने ड्राफ्ट अलग मुकदमों से जुड़े हैं। पहले सही केस लिंक चुनें।',
+      );
+    }
+    final merged = records.first.copyWith(
+      category: candidate.category,
+      fields: candidate.fields,
+      dueDate: dueDates.firstOrNull ?? '',
+      caseId: caseIds.firstOrNull,
+      sourceText: candidate.originalText,
+      informationText: records
+          .map((record) => record.informationText)
+          .where((text) => text.isNotEmpty)
+          .toSet()
+          .join('\n\n'),
+      notes: records
+          .map((record) => record.notes)
+          .where((text) => text.isNotEmpty)
+          .toSet()
+          .join('\n\n'),
+    );
+    // Validate lengths and date consistency before a repository deletes any
+    // component draft. A rejected merge leaves every source record untouched.
+    merged.validate();
+    return merged;
+  }
+}

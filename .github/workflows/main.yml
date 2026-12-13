@@ -440,6 +440,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/test_dak_migration.py
+          python3 .github/scripts/test_dak_intake_migration.py
 
       - name: Test GD migration, retained history and duplicate integrity
         shell: bash

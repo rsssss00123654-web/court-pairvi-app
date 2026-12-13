@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:csv/csv.dart';
+import 'package:excel_plus/excel_plus.dart' as excel;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -10,10 +12,131 @@ import 'package:share_plus/share_plus.dart';
 import '../models/dak_record.dart';
 import '../utils/constants.dart';
 import '../utils/pdf_typography.dart';
+import '../utils/secure_settings.dart';
 
-/// Explicit user exports use the existing Hindi shaping and share services.
-/// CSV is UTF-8 with a BOM for Excel; imported text is never a spreadsheet formula.
+enum DakExportFormat {
+  pdf('PDF'),
+  csv('CSV'),
+  xlsx('Excel (.xlsx)');
+
+  const DakExportFormat(this.label);
+  final String label;
+}
+
+/// Only column keys are remembered; the selection never stores court data.
+class DakExportPreferences {
+  const DakExportPreferences(this.store);
+  final SecureValueStore store;
+  static const storageKey = 'dak_export_columns_v1';
+
+  Future<List<String>> load() async {
+    final value = await store.read(storageKey);
+    if (value == null) return List.of(DakExportService.defaultColumns);
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is List) {
+        final keys = decoded.whereType<String>().toSet();
+        final known = DakExportService.columnLabels.keys
+            .where(keys.contains)
+            .toList();
+        if (known.isNotEmpty) return known;
+      }
+    } on FormatException {
+      // A stale preference must not prevent access to exports.
+    }
+    return List.of(DakExportService.defaultColumns);
+  }
+
+  Future<void> save(Iterable<String> columns) => store.write(
+    storageKey,
+    jsonEncode(DakExportService.selectedColumns(columns)),
+  );
+}
+
+/// All three formats use the same explicit row/column projection. The PDF
+/// never adds an unselected case number, name, date, note or other record field.
 class DakExportService {
+  static const columnLabels = <String, String>{
+    'serial_number': 'डाक क्रमांक',
+    'received_date': 'प्राप्ति तिथि',
+    'category': 'श्रेणी',
+    'status': 'स्थिति',
+    'due_date': 'पेशी / नियत तिथि',
+    'case_id': 'जुड़ा केस क्रमांक',
+    ...DakRecord.fieldLabels,
+    'notes': 'टिप्पणी',
+    'information_text': 'सूचना',
+    'source_text': 'मूल डाक का पाठ',
+    'reminder_at_utc': 'रिमाइंडर समय (UTC)',
+    'created_at_utc': 'बनाने का समय (UTC)',
+    'updated_at_utc': 'बदलने का समय (UTC)',
+    'id': 'डाक की आंतरिक पहचान',
+  };
+
+  static const defaultColumns = <String>[
+    'serial_number',
+    'received_date',
+    'category',
+    'due_date',
+    'crime_no',
+    'court_name',
+    'applicant_name',
+    'recipient_name',
+  ];
+
+  static List<String> selectedColumns(Iterable<String>? columns) {
+    final result = (columns ?? columnLabels.keys).toSet().toList();
+    if (result.isEmpty || result.any((key) => !columnLabels.containsKey(key))) {
+      throw const FormatException(
+        'रिपोर्ट में भेजने के लिए कम से कम एक सही कॉलम चुनें।',
+      );
+    }
+    return List.unmodifiable(result);
+  }
+
+  static String value(DakRecord record, String key) => switch (key) {
+    'serial_number' => record.serialNumber,
+    'received_date' => record.receivedDate,
+    'category' => record.category.label,
+    'status' => record.status.label,
+    'due_date' => record.effectiveDueDate,
+    'case_id' => record.caseId?.toString() ?? '',
+    'notes' => record.notes,
+    'information_text' => record.informationText,
+    'source_text' => record.sourceText,
+    'reminder_at_utc' => record.reminderAtUtc?.toUtc().toIso8601String() ?? '',
+    'created_at_utc' => record.createdAt,
+    'updated_at_utc' => record.updatedAt,
+    'id' => record.id?.toString() ?? '',
+    _ => record.value(key),
+  };
+
+  /// Header followed by the exact raw values, shared with the on-screen preview.
+  /// IDs are optional so existing one-off exports remain source-compatible.
+  static List<List<String>> table(
+    List<DakRecord> records, {
+    Iterable<String>? columns,
+    Set<int>? recordIds,
+  }) {
+    final keys = selectedColumns(columns);
+    final selected = recordIds == null
+        ? records
+        : records.where((record) => recordIds.contains(record.id)).toList();
+    if (selected.isEmpty) {
+      throw const FormatException('रिपोर्ट के लिए कम से कम एक डाक चुनें।');
+    }
+    if (selected.length > 5000) {
+      throw const FormatException(
+        'तिथि या श्रेणी का फिल्टर लगाकर 5,000 तक डाक चुनें।',
+      );
+    }
+    return [
+      keys.map((key) => columnLabels[key]!).toList(),
+      for (final record in selected)
+        keys.map((key) => value(record, key)).toList(),
+    ];
+  }
+
   static String spreadsheetCell(String value) {
     if (RegExp(r'^\s*[=+@\-]').hasMatch(value) ||
         value.startsWith('\t') ||
@@ -24,99 +147,178 @@ class DakExportService {
     return value;
   }
 
-  static String csv(List<DakRecord> records) {
-    final keys = DakRecord.fieldLabels.keys.toList(growable: false);
-    final rows = <List<String>>[
-      [
-        'डाक क्रमांक',
-        'प्राप्ति तिथि',
-        'श्रेणी',
-        'स्थिति',
-        'पेशी / नियत तिथि',
-        'जुड़ा केस क्रमांक',
-        ...keys.map((key) => DakRecord.fieldLabels[key]!),
-        'टिप्पणी',
-        'सूचना',
-      ],
-      for (final item in records)
-        [
-          item.serialNumber,
-          item.receivedDate,
-          item.category.label,
-          item.status.label,
-          item.effectiveDueDate,
-          item.caseId?.toString() ?? '',
-          ...keys.map(item.value),
-          item.notes,
-          item.informationText,
-        ].map(spreadsheetCell).toList(),
-    ];
-    return '\uFEFF${const ListToCsvConverter().convert(rows)}';
+  static String csv(
+    List<DakRecord> records, {
+    Iterable<String>? columns,
+    Set<int>? recordIds,
+  }) {
+    final rows = table(records, columns: columns, recordIds: recordIds);
+    return '\uFEFF${const ListToCsvConverter().convert([for (final row in rows) row.map(spreadsheetCell).toList()])}';
   }
 
-  static Future<void> shareCsv(List<DakRecord> records) async {
-    final bytes = Uint8List.fromList(utf8.encode(csv(records)));
+  /// Genuine OOXML workbook. Every value is explicitly a text cell so leading
+  /// zeroes, case numbers, dates and formula-looking source text remain literal.
+  static Uint8List xlsx(
+    List<DakRecord> records, {
+    Iterable<String>? columns,
+    Set<int>? recordIds,
+  }) => _workbook(table(records, columns: columns, recordIds: recordIds));
+
+  static Uint8List _workbook(List<List<String>> rows) {
+    if (rows.any((row) => row.any((value) => value.length > 32767))) {
+      throw const FormatException(
+        'Excel के एक खाने में 32,767 अक्षर तक आ सकते हैं। पूरा लंबा पाठ भेजने के लिए CSV या PDF चुनें।',
+      );
+    }
+    if (rows.any(
+      (row) => row.any(
+        (value) => RegExp(r'\r\n|\r|\n').allMatches(value).length > 253,
+      ),
+    )) {
+      throw const FormatException(
+        'Excel के एक खाने में 253 तक नई पंक्तियाँ आ सकती हैं। पूरा पाठ भेजने के लिए CSV या PDF चुनें।',
+      );
+    }
+    final workbook = excel.Excel.createExcel();
+    final initial = workbook.getDefaultSheet()!;
+    workbook.rename(initial, 'डाक');
+    workbook.setDefaultSheet('डाक');
+    final sheet = workbook['डाक'];
+    for (final row in rows) {
+      sheet.appendRow(row.map((value) => excel.TextCellValue(value)).toList());
+    }
+    final bodyStyle = excel.CellStyle(
+      textWrapping: excel.TextWrapping.WrapText,
+      verticalAlign: excel.VerticalAlign.Top,
+    );
+    final headerStyle = bodyStyle.copyWith(boldVal: true);
+    for (var column = 0; column < rows.first.length; column++) {
+      sheet.setColumnWidth(column, 28);
+      for (var row = 0; row < rows.length; row++) {
+        sheet
+            .cell(
+              excel.CellIndex.indexByColumnRow(
+                columnIndex: column,
+                rowIndex: row,
+              ),
+            )
+            .cellStyle = row == 0
+            ? headerStyle
+            : bodyStyle;
+      }
+    }
+    final bytes = workbook.encode();
+    if (bytes == null) throw StateError('Excel encoding failed');
+    return Uint8List.fromList(bytes);
+  }
+
+  static Future<void> shareCsv(
+    List<DakRecord> records, {
+    Iterable<String>? columns,
+    Set<int>? recordIds,
+  }) async {
+    final bytes = Uint8List.fromList(
+      utf8.encode(csv(records, columns: columns, recordIds: recordIds)),
+    );
+    await _shareBytes(bytes, 'csv', 'text/csv');
+  }
+
+  static Future<void> shareXlsx(
+    List<DakRecord> records, {
+    Iterable<String>? columns,
+    Set<int>? recordIds,
+  }) async {
+    final rows = table(records, columns: columns, recordIds: recordIds);
+    final bytes = await compute(_workbook, rows);
+    await _shareBytes(
+      bytes,
+      'xlsx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+  }
+
+  static Future<void> _shareBytes(
+    Uint8List bytes,
+    String extension,
+    String mime,
+  ) async {
+    final name = 'dak_register_${AppConstants.todayYmd()}.$extension';
     await Share.shareXFiles(
-      [
-        XFile.fromData(
-          bytes,
-          mimeType: 'text/csv',
-          name: 'dak_register_${AppConstants.todayYmd()}.csv',
-        ),
-      ],
-      fileNameOverrides: ['dak_register_${AppConstants.todayYmd()}.csv'],
+      [XFile.fromData(bytes, mimeType: mime, name: name)],
+      fileNameOverrides: [name],
       subject: 'डाक रजिस्टर',
     );
   }
 
-  static Future<Uint8List> pdf(List<DakRecord> records) async {
+  static Future<Uint8List> pdf(
+    List<DakRecord> records, {
+    Iterable<String>? columns,
+    Set<int>? recordIds,
+  }) async {
+    final keys = selectedColumns(columns);
+    final data = table(records, columns: keys, recordIds: recordIds);
+    final rows = data.skip(1).toList();
     final typography = await PdfTypography.load();
     try {
       final document = pw.Document();
+      final landscape = keys.length > 4;
+      // Tables cannot split an oversized row between pages. Use full-width,
+      // page-spanning shaped paragraphs for many columns or long source text.
+      final tabular =
+          keys.length <= 6 &&
+          rows.every(
+            (row) => row.every(
+              (text) => text.length <= 180 && '\n'.allMatches(text).length < 7,
+            ),
+          );
       document.addPage(
         pw.MultiPage(
-          pageFormat: PdfPageFormat.a4,
-          maxPages: 1000,
+          pageFormat: landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
+          maxPages: 10000,
           margin: const pw.EdgeInsets.all(28),
           header: (_) => typography.text(
             'कोर्ट पैरवी — डाक रजिस्टर',
             fontSize: 16,
             bold: true,
           ),
+          footer: (context) =>
+              typography.text('पृष्ठ ${context.pageNumber}', fontSize: 9),
           build: (_) => [
             typography.text(
-              'रिपोर्ट तिथि: ${AppConstants.formatDisplayDate(AppConstants.todayYmd())}   कुल डाक: ${records.length}',
+              'चुनी हुई डाक: ${rows.length}   चुने हुए कॉलम: ${keys.length}',
             ),
             pw.SizedBox(height: 12),
-            for (final item in records) ...[
-              typography.text(
-                '${item.serialNumber} • ${item.category.label}',
-                bold: true,
-                fontSize: 12,
-              ),
-              typography.text(
-                'प्राप्ति: ${AppConstants.formatDisplayDate(item.receivedDate)}   स्थिति: ${item.status.label}',
-              ),
-              if (item.effectiveDueDate.isNotEmpty)
-                typography.text(
-                  'पेशी / नियत तिथि: ${AppConstants.formatDisplayDate(item.effectiveDueDate)}',
-                ),
-              if (item.caseId != null)
-                typography.text('जुड़ा केस क्रमांक: ${item.caseId}'),
-              for (final key in item.category.fieldKeys.where(
-                (key) => key != 'next_date' && item.value(key).isNotEmpty,
-              ))
-                ..._lines(
-                  typography,
-                  '${DakRecord.fieldLabels[key]}: ${item.value(key)}',
-                ),
-              if (item.informationText.trim().isNotEmpty)
-                ..._lines(typography, 'सूचना: ${item.informationText}'),
-              if (item.notes.isNotEmpty)
-                ..._lines(typography, 'टिप्पणी: ${item.notes}'),
-              pw.SizedBox(height: 12),
-              pw.Divider(),
-            ],
+            if (tabular)
+              typography.table(
+                headers: data.first,
+                rows: rows,
+                fontSize: 10,
+                headerFontSize: 10,
+                columnFlex: keys
+                    .map(
+                      (key) => switch (key) {
+                        'information_text' ||
+                        'source_text' ||
+                        'notes' ||
+                        'address' ||
+                        'opponent_address' => 2.0,
+                        'category' || 'parties' || 'subject' => 1.5,
+                        _ => 1.0,
+                      },
+                    )
+                    .toList(),
+              )
+            else
+              for (var row = 0; row < rows.length; row++) ...[
+                typography.text('डाक ${row + 1}', bold: true, fontSize: 12),
+                for (var column = 0; column < keys.length; column++) ...[
+                  typography.text(data.first[column], bold: true, fontSize: 10),
+                  typography.text(rows[row][column], fontSize: 11),
+                  pw.SizedBox(height: 5),
+                ],
+                pw.SizedBox(height: 6),
+                pw.Divider(),
+              ],
           ],
         ),
       );
@@ -126,29 +328,24 @@ class DakExportService {
     }
   }
 
-  // A large address/note can span PDF pages instead of forming one unbreakable row.
-  static Iterable<pw.Widget> _lines(
-    PdfTypography typography,
-    String value,
-  ) sync* {
-    // Break at whitespace, never in the middle of a Devanagari combining run.
-    for (final line in value.split('\n')) {
-      var chunk = '';
-      for (final word in line.split(RegExp(r'\s+'))) {
-        if (chunk.isNotEmpty && chunk.length + word.length > 250) {
-          yield typography.text(chunk);
-          chunk = '';
-        }
-        chunk = chunk.isEmpty ? word : '$chunk $word';
-      }
-      if (chunk.isNotEmpty) yield typography.text(chunk);
-    }
-  }
-
-  static Future<void> sharePdf(List<DakRecord> records) async {
+  static Future<void> sharePdf(
+    List<DakRecord> records, {
+    Iterable<String>? columns,
+    Set<int>? recordIds,
+  }) async {
     await Printing.sharePdf(
-      bytes: await pdf(records),
+      bytes: await pdf(records, columns: columns, recordIds: recordIds),
       filename: 'dak_register_${AppConstants.todayYmd()}.pdf',
     );
   }
+
+  static Future<void> share(
+    List<DakRecord> records,
+    List<String> columns,
+    DakExportFormat format,
+  ) => switch (format) {
+    DakExportFormat.pdf => sharePdf(records, columns: columns),
+    DakExportFormat.csv => shareCsv(records, columns: columns),
+    DakExportFormat.xlsx => shareXlsx(records, columns: columns),
+  };
 }

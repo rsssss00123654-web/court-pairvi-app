@@ -26,20 +26,29 @@ export 'pairvi_ai_settings_screen.dart';
 
 /// A reviewed subset, retaining the full proposal for case-identity checks.
 class PairviAiSelection {
-  const PairviAiSelection(this.original, this.selected, {
-    required this.cloud, this.sourceLabels = const {},
+  const PairviAiSelection(
+    this.original,
+    this.selected, {
+    required this.cloud,
+    this.sourceLabels = const {},
   });
   final PairviAiCase original, selected;
   final bool cloud;
+
   /// Captured from the exact request attachment snapshot, never sent to AI.
   /// Global evidence page -> original document/page display label.
   final Map<int, String> sourceLabels;
 }
 
 class PairviAiScreenResult {
-  const PairviAiScreenResult(this.plan, {this.selection});
+  const PairviAiScreenResult(
+    this.plan, {
+    this.selection,
+    this.attachments = const [],
+  });
   final PairviAiPlan plan;
   final PairviAiSelection? selection;
+  final List<PairviAiAttachment> attachments;
 }
 
 enum _TurnStatus { waiting, complete, failed, stopped }
@@ -98,6 +107,10 @@ class PairviAiScreen extends StatefulWidget {
     this.transport,
     this.chatGptService,
     this.initialAttachments = const [],
+    this.onDakRequest,
+    this.onDakPlan,
+    this.initialSourceAction,
+    this.sendInitialInstruction = false,
   });
   final bool caseOnly;
   final Future<bool> Function(PairviAiSelection selection)? onOpenCase;
@@ -111,6 +124,14 @@ class PairviAiScreen extends StatefulWidget {
   final PairviAiTransport? transport;
   final ChatGptPlanService? chatGptService;
   final List<PairviAiAttachment> initialAttachments;
+
+  /// Dak intake persists every source before sending and the entire plan
+  /// before leaving this route. Other receiving forms keep their old contract.
+  final Future<void> Function(String, List<PairviAiAttachment>)? onDakRequest;
+  final Future<void> Function(PairviAiPlan, String, List<PairviAiAttachment>)?
+  onDakPlan;
+  final String? initialSourceAction;
+  final bool sendInitialInstruction;
 
   @override
   State<PairviAiScreen> createState() => _PairviAiScreenState();
@@ -163,6 +184,18 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     } on PairviAiException catch (error) {
       _notice = error.message;
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (widget.initialSourceAction == 'pdf') {
+        await _choosePdf();
+      } else if (widget.initialSourceAction == 'camera') {
+        await _choosePhoto(ImageSource.camera);
+      } else if (widget.initialSourceAction == 'image') {
+        await _choosePhoto(ImageSource.gallery);
+      } else if (widget.sendInitialInstruction) {
+        await _send();
+      }
+    });
   }
 
   @override
@@ -271,8 +304,13 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       }[key] ??
       key;
 
-  void _addDocument(PairviAiAttachment attachment) {
+  Future<void> _addDocument(PairviAiAttachment attachment) async {
     PairviAiClient.validateAttachments([..._documents, attachment]);
+    await widget.onDakRequest?.call(_instruction.text, [
+      ..._documents,
+      attachment,
+    ]);
+    if (!mounted) return;
     // All old replies retain their own document order. Changed attachments
     // start a new history segment, avoiding cross-document page references.
     setState(() {
@@ -290,14 +328,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       final picker = ImagePicker();
       final List<XFile> photos;
       if (source == ImageSource.gallery) {
-        photos = await picker.pickMultiImage(
-          imageQuality: 100,
-        );
+        photos = await picker.pickMultiImage(imageQuality: 100);
       } else {
-        final photo = await picker.pickImage(
-          source: source,
-          imageQuality: 100,
-        );
+        final photo = await picker.pickImage(source: source, imageQuality: 100);
         photos = photo == null ? [] : [photo];
       }
       if (!mounted || photos.isEmpty) return;
@@ -318,7 +351,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           existing: _documents,
         );
         if (!mounted) return;
-        _addDocument(attachment);
+        await _addDocument(attachment);
         _nextDocumentNumber++;
       }
     } on PairviAiException catch (e) {
@@ -355,11 +388,14 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           if (!mounted) return;
           if (pages == null) continue;
           final attachment = await PairviAiScanUpload.pdfSubset(
-            name: 'PDF $_nextDocumentNumber', file: file, selectedPages: pages,
-            existing: _documents, isCancelled: () => !mounted,
+            name: 'PDF $_nextDocumentNumber',
+            file: file,
+            selectedPages: pages,
+            existing: _documents,
+            isCancelled: () => !mounted,
           );
           if (!mounted) return;
-          _addDocument(attachment);
+          await _addDocument(attachment);
           _nextDocumentNumber++;
           continue;
         }
@@ -388,7 +424,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             );
           }
           if (!mounted) return;
-          _addDocument(
+          await _addDocument(
             PairviAiAttachment(
               name: 'PDF ${_nextDocumentNumber++}',
               bytes: bytes,
@@ -427,9 +463,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       await pdf?.dispose();
     }
     if (!mounted) return null;
-    final remaining = PairviAiClient.maxDocumentPages -
+    final remaining =
+        PairviAiClient.maxDocumentPages -
         _documents.fold<int>(0, (total, document) => total + document.pages);
-    if (remaining < 1) throw const PairviAiException('AI पृष्ठ सीमा पूरी हो गई है।');
+    if (remaining < 1)
+      throw const PairviAiException('AI पृष्ठ सीमा पूरी हो गई है।');
     final form = GlobalKey<FormState>();
     final controller = TextEditingController();
     try {
@@ -437,28 +475,59 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('AI के लिए PDF पृष्ठ चुनें'),
-          content: SingleChildScrollView(child: Form(key: form, child: Column(mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('कुल $count पृष्ठ। अधिकतम $remaining पृष्ठ चुनें। केवल चुने पृष्ठों की स्थानीय प्रति बनेगी।'),
-              TextFormField(controller: controller,
-                key: const ValueKey('pairvi-ai-dak-pages'),
-                decoration: const InputDecoration(labelText: 'पृष्ठ, जैसे 1-2, 21'),
-                validator: (value) {
-                  try {
-                    final pages = parseDakPages(value ?? '', pageCount: count);
-                    if (pages.length > remaining) return 'अधिकतम $remaining पृष्ठ चुनें।';
-                    return null;
-                  } on FormatException catch (error) { return error.message; }
-                }),
-              const Text('इसके बाद प्रति देख सकते हैं। AI को भेजने की पुष्टि अलग से होगी।'),
-            ]))),
+          content: SingleChildScrollView(
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'कुल $count पृष्ठ। अधिकतम $remaining पृष्ठ चुनें। केवल चुने पृष्ठों की स्थानीय प्रति बनेगी।',
+                  ),
+                  TextFormField(
+                    controller: controller,
+                    key: const ValueKey('pairvi-ai-dak-pages'),
+                    decoration: const InputDecoration(
+                      labelText: 'पृष्ठ, जैसे 1-2, 21',
+                    ),
+                    validator: (value) {
+                      try {
+                        final pages = parseDakPages(
+                          value ?? '',
+                          pageCount: count,
+                        );
+                        if (pages.length > remaining)
+                          return 'अधिकतम $remaining पृष्ठ चुनें।';
+                        return null;
+                      } on FormatException catch (error) {
+                        return error.message;
+                      }
+                    },
+                  ),
+                  const Text(
+                    'इसके बाद प्रति देख सकते हैं। AI को भेजने की पुष्टि अलग से होगी।',
+                  ),
+                ],
+              ),
+            ),
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
-            FilledButton(onPressed: () {
-              if (form.currentState!.validate()) {
-                Navigator.pop(ctx, parseDakPages(controller.text, pageCount: count));
-              }
-            }, child: const Text('प्रति बनाएँ')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (form.currentState!.validate()) {
+                  Navigator.pop(
+                    ctx,
+                    parseDakPages(controller.text, pageCount: count),
+                  );
+                }
+              },
+              child: const Text('प्रति बनाएँ'),
+            ),
           ],
         ),
       );
@@ -561,7 +630,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('${doc.name} · ${doc.sourcePages.isEmpty ? 'पृष्ठ' : 'मूल पृष्ठ'} ${doc.originalPage(page)}'),
+          title: Text(
+            '${doc.name} · ${doc.sourcePages.isEmpty ? 'पृष्ठ' : 'मूल पृष्ठ'} ${doc.originalPage(page)}',
+          ),
           content: SizedBox(
             width: 600,
             height: MediaQuery.sizeOf(ctx).height * .5,
@@ -592,56 +663,78 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     List<PairviAiProvider> textReviewers,
     ChatGptPlanSelection? chatGptSelection,
   ) async {
-    final hasPdf = request.attachments.any((d) => d.mimeType == 'application/pdf');
+    final hasPdf = request.attachments.any(
+      (d) => d.mimeType == 'application/pdf',
+    );
     return await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        key: const ValueKey('pairvi-ai-upload-consent'),
-        title: const Text('AI को भेजें'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(policy.mode.label),
-              if (policy.mode == PairviAiMode.combined)
-                Text(policy.parallel ? 'Parallel Combined (एक साथ अधिकतम 3)' : 'Sequential Combined (क्रमवार)'),
-              for (final p in providers)
-                Text(customConfigs.containsKey(p)
-                    ? '${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n${customConfigs[p]!.endpoint}'
-                    : p.labelFor(request.attachments)),
-              for (final p in textReviewers)
-                Text('${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n'
-                    '${customConfigs[p]!.endpoint}\nसिर्फ निकाला गया टेक्स्ट और उद्धरण; मूल फोटो/PDF नहीं। स्वतंत्र OCR प्रमाण नहीं।'),
-              if (providers.contains(PairviAiProvider.chatgpt)) ...[
-                Text('ChatGPT मॉडल: ${chatGptSelection?.model ?? ""}'),
-                const Text('यह अनुरोध, चुने दस्तावेज़ और दिखाया गया संदर्भ OpenAI को भेजा जाएगा। उपयोग आपके चुने ChatGPT प्लान की सीमा में गिना जाएगा।'),
-              ],
-              if (request.history.isNotEmpty)
-                Text('संदर्भ: ${request.history.length} पिछले संदेश'),
-              for (final doc in request.attachments)
-                Text('${doc.name} · ${doc.pages} पृष्ठ${doc.sourcePages.isEmpty ? '' : ' · मूल पृष्ठ ${doc.sourcePages.join(', ')}'}'),
-              if (hasPdf && providers.contains(PairviAiProvider.gemini))
-                Text(request.attachments.any((doc) => doc.sourcePages.isNotEmpty)
-                  ? 'Gemini: चुने पृष्ठों की PDF प्रति' : 'Gemini: मूल PDF'),
-              if (hasPdf && providers.contains(PairviAiProvider.groq))
-                const Text('Groq: PDF के पृष्ठों के चित्र'),
-              if (policy.mode == PairviAiMode.combined && policy.deepVerify)
-                const Text('अतिरिक्त जाँच: जरूरत पर 1 अनुरोध'),
+          context: context,
+          builder: (ctx) => AlertDialog(
+            key: const ValueKey('pairvi-ai-upload-consent'),
+            title: const Text('AI को भेजें'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(policy.mode.label),
+                  if (policy.mode == PairviAiMode.combined)
+                    Text(
+                      policy.parallel
+                          ? 'Parallel Combined (एक साथ अधिकतम 3)'
+                          : 'Sequential Combined (क्रमवार)',
+                    ),
+                  for (final p in providers)
+                    Text(
+                      customConfigs.containsKey(p)
+                          ? '${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n${customConfigs[p]!.endpoint}'
+                          : p.labelFor(request.attachments),
+                    ),
+                  for (final p in textReviewers)
+                    Text(
+                      '${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n'
+                      '${customConfigs[p]!.endpoint}\nसिर्फ निकाला गया टेक्स्ट और उद्धरण; मूल फोटो/PDF नहीं। स्वतंत्र OCR प्रमाण नहीं।',
+                    ),
+                  if (providers.contains(PairviAiProvider.chatgpt)) ...[
+                    Text('ChatGPT मॉडल: ${chatGptSelection?.model ?? ""}'),
+                    const Text(
+                      'यह अनुरोध, चुने दस्तावेज़ और दिखाया गया संदर्भ OpenAI को भेजा जाएगा। उपयोग आपके चुने ChatGPT प्लान की सीमा में गिना जाएगा।',
+                    ),
+                  ],
+                  if (request.history.isNotEmpty)
+                    Text('संदर्भ: ${request.history.length} पिछले संदेश'),
+                  for (final doc in request.attachments)
+                    Text(
+                      '${doc.name} · ${doc.pages} पृष्ठ${doc.sourcePages.isEmpty ? '' : ' · मूल पृष्ठ ${doc.sourcePages.join(', ')}'}',
+                    ),
+                  if (hasPdf && providers.contains(PairviAiProvider.gemini))
+                    Text(
+                      request.attachments.any(
+                            (doc) => doc.sourcePages.isNotEmpty,
+                          )
+                          ? 'Gemini: चुने पृष्ठों की PDF प्रति'
+                          : 'Gemini: मूल PDF',
+                    ),
+                  if (hasPdf && providers.contains(PairviAiProvider.groq))
+                    const Text('Groq: PDF के पृष्ठों के चित्र'),
+                  if (policy.mode == PairviAiMode.combined && policy.deepVerify)
+                    const Text('अतिरिक्त जाँच: जरूरत पर 1 अनुरोध'),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('रद्द'),
+              ),
+              FilledButton(
+                key: const ValueKey('pairvi-ai-upload-confirm'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('भेजें'),
+              ),
             ],
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('रद्द')),
-          FilledButton(
-            key: const ValueKey('pairvi-ai-upload-confirm'),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('भेजें'),
-          ),
-        ],
-      ),
-    ) == true;
+        ) ==
+        true;
   }
 
   Future<void> _send() async {
@@ -711,6 +804,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
 
   Future<void> _run(_AiTurn turn) async {
     if (_disabled) return;
+    // A provider result can succeed while the local draft write fails. Retry
+    // that write using the captured result instead of charging another scan.
+    final cachedDakPlan = widget.onDakPlan == null ? null : turn.plan;
     final generation = ++_requestGeneration;
     final token = PairviAiCancellation();
     _cancellation = token;
@@ -719,7 +815,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       _activeTurn = turn;
       turn.status = _TurnStatus.waiting;
       turn.message = '';
-      turn.plan = null;
+      turn.plan = cachedDakPlan;
       turn.fusion = null;
       turn.sourceResults = const [];
       turn.providerNotes = const [];
@@ -729,8 +825,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         mounted && generation == _requestGeneration && !token.isCancelled;
     try {
       final request = turn.request;
+      await widget.onDakRequest?.call(request.instruction, request.attachments);
+      if (!current()) return;
       PairviAiPlan? plan;
-      if (request.cloud) {
+      if (request.cloud && cachedDakPlan == null) {
         // Validate the bounded payload before prompting or reserving usage.
         PairviAiClient.requestBody(
           request.instruction,
@@ -740,7 +838,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           form: widget.form,
           eventKind: widget.eventKind,
         );
-        final policy = turn.executionPolicy ?? request.policy ??
+        final policy =
+            turn.executionPolicy ??
+            request.policy ??
             await PairviAiPolicySettings.read(store: widget.settingsStore);
         if (!current()) return;
         turn.executionPolicy = policy;
@@ -751,50 +851,79 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         final customConfigs = <PairviAiProvider, PairviCustomAiConfig>{};
         final textReviewers = <PairviAiProvider>[];
         String labelFor(PairviAiProvider p) => customConfigs.containsKey(p)
-            ? '${p.label} · ${customConfigs[p]!.name}' : p.labelFor(request.attachments);
+            ? '${p.label} · ${customConfigs[p]!.name}'
+            : p.labelFor(request.attachments);
         bool stopFurther = false;
         ChatGptPlanSelection? chatGptSelection;
         Future<String?> keyFor(PairviAiProvider provider) async {
           if (provider == PairviAiProvider.chatgpt) {
-            chatGptSelection = await ChatGptPlanSelection.read(store: widget.settingsStore);
+            chatGptSelection = await ChatGptPlanSelection.read(
+              store: widget.settingsStore,
+            );
             // Non-secret registration ID, not an API key or access token.
             return chatGptSelection?.id;
           }
           final alternate = provider.alternative;
           return alternate == null
               ? PairviAiSettings.readKey(store: widget.settingsStore)
-              : PairviFallbackSettings.read(alternate, store: widget.settingsStore);
+              : PairviFallbackSettings.read(
+                  alternate,
+                  store: widget.settingsStore,
+                );
         }
-        Future<PairviAiPlan> invoke(PairviAiProvider provider, String key) async {
+
+        Future<PairviAiPlan> invoke(
+          PairviAiProvider provider,
+          String key,
+        ) async {
           final alternate = provider.alternative;
           token.throwIfCancelled();
           if (provider == PairviAiProvider.chatgpt) {
             final selected = chatGptSelection;
             if (selected == null || selected.id != key) {
-              throw const PairviAiException('ChatGPT चयन बदल गया है।',
-                code: PairviAiErrorCode.settingsChanged);
+              throw const PairviAiException(
+                'ChatGPT चयन बदल गया है।',
+                code: PairviAiErrorCode.settingsChanged,
+              );
             }
-            return (widget.chatGptService ?? ChatGptPlanService.instance).propose(
-              selection: selected, instruction: request.instruction,
-              attachments: request.attachments, history: request.history,
-              cancellation: token, caseOnly: widget.caseOnly, form: widget.form,
-              eventKind: widget.eventKind, store: widget.settingsStore,
-            );
+            return (widget.chatGptService ?? ChatGptPlanService.instance)
+                .propose(
+                  selection: selected,
+                  instruction: request.instruction,
+                  attachments: request.attachments,
+                  history: request.history,
+                  cancellation: token,
+                  caseOnly: widget.caseOnly,
+                  form: widget.form,
+                  eventKind: widget.eventKind,
+                  store: widget.settingsStore,
+                );
           }
           if (alternate == null) {
             return PairviAiClient.propose(
-              apiKey: key, instruction: request.instruction,
-              attachments: request.attachments, history: request.history,
-              cancellation: token, caseOnly: widget.caseOnly, form: widget.form,
-              eventKind: widget.eventKind, store: widget.settingsStore,
+              apiKey: key,
+              instruction: request.instruction,
+              attachments: request.attachments,
+              history: request.history,
+              cancellation: token,
+              caseOnly: widget.caseOnly,
+              form: widget.form,
+              eventKind: widget.eventKind,
+              store: widget.settingsStore,
               transport: widget.transport,
             );
           }
           return PairviFallbackClient.propose(
-            provider: alternate, apiKey: key, instruction: request.instruction,
-            attachments: request.attachments, history: request.history,
-            cancellation: token, caseOnly: widget.caseOnly, form: widget.form,
-            eventKind: widget.eventKind, store: widget.settingsStore,
+            provider: alternate,
+            apiKey: key,
+            instruction: request.instruction,
+            attachments: request.attachments,
+            history: request.history,
+            cancellation: token,
+            caseOnly: widget.caseOnly,
+            form: widget.form,
+            eventKind: widget.eventKind,
+            store: widget.settingsStore,
             transport: widget.transport,
             expectedCustom: customConfigs[provider],
           );
@@ -806,11 +935,17 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         for (final provider in policy.providers) {
           if (!current()) return;
           if (provider.isCustom) {
-            final config = await PairviFallbackSettings.readCustom(provider.alternative!, store: widget.settingsStore);
+            final config = await PairviFallbackSettings.readCustom(
+              provider.alternative!,
+              store: widget.settingsStore,
+            );
             if (!current()) return;
             if (config == null) {
               notes.add('${provider.label}: सेटिंग नहीं है।');
-              failure ??= const PairviAiException('Custom AI की सेटिंग जोड़ें।', code: PairviAiErrorCode.missingKey);
+              failure ??= const PairviAiException(
+                'Custom AI की सेटिंग जोड़ें।',
+                code: PairviAiErrorCode.missingKey,
+              );
               continue;
             }
             customConfigs[provider] = config;
@@ -819,7 +954,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 textReviewers.add(provider);
               } else {
                 notes.add('${labelFor(provider)}: केवल टेक्स्ट समर्थित है।');
-                failure ??= const PairviAiException('चुना Custom AI केवल टेक्स्ट के लिए है।', code: PairviAiErrorCode.requestRejected);
+                failure ??= const PairviAiException(
+                  'चुना Custom AI केवल टेक्स्ट के लिए है।',
+                  code: PairviAiErrorCode.requestRejected,
+                );
               }
               continue;
             }
@@ -827,8 +965,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           final label = labelFor(provider);
           if (!provider.supports(request.attachments)) {
             notes.add('$label: दस्तावेज़ की सीमा समर्थित नहीं।');
-            failure ??= const PairviAiException('चुना AI इस दस्तावेज़ को नहीं पढ़ सकता।',
-              code: PairviAiErrorCode.requestRejected);
+            failure ??= const PairviAiException(
+              'चुना AI इस दस्तावेज़ को नहीं पढ़ सकता।',
+              code: PairviAiErrorCode.requestRejected,
+            );
             continue;
           }
           final key = customConfigs[provider]?.apiKey ?? await keyFor(provider);
@@ -838,26 +978,41 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 ? 'ChatGPT सेटिंग्स में अकाउंट और मॉडल जाँचकर सुरक्षित करें।'
                 : 'चुने AI की API Key सुरक्षित करें।';
             notes.add('$label: $message');
-            failure ??= PairviAiException(message, code: PairviAiErrorCode.missingKey);
+            failure ??= PairviAiException(
+              message,
+              code: PairviAiErrorCode.missingKey,
+            );
             continue;
           }
           configured[provider] = key;
         }
         if (configured.isEmpty) {
-          throw failure ?? const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
+          throw failure ??
+              const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
         }
-        if (!await _confirmCloudSend(request, policy, configured.keys.toList(), customConfigs, textReviewers, chatGptSelection)) {
-          if (current()) setState(() {
-            turn.status = _TurnStatus.stopped;
-            turn.message = 'भेजना रद्द किया गया।';
-          });
+        if (!await _confirmCloudSend(
+          request,
+          policy,
+          configured.keys.toList(),
+          customConfigs,
+          textReviewers,
+          chatGptSelection,
+        )) {
+          if (current())
+            setState(() {
+              turn.status = _TurnStatus.stopped;
+              turn.message = 'भेजना रद्द किया गया।';
+            });
           return;
         }
         if (!current()) return;
         if (combined && policy.parallel) {
           setState(() => turn.providerLabel = 'Parallel Combined AI');
-          final outcomes = await PairviAiParallel.run(configured.entries.toList(),
-              (entry) => invoke(entry.key, entry.value), active: current);
+          final outcomes = await PairviAiParallel.run(
+            configured.entries.toList(),
+            (entry) => invoke(entry.key, entry.value),
+            active: current,
+          );
           if (!current()) return;
           for (final outcome in outcomes) {
             final provider = outcome.item.key;
@@ -873,45 +1028,51 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             }
           }
         } else {
-        for (final entry in configured.entries) {
-          if (!current()) return;
-          final provider = entry.key;
-          final key = entry.value;
-          final label = labelFor(provider);
-          setState(() => turn.providerLabel = label);
-          try {
-            final value = await invoke(provider, key);
+          for (final entry in configured.entries) {
             if (!current()) return;
-            results.add(PairviProviderResult(provider, value));
-            notes.add('$label: परिणाम प्राप्त।');
-            if (!combined) { plan = value; break; }
-          } on PairviAiException catch (e) {
-            if (!current()) return;
-            failure = e;
-            notes.add('$label: ${e.message}');
-            if (e.code == PairviAiErrorCode.cancelled ||
-                e.code == PairviAiErrorCode.localLimit ||
-                e.code == PairviAiErrorCode.storage ||
-                e.code == PairviAiErrorCode.settingsChanged) {
-              stopFurther = true;
-              if (results.isEmpty) rethrow;
-              break;
+            final provider = entry.key;
+            final key = entry.value;
+            final label = labelFor(provider);
+            setState(() => turn.providerLabel = label);
+            try {
+              final value = await invoke(provider, key);
+              if (!current()) return;
+              results.add(PairviProviderResult(provider, value));
+              notes.add('$label: परिणाम प्राप्त।');
+              if (!combined) {
+                plan = value;
+                break;
+              }
+            } on PairviAiException catch (e) {
+              if (!current()) return;
+              failure = e;
+              notes.add('$label: ${e.message}');
+              if (e.code == PairviAiErrorCode.cancelled ||
+                  e.code == PairviAiErrorCode.localLimit ||
+                  e.code == PairviAiErrorCode.storage ||
+                  e.code == PairviAiErrorCode.settingsChanged) {
+                stopFurther = true;
+                if (results.isEmpty) rethrow;
+                break;
+              }
+              // A safety block or invalid/rejected payload must not trigger an
+              // automatic reroute. Combined providers were explicitly chosen,
+              // but stop the remaining calls on these failures as well.
+              if (!PairviFallbackSettings.eligible(e.code)) {
+                stopFurther = true;
+                if (results.isEmpty) rethrow;
+                break;
+              }
+              if (policy.mode == PairviAiMode.single) rethrow;
             }
-            // A safety block or invalid/rejected payload must not trigger an
-            // automatic reroute. Combined providers were explicitly chosen,
-            // but stop the remaining calls on these failures as well.
-            if (!PairviFallbackSettings.eligible(e.code)) {
-              stopFurther = true;
-              if (results.isEmpty) rethrow;
-              break;
-            }
-            if (policy.mode == PairviAiMode.single) rethrow;
           }
-        }
         }
         if (combined && results.isNotEmpty) {
           var fusion = PairviAiFusion.combine(results, form: widget.form);
-          if (!stopFurther && policy.deepVerify && fusion.hasConflict && current()) {
+          if (!stopFurther &&
+              policy.deepVerify &&
+              fusion.hasConflict &&
+              current()) {
             // An independent second read of one already selected successful
             // source. Do not send previous proposals or add a second vote.
             final verifier = results.first.provider;
@@ -926,13 +1087,19 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 // Keep both passes visible if they differ. Rechecking cannot
                 // silently erase an original conflicting field or give two votes.
                 final comparison = PairviAiFusion.compareRecheck(
-                  results[index].plan, verified, form: widget.form);
-                notes.add('${verifier.label}: अतिरिक्त जाँच — ${comparison ? "पहले परिणाम के समान" : "अलग परिणाम; मूल प्रस्तावों की पुष्टि जरूरी"}।');
+                  results[index].plan,
+                  verified,
+                  form: widget.form,
+                );
+                notes.add(
+                  '${verifier.label}: अतिरिक्त जाँच — ${comparison ? "पहले परिणाम के समान" : "अलग परिणाम; मूल प्रस्तावों की पुष्टि जरूरी"}।',
+                );
                 turn.recheck = PairviProviderResult(verifier, verified);
               } on PairviAiException catch (e) {
                 if (!current()) return;
                 notes.add('अतिरिक्त जाँच: ${e.message}');
-                if (!PairviFallbackSettings.eligible(e.code)) stopFurther = true;
+                if (!PairviFallbackSettings.eligible(e.code))
+                  stopFurther = true;
               }
             } else {
               notes.add('अतिरिक्त जाँच नहीं भेजी गई।');
@@ -943,29 +1110,51 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           if (!stopFurther && textReviewers.isNotEmpty && current()) {
             final reviewText = PairviAiFusion.reviewInstruction(fusion.plan);
             if (reviewText == null) {
-              notes.add('टेक्स्ट समीक्षा: पर्याप्त या सीमा के भीतर जानकारी नहीं।');
+              notes.add(
+                'टेक्स्ट समीक्षा: पर्याप्त या सीमा के भीतर जानकारी नहीं।',
+              );
             } else {
               Future<PairviAiPlan> review(PairviAiProvider p) {
                 final config = customConfigs[p]!;
-                return PairviFallbackClient.propose(provider: p.alternative!,
-                  apiKey: config.apiKey, expectedCustom: config,
-                  instruction: reviewText, caseOnly: true, form: widget.form,
-                  eventKind: widget.eventKind, cancellation: token,
-                  store: widget.settingsStore, transport: widget.transport);
+                return PairviFallbackClient.propose(
+                  provider: p.alternative!,
+                  apiKey: config.apiKey,
+                  expectedCustom: config,
+                  instruction: reviewText,
+                  caseOnly: true,
+                  form: widget.form,
+                  eventKind: widget.eventKind,
+                  cancellation: token,
+                  store: widget.settingsStore,
+                  transport: widget.transport,
+                );
               }
+
               void recordReview(PairviAiProvider p, PairviAiPlan checked) {
-                final same = PairviAiFusion.agreesWithTextReview(fusion.plan, checked);
-                notes.add('${labelFor(p)}: टेक्स्ट समीक्षा — ${same ? "समान जानकारी" : "अंतर मिला; मूल दस्तावेज़ से पुष्टि करें"}। स्वतंत्र प्रमाण नहीं।');
+                final same = PairviAiFusion.agreesWithTextReview(
+                  fusion.plan,
+                  checked,
+                );
+                notes.add(
+                  '${labelFor(p)}: टेक्स्ट समीक्षा — ${same ? "समान जानकारी" : "अंतर मिला; मूल दस्तावेज़ से पुष्टि करें"}। स्वतंत्र प्रमाण नहीं।',
+                );
               }
+
               setState(() => turn.providerLabel = 'Text Verification');
               if (policy.parallel) {
-                final reviewed = await PairviAiParallel.run(textReviewers, review, active: current);
+                final reviewed = await PairviAiParallel.run(
+                  textReviewers,
+                  review,
+                  active: current,
+                );
                 if (!current()) return;
                 for (final outcome in reviewed) {
                   if (outcome.plan != null) {
                     recordReview(outcome.item, outcome.plan!);
                   } else if (outcome.error != null) {
-                    notes.add('${labelFor(outcome.item)}: समीक्षा असफल — ${outcome.error!.message}');
+                    notes.add(
+                      '${labelFor(outcome.item)}: समीक्षा असफल — ${outcome.error!.message}',
+                    );
                   }
                 }
               } else {
@@ -987,17 +1176,38 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           fusion = PairviAiFusion.combine(results, form: widget.form);
           turn.fusion = fusion;
           plan = fusion.plan;
-          turn.providerLabel = '${policy.parallel ? "Parallel" : "Sequential"} संयुक्त AI · ${results.length}/${configured.length}';
+          turn.providerLabel =
+              '${policy.parallel ? "Parallel" : "Sequential"} संयुक्त AI · ${results.length}/${configured.length}';
         }
         turn.providerNotes = List.unmodifiable(notes);
         turn.sourceResults = List.unmodifiable(results);
         if (plan == null) {
-          throw failure ?? const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
+          throw failure ??
+              const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
         }
       } else {
-        plan = request.localPlan;
+        plan = cachedDakPlan ?? request.localPlan;
       }
       if (!current()) return;
+      if (widget.onDakPlan != null &&
+          plan != null &&
+          (plan.action == PairviAiAction.caseDraft ||
+              plan.action == PairviAiAction.unsupported)) {
+        if (plan.action == PairviAiAction.unsupported) {
+          plan = const PairviAiPlan(PairviAiAction.caseDraft);
+        }
+        turn.plan = plan;
+        await widget.onDakPlan!(plan, request.instruction, request.attachments);
+        if (!current()) return;
+        Navigator.pop(
+          context,
+          PairviAiScreenResult(
+            plan,
+            attachments: List.unmodifiable(request.attachments),
+          ),
+        );
+        return;
+      }
       setState(() {
         turn.plan = plan;
         turn.status = _TurnStatus.complete;
@@ -1016,6 +1226,19 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               ? _TurnStatus.stopped
               : _TurnStatus.failed;
           turn.message = e.message;
+        });
+    } on StateError catch (error) {
+      if (current())
+        setState(() {
+          turn.status = _TurnStatus.failed;
+          turn.message =
+              '${error.message} ड्राफ्ट सुरक्षित करने के लिए फिर प्रयास करें।';
+        });
+    } on FormatException catch (error) {
+      if (current())
+        setState(() {
+          turn.status = _TurnStatus.failed;
+          turn.message = error.message;
         });
     } catch (_) {
       if (current())
@@ -1109,6 +1332,12 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
   }
 
   Future<void> _review(_AiTurn turn, int index, PairviAiCase item) async {
+    if (widget.onDakPlan != null) {
+      // A failed durable collection still owns the whole plan. Never fall
+      // back to the legacy single-selection pop and lose its siblings.
+      await _run(turn);
+      return;
+    }
     final fields = item.fields
         .where(
           (v) =>
@@ -1251,8 +1480,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                         cloud: turn.request.cloud,
                         sourceLabels: Map.unmodifiable({
                           for (final i in selectedFields)
-                            if (fields[i].page > 0) fields[i].page:
-                                _sourceLabel(turn.request.attachments, fields[i].page),
+                            if (fields[i].page > 0)
+                              fields[i].page: _sourceLabel(
+                                turn.request.attachments,
+                                fields[i].page,
+                              ),
                         }),
                       ),
                     )
@@ -1303,9 +1535,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 4),
-          const Text(
-            'लिखें, बोलें या फोटो / PDF जोड़ें।',
-          ),
+          const Text('लिखें, बोलें या फोटो / PDF जोड़ें।'),
           const SizedBox(height: 8),
         ],
         if (widget.aiContext != null || widget.caseOnly)
@@ -1474,10 +1704,12 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 size: 18,
               ),
               const SizedBox(width: 6),
-              Flexible(child: Text(
-                turn.request.cloud ? turn.providerLabel : 'फोन पर',
-                style: Theme.of(context).textTheme.labelLarge,
-              )),
+              Flexible(
+                child: Text(
+                  turn.request.cloud ? turn.providerLabel : 'फोन पर',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
               if (turn.request.history.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 const Flexible(child: Text('पिछले संदर्भ के साथ')),
@@ -1495,16 +1727,28 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Semantics(liveRegion: true, child: SelectableText(turn.message)),
+                Semantics(
+                  liveRegion: true,
+                  child: SelectableText(turn.message),
+                ),
                 if (turn.providerNotes.isNotEmpty)
-                  ExpansionTile(title: const Text('AI परिणाम और जाँच'),
-                    children: [for (final note in turn.providerNotes)
-                      Padding(padding: const EdgeInsets.all(8), child: Text(note))]),
+                  ExpansionTile(
+                    title: const Text('AI परिणाम और जाँच'),
+                    children: [
+                      for (final note in turn.providerNotes)
+                        Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Text(note),
+                        ),
+                    ],
+                  ),
                 if (turn.message.trim().isNotEmpty)
                   TextButton.icon(
                     key: ValueKey('pairvi-ai-copy-${turn.id}'),
                     onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: turn.message));
+                      await Clipboard.setData(
+                        ClipboardData(text: turn.message),
+                      );
                       if (!mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('उत्तर कॉपी हो गया')),
@@ -1560,7 +1804,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 ),
               ),
             ),
-          if (turn.request.cloud &&
+          if ((turn.request.cloud || widget.onDakPlan != null) &&
               (turn.status == _TurnStatus.failed ||
                   turn.status == _TurnStatus.stopped))
             Align(
@@ -1580,12 +1824,18 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
   Future<void> _chooseRequestPolicy() async {
     if (_disabled) return;
     try {
-      final initial = _nextPolicy ?? await PairviAiPolicySettings.read(store: widget.settingsStore);
+      final initial =
+          _nextPolicy ??
+          await PairviAiPolicySettings.read(store: widget.settingsStore);
       if (!mounted || _disabled) return;
       final selected = await Navigator.of(context).push<PairviAiPolicy>(
-        MaterialPageRoute(builder: (_) => PairviPolicyEditor(
-          initial: initial, persist: false, store: widget.settingsStore,
-        )),
+        MaterialPageRoute(
+          builder: (_) => PairviPolicyEditor(
+            initial: initial,
+            persist: false,
+            store: widget.settingsStore,
+          ),
+        ),
       );
       if (mounted && selected != null) setState(() => _nextPolicy = selected);
     } on PairviAiException catch (e) {
@@ -1605,7 +1855,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_nextPolicy != null)
-                Text('अगला AI अनुरोध: ${_nextPolicy!.mode.label}', style: Theme.of(context).textTheme.bodySmall),
+                Text(
+                  'अगला AI अनुरोध: ${_nextPolicy!.mode.label}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               if (_documents.isNotEmpty)
                 SizedBox(
                   height: 56,
@@ -1735,7 +1988,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         actions: [
           IconButton(
             key: const ValueKey('pairvi-ai-request-mode'),
-            tooltip: _nextPolicy == null ? 'अगले अनुरोध का AI मोड' : _nextPolicy!.mode.label,
+            tooltip: _nextPolicy == null
+                ? 'अगले अनुरोध का AI मोड'
+                : _nextPolicy!.mode.label,
             icon: const Icon(Icons.tune),
             onPressed: _disabled ? null : _chooseRequestPolicy,
           ),
@@ -1766,8 +2021,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               enabled: !_disabled,
               onSelected: (value) {
                 if (value == 'chatgpt.conversation') {
-                  Navigator.of(context).push<void>(MaterialPageRoute(
-                    builder: (_) => const ChatGptConversationScreen()));
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const ChatGptConversationScreen(),
+                    ),
+                  );
                 } else {
                   _quickAction(value);
                 }

@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:crypto/crypto.dart' as digest;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../database/database_helper.dart';
 import '../database/dak_repository.dart';
 import '../models/dak_record.dart';
+import '../models/dak_intake.dart';
 import '../database/gd_repository.dart';
 import '../models/gd_report.dart';
 import '../models/witness_event.dart';
@@ -34,10 +36,18 @@ class FullBackup {
     'dak_records',
     'dak_attachments',
     'dak_sequences',
+    'dak_intake_batches',
+    'dak_intake_sources',
+    'dak_intake_drafts',
     'gd_reports',
     'gd_report_items',
     AuditTrailService.tableName,
   ];
+  static bool _attachmentTable(String table) =>
+      table == 'case_attachments' ||
+      table == 'dak_attachments' ||
+      table == 'dak_intake_sources';
+
   static const _maxPayloadBytes = 64 * 1024 * 1024;
   static const _maxAttachmentBytes = BackupManifest.maxAttachmentBytes;
   static const _iterations = 600000;
@@ -142,7 +152,7 @@ class FullBackup {
                 firstRow = false;
                 final row = Map<String, dynamic>.from(sourceRow);
 
-                if (table == 'case_attachments' || table == 'dak_attachments') {
+                if (_attachmentTable(table)) {
                   final path = (row.remove('file_path') ?? '').toString();
                   row.remove('storage_kind');
                   row.remove('vault_id');
@@ -335,7 +345,7 @@ class FullBackup {
           table,
           orderBy: table == AuditTrailService.tableName ? 'id ASC' : null,
         )).map((row) => Map<String, dynamic>.from(row)).toList();
-        if (table == 'case_attachments' || table == 'dak_attachments') {
+        if (_attachmentTable(table)) {
           for (final row in rows) {
             final path = (row.remove('file_path') ?? '').toString();
             if (path.isEmpty) {
@@ -570,6 +580,160 @@ class FullBackup {
     }
   }
 
+  /// Durable AI work is part of the backup, including original documents.
+  /// All page links use preserved source row IDs; vault paths are recreated.
+  static void validateDakIntakeBackupRows(
+    Map<String, List<Map<String, dynamic>>> tables,
+    Set<int> caseIds,
+  ) {
+    const invalid = FormatException(
+      'बैकअप में डाक ड्राफ्ट या मूल स्रोत अमान्य है।',
+    );
+    bool validTime(Object? value) =>
+        value is String && DateTime.tryParse(value) != null;
+    bool validHash(Object? value) =>
+        value is String && RegExp(r'^[a-f0-9]{64}$').hasMatch(value);
+    final batches = <int>{};
+    for (final row in tables['dak_intake_batches'] ?? const []) {
+      final id = row['id'];
+      final text = row['input_text'];
+      final error = row['error'];
+      if (id is! int ||
+          id <= 0 ||
+          !batches.add(id) ||
+          text is! String ||
+          text.length > 30000 ||
+          error is! String ||
+          error.length > 30000 ||
+          !validTime(row['created_at_utc']) ||
+          !validTime(row['updated_at_utc'])) {
+        throw invalid;
+      }
+    }
+    final sources = <int, ({int batch, List<int> pages})>{};
+    final fingerprints = <String>{};
+    for (final row in tables['dak_intake_sources'] ?? const []) {
+      final id = row['id'];
+      final batch = row['batch_id'];
+      final name = row['file_name'];
+      final type = row['file_type'];
+      final mime = row['mime_type'];
+      final encodedPages = row['original_pages_json'];
+      final content = row['content'];
+      if (id is! int ||
+          id <= 0 ||
+          sources.containsKey(id) ||
+          batch is! int ||
+          !batches.contains(batch) ||
+          name is! String ||
+          name.trim().isEmpty ||
+          name.length > 255 ||
+          name.contains('/') ||
+          name.contains(r'\') ||
+          !const {'image', 'pdf'}.contains(type) ||
+          (type == 'pdf'
+              ? mime != 'application/pdf'
+              : !const {'image/jpeg', 'image/png'}.contains(mime)) ||
+          encodedPages is! String ||
+          encodedPages.length > 20000 ||
+          content is! String ||
+          !validHash(row['fingerprint']) ||
+          !fingerprints.add('$batch:${row['fingerprint']}')) {
+        throw invalid;
+      }
+      try {
+        final rawPages = jsonDecode(encodedPages);
+        if (rawPages is! List ||
+            rawPages.isEmpty ||
+            rawPages.length > 20 ||
+            rawPages.any((page) => page is! int || page < 1 || page > 100000) ||
+            rawPages.toSet().length != rawPages.length ||
+            (type == 'image' && rawPages.length != 1))
+          throw invalid;
+        final pages = List<int>.from(rawPages);
+        final bytes = base64Decode(content);
+        if (bytes.isEmpty ||
+            bytes.length > _maxAttachmentBytes ||
+            digest.sha256.convert([
+                  ...bytes,
+                  ...utf8.encode(jsonEncode(pages)),
+                ]).toString() !=
+                row['fingerprint'])
+          throw invalid;
+        sources[id] = (batch: batch, pages: pages);
+      } on FormatException {
+        rethrow;
+      } catch (_) {
+        throw invalid;
+      }
+    }
+    final draftIds = <int>{};
+    fingerprints.clear();
+    for (final row in tables['dak_intake_drafts'] ?? const []) {
+      final id = row['id'];
+      final batch = row['batch_id'];
+      final saved = row['saved_dak_id'];
+      final error = row['error'];
+      if (id is! int ||
+          id <= 0 ||
+          !draftIds.add(id) ||
+          batch is! int ||
+          !batches.contains(batch) ||
+          !const {0, 1}.contains(row['reviewed']) ||
+          (saved != null &&
+              (saved is! int || saved <= 0 || row['reviewed'] != 1)) ||
+          error is! String ||
+          error.length > 30000 ||
+          !validTime(row['updated_at_utc']) ||
+          !validHash(row['fingerprint']) ||
+          !fingerprints.add('$batch:${row['fingerprint']}'))
+        throw invalid;
+      for (final key in [
+        'candidate_json',
+        'record_json',
+        'source_pages_json',
+      ]) {
+        final value = row[key];
+        if (value is! String || value.length > 2 * 1024 * 1024) throw invalid;
+      }
+      try {
+        final rawMapping = jsonDecode(row['source_pages_json'] as String);
+        if (rawMapping is! Map ||
+            rawMapping.keys.any(
+              (key) =>
+                  key is! String ||
+                  int.tryParse(key) == null ||
+                  '${int.parse(key)}' != key,
+            )) {
+          throw invalid;
+        }
+        final draft = DakIntakeDraft.fromMap(row);
+        draft.record.validate();
+        if (draft.record.id != null ||
+            draft.record.serialNumber.isNotEmpty ||
+            (draft.record.caseId != null &&
+                !caseIds.contains(draft.record.caseId))) {
+          throw invalid;
+        }
+        for (final entry in draft.sourcePages.entries) {
+          final source = sources[entry.key];
+          if (source == null ||
+              source.batch != batch ||
+              entry.value.isEmpty ||
+              entry.value.toSet().length != entry.value.length ||
+              entry.value.any((page) => !source.pages.contains(page)))
+            throw invalid;
+        }
+        // saved_dak_id is a historical idempotency marker. A user may have
+        // deleted that live record; restoring must not turn it into a new draft.
+      } on FormatException {
+        rethrow;
+      } catch (_) {
+        throw invalid;
+      }
+    }
+  }
+
   /// GD history is validated before any restored ciphertext or SQL writes.
   /// Null live DAK links are valid; immutable source identity/text must remain.
   static void validateGdBackupRows(
@@ -670,6 +834,17 @@ class FullBackup {
       throw const FormatException('बैकअप डेटा अमान्य है।');
     }
     final rawTables = decoded['tables'] as Map;
+    const intakeTables = [
+      'dak_intake_batches',
+      'dak_intake_sources',
+      'dak_intake_drafts',
+    ];
+    if (intakeTables.any((table) => rawTables[table] != null) &&
+        intakeTables.any((table) => rawTables[table] is! List)) {
+      throw const FormatException(
+        'बैकअप में डाक ड्राफ्ट और स्रोत की सभी सूचियाँ आवश्यक हैं।',
+      );
+    }
     if ((rawTables['gd_reports'] != null ||
             rawTables['gd_report_items'] != null) &&
         (rawTables['gd_reports'] is! List ||
@@ -689,6 +864,7 @@ class FullBackup {
           table != 'dak_records' &&
           table != 'dak_attachments' &&
           table != 'dak_sequences' &&
+          !table.startsWith('dak_intake_') &&
           table != 'gd_reports' &&
           table != 'gd_report_items' &&
           (payloadVersion == 2 || table != AuditTrailService.tableName),
@@ -753,6 +929,7 @@ class FullBackup {
       }
     }
     validateDakBackupRows(rowsByTable, caseIds);
+    validateDakIntakeBackupRows(rowsByTable, caseIds);
     validateGdBackupRows(rowsByTable);
 
     final witnessHearings = <int, int>{
@@ -830,6 +1007,7 @@ class FullBackup {
     final attachmentRows = [
       ...rowsByTable['case_attachments']!,
       ...rowsByTable['dak_attachments']!,
+      ...rowsByTable['dak_intake_sources']!,
     ];
     for (final row in attachmentRows) {
       final encoded = row.remove('content');
@@ -877,14 +1055,14 @@ class FullBackup {
       for (final table in _tables) {
         for (final row in rowsByTable[table]!) {
           await txn.insert(table, row);
-          if (table == 'case_attachments' || table == 'dak_attachments') {
+          if (_attachmentTable(table)) {
             await helper.commitStagedAttachmentJournal(
               txn,
               vaultId: (row['vault_id'] ?? '').toString(),
               filePath: (row['file_path'] ?? '').toString(),
               fileName: (row['file_name'] ?? '').toString(),
               fileType: (row['file_type'] ?? 'image').toString(),
-              caseId: table == 'dak_attachments' ? 0 : row['case_id'] as int,
+              caseId: table == 'case_attachments' ? row['case_id'] as int : 0,
             );
           }
         }
@@ -897,6 +1075,7 @@ class FullBackup {
         details: {
           'case_count': rowsByTable['cases']!.length,
           'dak_count': rowsByTable['dak_records']!.length,
+          'dak_draft_count': rowsByTable['dak_intake_drafts']!.length,
           'gd_report_count': rowsByTable['gd_reports']!.length,
         },
       );
@@ -951,6 +1130,18 @@ class FullBackup {
       if ((dakIssues.single['count'] as num).toInt() != 0 ||
           (dakCaseIssues.single['count'] as num).toInt() != 0) {
         throw StateError('Restore के बाद डाक लिंक सत्यापित नहीं हुए।');
+      }
+      for (final table in ['dak_intake_sources', 'dak_intake_drafts']) {
+        final issues = await txn.rawQuery(
+          'SELECT COUNT(*) AS count FROM $table child '
+          'LEFT JOIN dak_intake_batches parent ON parent.id = child.batch_id '
+          'WHERE parent.id IS NULL',
+        );
+        if ((issues.single['count'] as num).toInt() != 0) {
+          throw StateError(
+            'Restore के बाद डाक ड्राफ्ट के स्रोत सत्यापित नहीं हुए।',
+          );
+        }
       }
       final gdIssues = await txn.rawQuery(
         'SELECT COUNT(*) AS count FROM gd_report_items item '

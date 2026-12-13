@@ -7,6 +7,7 @@ import '../services/audit_trail_service.dart';
 import '../utils/constants.dart';
 import 'database_helper.dart';
 import 'gd_repository.dart';
+import 'dak_intake_repository.dart';
 
 /// All DAK writes share the register's SQLCipher connection and audit chain.
 /// Files use the existing durable vault journal, never public file paths.
@@ -18,6 +19,8 @@ class DakRepository {
   static const tableSequences = 'dak_sequences';
   static const informationColumnDefinition =
       "TEXT NOT NULL DEFAULT '' CHECK(length(information_text) <= 20000)";
+  static const sourceTextColumnDefinition =
+      "TEXT NOT NULL DEFAULT '' CHECK(length(source_text) <= 200000)";
 
   static const createRecordsSql = '''
     CREATE TABLE IF NOT EXISTS dak_records (
@@ -31,6 +34,7 @@ class DakRepository {
       case_id INTEGER,
       notes TEXT NOT NULL DEFAULT '',
       information_text TEXT NOT NULL DEFAULT '' CHECK(length(information_text) <= 20000),
+      source_text TEXT NOT NULL DEFAULT '' CHECK(length(source_text) <= 200000),
       reminder_at_utc TEXT,
       created_at_utc TEXT NOT NULL,
       updated_at_utc TEXT NOT NULL,
@@ -77,6 +81,8 @@ class DakRepository {
   Future<int> save(
     DakRecord record, {
     List<AttachmentItem> stagedAttachments = const [],
+    int? intakeDraftId,
+    String? intakeDraftVersion,
   }) async {
     // Freeze caller-owned drafts before asynchronous vault checks.
     record = record.copyWith(fields: Map<String, String>.of(record.fields));
@@ -97,6 +103,22 @@ class DakRepository {
     }
     final db = await DatabaseHelper.instance.database;
     return db.transaction((txn) async {
+      if (intakeDraftId != null) {
+        final drafts = await txn.query(
+          DakIntakeRepository.tableDrafts,
+          where: 'id = ?',
+          whereArgs: [intakeDraftId],
+        );
+        if (record.id != null ||
+            drafts.length != 1 ||
+            drafts.single['saved_dak_id'] != null ||
+            drafts.single['reviewed'] != 1 ||
+            drafts.single['updated_at_utc'] != intakeDraftVersion) {
+          throw StateError(
+            'ड्राफ्ट बदल चुका है या पहले सुरक्षित हो चुका है। सूची दोबारा खोलें।',
+          );
+        }
+      }
       final now = DateTime.now().toUtc().toIso8601String();
       DakRecord? previous;
       if (record.id != null) {
@@ -229,6 +251,18 @@ class DakRepository {
           if (record.caseId != previous?.caseId) 'case_link_changed': true,
         },
       );
+      if (intakeDraftId != null) {
+        final changed = await txn.rawUpdate(DakIntakeRepository.markSavedSql, [
+          id,
+          now,
+          intakeDraftId,
+          intakeDraftVersion,
+        ]);
+        if (changed != 1)
+          throw StateError(
+            'ड्राफ्ट का Save परिणाम सुरक्षित नहीं हुआ। फिर प्रयास करें।',
+          );
+      }
       return id;
     });
   }
