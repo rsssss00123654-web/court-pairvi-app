@@ -2647,7 +2647,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   )).toList(),
             ),
             const SizedBox(height: 6),
-            _field(_remarksCtrl, 'पैरवी की टिप्पणी', maxLines: 3),
+            _field(_remarksCtrl, 'पैरवी की टिप्पणी', maxLines: 9),
 
             // The eight officer-proforma fields have their own top-level
             // section, as before the nested expansion regression.
