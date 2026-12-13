@@ -68,6 +68,7 @@ class DakFormScreen extends StatefulWidget {
     this.draftReview = false,
     this.originalSourceText = '',
     this.originalSources = const [],
+    this.originalSourcePages = const {},
     this.onRetainDraft,
     required this.onDataChanged,
   });
@@ -77,6 +78,7 @@ class DakFormScreen extends StatefulWidget {
   final bool draftReview;
   final String originalSourceText;
   final List<DakIntakeSource> originalSources;
+  final Map<int, List<int>> originalSourcePages;
   final Future<void> Function(DakRecord)? onRetainDraft;
   final VoidCallback onDataChanged;
   @override
@@ -708,7 +710,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     }
   }
 
-  Future<void> _scan(String path, String name, String type) async {
+  Future<void> _scan(String path, String name, String type, {List<int>? fixedPages}) async {
     if (_busy || _committed) return;
     setState(() {
       _busy = true;
@@ -731,7 +733,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         originalFileName: name,
       );
       final selectedPages = type == 'pdf'
-          ? await _selectPdfPages(preview.file)
+          ? (fixedPages ?? await _selectPdfPages(preview.file))
           : null;
       if (!mounted || (type == 'pdf' && selectedPages == null) || _cancelOcr)
         return;
@@ -920,7 +922,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     );
   }
 
-  Future<void> _readPdfText(String path, String name) async {
+  Future<void> _readPdfText(String path, String name, {List<int>? fixedPages}) async {
     if (_busy || _committed) return;
     setState(() {
       _busy = true;
@@ -933,7 +935,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         vaultPath: path,
         originalFileName: name,
       );
-      final selectedPages = await _selectPdfPages(preview.file);
+      final selectedPages = fixedPages ?? await _selectPdfPages(preview.file);
       if (!mounted || selectedPages == null || _cancelOcr) return;
       final draft = await PdfOcrDocument.read(
         preview.file,
@@ -1468,17 +1470,26 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     ListTile(
                       leading: Icon(source.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
                       title: Text(source.name, overflow: TextOverflow.ellipsis),
-                      subtitle: const Text('मूल दस्तावेज़'),
+                      subtitle: Text(source.fileType == 'pdf'
+                        ? 'इस डाक के मूल पृष्ठ: ${(widget.originalSourcePages[source.id] ?? const <int>[]).join(', ')}'
+                        : 'मूल दस्तावेज़'),
                       onTap: _busy ? null : () => showDakAttachment(context,
                         filePath: source.filePath, fileName: source.name, fileType: source.fileType),
                     ),
                     Wrap(spacing: 6, children: [
-                      if (source.fileType == 'pdf')
+                      if (source.fileType == 'pdf' && source.localPagesFor(
+                        widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
                         TextButton(onPressed: _busy ? null : () => _readPdfText(
-                          source.filePath, source.name), child: const Text('स्थानीय पाठ पढ़ें')),
-                      TextButton(onPressed: _busy ? null : () => _scan(
-                        source.filePath, source.name, source.fileType),
-                        child: const Text('अनुमति देकर Cloud OCR')),
+                          source.filePath, source.name, fixedPages: source.localPagesFor(
+                            widget.originalSourcePages[source.id] ?? const [])),
+                          child: const Text('इस डाक का स्थानीय पाठ पढ़ें')),
+                      if (source.fileType != 'pdf' || source.localPagesFor(
+                        widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
+                        TextButton(onPressed: _busy ? null : () => _scan(
+                          source.filePath, source.name, source.fileType,
+                          fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
+                            widget.originalSourcePages[source.id] ?? const []) : null),
+                          child: const Text('अनुमति देकर Cloud OCR')),
                     ]),
                   ])),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)

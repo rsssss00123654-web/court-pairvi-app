@@ -72,6 +72,16 @@ class DakIntakeSource {
   final int id, batchId;
   final String name, filePath, fileType, vaultId, mimeType, fingerprint;
   final List<int> originalPages;
+  /// The retained PDF may contain only a subset of the original pages.
+  /// Convert provenance numbers into 1-based positions in that retained PDF.
+  List<int> localPagesFor(List<int> assigned) {
+    if (assigned.isEmpty || assigned.any((page) => !originalPages.contains(page))) {
+      return const [];
+    }
+    return [for (var i = 0; i < originalPages.length; i++)
+      if (assigned.contains(originalPages[i])) i + 1];
+  }
+
   factory DakIntakeSource.fromMap(Map<String, Object?> row) => DakIntakeSource(
     id: row['id'] as int,
     batchId: row['batch_id'] as int,

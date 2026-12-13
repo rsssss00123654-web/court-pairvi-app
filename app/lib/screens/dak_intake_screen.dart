@@ -493,6 +493,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           onDataChanged: () {},
           draftReview: true,
           originalSourceText: draft.candidate.originalText,
+          originalSourcePages: draft.sourcePages,
           originalSources: [for (final source in _batch!.sources)
             if (draft.sourcePages.containsKey(source.id)) source],
           onRetainDraft: (record) => retain(record),
