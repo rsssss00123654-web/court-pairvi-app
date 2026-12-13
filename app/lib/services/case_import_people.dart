@@ -6,17 +6,19 @@ class ImportedCasePerson {
   const ImportedCasePerson({
     required this.witness, required this.name,
     this.details = const PersonDetails(), this.phone = '', this.role = '',
-    this.examStatus = '', this.testimonyDate = '', this.summonStatus = '', this.custodyStatus = '',
+    this.examStatus = '', this.testimonyDate = '', this.summonStatus = '', this.custodyStatus = '', this.linkedToCaseDate = false,
   });
   final bool witness;
   final String name, phone, role, examStatus, testimonyDate, summonStatus, custodyStatus;
   final PersonDetails details;
+  // Preview provenance only; no extra database column.
+  final bool linkedToCaseDate;
   static String key(String value) => value.toLowerCase().replaceAll(RegExp(r'[\s.,:;।]+'), '');
   String get identityKey => key(name);
   String get reviewText => details.combined(name);
-  ImportedCasePerson withTestimonyDate(String date) => ImportedCasePerson(
+  ImportedCasePerson withTestimonyDate(String date,{bool linked = false}) => ImportedCasePerson(
     witness: witness, name: name, details: details, phone: phone, role: role,
-    examStatus: examStatus, testimonyDate: date, summonStatus:summonStatus,custodyStatus:custodyStatus,
+    examStatus: examStatus, testimonyDate: date, summonStatus:summonStatus,custodyStatus:custodyStatus,linkedToCaseDate:linked,
   );
 
   static List<String>? alignedValues(String source,int count){
@@ -58,7 +60,7 @@ class ImportedCasePerson {
       examStatus:fill(examStatus,const {'परीक्षित','अपरीक्षित','जिरह जारी'}.contains(exam)?exam:''),
       summonStatus:fill(summonStatus,const {'लंबित','समन जारी','तामील','BW जारी','NBW जारी','गवाही पूर्ण'}.contains(summon)?summon:''),
       custodyStatus:fill(custodyStatus,const {'ज़मानत पर','जेल में','फरार / वांछित','हाज़िरी माफ़ी'}.contains(custody)?custody:''),
-      testimonyDate:fill(this.testimonyDate,testimonyDate),
+      testimonyDate:fill(this.testimonyDate,testimonyDate), linkedToCaseDate:linkedToCaseDate,
     );
   }
 
@@ -109,9 +111,9 @@ class ImportedCasePerson {
       final phoneMatch = RegExp(r'(?:मो[०0.]?|मोबाइल|mobile|phone)\s*[:.\-]?\s*([0-9]{10})(?!\d)', caseSensitive: false).firstMatch(raw);
       final phone = phoneMatch?[1] ?? '';
       if (phoneMatch != null) raw = raw.replaceRange(phoneMatch.start, phoneMatch.end, '').trim();
-      final exam = witness && RegExp(r'(?:[-–:]\s*)?(?:गवाही पूर्ण|गवाही हो गई|परीक्षित)\s*$').hasMatch(raw) &&
-          !RegExp(r'अपरीक्षित|अपरिक्षित').hasMatch(raw) ? 'परीक्षित' : '';
-      if (exam.isNotEmpty) raw = raw.replaceFirst(RegExp(r'\s*[-–:]?\s*(गवाही पूर्ण|गवाही हो गई|परीक्षित)\s*$'), '').trim();
+      final exam = witness && RegExp(r'(?:[-–:]\s*)?(?:गवाही पूर्ण|गवाही हो गई|गवाही हुई|गवाही हूई|परीक्षित|परिक्षित)\s*$').hasMatch(raw) &&
+          !RegExp(r'अपरीक्षित|अपरिक्षित|नहीं|नही|न हुई').hasMatch(raw) ? 'परीक्षित' : '';
+      if (exam.isNotEmpty) raw = raw.replaceFirst(RegExp(r'\s*[-–:]?\s*(गवाही पूर्ण|गवाही हो गई|गवाही हुई|गवाही हूई|परीक्षित|परिक्षित)\s*$'), '').trim();
       final roleMatch = RegExp(r'^(?:PW\s*[-.]?\s*\d+|उ[०0.]\s*नि[०0.]|हे[०0.]\s*का[०0.]|का[०0.]|नि[०0.]|कां[०0.]|आरक्षी|उपनिरीक्षक)(?=\s)', caseSensitive: false).firstMatch(raw);
       final role = witness ? roleMatch?.group(0) ?? '' : '';
       if (roleMatch != null && roleMatch.group(0)!.toUpperCase().startsWith('PW')) raw = raw.substring(roleMatch.end).trim();

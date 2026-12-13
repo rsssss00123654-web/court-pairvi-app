@@ -94,7 +94,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
     }
     return ImportedCasePerson(witness:p.witness,name:name,details:PersonDetails.fromMap(values),
       phone:phone,role:values['role']!,examStatus:p.examStatus,testimonyDate:p.testimonyDate,
-      summonStatus:p.summonStatus,custodyStatus:p.custodyStatus);
+      summonStatus:p.summonStatus,custodyStatus:p.custodyStatus,linkedToCaseDate:p.linkedToCaseDate);
   }
   Future<void> _edit(int index) async {
     final row = _rows[index];
@@ -180,9 +180,10 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         final parsed=DateTime.tryParse(raw);
         return parsed!=null && parsed.toIso8601String().substring(0,10)==raw;
       });
-      if(!validDates||
+      final errors=CaseImportMerge.validateFields(values);
+      if(errors.isNotEmpty||!validDates||
          (candidate.cnrNo.isNotEmpty&&!RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(candidate.cnrNo))){
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('पहचान, CNR या तारीख अमान्य है। संशोधन लागू नहीं हुआ।')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('अमान्य जानकारी: ${errors.join(", ")}। संशोधन लागू नहीं हुआ।')));
       }else{
         final matched=choices().where((c)=>c.id==target).firstOrNull;
         final old=matched?.toMap()??const <String,Object?>{};
@@ -192,7 +193,10 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
               if(overridable.contains(k)&&values[k]!=old[k]&&!CaseImportMerge.blank(values[k]))k:old[k],
         };
         setState((){_rows[index]=row.withReview(candidate,
-          [for(var i=0;i<people.length;i++)if(kept.contains(i))people[i]],fields,targetId:target,approved:approved);if(_drafts||CaseImportMerge.validSourceIdentity(candidate)){_selected.add(index);}else{_selected.remove(index);}});
+          [for(var i=0;i<people.length;i++)if(kept.contains(i))
+            if(people[i].linkedToCaseDate&&candidate.nextDate!=row.item.nextDate)
+              people[i].withTestimonyDate('')
+            else people[i]],fields,targetId:target,approved:approved);if(_drafts||CaseImportMerge.validSourceIdentity(candidate)){_selected.add(index);}else{_selected.remove(index);}});
       }
     }
     for(final c in ctrls.values)c.dispose();
@@ -218,7 +222,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         if(map['remarks'].toString().isNotEmpty)fields.add('remarks');
       }
       result.add(r.withReview(CaseModel.fromMap(map),
-        r.people.where((p)=>p.witness?_witnesses:_accused).toList(),
+        r.people.where((p)=>p.witness?_witnesses:_accused).map((p)=>p.linkedToCaseDate&&!fields.contains('next_date')?p.withTestimonyDate(''):p).toList(),
         fields,targetId:r.targetCaseId,approved:r.approvedPrevious,draft:draft));
     }
     Navigator.pop(context,result);

@@ -768,7 +768,7 @@ class CaseSpreadsheetImport {
         }
         if (!_blank(accused)) {
           extra.add('अभियुक्त का मूल विवरण: $accused');
-          // Do not treat a generated caption as a source-supplied case title.
+          if (_blank(get('parties')) && people.any((p)=>!p.witness)) data['parties']='अभियुक्त: ${people.where((p)=>!p.witness).map((p)=>p.name).join(', ')}';
         }
         if (!_blank(witnesses)) {
           extra.add('समस्त गवाहों का मूल विवरण: $witnesses');
@@ -777,9 +777,9 @@ class CaseSpreadsheetImport {
         if (scheduled.isNotEmpty && get('next_date').isNotEmpty) {
           for (final person in scheduled) {
             final matching = people.where((p) => p.witness && p.identityKey == person.identityKey).toList();
-            if (matching.length == 1 && (matching.single.testimonyDate.isEmpty || matching.single.testimonyDate==get('next_date'))) {
+            if (matching.length == 1 && matching.single.testimonyDate.isEmpty) {
               final index = people.indexOf(matching.single);
-              people[index] = matching.single.withTestimonyDate(get('next_date'));
+              people[index] = matching.single.withTestimonyDate(get('next_date'),linked:true);
             } else {
               notes.add('तलब गवाह का स्पष्ट मिलान नहीं मिला; मूल विवरण टिप्पणी में है।');
             }
@@ -791,7 +791,7 @@ class CaseSpreadsheetImport {
         if (!data.containsKey('case_stage')) data['case_stage'] = '';
         if (!data.containsKey('court_name')) data['court_name'] = '';
         if (!data.containsKey('disposal_status')) data['disposal_status'] = '';
-        if (!_blank(get('parties'))) knownFields.add('parties');
+        // Only the original parties column may update an existing case caption.
         final remarks = get('remarks');
         data['remarks'] = [
           if (remarks.isNotEmpty) remarks,

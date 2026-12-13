@@ -181,7 +181,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _cnrCtrl.text = c.cnrNo;
       _mukadmaCtrl.text = c.mukadmaNo;
       _crimeCtrl.text = c.crimeNo;
-      _yearCtrl.text = '${c.year}';
+      _yearCtrl.text = c.year==0?'':'${c.year}';
       _sectionsCtrl.text = c.sections;
       _partiesCtrl.text = c.parties;
       _officerCtrl.text = c.prosecutionOfficer;
@@ -205,7 +205,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         _customCourtCtrl.text = c.courtName;
       }
       _caseStage = AppConstants.stages.contains(c.caseStage) ? c.caseStage : '';
-      _fileCategory = AppConstants.fileCategories.contains(c.fileCategory) ? c.fileCategory : 'General';
+      _fileCategory = AppConstants.fileCategories.contains(c.fileCategory) ? c.fileCategory : '';
       _summonStatus = AppConstants.caseSummonStatuses.contains(c.summonStatus) ? c.summonStatus : '';
       _custodyStatus = AppConstants.custodyOptions.contains(c.custodyStatus) ? c.custodyStatus : '';
       _disposalStatus = AppConstants.disposalOptions.contains(c.disposalStatus) ? c.disposalStatus : '';
@@ -287,7 +287,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final stage = value('caseStage', AppConstants.stages.first);
     _caseStage = stage.isEmpty||AppConstants.stages.contains(stage) ? stage : '';
     final category = value('fileCategory', AppConstants.fileCategories.first);
-    _fileCategory = AppConstants.fileCategories.contains(category) ? category : AppConstants.fileCategories.first;
+    _fileCategory = AppConstants.fileCategories.contains(category) ? category : '';
     final summon = value('summonStatus', AppConstants.caseSummonStatuses.first);
     _summonStatus = summon.isEmpty||AppConstants.caseSummonStatuses.contains(summon) ? summon : '';
     final custody = value('custodyStatus', AppConstants.custodyOptions.first);
@@ -1929,15 +1929,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
     // Collapsed sections may be outside the viewport; required values must
     // still be checked directly, not only through mounted FormFields.
-    if ([_mukadmaCtrl, _crimeCtrl, _yearCtrl, _sectionsCtrl]
-            .any((field) => field.text.trim().isEmpty)) {
+    final partial=widget.existingCase!=null;
+    if ((!partial&&[_mukadmaCtrl,_crimeCtrl,_yearCtrl,_sectionsCtrl]
+            .any((field)=>field.text.trim().isEmpty)) ||
+        (partial&&!CaseRegisterTools.validPartialIdentity(
+          thana:_thanaCtrl.text,crimeNo:_crimeCtrl.text,
+          year:int.tryParse(_yearCtrl.text.trim()),cnr:_cnrCtrl.text))) {
       _showSection(_identityTitle, _identitySectionKey);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('मुकदमे की जानकारी के जरूरी फ़ील्ड भरें।')),
       );
       return;
     }
-    if (_courtName == 'अन्य (मैन्युअल लिखें)' &&
+    if (!partial && _courtName == 'अन्य (मैन्युअल लिखें)' &&
         _customCourtCtrl.text.trim().isEmpty) {
       _showSection(_courtTitle, _courtSectionKey);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1952,7 +1956,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
     if (_saving || _formKey.currentState?.validate() != true) return;
     final year = int.tryParse(_yearCtrl.text.trim());
-    if (!CaseRegisterTools.validYear(year)) {
+    if ((!partial||_yearCtrl.text.trim().isNotEmpty)&&!CaseRegisterTools.validYear(year)) {
       _showSection(_identityTitle, _identitySectionKey);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('वैध अपराध वर्ष लिखें; अज्ञात हो तो ड्राफ्ट में रखें।')));
       return;
@@ -1964,17 +1968,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         ? _partiesCtrl.text.trim()
         : (validAccused.isNotEmpty
             ? 'राज्य बनाम ${validAccused.map((a) => _personName(a.nameCtrl.text)).join(', ')}'
-            : 'राज्य बनाम अज्ञात');
+            : (partial?'':'राज्य बनाम अज्ञात'));
 
     final model = CaseModel(
       id: widget.existingCase?.id,
       thana: _thanaCtrl.text.trim(),
       mukadmaNo: _mukadmaCtrl.text.trim(),
       crimeNo: _crimeCtrl.text.trim(),
-      year: year!,
+      year: year??0,
       sections: _sectionsCtrl.text.trim(),
       parties: partiesText,
-      courtName: (_courtName == 'अन्य (मैन्युअल लिखें)' && _customCourtCtrl.text.trim().isNotEmpty) ? _customCourtCtrl.text.trim() : _courtName,
+      courtName: _courtName == 'अन्य (मैन्युअल लिखें)' ? _customCourtCtrl.text.trim() : _courtName,
       caseStage: _caseStage,
       nextDate: _nextDate == null ? '' : AppConstants.toYmd(_nextDate!),
       prosecutionOfficer: _officerCtrl.text.trim(),
@@ -2361,11 +2365,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   label: const Text('CNR से जानकारी प्राप्त करें'),
                 ),
                 const SizedBox(height: 12),
-                _field(_mukadmaCtrl, 'मुकदमा संख्या *', required: true),
-                _field(_crimeCtrl, 'अपराध संख्या (FIR) *', required: true),
-                _field(_yearCtrl, 'अपराध वर्ष *', required: true, keyboard: TextInputType.number),
+                _field(_mukadmaCtrl, widget.existingCase==null?'मुकदमा संख्या *':'मुकदमा संख्या', required: widget.existingCase==null),
+                _field(_crimeCtrl, widget.existingCase==null?'अपराध संख्या (FIR) *':'अपराध संख्या (FIR)', required: widget.existingCase==null),
+                _field(_yearCtrl, widget.existingCase==null?'अपराध वर्ष *':'अपराध वर्ष', required: widget.existingCase==null, keyboard: TextInputType.number),
                 _field(_thanaCtrl, 'थाना'),
-                _field(_sectionsCtrl, 'अधिनियम और धाराएँ *', required: true),
+                _field(_sectionsCtrl, widget.existingCase==null?'अधिनियम और धाराएँ *':'अधिनियम और धाराएँ', required: widget.existingCase==null),
                 _field(_partiesCtrl, 'पक्षकार (राज्य बनाम अभियुक्त)'),
               ],
             ),
@@ -2516,7 +2520,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               _field(
                 _customCourtCtrl,
                 'न्यायालय का नाम मैन्युअल लिखें (जैसे: ACJM-IV / ASJ-VII) *',
-                required: true,
+                required: widget.existingCase==null,
                 enabled: widget.existingCase == null || widget.existingCase!.courtName.trim().isEmpty,
               ),
             if (widget.existingCase != null)

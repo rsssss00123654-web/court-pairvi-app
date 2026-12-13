@@ -70,6 +70,31 @@ class CaseImportMerge {
 
   /// An explicitly unknown outcome is not a conviction/acquittal or proof of
   /// pendency. It is eligible for date-based work until the user reviews it.
+  static List<String> validateFields(Map<String,dynamic> map){
+    String get(String key)=>(map[key]??'').toString().trim();
+    final errors=<String>[];
+    final year=get('year');
+    if(year.isNotEmpty&&year!='0'){
+      final n=int.tryParse(year);
+      if(n==null||n<1900||n>2100)errors.add('अपराध वर्ष');
+    }
+    if(get('crime_no').isNotEmpty&&!RegExp(r'^\d+$').hasMatch(get('crime_no')))errors.add('FIR');
+    if(get('cnr_no').isNotEmpty&&!RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(get('cnr_no')))errors.add('CNR');
+    if(get('remaining_witnesses').isNotEmpty&&!RegExp(r'^\d+$').hasMatch(get('remaining_witnesses')))errors.add('शेष गवाह');
+    for(final key in ['next_date','chargesheet_date','cognizance_date','charge_frame_date','pairvi_done_date','pending_since_date']){
+      if(get(key).isNotEmpty&&!_validDate(get(key)))errors.add(key);
+    }
+    final choices=<String,List<String>>{
+      'case_stage':AppConstants.stages,'custody_status':AppConstants.custodyOptions,
+      'summon_status':AppConstants.caseSummonStatuses,'disposal_status':AppConstants.disposalOptions,
+      'file_category':AppConstants.fileCategories,'priority':['normal','high','low'],
+    };
+    for(final entry in choices.entries){
+      if(get(entry.key).isNotEmpty&&!entry.value.contains(get(entry.key)))errors.add(entry.key);
+    }
+    return errors;
+  }
+
   static bool validSourceIdentity(CaseModel item) =>
       validIdentity(item)&&CaseIdentity.districts(item.remarks).length<=1;
 

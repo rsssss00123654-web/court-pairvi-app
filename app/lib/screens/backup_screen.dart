@@ -15,6 +15,7 @@ import '../database/database_helper.dart';
 import '../utils/portable_backup_service.dart';
 import '../services/backup_restore_file_service.dart';
 import '../services/case_spreadsheet_import.dart';
+import '../services/witness_reminder_service.dart';
 import '../models/officer_report_columns.dart';
 import '../services/officer_table_export.dart';
 import 'officer_report_column_picker.dart';
@@ -428,6 +429,8 @@ class _BackupScreenState extends State<BackupScreen> {
       );
       if (!mounted) return;
       widget.onDataChanged();
+      try { await WitnessReminderService.reconcile(); } catch (_) { /* Existing explicit schedules retry on app refresh. */ }
+      if(!mounted)return;
       _snack('${result.inserted} नए, ${result.updated} अपडेट, '
           '${result.unchanged} अपरिवर्तित। ${result.witnesses} गवाह, '
           '${result.accused} अभियुक्त, ${result.drafts} ड्राफ्ट जुड़े।');

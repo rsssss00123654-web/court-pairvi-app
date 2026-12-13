@@ -2390,6 +2390,11 @@ class DatabaseHelper {
       final issues = <String>[];
       for (final row in rows) {
         final item = row.item;
+        final invalidFields=CaseImportMerge.validateFields(item.toMap());
+        if(invalidFields.isNotEmpty){
+          issues.add('${row.location}: अमान्य मान: ${invalidFields.join(", ")}');
+          continue;
+        }
         if(row.saveAsDraft||!CaseImportMerge.validSourceIdentity(item)){
           final payload=jsonEncode(CaseImportDraft.payload(row));
           if(payload.length>131072){
@@ -2476,7 +2481,11 @@ class DatabaseHelper {
           }
         }
 
-        for (final person in row.people) {
+        for (final sourcePerson in row.people) {
+          // A user-selected case-date conflict must not attach a witness to the wrong date.
+          final current=existing.firstWhere((c)=>c.id==caseId);
+          final person=sourcePerson.linkedToCaseDate&&sourcePerson.testimonyDate!=current.nextDate
+              ? sourcePerson.withTestimonyDate('') : sourcePerson;
           if (person.name.trim().isEmpty || person.name.length > 120) continue;
           final table = person.witness ? tableWitnesses : tableAccused;
           final cacheKey='$table:$caseId';
@@ -2833,11 +2842,11 @@ class DatabaseHelper {
         'c.thana, c.crime_no, c.sections, c.parties, c.court_name, '
         'c.file_category, c.next_date '
         'FROM $tableWitnesses w JOIN $tableCases c ON c.id = w.case_id '
-        'WHERE c.next_date = ? AND c.disposal_status = ? '
+        'WHERE c.next_date = ? AND ${CaseRegisterTools.hearingReviewSql("c.")} '
         'AND c.archived_at_utc IS NULL AND c.deleted_at_utc IS NULL '
         'AND w.archived_at_utc IS NULL '
         'ORDER BY c.thana, c.court_name, c.crime_no, c.id, w.id',
-        [hearingDate, 'लंबित']);
+        [hearingDate]);
     final today = PendingSummonsRow.istDate(DateTime.now());
     return rows.map((row) => PendingSummonsRow.fromMap(row, today))
         .whereType<PendingSummonsRow>().toList(growable: false);
@@ -3005,7 +3014,7 @@ class DatabaseHelper {
     final args = <Object?>[];
 
     if (overdueOnly) {
-      where.add("date(next_date) = next_date AND next_date < ? AND disposal_status = 'लंबित' AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
+      where.add("date(next_date) = next_date AND next_date < ? AND ${CaseRegisterTools.hearingReviewSql()} AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
       args.add(AppConstants.todayYmd());
     } else {
       // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
@@ -3256,7 +3265,7 @@ class DatabaseHelper {
       SELECT
         COUNT(*) AS total_count,
         SUM(CASE
-          WHEN disposal_status = 'लंबित'
+          WHEN ${CaseRegisterTools.hearingReviewSql()}
             AND date(next_date) = next_date
             AND next_date < ?
             AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
@@ -3270,10 +3279,10 @@ class DatabaseHelper {
             OR date(next_date) IS NULL OR date(next_date) != next_date
           THEN 1 ELSE 0 END) AS unknown_date_count,
         SUM(CASE
-          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date = ?
+          WHEN ${CaseRegisterTools.hearingReviewSql()} AND date(next_date) = next_date AND next_date = ?
           THEN 1 ELSE 0 END) AS today_count,
         SUM(CASE
-          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
+          WHEN ${CaseRegisterTools.hearingReviewSql()} AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
           THEN 1 ELSE 0 END) AS next7_count
       FROM $tableCases
       WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
@@ -3282,13 +3291,13 @@ class DatabaseHelper {
 
     final todayRows = await db.query(
       tableCases,
-      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND ${CaseRegisterTools.hearingReviewSql()}",
       whereArgs: [today],
       orderBy: 'court_name ASC, id DESC',
     );
     final upcomingRows = await db.query(
       tableCases,
-      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND ${CaseRegisterTools.hearingReviewSql()}",
       whereArgs: [today, weekEnd],
       orderBy: 'next_date ASC, court_name ASC, id DESC',
     );
