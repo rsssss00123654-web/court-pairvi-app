@@ -8,7 +8,7 @@ class DakIdentity {
   static String text(String value) => DakSearch.normalize(value);
 
   static String station(String source) {
-    final match = RegExp(r'(?:^|[\n\r,;।])[ \t]*(?:थाना(?: का नाम)?|police station)[ \t]*[:：–-]?[ \t]+([^\n\r,;।]+)', caseSensitive: false)
+    final match = RegExp(r'(?:^|[\n\r,;।])[ \t]*(?:थाना(?: का नाम)?|police station)(?:[ \t]*[:：–-][ \t]*|[ \t]+)([^\n\r,;।]+)', caseSensitive: false)
       .firstMatch(source);
     return match?.group(1)?.trim() ?? '';
   }

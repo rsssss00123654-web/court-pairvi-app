@@ -36,6 +36,34 @@ Future<bool> confirmDakAction(
     ) ==
     true;
 
+/// An existing letter can be opened and edited without saving or deleting
+/// the current draft. No automatic merging or transfer of source attachments.
+Future<({bool saveNew, int? existingId})> reviewDakDuplicates(
+    BuildContext context, List<DakRecord> duplicates, {required String newLabel}) async {
+  final result = await showDialog<({bool saveNew, int? existingId})>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('मिलती-जुलती डाक पहले से है'),
+      content: SizedBox(width:420,child: SingleChildScrollView(child: Column(
+        mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+          const Text('यह केवल संभावित मिलान है। अलग पत्र होने पर ही नई डाक बनाएँ। पुरानी डाक खोलकर स्वयं सुधार सकते हैं।'),
+          for(final item in duplicates.take(20))
+            ListTile(contentPadding:EdgeInsets.zero,
+              title:Text('${item.serialNumber} • ${item.title}'),
+              subtitle:Text('${item.category.label} • ${AppConstants.formatDisplayDate(item.receivedDate)}'),
+              trailing:item.id==null ? null : const Icon(Icons.open_in_new),
+              onTap:item.id==null ? null : ()=>Navigator.pop(ctx,(saveNew:false,existingId:item.id))),
+        ],
+      ))),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('रद्द')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,(saveNew:true,existingId:null)),child:Text(newLabel)),
+      ],
+    ),
+  );
+  return result ?? (saveNew:false,existingId:null);
+}
+
 Future<String?> pickDakDate(BuildContext context, String current) async {
   final date = await showDatePicker(
     context: context,

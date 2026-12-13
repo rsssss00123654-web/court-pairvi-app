@@ -19,6 +19,7 @@ import '../services/dak_reminder_service.dart';
 import '../services/pairvi_ai.dart';
 import 'dak_form_screen.dart';
 import 'dak_widgets.dart';
+import 'dak_detail_screen.dart';
 import 'pairvi_ai_screen.dart';
 
 /// Review queue, independent of the AI conversation route. Going back from a
@@ -418,8 +419,13 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
     DakIntakeDraft? retryDraft,
   }) => _guard(() async {
     if (retryDraft?.hasReviewWork == true) {
-      throw StateError('सुधारी डाक की जानकारी सुरक्षित है। कॉलम / श्रेणी सुधारें में मूल पाठ या OCR से चुनकर भरें।');
+      throw StateError('सुधारी डाक की जानकारी सुरक्षित है। कॉलम / श्रेणी सुधारें में मूल दस्तावेज़ से AI/OCR की नई जानकारी जाँचें।');
     }
+    if (retryDraft != null &&
+        !await confirmDakAction(context, title: 'इस ड्राफ्ट की फिर पहचान करें?',
+          message: 'सफल नई पहचान पुराने असुधारे प्रस्ताव को बदल सकती है। असफल होने पर पुराना ड्राफ्ट सुरक्षित रहेगा।',
+          action: 'फिर पहचानें')) return;
+    if (!mounted) return;
     await _persistInput();
     final id = _batch!.id;
     // Each attempt uses an immutable source snapshot. A failed/cancelled AI
@@ -636,16 +642,18 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
             await (widget.findDuplicates ??
                 DakRepository.instance.findDuplicates)(draft.record);
         if (!mounted) return;
-        if (duplicates.isNotEmpty &&
-            !await confirmDakAction(
-              context,
-              title: 'मिलती-जुलती डाक पहले से है',
-              message:
-                  '${draft.record.title}: ${duplicates.map((d) => d.serialNumber).join(", ")}। इसे अलग डाक के रूप में रखें?',
-              action: 'अलग डाक सुरक्षित करें',
-            )) {
-          skipped++;
-          continue;
+        if (duplicates.isNotEmpty) {
+          final choice = await reviewDakDuplicates(context, duplicates,
+            newLabel: 'अलग डाक सुरक्षित करें');
+          if (!mounted) return;
+          if (choice.existingId != null) {
+            await Navigator.of(context).push<void>(MaterialPageRoute(
+              builder: (_) => DakDetailScreen(dakId: choice.existingId!,
+                onDataChanged: widget.onDataChanged)));
+            skipped++;
+            continue;
+          }
+          if (!choice.saveNew) { skipped++; continue; }
         }
         await _store.commit(draft);
         saved++;

@@ -32,6 +32,7 @@ import '../utils/pdf_ocr_document.dart';
 import '../utils/printed_ocr_parser.dart';
 import 'cloud_ocr_settings_screen.dart';
 import 'dak_widgets.dart';
+import 'dak_detail_screen.dart';
 import 'dak_source_selection.dart';
 import 'dak_intake_screen.dart';
 import 'ocr_photo_review.dart';
@@ -1341,7 +1342,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       _pop(true);
   }
 
-  Future<void> _aiFromAttachment(String path, String name, String type) async {
+  Future<void> _aiFromAttachment(String path, String name, String type, {List<int>? fixedPages}) async {
     if (_busy || _committed) return;
     setState(() {
       _busy = true;
@@ -1357,8 +1358,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
       if (!mounted || _cancelOcr) return;
       final PairviAiAttachment prepared;
       if (type == 'pdf') {
-        final pages = await _selectPdfPages(preview.file);
-        if (!mounted || pages == null || _cancelOcr) return;
+        final pages = fixedPages ?? await _selectPdfPages(preview.file);
+        if (!mounted || pages == null || pages.isEmpty || _cancelOcr) return;
         prepared = await PairviAiScanUpload.pdfSubset(
           name: name,
           file: preview.file,
@@ -1485,17 +1486,17 @@ class _DakFormScreenState extends State<DakFormScreen> {
       record.validate();
       final duplicates = await _persistence.findDuplicates(record);
       if (!mounted) return;
-      if (duplicates.isNotEmpty &&
-          !await confirmDakAction(
-            context,
-            title: 'मिलती-जुलती डाक पहले से है',
-            message:
-                'इसी प्राप्ति तिथि और पहचान की डाक मिली: '
-                '${duplicates.take(5).map((item) => item.serialNumber).join(', ')}। '
-                'यदि यह अलग पत्र है तभी नई प्रविष्टि सुरक्षित करें।',
-            action: 'अलग डाक के रूप में सुरक्षित करें',
-          )) {
-        return;
+      if (duplicates.isNotEmpty) {
+        final choice = await reviewDakDuplicates(context, duplicates,
+          newLabel: 'अलग डाक के रूप में सुरक्षित करें');
+        if (!mounted) return;
+        if (choice.existingId != null) {
+          await Navigator.of(context).push<void>(MaterialPageRoute(
+            builder: (_) => DakDetailScreen(dakId: choice.existingId!,
+              onDataChanged: widget.onDataChanged)));
+          return;
+        }
+        if (!choice.saveNew) return;
       }
       if (!mounted) return;
       await _persistence.save(record, List.unmodifiable(_staged));
@@ -1590,6 +1591,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
                           fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
                             widget.originalSourcePages[source.id] ?? const []) : null),
                           child: const Text('अनुमति देकर Cloud OCR')),
+                      if (source.fileType != 'pdf' || source.localPagesFor(
+                        widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
+                        TextButton(onPressed: _busy ? null : () => _aiFromAttachment(
+                          source.filePath, source.name, source.fileType,
+                          fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
+                            widget.originalSourcePages[source.id] ?? const []) : null),
+                          child: const Text('AI से नई जानकारी जाँचें')),
                     ]),
                   ])),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
