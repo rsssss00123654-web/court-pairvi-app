@@ -204,11 +204,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         _courtName = 'अन्य (मैन्युअल लिखें)';
         _customCourtCtrl.text = c.courtName;
       }
-      _caseStage = AppConstants.stages.contains(c.caseStage) ? c.caseStage : AppConstants.stages.first;
+      _caseStage = AppConstants.stages.contains(c.caseStage) ? c.caseStage : '';
       _fileCategory = AppConstants.fileCategories.contains(c.fileCategory) ? c.fileCategory : 'General';
-      _summonStatus = AppConstants.caseSummonStatuses.contains(c.summonStatus) ? c.summonStatus : AppConstants.caseSummonStatuses.first;
-      _custodyStatus = AppConstants.custodyOptions.contains(c.custodyStatus) ? c.custodyStatus : AppConstants.custodyOptions.first;
-      _disposalStatus = AppConstants.disposalOptions.contains(c.disposalStatus) ? c.disposalStatus : AppConstants.disposalOptions.first;
+      _summonStatus = AppConstants.caseSummonStatuses.contains(c.summonStatus) ? c.summonStatus : '';
+      _custodyStatus = AppConstants.custodyOptions.contains(c.custodyStatus) ? c.custodyStatus : '';
+      _disposalStatus = AppConstants.disposalOptions.contains(c.disposalStatus) ? c.disposalStatus : '';
       _nextDate = CaseRegisterTools.validDate(c.nextDate) ? DateTime.parse(c.nextDate) : null;
       if (c.id != null) {
         unawaited(_loadRelated(c.id!));
@@ -676,7 +676,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           for (final w in related.witnesses) {
             _witnessDrafts.add(_WitnessDraft(
               id: w.id, name: w.name, details: w.details, role: w.role, phone: w.phone,
-              examStatus: AppConstants.examStatuses.contains(w.examStatus) ? w.examStatus : 'अपरीक्षित',
+              examStatus: AppConstants.examStatuses.contains(w.examStatus) ? w.examStatus : '',
               summonStatus: w.summonStatus,
             ));
           }
@@ -2410,8 +2410,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                         ),
                         AppChoiceGroup<String>(
                           id: 'case.accused.$i.custody_status', label: 'इस अभियुक्त की स्थिति',
-                          value: AppConstants.custodyOptions.contains(a.custody) ? a.custody : AppConstants.custodyOptions.first,
-                          options: AppConstants.custodyOptions.map((value) => AppChoiceOption(value: value, label: value)).toList(),
+                          value: AppConstants.custodyOptions.contains(a.custody) ? a.custody : '',
+                          options: [for(final value in AppConstants.custodyOptions) AppChoiceOption(value: value, label: value), const AppChoiceOption(value:'',label:'अज्ञात / दर्ज नहीं')],
                           onChanged: _saving || _scanning ? null : (value) { if (value != null) setState(() => a.custody = value); },
                         ),
                         if (i < _accusedDrafts.length - 1) const Divider(),
@@ -2473,7 +2473,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                         AppChoiceGroup<String>(
                           id: 'case.witness.$i.exam_status', label: 'साक्षी की परीक्षा की स्थिति',
                           value: w.examStatus,
-                          options: AppConstants.examStatuses.map((value) => AppChoiceOption(value: value, label: value)).toList(),
+                          options: [for(final value in AppConstants.examStatuses) AppChoiceOption(value: value, label: value),const AppChoiceOption(value:'',label:'अज्ञात / दर्ज नहीं')],
                           helperText: 'रिकॉर्ड के अनुसार एक स्थिति चुनें।',
                           onChanged: _saving || _scanning ? null : (value) { if (value != null) setState(() => w.examStatus = value); },
                         ),
@@ -2485,7 +2485,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                             for (final status in AppConstants.summonStatuses)
                               AppChoiceOption(value: status, label: status),
                             if (!AppConstants.summonStatuses.contains(w.summonStatus))
-                              AppChoiceOption(value: w.summonStatus, label: w.summonStatus),
+                              AppChoiceOption(value: w.summonStatus, label: w.summonStatus.isEmpty?'अज्ञात / दर्ज नहीं':w.summonStatus),
                           ],
                           onChanged: _saving || _scanning ? null : (value) {
                             if (value != null) setState(() => w.summonStatus = value);
@@ -2806,8 +2806,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         child: AppChoiceField<String>(
           id: id, label: label,
           value: val,
-          options: items.map((value) => AppChoiceOption(value: value,
-            label: AppFieldRegistry.optionLabel(id.split('.').last, value))).toList(),
+          options: [for(final value in items) AppChoiceOption(value: value,
+            label: AppFieldRegistry.optionLabel(id.split('.').last, value)),
+            if(val.isEmpty&&!items.contains('')) const AppChoiceOption(value:'',label:'अज्ञात / दर्ज नहीं')],
           onChanged: enabled && !_saving && !_scanning ? (v) { if (v != null) onChanged(v); } : null,
         ),
       );

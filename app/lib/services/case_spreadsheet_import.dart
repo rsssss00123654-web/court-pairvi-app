@@ -408,14 +408,14 @@ class CaseSpreadsheetImport {
       var headerIndex=-1;
       var headers=<String>[];
       if(manual!=null){
-        if(manual.headerRow<0||manual.headerRow>=rows.length ||
+        if(manual.headerRow< -1||manual.headerRow>=rows.length ||
             manual.columns.entries.any((e)=>e.key<0||e.key>=maxColumns||
                 (e.value!=null&&!fieldLabels.containsKey(e.value)))){
           issues.add('शीट $sheetIndex: कॉलम चयन अमान्य है।');
           continue;
         }
         headerIndex=manual.headerRow;
-        headers=rows[headerIndex];
+        headers=headerIndex<0 ? List.generate(rows.fold<int>(0,(n,r)=>r.length>n?r.length:n),(i)=>'कॉलम ${i+1}') : rows[headerIndex];
       }else{
         for(var i=0;i<rows.length;i++){
           final header=_detectHeader(rows,i);
@@ -425,7 +425,7 @@ class CaseSpreadsheetImport {
           break;
         }
       }
-      if(headerIndex<0){
+      if(headerIndex<0 && manual==null){
         issues.add('शीट $sheetIndex (${sheet.key}): शीर्षक नहीं मिला। कॉलम पहचान में स्वयं चुनें।');
         continue;
       }

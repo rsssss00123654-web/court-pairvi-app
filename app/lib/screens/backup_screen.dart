@@ -440,6 +440,8 @@ class _BackupScreenState extends State<BackupScreen> {
           actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ठीक'))],
         ));
       }
+    } on FormatException catch(e) {
+      _snack('Import: ${e.message}');
     } catch (_) {
       _snack('फ़ाइल से मुकदमे नहीं जुड़े। CSV UTF-8 या वैध XLS/XLSX/DOCX जाँचें; पुराना डेटा सुरक्षित है।');
     } finally {
