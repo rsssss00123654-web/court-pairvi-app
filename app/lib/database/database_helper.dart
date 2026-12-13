@@ -3013,6 +3013,7 @@ class DatabaseHelper {
 
   Future<List<CaseModel>> getFilteredCases({
     String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
+    bool hearingReviewOnly = false,
     String? thana,
     String? courtName, String? caseStage, String? fileCategory,
     String? custodyStatus, String? disposalStatus, String? summonStatus,
@@ -3033,6 +3034,9 @@ class DatabaseHelper {
       }
       if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
       if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
+    }
+    if (hearingReviewOnly && !overdueOnly) {
+      where.add(CaseRegisterTools.hearingReviewSql());
     }
     if (thana != null && thana.trim().isNotEmpty) {
       where.add('TRIM(thana) = ?'); args.add(thana.trim());

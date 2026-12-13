@@ -462,12 +462,14 @@ class _BackupScreenState extends State<BackupScreen> {
         list = await DatabaseHelper.instance.getFilteredCases(
           dateFrom: AppConstants.todayYmd(),
           dateTo: AppConstants.todayYmd(),
+          hearingReviewOnly: true,
         );
         title = 'आज की पेशी';
       } else if (mode == 'week') {
         list = await DatabaseHelper.instance.getFilteredCases(
           dateFrom: AppConstants.todayYmd(),
           dateTo: AppConstants.addDaysYmd(7),
+          hearingReviewOnly: true,
         );
         title = 'अगले 7 दिन की पेशी';
       } else {

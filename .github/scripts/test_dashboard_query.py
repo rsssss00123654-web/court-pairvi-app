@@ -7,6 +7,16 @@ import re
 root = Path(__file__).resolve().parents[2]
 database_source = (root / "app/lib/database/database_helper.dart").read_text(encoding="utf-8")
 register_source = (root / "app/lib/screens/register_screen.dart").read_text(encoding="utf-8")
+tools_source = (root / "app/lib/models/case_register_tools.dart").read_text(encoding="utf-8")
+
+# Resolve the actual shared Dart SQL literal rather than executing a Dart
+# interpolation as SQLite or duplicating a possibly stale predicate.
+helper = re.search(r'static String hearingReviewSql\([^\n]*\)\s*=>\s*"([^"]+)";', tools_source)
+if helper is None:
+    raise SystemExit("Shared hearing-review SQL predicate is missing")
+hearing_predicate = helper.group(1).replace("${prefix}", "")
+def resolve_sql(sql):
+    return sql.replace("$tableCases", "cases").replace("${CaseRegisterTools.hearingReviewSql()}", hearing_predicate)
 
 aggregate_marker = "final aggregate = await db.rawQuery('''"
 aggregate_start = database_source.find(aggregate_marker)
@@ -17,7 +27,7 @@ aggregate_end_marker = "''', [today, today, today, weekEnd]);"
 aggregate_end = database_source.find(aggregate_end_marker, sql_start)
 if aggregate_end < 0:
     raise SystemExit("Dashboard aggregate SQL terminator was not found")
-aggregate_sql = database_source[sql_start:aggregate_end].replace("$tableCases", "cases")
+aggregate_sql = resolve_sql(database_source[sql_start:aggregate_end])
 
 overdue_start = database_source.find("if (overdueOnly) {")
 if overdue_start < 0:
@@ -30,7 +40,11 @@ predicate_start += len(predicate_marker)
 predicate_end = database_source.find('");', predicate_start)
 if predicate_end < 0:
     raise SystemExit("Overdue register predicate terminator was not found")
-overdue_predicate = database_source[predicate_start:predicate_end]
+overdue_predicate = resolve_sql(database_source[predicate_start:predicate_end])
+if "if (hearingReviewOnly" not in database_source or "where.add(CaseRegisterTools.hearingReviewSql());" not in database_source:
+    raise SystemExit("Date-preset register query is not wired to shared hearing-review filter")
+if "hearingReviewOnly: const {'today', 'week', 'days15'}.contains(_filter.preset)" not in register_source:
+    raise SystemExit("Register date presets must use the shared hearing-review filter")
 active_scope = "final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];"
 if active_scope not in database_source:
     raise SystemExit("Register queries must exclude archived and recycle-bin cases")
@@ -69,6 +83,10 @@ db.executemany(
         (10, "लंबित", "", ""),                           # missing date
         (11, "लंबित", "not-a-date", ""),                 # malformed date
         (12, "लंबित", "2026-02-30", ""),                # impossible date
+        (15, "", "2026-12-11", ""),                       # unknown upcoming
+        (16, None, "2026-12-08", ""),                     # unknown overdue
+        (17, "दोषमुक्ति (Acquittal)", "2026-12-10", ""),   # disposed upcoming
+        (18, "अन्य निस्तारण", "2026-12-08", ""),          # disposed overdue
     ],
 )
 db.execute("INSERT INTO cases (id, disposal_status, next_date, pairvi_done_date, archived_at_utc) VALUES (13, 'लंबित', '2026-12-08', '', '2026-12-01T00:00:00Z')")
@@ -81,12 +99,12 @@ aggregate_cursor = db.execute(aggregate_sql, (today, today, today, week_end))
 aggregate_row = aggregate_cursor.fetchone()
 actual = dict(zip([column[0] for column in aggregate_cursor.description], aggregate_row))
 expected = {
-    "total_count": 12,
-    "overdue_count": 1,
-    "unknown_status_count": 1,
+    "total_count": 16,
+    "overdue_count": 2,
+    "unknown_status_count": 3,
     "unknown_date_count": 3,
-    "today_count": 1,
-    "next7_count": 2,
+    "today_count": 2,
+    "next7_count": 3,
 }
 for key, value in expected.items():
     if actual.get(key) != value:
@@ -97,22 +115,22 @@ overdue_rows = db.execute(
     (today,),
 ).fetchall()
 overdue_ids = [row[0] for row in overdue_rows]
-if overdue_ids != [5]:
-    raise SystemExit(f"overdue register mismatch: expected [5], got {overdue_ids}")
+if sorted(overdue_ids) != [5, 16]:
+    raise SystemExit(f"overdue register mismatch: expected [5, 16], got {overdue_ids}")
 
 # The week preset is tomorrow through day 7 and must match the dashboard KPI.
 week_rows = db.execute(
-    """SELECT id FROM cases
+    f"""SELECT id FROM cases
        WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
          AND date(next_date) = next_date
          AND next_date >= ? AND next_date <= ?
-         AND disposal_status = 'लंबित'
+         AND {hearing_predicate}
        ORDER BY next_date ASC, id DESC""",
     ("2026-12-10", week_end),
 ).fetchall()
 week_ids = [row[0] for row in week_rows]
-if week_ids != [2, 3]:
-    raise SystemExit(f"week register mismatch: expected [2, 3], got {week_ids}")
+if week_ids != [2, 15, 3]:
+    raise SystemExit(f"week register mismatch: expected [2, 15, 3], got {week_ids}")
 
 print(
     "Dashboard/register SQL regression tests passed:",

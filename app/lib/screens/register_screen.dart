@@ -194,6 +194,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           dateFrom: from,
           dateTo: to,
           overdueOnly: overdueOnly,
+          hearingReviewOnly: const {'today', 'week', 'days15'}.contains(_filter.preset),
           courtName: _filter.courtName,
           thana: _filter.thana,
           caseStage: _filter.caseStage,
