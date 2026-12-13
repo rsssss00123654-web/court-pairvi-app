@@ -366,7 +366,7 @@ class _BackupScreenState extends State<BackupScreen> {
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['csv', 'xls', 'xlsx'],
+        allowedExtensions: ['csv', 'xls', 'xlsx', 'docx'],
         allowMultiple: false,
       );
       if (!mounted || picked == null || picked.files.isEmpty ||
@@ -409,7 +409,7 @@ class _BackupScreenState extends State<BackupScreen> {
         ));
       }
     } catch (_) {
-      _snack('फ़ाइल से मुकदमे नहीं जुड़े। CSV UTF-8 या वैध XLS/XLSX जाँचें; पुराना डेटा सुरक्षित है।');
+      _snack('फ़ाइल से मुकदमे नहीं जुड़े। CSV UTF-8 या वैध XLS/XLSX/DOCX जाँचें; पुराना डेटा सुरक्षित है।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -772,12 +772,12 @@ class _BackupScreenState extends State<BackupScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'मुकदमों की तालिका (CSV / Excel)',
+                  'मुकदमों की तालिका (CSV / Excel / Word)',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'CSV, XLS या XLSX से मुकदमे जोड़ें। हिंदी और अंग्रेज़ी कॉलम पहचाने जाते हैं। पहले जानकारी जाँचें। गवाह और अभियुक्त की पहचान की समीक्षा करें। बाकी जानकारी टिप्पणी में सुरक्षित रहेगी। पुराना डेटा नहीं मिटेगा।',
+                  'CSV, XLS, XLSX या DOCX से मुकदमे जोड़ें। हिंदी और अंग्रेज़ी कॉलम पहचाने जाते हैं। पहले जानकारी जाँचें। गवाह और अभियुक्त की पहचान की समीक्षा करें। बाकी जानकारी टिप्पणी में सुरक्षित रहेगी। पुराना डेटा नहीं मिटेगा।',
                   style: TextStyle(fontSize: 14),
                 ),
                 const SizedBox(height: 8),
@@ -789,7 +789,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _importCsv,
                   icon: const Icon(Icons.upload_file),
-                  label: const Text('CSV / Excel से मुकदमे जोड़ें'),
+                  label: const Text('CSV / Excel / Word से मुकदमे जोड़ें'),
                 ),
               ],
             ),

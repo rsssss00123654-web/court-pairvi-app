@@ -5,6 +5,7 @@ import 'package:excel_plus/excel_plus.dart' as excel;
 
 import '../models/case_model.dart';
 import 'case_import_people.dart';
+import 'case_import_document.dart';
 import 'cnr_case_import.dart';
 
 class CaseImportRow {
@@ -73,6 +74,7 @@ class CaseSpreadsheetImport {
       'registration number',
     ],
     'crime_no': [
+      'मु0अ0सं0-', 'मु0 अ0 सं0', 'मु0 अ0 सं0-', 'क्राइम नंबर',
       'अपराध सं0',
       'मु0अ0सं0',
       'अपराध संख्या',
@@ -95,7 +97,7 @@ class CaseSpreadsheetImport {
       'मा0न्या0 का नाम',
       'न्यायालय',
       'न्यायालय का नाम',
-      'court name',
+      'court name', 'कोर्ट', 'मा0 न्यायालय का नाम',
     ],
     'case_stage': ['मुकदमे की अवस्था', 'स्थिति', 'case stage', 'मा0न्या0 में वर्तमान स्थिति', 'मा0न्या0 में स्थिति', 'अभियोग की वर्तमान स्थिति', 'अभियोग की वर्तमान स्थिति (साक्ष्य/313 तहत /हाजिरी )'],
     'next_date': [
@@ -133,7 +135,7 @@ class CaseSpreadsheetImport {
     'total_witness_source': ['कुल गवाह', 'कुल गवाहों की संख्या', 'कुल साक्षी की संख्या', 'कुल साक्षियो कि संख्या'],
     'examined_witness_source': ['परीक्षित गवाह', 'परीक्षित साक्षी की संख्या', 'परिक्षित साक्षियो कि संख्या', 'परीक्षित कराये गये गवाहों की सं0'],
     'scheduled_witness_source': ['नियत तिथि पर तलब गवाह का नाम व पता', 'तलब गवाह का नाम', 'scheduled witness'],
-    'police_report_source': ['Status', 'आरोप पत्र संख्या व दिनांक', 'आरो पत्र संख्या व दिनांक', 'चार्जशीट संख्या व दिनांक'],
+    'police_report_source': ['Status', 'आरोप पत्र संख्या व दिनांक', 'आरो पत्र संख्या व दिनांक', 'आरोपपत्र संख्या व दिनांक', 'चार्जशीट संख्या व दिनांक'],
     'conviction_source': ['सजा का विवरण', 'सजा विवरण', 'दोषसिद्ध होने पर सजा का विवरण'],
     'acquittal_source': ['दोषमुक्त', 'दोष्मुक्त का विवरण', 'दोषमुक्ति का विवरण'],
     'chief_exam': ['मुख्य परीक्षा'],
@@ -142,7 +144,7 @@ class CaseSpreadsheetImport {
     'next_action': ['अग्रिम कार्यवाही'],
     'cnr_no': ['CNR', 'CNR number', 'CNR नंबर'],
     'remarks': ['अन्य विवरण', 'टिप्पणी', 'पैरवी की टिप्पणी'],
-    'accused_source': ['अभियुक्त का नाम', 'अभियुक्त', 'accused name', 'नाम पता अभियुक्त', 'नाम पता अभि0', 'अभियुक्त का नाम पता', 'Total Accused', 'बनाम'],
+    'accused_source': ['अभियुक्त का नाम', 'अभियुक्त', 'accused name', 'नाम पता अभियुक्त', 'नाम पता अभि0', 'नाम पता अभि', 'नाम पता अभियुक्तगण', 'नाम/पता अभियुक्त', 'अभियुक्त का नाम पता', 'Total Accused', 'बनाम'],
     'witness_source': [
       'समस्त गवाहों का विवरण नाम/पता',
       'साक्षी का नाम',
@@ -222,9 +224,14 @@ class CaseSpreadsheetImport {
         ],
       });
     }
-    if (!const {'xls', 'xlsx', 'xl'}.contains(format)) {
-      throw const FormatException('CSV, XLS या XLSX फ़ाइल चुनें।');
+    if (format == 'docx') {
+      final tables = CaseImportDocument.wordTables(bytes);
+      return fromSheets(tables.sheets, merges: tables.merges);
     }
+    if (!const {'xls', 'xlsx', 'xl'}.contains(format)) {
+      throw const FormatException('CSV, XLS, XLSX या DOCX फ़ाइल चुनें।');
+    }
+    final merges = format == 'xlsx' ? CaseImportDocument.xlsxMerges(bytes) : const <String,List<ImportCellMerge>>{};
     final workbook = excel.Excel.decodeBytes(bytes);
     final sheets = <String, List<List<String>>>{};
     var count = 0;
@@ -243,7 +250,7 @@ class CaseSpreadsheetImport {
           [for (final cell in row) _cell(cell?.value)],
       ];
     }
-    return fromSheets(sheets);
+    return fromSheets(sheets, merges: merges);
   }
 
   static String _decodeCsvText(List<int> bytes) {
@@ -302,12 +309,15 @@ class CaseSpreadsheetImport {
     ];
   }
 
-  static CaseImportPreview fromSheets(Map<String, List<List<String>>> sheets) {
+  static CaseImportPreview fromSheets(Map<String, List<List<String>>> sheets, {
+    Map<String,List<ImportCellMerge>> merges = const {},
+  }) {
     final result = <CaseImportRow>[];
     final issues = <String>[];
     var total = 0;
     var sheetIndex = 0;
-    for (final rows in sheets.values) {
+    for (final sheet in sheets.entries) {
+      final rows = sheet.value.map((r)=>List<String>.of(r)).toList();
       sheetIndex++;
       total += rows.length;
       if (total > maxRows ||
@@ -350,6 +360,11 @@ class CaseSpreadsheetImport {
         issues.add('शीट $sheetIndex: एक ही प्रकार के कॉलम दो बार हैं।');
         continue;
       }
+      CaseImportDocument.fillMergedContext(rows, merges[sheet.key] ?? const [],
+        headerRow: headerIndex, columns: {
+          for(var c=0;c<keys.length;c++)
+            if(const {'thana','accused_source','court_name'}.contains(keys[c])) c,
+        });
       for (var i = headerIndex + 1; i < rows.length; i++) {
         final row = rows[i];
         if (row.every((v) => v.trim().isEmpty)) continue;
