@@ -280,7 +280,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _courtName = court;
     } else {
       _courtName = 'अन्य (मैन्युअल लिखें)';
-      if (_customCourtCtrl.text.trim().isEmpty && court != 'अन्य') {
+      if (_customCourtCtrl.text.trim().isEmpty && court != 'अन्य' && court != 'अन्य (मैन्युअल लिखें)') {
         _customCourtCtrl.text = court;
       }
     }

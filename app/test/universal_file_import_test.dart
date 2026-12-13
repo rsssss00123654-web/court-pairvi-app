@@ -255,4 +255,29 @@ void main() {
     expect(()=>CaseImportDocument.xlsxMerges(bytes!),throwsFormatException);
   });
 
+  test('malformed explicit year is not silently replaced by FIR suffix',(){
+    final row=CaseSpreadsheetImport.fromSheets({'A':[
+      ['PS','FIR No','वर्ष','धारा'],
+      ['नमूना','7/25','अस्पष्ट वर्ष','323'],
+    ]}).rows.single;
+    expect(row.item.year,0);
+    expect(row.item.remarks,contains('अस्पष्ट वर्ष'));
+    expect(CaseImportMerge.validSourceIdentity(row.item),isFalse);
+  });
+  test('source district missing on one side requires manual case review',(){
+    final a=record.copyWith(remarks:'${CaseIdentity.districtLabel}नमूना जनपद');
+    expect(CaseImportMerge.exact(a,record),isTrue);
+    expect(CaseImportMerge.safeAutomaticMatch(a,record),isFalse);
+    expect(CaseImportMerge.safeAutomaticMatch(a,a),isTrue);
+  });
+  test('invalid priority reason does not create an uneditable case',(){
+    final item=CaseSpreadsheetImport.fromSheets({'A':[
+      ['PS','FIR No','priority','धारा'],
+      ['नमूना','7/25','high','323'],
+    ]}).rows.single.item;
+    expect(item.priority,'normal');
+    expect(item.remarks,contains('मूल प्राथमिकता: high'));
+    expect(CaseImportMerge.validateFields(item.toMap()),isEmpty);
+  });
+
 }

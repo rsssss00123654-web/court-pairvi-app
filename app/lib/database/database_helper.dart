@@ -2429,7 +2429,7 @@ class DatabaseHelper {
             continue;
           }
           old = selected.single;
-        } else if (exact.length == 1 && candidates.length == 1 && !CaseImportMerge.identityConflict(item,exact.single)) {
+        } else if (exact.length == 1 && candidates.length == 1 && CaseImportMerge.safeAutomaticMatch(item,exact.single)) {
           old = exact.single;
         } else if (candidates.length==1 && row.sourceTable.isNotEmpty &&
             batchTables[candidates.single.id]==row.sourceTable &&

@@ -215,6 +215,11 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         if(k=='id'||fields.contains(k)||_identity.contains(k))continue;
         if(k=='remarks'||!_fields.contains(k))map[k]='';
       }
+      if(!_fields.contains('priority') ||
+          (const {'high','low'}.contains(map['priority'])&&CaseImportMerge.blank(map['priority_reason']))){
+        map['priority']='normal';
+        fields.remove('priority');
+      }
       // Explicit source FIR district is part of safe identity comparison;
       // retain just this line even when ordinary remarks are deselected.
       if(!_remarks){

@@ -39,6 +39,15 @@ class CaseImportMerge {
         a.courtName.trim().isNotEmpty &&
         CaseIdentity.normalize(a.courtName) == CaseIdentity.normalize(b.courtName);
   }
+  // A missing source district cannot prove that two local case identities
+  // are the same. Keep the match visible for explicit review.
+  static bool safeAutomaticMatch(CaseModel a,CaseModel b) {
+    if(!exact(a,b)||identityConflict(a,b))return false;
+    if(!blank(a.cnrNo)&&CaseIdentity.normalize(a.cnrNo)==CaseIdentity.normalize(b.cnrNo))return true;
+    final x=CaseIdentity.districts(a.remarks),y=CaseIdentity.districts(b.remarks);
+    return x.length==y.length&&x.containsAll(y);
+  }
+
   static List<CaseModel> candidates(CaseModel item, Iterable<CaseModel> cases) =>
       cases.where((c) => c.deletedAtUtc == null &&
           (exact(item,c) || (sameFir(item,c) && !distinct(item,c)))).toList();
@@ -92,6 +101,7 @@ class CaseImportMerge {
     for(final entry in choices.entries){
       if(get(entry.key).isNotEmpty&&!entry.value.contains(get(entry.key)))errors.add(entry.key);
     }
+    if(const {'high','low'}.contains(get('priority'))&&blank(get('priority_reason')))errors.add('प्राथमिकता का कारण');
     return errors;
   }
 

@@ -145,7 +145,7 @@ class CaseSpreadsheetImport {
       'चार्ज फ्रेम (आरोप तय) कराया गया दिनांक',
       'आरोप तय दिनांक',
       'मा0 न्यायालय में आरोप तय होने का दिनांक',
-      'charge frame date', 'चार्ज फ्रेम दिनांक', 'चार्ज फ्रेम का दिनांक',
+      'charge frame date', 'चार्ज फ्रेम दिनांक', 'चार्ज फ्रेम का दिनांक', 'न्यायालय आरोप तय दिनांक',
     ],
     'chargesheet_date': [
       'आरोपपत्र प्रेषित दिनांक',
@@ -579,9 +579,10 @@ class CaseSpreadsheetImport {
           final inferred = fir[2]!.length == 2
               ? (suffix < 50 ? 2000 + suffix : 1900 + suffix)
               : suffix;
-          if (year != null && year != inferred) {
+          if ((!_blank(get('year')) && year == null) ||
+              (year != null && year != inferred)) {
             issues.add('$location: अपराध वर्ष और अपराध संख्या का वर्ष अलग है।');
-            extra.add('मूल अपराध वर्ष: $year');
+            extra.add('मूल अपराध वर्ष: ${get('year')}');
             notes.add('दो अलग अपराध वर्ष मिले; सही वर्ष भरें।');
             year=null;
           }else{
@@ -791,8 +792,15 @@ class CaseSpreadsheetImport {
         if (!data.containsKey('custody_status')) data['custody_status'] = '';
         if (!data.containsKey('summon_status')) data['summon_status'] = '';
         if (!data.containsKey('case_stage')) data['case_stage'] = '';
-        if (!data.containsKey('court_name')) data['court_name'] = '';
+        if (_blank(get('court_name'))) data['court_name'] = '';
+        if (!data.containsKey('file_category')) data['file_category'] = '';
         if (_blank(get('case_stage'))) data['case_stage'] = '';
+        if (const {'high','low'}.contains(get('priority')) && _blank(get('priority_reason'))) {
+          extra.add('मूल प्राथमिकता: ${get('priority')}');
+          data['priority'] = 'normal';
+          knownFields.remove('priority');
+          notes.add('प्राथमिकता का कारण उपलब्ध नहीं; समीक्षा करें।');
+        }
         if (_blank(get('disposal_status'))) data['disposal_status'] = '';
         if (_blank(get('remaining_witnesses'))) data['remaining_witnesses'] = '';
         // Only the original parties column may update an existing case caption.
