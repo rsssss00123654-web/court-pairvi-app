@@ -5,6 +5,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../services/case_spreadsheet_import.dart';
+import '../services/case_import_people.dart';
+import '../services/case_import_merge.dart';
 import '../models/ocr_source_audit.dart';
 import '../models/case_register_tools.dart';
 import '../models/witness_edit_plan.dart';
@@ -2360,6 +2363,144 @@ class DatabaseHelper {
         count++;
       }
       return count;
+    });
+  }
+
+  /// The same identity rules used in preview are rechecked inside the write
+  /// transaction. Neither existing people nor any related records are deleted.
+  Future<List<CaseModel>> spreadsheetImportExistingCases() async {
+    final db = await database;
+    final rows = await db.query(tableCases, where: 'deleted_at_utc IS NULL');
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<CaseImportResult> importReviewedSpreadsheet(List<CaseImportRow> rows,
+      {required String source}) async {
+    if (!const {'csv','xls','xlsx','xl','docx'}.contains(source)) {
+      throw ArgumentError('Unsupported import format');
+    }
+    final db = await database;
+    return db.transaction((txn) async {
+      final existing = (await txn.query(tableCases, where: 'deleted_at_utc IS NULL'))
+          .map(CaseModel.fromMap).toList();
+      var inserted = 0, updated = 0, unchanged = 0, witnesses = 0, accused = 0;
+      final issues = <String>[];
+      for (final row in rows) {
+        final item = row.item;
+        if (!CaseImportMerge.validIdentity(item)) {
+          issues.add('${row.location}: थाना, अपराध संख्या या वर्ष अमान्य है।');
+          continue;
+        }
+        final candidates = CaseImportMerge.candidates(item, existing);
+        final exact = candidates.where((c) => CaseImportMerge.exact(item,c)).toList();
+        CaseModel? old;
+        if (row.targetCaseId != null) {
+          final selected = candidates.where((c) => c.id == row.targetCaseId).toList();
+          if (selected.length != 1 || (exact.isNotEmpty && !exact.any((c) => c.id == row.targetCaseId))) {
+            issues.add('${row.location}: चुना हुआ मुकदमा अब मेल नहीं खाता; दोबारा समीक्षा करें।');
+            continue;
+          }
+          old = selected.single;
+        } else if (exact.length == 1 && candidates.length == 1) {
+          old = exact.single;
+        } else if (candidates.isNotEmpty) {
+          issues.add('${row.location}: संभावित समान मुकदमा है; पहले सही मुकदमा चुनें।');
+          continue;
+        }
+        if (old?.archivedAtUtc != null) {
+          issues.add('${row.location}: आर्काइव मुकदमा सुरक्षित रखा गया।');
+          continue;
+        }
+        final int caseId;
+        var changed = false;
+        if (old == null) {
+          final values = item.toMap()..remove('id');
+          caseId = await txn.insert(tableCases, values, conflictAlgorithm: ConflictAlgorithm.abort);
+          existing.add(CaseModel.fromMap({...values, 'id': caseId}));
+          await AuditTrailService.append(txn, eventType: 'case.imported',
+            entityType: 'case', entityId: '$caseId', details: {'source': source});
+          inserted++;
+        } else {
+          caseId = old.id!;
+          await _ensureCaseActive(txn, caseId);
+          final fields = row.sourceFields;
+          final patch = CaseImportMerge.casePatch(old, item, fields,
+              approvedPrevious: row.approvedPrevious);
+          // A manually selected incomplete match cannot overwrite identity.
+          if (patch.isNotEmpty) {
+            final merged = CaseModel.fromMap({...old.toMap(), ...patch});
+            if ((await _findDuplicateCases(txn, merged)).isNotEmpty) {
+              issues.add('${row.location}: पहचान बदलने से दूसरा मुकदमा मिल रहा है।');
+              continue;
+            }
+            await txn.update(tableCases, patch, where: 'id = ?', whereArgs: [caseId]);
+            existing[existing.indexWhere((c) => c.id == caseId)] = merged;
+            await AuditTrailService.append(txn, eventType: 'case.updated',
+              entityType: 'case', entityId: '$caseId',
+              details: {'source': source, 'fields': patch.keys.toList()});
+            changed = true;
+          }
+        }
+
+        for (final person in row.people) {
+          if (person.name.trim().isEmpty || person.name.length > 120) continue;
+          final table = person.witness ? tableWitnesses : tableAccused;
+          final all = await txn.query(table, where: 'case_id = ?', whereArgs: [caseId]);
+          final same = all.where((p) =>
+              ImportedCasePerson.key((p['name'] ?? '').toString()) == person.identityKey).toList();
+          if (same.length > 1 ||
+              (same.length == 1 && (same.single['archived_at_utc'] != null ||
+                CaseImportMerge.personConflicts(same.single, person)))) {
+            issues.add('${row.location}: समान नाम वाले व्यक्ति की अलग से समीक्षा करें।');
+            continue;
+          }
+          if (same.length == 1) {
+            final patch = CaseImportMerge.personPatch(same.single, person);
+            if (patch.isNotEmpty) {
+              await txn.update(table, patch, where: 'id = ?', whereArgs: [same.single['id']]);
+              changed = true;
+              await AuditTrailService.append(txn,
+                eventType: person.witness ? 'witness.updated' : 'accused.replaced',
+                entityType: person.witness ? 'witness' : 'accused_group',
+                entityId: person.witness ? '${same.single['id']}' : '$caseId',
+                details: {'case_id': caseId, 'source': source, 'fields': patch.keys.toList()});
+            }
+            continue;
+          }
+          final values = person.witness
+              ? WitnessItem(caseId: caseId, name: person.name, role: person.role,
+                  phone: person.phone, examStatus: person.examStatus,
+                  summonStatus: '', details: person.details).toMap()
+              : AccusedItem(caseId: caseId, name: person.name,
+                  custodyStatus: '', details: person.details).toMap();
+          values.remove('id');
+          if (person.witness && WitnessEvent.validDate(person.testimonyDate)) {
+            values['testimony_date'] = person.testimonyDate;
+          }
+          final id = await txn.insert(table, values, conflictAlgorithm: ConflictAlgorithm.abort);
+          if (person.witness) {
+            witnesses++;
+          } else {
+            accused++;
+          }
+          changed = true;
+          await AuditTrailService.append(txn,
+            eventType: person.witness ? 'witness.created' : 'accused.replaced',
+            entityType: person.witness ? 'witness' : 'accused_group',
+            entityId: person.witness ? '$id' : '$caseId',
+            details: {'source': source, 'case_id': caseId, 'operation': 'append'});
+        }
+        if (old != null) {
+          if (changed) {
+            updated++;
+          } else {
+            unchanged++;
+          }
+        }
+      }
+      return CaseImportResult(inserted: inserted, updated: updated,
+          unchanged: unchanged, witnesses: witnesses, accused: accused,
+          issues: List.unmodifiable(issues));
     });
   }
 

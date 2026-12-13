@@ -8,14 +8,15 @@ import 'case_import_people.dart';
 import 'cnr_case_import.dart';
 
 class CaseImportRow {
-  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId});
+  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}});
   final String location;
   final CaseModel item;
   final List<String> notes;
   final List<ImportedCasePerson> people;
   final Set<String> sourceFields;
   final int? targetCaseId;
-  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId);
+  final Map<String, Object?> approvedPrevious;
+  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved);
 }
 
 class CaseImportPreview {
