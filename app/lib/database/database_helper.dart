@@ -6,7 +6,6 @@ import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
 import '../services/case_spreadsheet_import.dart';
-import '../services/case_import_people.dart';
 import '../services/case_import_merge.dart';
 import '../services/case_import_draft.dart';
 import '../models/ocr_source_audit.dart';
