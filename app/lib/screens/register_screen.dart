@@ -11,6 +11,7 @@ import 'case_detail_screen.dart';
 import 'case_form_screen.dart';
 import '../ui/app_choices.dart';
 import '../ui/app_fields.dart';
+import '../ui/register_table.dart';
 
 class RegisterFilter {
   final String search;
@@ -109,6 +110,43 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _compact = false;
   Timer? _searchDebounce;
   int _loadRequest = 0;
+  static const _viewKey = 'case_register_view_v2';
+  static const _viewLabels = <String, String>{
+    'mukadma_no': 'मुकदमा संख्या', 'crime_no': 'अपराध संख्या',
+    'year': 'वर्ष', 'parties': 'पक्षकार', 'court_name': 'न्यायालय',
+    'thana': 'थाना', 'sections': 'धारा', 'next_date': 'पेशी की तारीख',
+    'case_stage': 'चरण', 'disposal_status': 'स्थिति',
+    'file_category': 'श्रेणी', 'cnr_no': 'CNR',
+    'summon_status': 'समन स्थिति', 'custody_status': 'अभिरक्षा',
+    'prosecution_officer': 'अभियोजन अधिकारी',
+  };
+  static const _defaultColumns = [
+    'crime_no', 'year', 'parties', 'court_name', 'next_date', 'disposal_status',
+  ];
+  RegisterTableSettings _view = const RegisterTableSettings(columns: _defaultColumns);
+  int _viewRevision = 0;
+
+  Future<void> _loadView() async {
+    final revision = _viewRevision;
+    final value = await RegisterTableSettings.load(_viewKey, _viewLabels, _defaultColumns);
+    if (mounted && revision == _viewRevision) setState(() => _view = value);
+  }
+  void _setView(RegisterTableSettings value) {
+    ++_viewRevision;
+    setState(() => _view = value);
+    unawaited(value.save(_viewKey).catchError((Object _) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('व्यू का चुनाव याद नहीं रखा जा सका।')));
+    }));
+  }
+  void _openTableCase(CaseModel item) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => CaseDetailScreen(caseItem: item, onUpdated: () {
+        widget.onDataChanged();
+        if (mounted) _loadData();
+      }),
+    ));
+  }
 
   @override
   void initState() {
@@ -116,6 +154,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _filter = widget.initialFilter;
     _missingOnly = widget.initialMissingOnly;
     _searchCtrl.text = _filter.search;
+    _loadView();
     _loadData();
     _loadDraftCount();
   }
@@ -930,6 +969,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                 ),
                 if (active) ...[
+                  RegisterViewControls(settings: _view, labels: _viewLabels,
+                    defaults: _defaultColumns, onChanged: _setView),
                   const SizedBox(height: 8),
                   Text(
                     'पेशी की तारीख',
@@ -1029,6 +1070,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
               padding: const EdgeInsets.all(24),
               child: Text(
                 _draftsMode ? 'अभी कोई ड्राफ्ट नहीं है।' : 'इस खोज में कोई मुकदमा नहीं मिला। नाम या फ़िल्टर बदलकर देखें।',
+              ),
+            ),
+          )
+        else if (active && _view.table)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+              child: RegisterTable<CaseModel>(
+                rows: _visibleCases, settings: _view, labels: _viewLabels,
+                value: (item, key) => key == 'next_date'
+                  ? AppConstants.formatDisplayDate(item.nextDate)
+                  : item.toMap()[key]?.toString() ?? '',
+                onOpen: _openTableCase,
               ),
             ),
           )

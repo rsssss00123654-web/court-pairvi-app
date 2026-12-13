@@ -12,6 +12,7 @@ import 'dak_intake_screen.dart';
 import 'dak_export_screen.dart';
 import 'dak_widgets.dart';
 import 'gd_screen.dart';
+import '../ui/register_table.dart';
 
 class DakScreen extends StatefulWidget {
   const DakScreen({
@@ -41,10 +42,50 @@ class _DakScreenState extends State<DakScreen> {
   int _request = 0;
   bool _openOnly = false;
   bool _openingGd = false;
+  static const _viewKey = 'dak_register_view_v2';
+  static const _viewColumns = <String, String>{
+    'serial_number': 'डाक क्रमांक',
+    'category': 'श्रेणी',
+    'status': 'स्थिति',
+    'received_date': 'प्राप्ति तिथि',
+    'due_date': 'पेशी / नियत तिथि',
+    ...DakRecord.fieldLabels,
+    'information_text': 'सूचना',
+    'notes': 'टिप्पणी',
+  };
+  static const _defaultColumns = [
+    'serial_number', 'category', 'court_name', 'crime_no',
+    'recipient_name', 'applicant_name', 'due_date', 'status',
+  ];
+  RegisterTableSettings _view = const RegisterTableSettings(columns: _defaultColumns);
+  int _viewRevision = 0;
+
+  Future<void> _loadView() async {
+    final revision = _viewRevision;
+    final value = await RegisterTableSettings.load(_viewKey, _viewColumns, _defaultColumns);
+    if (mounted && revision == _viewRevision) setState(() => _view = value);
+  }
+
+  void _setView(RegisterTableSettings value) {
+    ++_viewRevision;
+    setState(() => _view = value);
+    unawaited(value.save(_viewKey).catchError((Object _) {
+      if (mounted) dakMessage(context, 'व्यू का चुनाव याद नहीं रखा जा सका।');
+    }));
+  }
+
+  Future<void> _quickEdit(DakRecord item) async {
+    if (_exporting || _busy) return;
+    await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => DakFormScreen(record: item, onDataChanged: widget.onDataChanged),
+    ));
+    if (mounted) await _load();
+  }
 
   @override
   void initState() {
     super.initState();
+    _loadView();
     _load();
   }
 
@@ -493,6 +534,8 @@ class _DakScreenState extends State<DakScreen> {
               ],
             ),
           ),
+          RegisterViewControls(settings: _view, labels: _viewColumns,
+            defaults: _defaultColumns, onChanged: _setView),
           if (_exporting) const LinearProgressIndicator(),
           const SizedBox(height: 8),
           if (_busy) const LinearProgressIndicator(),
@@ -520,9 +563,20 @@ class _DakScreenState extends State<DakScreen> {
                 'इस सूची में डाक नहीं है। नई डाक जोड़ें या फिल्टर बदलें।',
               ),
             ),
-          if (!_failed)
+          if (!_failed && _view.table)
+            RegisterTable<DakRecord>(
+              rows: _records, settings: _view, labels: _viewColumns,
+              value: (record, key) => key == 'due_date' || key == 'received_date' || key == 'next_date'
+                ? AppConstants.formatDisplayDate(DakExportService.value(record, key))
+                : DakExportService.value(record, key),
+              onOpen: _open, onEdit: _quickEdit,
+              statusColor: (record, context) => record.status.isOpen
+                ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          if (!_failed && !_view.table)
             for (final item in _records)
-              DakRecordTile(record: item, onTap: () => _open(item)),
+              DakRecordTile(record: item, onTap: () => _open(item),
+                onEdit: () => _quickEdit(item)),
           if (_more && !_failed)
             TextButton(
               onPressed: _busy ? null : () => _load(append: true),

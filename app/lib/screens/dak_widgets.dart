@@ -138,9 +138,10 @@ Future<String?> renameDakAttachment(BuildContext context, String name) async {
 }
 
 class DakRecordTile extends StatelessWidget {
-  const DakRecordTile({super.key, required this.record, required this.onTap});
+  const DakRecordTile({super.key, required this.record, required this.onTap, this.onEdit});
   final DakRecord record;
   final VoidCallback onTap;
+  final VoidCallback? onEdit;
   @override
   Widget build(BuildContext context) => Card(
     child: ListTile(
@@ -151,7 +152,10 @@ class DakRecordTile extends StatelessWidget {
         '${record.effectiveDueDate.isEmpty ? '' : '\n${record.value('next_date').isEmpty ? 'नियत तिथि' : 'पेशी'} ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'}',
       ),
       onTap: onTap,
-      trailing: const Icon(Icons.chevron_right),
+      trailing: onEdit == null
+        ? const Icon(Icons.chevron_right)
+        : IconButton(tooltip: 'डाक सुधारें', icon: const Icon(Icons.edit_outlined),
+            onPressed: onEdit),
     ),
   );
 }
