@@ -248,6 +248,7 @@ class DakRepository {
     String query = '',
     DakCategory? category,
     DakStatus? status,
+    bool openOnly = false,
     String? receivedFrom,
     String? receivedTo,
     String? dueDate,
@@ -269,6 +270,7 @@ class DakRepository {
       );
     }
     if (category != null) add('category = ?', category.name);
+    if (openOnly) where.add("status IN ('received','pending')");
     if (status != null) add('status = ?', status.name);
     if (receivedFrom != null) add('received_date >= ?', receivedFrom);
     if (receivedTo != null) add('received_date <= ?', receivedTo);
@@ -345,6 +347,8 @@ class DakRepository {
         'applicant_name',
         'recipient_name',
         'parties',
+        'accused_name',
+        'surety_name',
       ])
         if (record.value(key).trim().isNotEmpty)
           key: record.value(key).trim().toLowerCase(),

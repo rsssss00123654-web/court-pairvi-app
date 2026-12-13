@@ -934,9 +934,16 @@ class _DakFormScreenState extends State<DakFormScreen> {
       for (final entry in values.entries)
         if (category.fieldKeys.contains(entry.key)) entry.key: entry.value,
     };
+    // Accepting a hearing date clears the common deadline. Show both kinds
+    // of existing dates and require an explicit choice before replacing one.
+    String previous(String key) {
+      final value = _fields[key]!.text;
+      return key == 'next_date' && value.isEmpty ? _deadline.text : value;
+    }
+
     final selected = {
       for (final key in proposed.keys)
-        if (_fields[key]!.text.trim().isEmpty) key,
+        if (previous(key).trim().isEmpty) key,
     };
     final confirmed = await showDialog<bool>(
       context: context,
@@ -979,7 +986,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                         '${DakRecord.fieldLabels[entry.key]}: ${entry.value}',
                       ),
                       subtitle: Text(
-                        '${_fields[entry.key]!.text.isEmpty ? '' : 'पहले: ${_fields[entry.key]!.text}\n'}'
+                        '${previous(entry.key).isEmpty ? '' : 'पहले: ${previous(entry.key)}\n'}'
                         '${evidence[entry.key] == null ? '' : 'स्रोत: ${evidence[entry.key]}'}',
                       ),
                     ),
@@ -1000,7 +1007,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         ),
       ),
     );
-    if (!mounted || confirmed != true) return;
+    if (!mounted || confirmed != true || selected.isEmpty) return;
     await _categoryChanged(category);
     if (!mounted || _category != category) return;
     for (final key in selected) {

@@ -318,3 +318,23 @@ assert set(db.execute('SELECT seq FROM sqlite_sequence')) == {(1,)}
 assert db.execute('SELECT count(*) FROM audit_events').fetchone()[0] == 0
 db.close()
 print('DAK migration, ownership, FK-on/off lifecycle and audited restore ID rollback checks passed.')
+
+# Dashboard shortcuts and exported lists must agree on active correspondence.
+db = legacy_database()
+db.execute(sql[0])
+for index, status in enumerate(('received', 'pending', 'actionCompleted', 'disposed', 'received')):
+    row = list(values)
+    row[0] = f'DAK/2026/{index+1:06d}'
+    row[3] = status
+    row[5] = '2026-12-21' if index == 4 else '2026-12-20'
+    db.execute(insert_record, row)
+summary = re.search(r'SELECT COUNT\(\*\) AS total,.*?FROM dak_records', source, re.S).group()
+active = re.search(r"""if \(openOnly\) where.add\("([^"]+)"\)""", source).group(1)
+counts = db.execute(summary, ('2026-12-12', '2026-12-20')).fetchone()
+assert counts == (5, 5, 3, 2, 1)
+assert db.execute(f'SELECT COUNT(*) FROM dak_records WHERE {active}').fetchone()[0] == counts[2]
+due = db.execute(f'SELECT status FROM dak_records WHERE {active} AND due_date = ?',
+                 ('2026-12-20',)).fetchall()
+assert len(due) == counts[3] and set(due) == {('received',), ('pending',)}
+db.close()
+print('DAK dashboard and active due-date filters agree.')

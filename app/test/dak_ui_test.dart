@@ -518,6 +518,7 @@ void main() {
             record: const DakRecord(
               receivedDate: '2026-12-12',
               category: DakCategory.surrenderApplication,
+              dueDate: '2027-02-01',
               fields: {'applicant_name': 'पहले से दर्ज नाम'},
             ),
             onDataChanged: () {},
@@ -534,7 +535,7 @@ void main() {
       );
       await tester.enterText(
         input,
-        'प्रार्थना पत्र आत्मसमर्पण\nआवेदक का नाम: राम प्रसाद\nन्यायालय का नाम: CJM-18',
+        'प्रार्थना पत्र आत्मसमर्पण\nआवेदक का नाम: राम प्रसाद\nतारीख पेशी: 15/02/2027\nन्यायालय का नाम: CJM-18',
       );
       await tester.tap(find.text('जानकारी पढ़ें'));
       await _waitForReview(tester);
@@ -543,6 +544,12 @@ void main() {
         CheckboxListTile,
         'आवेदक का नाम: राम प्रसाद',
       );
+      final dateCheckbox = find.widgetWithText(
+        CheckboxListTile,
+        'तारीख पेशी / अग्रिम तिथि: 2027-02-15',
+      );
+      expect(tester.widget<CheckboxListTile>(dateCheckbox).value, isFalse);
+      expect(find.textContaining('पहले: 2027-02-01'), findsOneWidget);
       expect(nameCheckbox, findsOneWidget);
       expect(tester.widget<CheckboxListTile>(nameCheckbox).value, isFalse);
       await tester.tap(find.text('फॉर्म में भरें'));

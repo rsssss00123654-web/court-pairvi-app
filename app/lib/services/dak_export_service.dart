@@ -36,6 +36,7 @@ class DakExportService {
         'जुड़ा केस क्रमांक',
         ...keys.map((key) => DakRecord.fieldLabels[key]!),
         'टिप्पणी',
+        'सूचना',
       ],
       for (final item in records)
         [
@@ -47,6 +48,7 @@ class DakExportService {
           item.caseId?.toString() ?? '',
           ...keys.map(item.value),
           item.notes,
+          item.informationText,
         ].map(spreadsheetCell).toList(),
     ];
     return '\uFEFF${const ListToCsvConverter().convert(rows)}';
@@ -102,12 +104,14 @@ class DakExportService {
               if (item.caseId != null)
                 typography.text('जुड़ा केस क्रमांक: ${item.caseId}'),
               for (final key in item.category.fieldKeys.where(
-                (key) => item.value(key).isNotEmpty,
+                (key) => key != 'next_date' && item.value(key).isNotEmpty,
               ))
                 ..._lines(
                   typography,
                   '${DakRecord.fieldLabels[key]}: ${item.value(key)}',
                 ),
+              if (item.informationText.trim().isNotEmpty)
+                ..._lines(typography, 'सूचना: ${item.informationText}'),
               if (item.notes.isNotEmpty)
                 ..._lines(typography, 'टिप्पणी: ${item.notes}'),
               pw.SizedBox(height: 12),
