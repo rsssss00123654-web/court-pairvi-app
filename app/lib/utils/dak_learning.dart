@@ -80,49 +80,7 @@ class DakLearning {
 
   static bool validCourt(String value) {
     final normalized = DakCourtMatch.key(value);
-    return RegExp(r'^(?:cjm|acjm|adj|asj|dj|jm|cj|ftc|adr|सीजे|न्यायिकमजिस्ट्रेट)\d{0,3}
-
-  DakLearning add(DakCategory category, String label, String field) {
-    final key = labelKey(label);
-    if (!validLabel(key) || !allowedFields.contains(field) ||
-        !category.fieldKeys.contains(field)) {
-      throw const FormatException('केवल सामान्य कॉलम का लेबल याद रखें, नाम/पता या वास्तविक संख्या नहीं।');
-    }
-    final existing = forCategory(category)[key];
-    if (existing != null && existing != field) {
-      throw const FormatException('इस लेबल का दूसरा अर्थ सुरक्षित है। पहले पुराना नियम हटाएँ।');
-    }
-    final next = <String, Map<String,String>>{
-      for (final entry in rules.entries) entry.key: Map.of(entry.value),
-    };
-    next.putIfAbsent(category.name, () => {})[key] = field;
-    if (next.values.fold<int>(0, (n, m) => n + m.length) > 80) {
-      throw const FormatException('अधिकतम 80 सीखने के नियम रख सकते हैं।');
-    }
-    return DakLearning.decode(jsonEncode({...next, _courtKey:courtAliases}));
-  }
-
-  DakLearning remove(DakCategory category, String label) {
-    final next = <String, Map<String,String>>{
-      for (final entry in rules.entries) entry.key: Map.of(entry.value),
-    };
-    next[category.name]?.remove(label);
-    return DakLearning.decode(jsonEncode({...next, _courtKey:courtAliases}));
-  }
-
-  static Future<DakLearning> load() async {
-    try { return decode(await SecureSettings.read(storageKey)); }
-    catch (_) { return empty; }
-  }
-
-  Future<void> save() => SecureSettings.write(storageKey, encode());
-  Future<void> backup() => SecureSettings.write(backupKey, encode());
-  static Future<DakLearning?> restoreBackup() async {
-    final raw = await SecureSettings.read(backupKey);
-    return raw == null ? null : decode(raw);
-  }
-}
-)
+    return RegExp(r'^(?:cjm|acjm|adj|asj|dj|jm|cj|ftc|adr|सीजे|न्यायिकमजिस्ट्रेट)\d{0,3}$')
       .hasMatch(normalized);
   }
 
@@ -188,7 +146,7 @@ class DakLearning {
     final next = <String, Map<String,String>>{
       for (final entry in rules.entries) entry.key: Map.of(entry.value),
     };
-    next[category.name]?.remove(label);
+    next[category.name]?.remove(labelKey(label));
     return DakLearning.decode(jsonEncode({...next, _courtKey:courtAliases}));
   }
 
