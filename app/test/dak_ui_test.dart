@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'support/dak_learning_store.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -105,7 +106,7 @@ void main() {
         DakRecord? saved;
         await _openForm(
           tester,
-          DakFormScreen(
+          DakFormScreen(learningStore: TestDakLearningStore(), 
             record: const DakRecord(
               id: 9,
               receivedDate: '2026-12-12',
@@ -163,7 +164,7 @@ void main() {
       DakRecord? saved;
       await _openForm(
         tester,
-        DakFormScreen(
+        DakFormScreen(learningStore: TestDakLearningStore(), 
           record: const DakRecord(
             receivedDate: '2026-12-12',
             category: DakCategory.application1734,
@@ -208,7 +209,7 @@ void main() {
       DakRecord? saved;
       await _openForm(
         tester,
-        DakFormScreen(
+        DakFormScreen(learningStore: TestDakLearningStore(), 
           record: const DakRecord(
             id: 9,
             receivedDate: '2026-12-12',
@@ -251,7 +252,7 @@ void main() {
       bool? result;
       await _openForm(
         tester,
-        DakFormScreen(
+        DakFormScreen(learningStore: TestDakLearningStore(), 
           initialCaseId: 17,
           persistence: _persistence((record) {
             saves++;
@@ -294,7 +295,7 @@ void main() {
       );
       await _openForm(
         tester,
-        DakFormScreen(
+        DakFormScreen(learningStore: TestDakLearningStore(), 
           record: original,
           persistence: _persistence((record) async {
             saved = record;
@@ -330,7 +331,7 @@ void main() {
     var attempts = 0;
     await _openForm(
       tester,
-      DakFormScreen(
+      DakFormScreen(learningStore: TestDakLearningStore(), 
         record: const DakRecord(id: 9, receivedDate: '2026-12-12'),
         persistence: DakFormPersistence(
           attachments: (_) async {
@@ -360,7 +361,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(home: DakFormScreen(onDataChanged: () {})),
+      MaterialApp(home: DakFormScreen(learningStore: TestDakLearningStore(), onDataChanged: () {})),
     );
     final paste = find.byKey(const ValueKey('dak-paste-text'));
     await _reveal(tester, paste);
@@ -428,7 +429,7 @@ void main() {
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          home: DakFormScreen(
+          home: DakFormScreen(learningStore: TestDakLearningStore(), 
             record: const DakRecord(id: 9, receivedDate: '2026-12-12'),
             persistence: _persistence((_) async => 9),
             onDataChanged: () {},
@@ -517,7 +518,7 @@ void main() {
     (tester) async {
       await _pumpPhone(
         tester,
-        DakFormScreen(
+        DakFormScreen(learningStore: TestDakLearningStore(), 
           record: const DakRecord(
             receivedDate: '2026-12-12',
             category: DakCategory.surrenderApplication,
@@ -552,7 +553,7 @@ void main() {
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          home: DakFormScreen(
+          home: DakFormScreen(learningStore: TestDakLearningStore(), 
             record: const DakRecord(
               receivedDate: '2026-12-12',
               category: DakCategory.surrenderApplication,
@@ -615,7 +616,7 @@ void main() {
         DakRecord? saved;
         await _openForm(
           tester,
-          DakFormScreen(
+          DakFormScreen(learningStore: TestDakLearningStore(), 
             record: const DakRecord(
               id: 9,
               receivedDate: '2026-12-12',

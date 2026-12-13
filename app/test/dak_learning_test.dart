@@ -1,9 +1,40 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import '../lib/utils/secure_settings.dart';
+import 'support/dak_learning_store.dart';
 import '../lib/models/dak_record.dart';
 import '../lib/utils/dak_learning.dart';
 import '../lib/utils/dak_ocr_parser.dart';
 
+class _UnavailableLearningStore implements SecureValueStore {
+  @override
+  Future<String?> read(String key) => Completer<String?>().future;
+  @override
+  Future<void> write(String key, String value) async {
+    throw StateError('unavailable');
+  }
+}
+
 void main() {
+  test('saved confirmed rules are loaded via the injected storage boundary', () async {
+    final store = TestDakLearningStore();
+    final original = DakLearning.empty.add(
+      DakCategory.witnessSummons, 'अपराध क्रमांक', 'crime_no');
+    await original.save(store: store);
+    final loaded = await DakLearning.load(store: store);
+    expect(loaded.rules, original.rules);
+  });
+  testWidgets('unavailable optional learning storage cannot block offline parsing', (tester) async {
+    final future = DakLearning.load(store: _UnavailableLearningStore());
+    await tester.pump(const Duration(seconds: 3));
+    expect((await future).rules, isEmpty);
+  });
+  testWidgets('learning writes must not use empty rules when storage is unavailable', (tester) async {
+    final future = expectLater(DakLearning.load(store: _UnavailableLearningStore(),
+      requireAvailable: true), throwsA(isA<TimeoutException>()));
+    await tester.pump(const Duration(seconds: 3));
+    await future;
+  });
   test('confirmed labels are bounded to their document category', () {
     final learning = DakLearning.empty.add(
       DakCategory.witnessSummons, 'अपराध क्रमांक', 'crime_no');

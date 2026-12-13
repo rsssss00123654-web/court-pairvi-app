@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'support/dak_learning_store.dart';
 
 import 'package:court_pairvi_register/database/dak_intake_repository.dart';
 import 'package:court_pairvi_register/models/dak_intake.dart';
@@ -24,6 +25,7 @@ void main() {
                 MaterialPageRoute(
                   builder: (_) => DakIntakeScreen(
                     store: store,
+                    learningStore: TestDakLearningStore(),
                     onDataChanged: () {},
                     findDuplicates: (_) async => [],
                     reconcileReminders: () async {},

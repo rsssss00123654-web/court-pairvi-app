@@ -254,6 +254,64 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Pairvi AI सेटिंग्स')),
+      // Keep operation results visible even when additional settings cards
+      // place the end of the lazy ListView outside the viewport.
+      bottomNavigationBar: _busy || _verified || _status.isNotEmpty
+        ? SafeArea(top: false, child: Material(
+            color: theme.colorScheme.surface,
+            elevation: 3,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .32,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_busy) const LinearProgressIndicator(),
+          if (_verified)
+            Semantics(
+              liveRegion: true,
+              child: Card(
+                key: const ValueKey('ai.key.verified'),
+                color: theme.brightness == Brightness.dark
+                    ? const Color(0xff173d2b)
+                    : const Color(0xffe8f5e9),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.check_circle,
+                        color: theme.brightness == Brightness.dark
+                            ? const Color(0xff81c784)
+                            : const Color(0xff256d32),
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(child: Text('API Key सत्यापित है')),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (_status.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _status,
+                  key: const ValueKey('ai.settings.status'),
+                  style: TextStyle(
+                    color: _error ? theme.colorScheme.error : null,
+                  ),
+                ),
+              ),
+            ),
+                ]),
+              ),
+            ),
+          ))
+        : null,
       body: ListView(
         key: const ValueKey('ai.settings.scroll'),
         padding: const EdgeInsets.all(12),
@@ -480,46 +538,6 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
               ),
             ],
           ),
-          if (_busy) const LinearProgressIndicator(),
-          if (_verified)
-            Semantics(
-              liveRegion: true,
-              child: Card(
-                key: const ValueKey('ai.key.verified'),
-                color: theme.brightness == Brightness.dark
-                    ? const Color(0xff173d2b)
-                    : const Color(0xffe8f5e9),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.check_circle,
-                        color: theme.brightness == Brightness.dark
-                            ? const Color(0xff81c784)
-                            : const Color(0xff256d32),
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(child: Text('API Key सत्यापित है')),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          if (_status.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  _status,
-                  key: const ValueKey('ai.settings.status'),
-                  style: TextStyle(
-                    color: _error ? theme.colorScheme.error : null,
-                  ),
-                ),
-              ),
-            ),
           Text(
             'मॉडल की उपलब्धता, कोटा और शुल्क आपके Google project पर निर्भर हैं। ऐप billing नहीं बदलता। फोन की साझा दैनिक AI सीमा ऊपर बदल सकते हैं; fallback प्रयास और परीक्षण भी इसमें गिने जाते हैं।',
             style: theme.textTheme.bodySmall,

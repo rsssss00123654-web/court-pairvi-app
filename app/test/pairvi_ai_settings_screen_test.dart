@@ -445,6 +445,9 @@ void main() {
     await tester.enterText(_id('ai.key.input'), _fakeKey);
     await _tap(tester, 'ai.key.save');
     expect(tester.takeException(), isNull);
+    // Feedback is pinned outside the scrollable cards and stays visible.
+    expect(_id('ai.settings.status').hitTestable(), findsOneWidget);
+    expect(find.textContaining('Google से जाँच अभी बाकी'), findsOneWidget);
     expect(tester.getSize(_id('ai.key.save')).height, greaterThanOrEqualTo(48));
     await tester.drag(_id('ai.settings.scroll'), const Offset(0, -700));
     await tester.pumpAndSettle();

@@ -24,6 +24,7 @@ import '../services/pairvi_ai_scan_upload.dart';
 import '../utils/constants.dart';
 import '../utils/dak_ocr_parser.dart';
 import '../utils/dak_learning.dart';
+import '../utils/secure_settings.dart';
 import '../utils/dak_court_match.dart';
 import '../utils/dak_identity.dart';
 import '../models/dak_intake.dart';
@@ -75,11 +76,13 @@ class DakFormScreen extends StatefulWidget {
     this.originalSources = const [],
     this.originalSourcePages = const {},
     this.onRetainDraft,
+    this.learningStore,
     required this.onDataChanged,
   });
   final DakRecord? record;
   final int? initialCaseId;
   final DakFormPersistence? persistence;
+  final SecureValueStore? learningStore;
   final bool draftReview;
   final String originalSourceText;
   final List<DakIntakeSource> originalSources;
@@ -416,8 +419,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
         if (!mounted) return;
         if (remember) {
           try {
-            final learning = await DakLearning.load();
-            await learning.addCourt(_category,old,chosen).save();
+            final learning = await DakLearning.load(store: widget.learningStore,
+              requireAvailable: true);
+            await learning.addCourt(_category,old,chosen).save(store: widget.learningStore);
           } catch (_) {
             if (mounted) dakMessage(context,'वर्तनी नियम सुरक्षित नहीं हुआ; इस डाक में चयन रहेगा।');
           }
@@ -962,7 +966,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _reviewDraft(OcrDraft draft) async {
-    final learning = await DakLearning.load();
+    final learning = await DakLearning.load(store: widget.learningStore);
     if (!mounted) return;
     final pages = DakOcrParser.parseDraft(draft, fallbackToOther: true, learning: learning);
     if (pages.isEmpty) {
@@ -1196,6 +1200,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   ),
                   if (sourceText.isNotEmpty || preview != null)
                     DakSourceSelection(category: category, text: sourceText,
+                      learningStore: widget.learningStore,
                       preview: preview, onAssign: (key, value) async {
                         update(() { proposed[key] = value; selected.add(key); });
                         return true;
@@ -1333,6 +1338,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => DakIntakeScreen(
+          learningStore: widget.learningStore,
           onDataChanged: widget.onDataChanged,
           initialText: _intakeText.text,
           initialAttachments: attachments,
@@ -1620,6 +1626,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   icon: const Icon(Icons.settings_outlined), label: const Text('OCR मॉडल / सेटिंग')),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
                 DakSourceSelection(category: _category, text: widget.originalSourceText,
+                   learningStore: widget.learningStore,
                   onAssign: (key, value) async {
                     if (_busy || !_category.fieldKeys.contains(key)) return false;
                     final old = key == 'next_date' && _fields[key]!.text.isEmpty

@@ -150,12 +150,22 @@ class DakLearning {
     return DakLearning.decode(jsonEncode({...next, _courtKey:courtAliases}));
   }
 
-  static Future<DakLearning> load() async {
-    try { return decode(await SecureSettings.read(storageKey)); }
-    catch (_) { return empty; }
+  /// Learning is optional, never a prerequisite for offline data entry.
+  /// A stalled native store must not keep a draft busy indefinitely.
+  /// Mutations require a readable store so existing rules cannot be lost.
+  static Future<DakLearning> load({SecureValueStore? store,
+      bool requireAvailable = false}) async {
+    try {
+      return decode(await (store ?? SecureSettings.valueStore).read(storageKey)
+        .timeout(const Duration(seconds: 2)));
+    } catch (_) {
+      if (requireAvailable) rethrow;
+      return empty;
+    }
   }
 
-  Future<void> save() => SecureSettings.write(storageKey, encode());
+  Future<void> save({SecureValueStore? store}) =>
+      (store ?? SecureSettings.valueStore).write(storageKey, encode());
   Future<void> backup() => SecureSettings.write(backupKey, encode());
   static Future<DakLearning?> restoreBackup() async {
     final raw = await SecureSettings.read(backupKey);

@@ -16,6 +16,7 @@ import '../models/dak_intake.dart';
 import '../models/dak_record.dart';
 import '../services/dak_intake_service.dart';
 import '../utils/dak_learning.dart';
+import '../utils/secure_settings.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../services/dak_reminder_service.dart';
 import '../services/pairvi_ai.dart';
@@ -38,6 +39,7 @@ class DakIntakeScreen extends StatefulWidget {
     this.findDuplicates,
     this.reconcileReminders,
     this.parseInitialText = false,
+    this.learningStore,
   });
   final VoidCallback onDataChanged;
   final String initialText;
@@ -45,6 +47,7 @@ class DakIntakeScreen extends StatefulWidget {
   final String? initialSourceAction;
   final bool parseInitialText;
   final DakIntakeStore? store;
+  final SecureValueStore? learningStore;
   final Future<List<DakRecord>> Function(DakRecord)? findDuplicates;
   final Future<void> Function()? reconcileReminders;
   @override
@@ -226,7 +229,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           if (!mounted) return 0;
           if (draft.hasRecognizedText) {
             candidate = DakIntakeService.fromLocalPhotoScan(draft, source.name,
-              learning: await DakLearning.load());
+              learning: await DakLearning.load(store: widget.learningStore));
           }
         } finally { await preview.dispose(); }
       } on OcrScanCancelled {
@@ -343,7 +346,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
       }
       if (!mounted) return 0;
       final candidates = DakIntakeService.fromLocalPdf(draft, name: source.name,
-        originalPages: source.originalPages, learning: await DakLearning.load());
+        originalPages: source.originalPages, learning: await DakLearning.load(store: widget.learningStore));
       if (!mounted) return 0;
       await _store.addCandidates(source.batchId, candidates, requestSources: [source]);
       return candidates.length;
@@ -352,7 +355,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
 
   Future<void> _readText() => _guard(() async {
     await _persistInput();
-    final candidates = DakIntakeService.fromText(_text.text, learning: await DakLearning.load());
+    final candidates = DakIntakeService.fromText(_text.text, learning: await DakLearning.load(store: widget.learningStore));
     await _store.addCandidates(_batch!.id, candidates);
     await _reload(_batch!.id);
     if (mounted)
@@ -550,6 +553,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           record: draft.record,
           onDataChanged: () {},
           draftReview: true,
+          learningStore: widget.learningStore,
           originalSourceText: draft.candidate.originalText,
           originalSourcePages: draft.sourcePages,
           originalSources: [for (final source in _batch!.sources)
