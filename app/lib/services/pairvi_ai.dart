@@ -200,7 +200,14 @@ class PairviAiRegistry {
                 display(key, option) == v,
           )
           .toList();
-      return displayed.length == 1 ? displayed.single : null;
+      if (displayed.length == 1) return displayed.single;
+      // Unsupported document headings are retained in the existing Other
+      // category rather than dropping the letter or inventing a category ID.
+      if (form == PairviAiForm.dak && key == 'dak_category') {
+        final categories = DakOcrParser.categoriesIn(v);
+        return categories.length == 1 ? categories.single.name : 'other';
+      }
+      return null;
     }
     final d = PrintedOcrParser.digits(v);
     if (key == 'case_no' || key == 'crime_no') {
@@ -233,6 +240,9 @@ class PairviAiRegistry {
   static bool optionInEvidence(String key, String value, String evidence) {
     if (key == 'dak_category') {
       final categories = DakOcrParser.categoriesIn(evidence);
+      if (value == DakCategory.other.name && categories.isEmpty) {
+        return evidence.trim().isNotEmpty;
+      }
       return categories.length == 1 && categories.single.name == value;
     }
     final aliases = <String>{
@@ -866,7 +876,7 @@ class PairviAiDecoder {
               : DakCategory.values.byName(categories.single.value);
           // Category-specific schemas never borrow person or case-only fields.
           // A category may be omitted when the operator will choose it locally.
-          if (proposedCategory != null) {
+          if (proposedCategory != null && proposedCategory != DakCategory.other) {
             fields.removeWhere(
               (field) =>
                   field.key != 'dak_category' &&
@@ -1411,6 +1421,9 @@ Return each source page as a separate review proposal; never join pages automati
 If one page contains several letters and boundaries are unclear, omit that page's fields.
 Do not apply FIR/charge-sheet precedence or shared case identities to correspondence.
 Do not infer status, dates, categories, roles or identities. Keep missing fields omitted.
+When a document category is unknown or unavailable, use dak_category other and
+quote its actual heading or subject. Retain explicit fields for operator review;
+never drop a letter solely because its category is unsupported.
 next_date requires an explicit next hearing/appearance label in its evidence quote;
 a notice issue date, document creation date or past hearing is not next_date.
 Use YYYY-MM-DD when clear and quote the original date. Return an empty people array.
@@ -1448,7 +1461,7 @@ ${form == PairviAiForm.witness
 ${form == PairviAiForm.task ? 'Each independent task must be a separate record in cases. Do not create or infer reminders; task_due_date is a calendar date only.' : ''}
 ${form == PairviAiForm.hearing ? 'hearing_date is the recorded hearing date; next_date is an explicitly scheduled future hearing, never the same fact. order_note is quoted proceedings, not a legal conclusion.' : ''}
 ${form == PairviAiForm.witnessEvent ? 'Keep each witness observation separate. event_witness_name identifies the subject; event_kind records only the explicit source kind. The receiving form is ${eventKind ?? 'a witness observation'}. Never reinterpret chief/cross/re-examination as each other or infer attendance, completion or summons service; never generate hearing/document IDs or reasons not stated.' : ''}
-${form == PairviAiForm.dak ? 'Receiving form is independent court correspondence. Keep each letter or notice as a separate record, including separate letters on the same PDF page. Never merge letters because they refer to the same case. Propose dak_category only from an explicit unambiguous heading; quote that heading. Category-specific keys: ${jsonEncode({for (final category in DakCategory.values) category.name: category.fieldKeys})}. Return empty people. applicant_name, recipient_name, father_name, accused_name and surety_name are different roles; do not swap them. Do not infer a crime number, sections, court name, due date, case link, serial number, status or reminder. Absent crime_no/sections for surrenderApplication must remain omitted. court_name is a document field, not the case court key. A generic date, notice issue date or past hearing is not next_date. If source has multiple possible next dates, omit next_date for review.' : ''}
+${form == PairviAiForm.dak ? 'Receiving form is independent court correspondence. Keep each letter or notice as a separate record, including separate letters on the same PDF page. Never merge letters because they refer to the same case. Propose known dak_category only from an explicit unambiguous heading; quote that heading. When the heading has no available category, use other with the original heading as evidence and subject. Keep explicit facts for review in Other. Category-specific keys: ${jsonEncode({for (final category in DakCategory.values) category.name: category.fieldKeys})}. Return empty people. applicant_name, recipient_name, father_name, accused_name and surety_name are different roles; do not swap them. Do not infer a crime number, sections, court name, due date, case link, serial number, status or reminder. Absent crime_no/sections for surrenderApplication must remain omitted. court_name is a document field, not the case court key. A generic date, notice issue date or past hearing is not next_date. If source has multiple possible next dates, omit next_date for review.' : ''}
 $recordRules
 Every value needs a short verbatim evidence quote and page number (0 for operator text;
 1-based GLOBAL page across the current attachments in their listed order).
@@ -1856,27 +1869,32 @@ class PairviLocalCommands {
     final text = instruction.trim();
     if (text.isEmpty) return null;
     if (form == PairviAiForm.dak) {
-      final parsed = DakOcrParser.parse(text, page: 0);
-      if (parsed.needsCategoryReview) return null;
-      final fields = <PairviAiValue>[
-        PairviAiValue(
-          'dak_category',
-          parsed.category!.name,
-          text
-              .split(RegExp(r'[\r\n]+'))
-              .firstWhere(
-                (line) =>
-                    DakOcrParser.categoriesIn(line).contains(parsed.category),
-                orElse: () => text,
-              ),
-          0,
-        ),
-        for (final entry in parsed.fields.entries)
-          PairviAiValue(entry.key, entry.value, parsed.evidence[entry.key]!, 0),
-      ];
+      final letters = DakOcrParser.splitLetters(text);
+      if (letters.length > 20) return null;
+      final cases = <PairviAiCase>[];
+      for (final letter in letters) {
+        final parsed = DakOcrParser.parse(letter, page: 0);
+        if (parsed.needsCategoryReview || parsed.requiresDocumentSplit) return null;
+        final fields = <PairviAiValue>[
+          PairviAiValue(
+            'dak_category',
+            parsed.category!.name,
+            letter
+                .split(RegExp(r'[\r\n]+'))
+                .firstWhere(
+                  (line) => DakOcrParser.categoriesIn(line).contains(parsed.category),
+                  orElse: () => letter,
+                ),
+            0,
+          ),
+          for (final entry in parsed.fields.entries)
+            PairviAiValue(entry.key, entry.value, parsed.evidence[entry.key]!, 0),
+        ];
+        cases.add(PairviAiCase(fields, const []));
+      }
       return PairviAiPlan(
         PairviAiAction.caseDraft,
-        cases: [PairviAiCase(fields, const [])],
+        cases: List.unmodifiable(cases),
       );
     }
     if (!caseOnly && form == PairviAiForm.caseDraft) {

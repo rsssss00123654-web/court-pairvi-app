@@ -148,6 +148,30 @@ Next Hearing Date	15-12-2026
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('importing the same CNR twice does not offer the same accused again', (tester) async {
+    const cnr = 'UPXX010012342026';
+    final imported = CnrCaseImport.parse(
+      'Case Details\nCase Type\tCRIMINAL CASE\nRegistration Number\t123/2025\n'
+      'CNR Number\t$cnr\nCase Status\nPetitioner and Advocate\n1) State Government\n'
+      'Respondent and Advocate\n1) Synthetic Person A\n2) synthetic person a', cnr);
+    await pumpForm(tester, CaseFormScreen(readAccess: access(
+      lookupCnr: (_) async => imported)), scale: 1.0);
+    await reveal(tester, field('cnr'));
+    await tester.enterText(field('cnr'), cnr);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tap(tester, field('cnr_import'));
+    expect(find.widgetWithText(CheckboxListTile, 'Synthetic Person A'), findsOneWidget);
+    await tester.tap(find.text('फॉर्म में भरें'));
+    await tester.pumpAndSettle();
+    await tap(tester, field('cnr_import'));
+    expect(find.widgetWithText(CheckboxListTile, 'Synthetic Person A'), findsNothing);
+    expect(find.text('कोई नई आयात योग्य जानकारी नहीं मिली।'), findsOneWidget);
+    await tester.tap(find.text('रद्द'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('new case: all sections and eight proforma fields are reachable on a narrow phone', (tester) async {
     await pumpForm(tester, CaseFormScreen(readAccess: access()));
     expect(field('cnr_import'), findsOneWidget);

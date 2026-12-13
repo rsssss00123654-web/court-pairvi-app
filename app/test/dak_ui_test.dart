@@ -324,7 +324,9 @@ void main() {
     },
   );
 
-  testWidgets('failed document lookup can be retried in the same draft', (tester) async {
+  testWidgets('failed document lookup can be retried in the same draft', (
+    tester,
+  ) async {
     var attempts = 0;
     await _openForm(
       tester,
@@ -422,10 +424,16 @@ void main() {
   );
 
   testWidgets(
-    'receiving DAK review shows original source page from the submitted snapshot',
+    'existing DAK edit review shows original source page from the submitted snapshot',
     (tester) async {
       await tester.pumpWidget(
-        MaterialApp(home: DakFormScreen(onDataChanged: () {})),
+        MaterialApp(
+          home: DakFormScreen(
+            record: const DakRecord(id: 9, receivedDate: '2026-12-12'),
+            persistence: _persistence((_) async => 9),
+            onDataChanged: () {},
+          ),
+        ),
       );
       final ai = find.byKey(const ValueKey('dak-ai'));
       await _reveal(tester, ai);
@@ -597,6 +605,64 @@ void main() {
         'पहले से दर्ज नाम',
       );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'existing offline OCR uses Other for unknown text and still requires manual save',
+    (tester) async {
+      for (final hasFields in [false, true]) {
+        DakRecord? saved;
+        await _openForm(
+          tester,
+          DakFormScreen(
+            record: const DakRecord(
+              id: 9,
+              receivedDate: '2026-12-12',
+              category: DakCategory.surrenderApplication,
+            ),
+            persistence: _persistence((record) async {
+              saved = record;
+              return 9;
+            }),
+            onDataChanged: () {},
+          ),
+          (_) {},
+        );
+        final paste = find.byKey(const ValueKey('dak-paste-text'));
+        await _reveal(tester, paste);
+        await tester.tap(paste);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          hasFields
+              ? 'अपरिचित पत्र\nन्यायालय: CJM-18\nतारीख पेशी: 17/12/2026'
+              : 'अस्पष्ट हस्तलेख',
+        );
+        await tester.tap(find.text('जानकारी पढ़ें'));
+        await _waitForReview(tester);
+        expect(find.text('डाक की श्रेणी चुनें'), findsNothing);
+        expect(find.text('श्रेणी: अन्य डाक'), findsOneWidget);
+        expect(saved, isNull);
+        await tester.tap(find.text('फॉर्म में भरें'));
+        await tester.pumpAndSettle();
+        expect(saved, isNull);
+        final save = find.byKey(const ValueKey('dak-save'));
+        await _reveal(tester, save);
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(saved!.category, DakCategory.other);
+        expect(
+          saved!.fields,
+          hasFields
+              ? {'court_name': 'CJM-18', 'next_date': '2026-12-17'}
+              : isEmpty,
+        );
+        expect(tester.takeException(), isNull);
+      }
     },
   );
 }

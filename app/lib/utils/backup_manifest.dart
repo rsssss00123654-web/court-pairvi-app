@@ -21,6 +21,9 @@ class BackupInspection {
     required this.auditEventCount,
     this.dakCount = 0,
     this.dakAttachmentCount = 0,
+    this.dakBatchCount = 0,
+    this.dakDraftCount = 0,
+    this.dakSourceCount = 0,
     this.gdReportCount = 0,
     this.gdItemCount = 0,
   });
@@ -38,6 +41,9 @@ class BackupInspection {
   final int auditEventCount;
   final int dakCount;
   final int dakAttachmentCount;
+  final int dakBatchCount;
+  final int dakDraftCount;
+  final int dakSourceCount;
   final int gdReportCount;
   final int gdItemCount;
 }
@@ -63,6 +69,9 @@ class BackupManifest {
     'dak_records',
     'dak_attachments',
     'dak_sequences',
+    'dak_intake_batches',
+    'dak_intake_sources',
+    'dak_intake_drafts',
     'gd_reports',
     'gd_report_items',
     AuditTrailService.tableName,
@@ -149,11 +158,17 @@ class BackupManifest {
 
     final caseAttachments = rawTables['case_attachments'];
     final dakAttachments = rawTables['dak_attachments'];
+    final dakSources = rawTables['dak_intake_sources'];
     if (caseAttachments is! List ||
-        (dakAttachments != null && dakAttachments is! List)) {
+        (dakAttachments != null && dakAttachments is! List) ||
+        (dakSources != null && dakSources is! List)) {
       throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
     }
-    final attachmentRows = [...caseAttachments, ...?(dakAttachments as List?)];
+    final attachmentRows = [
+      ...caseAttachments,
+      ...?(dakAttachments as List?),
+      ...?(dakSources as List?),
+    ];
     if (attachmentRows.length > 100000) {
       throw const FormatException('बैकअप में अटैचमेंट डेटा उपलब्ध नहीं है।');
     }
@@ -190,7 +205,9 @@ class BackupManifest {
     for (final table in tableNames) {
       final rows = rawTables[table];
       final entry = manifestEntries[table];
-      if (((table.startsWith('dak_') &&
+      if (((table.startsWith('dak_intake_') &&
+                  (payload['schemaVersion'] as int) < 21) ||
+              (table.startsWith('dak_') &&
                   (payload['schemaVersion'] as int) < 19) ||
               (table.startsWith('gd_') &&
                   (payload['schemaVersion'] as int) < 20)) &&
@@ -243,8 +260,14 @@ class BackupManifest {
       hearingCount: counts['hearing_history']!,
       witnessCount: counts['witnesses']!,
       accusedCount: counts['accused']!,
-      attachmentCount: counts['case_attachments']! + counts['dak_attachments']!,
+      attachmentCount:
+          counts['case_attachments']! +
+          counts['dak_attachments']! +
+          counts['dak_intake_sources']!,
       dakCount: counts['dak_records']!,
+      dakBatchCount: counts['dak_intake_batches']!,
+      dakDraftCount: counts['dak_intake_drafts']!,
+      dakSourceCount: counts['dak_intake_sources']!,
       dakAttachmentCount: counts['dak_attachments']!,
       gdReportCount: counts['gd_reports']!,
       gdItemCount: counts['gd_report_items']!,

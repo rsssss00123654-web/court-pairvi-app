@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../services/cnr_case_import.dart';
+import '../services/cnr_dom_extract.dart';
 
 /// A single interactive search. No CAPTCHA solving, hidden requests, cookies
 /// exported to the app, background sync, or JavaScript-to-native bridge.
@@ -69,12 +70,9 @@ class _CnrLookupScreenState extends State<CnrLookupScreen> {
       if (url == null || !CnrCaseImport.officialUrl(url)) {
         throw const FormatException('केवल आधिकारिक eCourts पृष्ठ से आयात संभव है।');
       }
-      final raw = await _controller.runJavaScriptReturningResult(r'''
-        (() => JSON.stringify({
-          origin: location.origin,
-          text: document.body ? document.body.innerText : ''
-        }))()
-      ''');
+      final raw = await _controller.runJavaScriptReturningResult(
+        '($cnrDomScript)(${jsonEncode(CnrCaseImport.domHeadings)})',
+      );
       dynamic decoded = raw;
       // Android and iOS may return a JSON-quoted JavaScript string.
       for (var i = 0; i < 2 && decoded is String; i++) {
@@ -83,12 +81,21 @@ class _CnrLookupScreenState extends State<CnrLookupScreen> {
         }
         decoded = jsonDecode(decoded);
       }
+      if (decoded is Map && decoded['tooLarge'] == true) {
+        throw const FormatException('परिणाम बहुत बड़ा है।');
+      }
       if (decoded is! Map ||
           decoded['origin'] != 'https://services.ecourts.gov.in' ||
           decoded['text'] is! String) {
         throw const FormatException('केस परिणाम पढ़ा नहीं जा सका।');
       }
-      final result = CnrCaseImport.parse(decoded['text'] as String, widget.cnr);
+      final text = decoded['text'] as String;
+      final blocks = decoded['blocks'];
+      final structured = blocks is List
+          ? CnrCaseImport.parseDom(blocks, widget.cnr, visibleText: text)
+          : null;
+      // Only an unsupported layout may fall back; never an identity error.
+      final result = structured ?? CnrCaseImport.parse(text, widget.cnr);
       if (mounted) Navigator.pop(context, result);
     } on FormatException catch (error) {
       if (mounted) {
@@ -113,7 +120,7 @@ class _CnrLookupScreenState extends State<CnrLookupScreen> {
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('CNR: ${widget.cnr}'),
-          const Text('आधिकारिक वेबसाइट पर CNR और CAPTCHA भरें, Search दबाएँ। पूरा केस परिणाम अंग्रेज़ी में खुलने पर जानकारी आयात करें।'),
+          const Text('CNR और CAPTCHA भरें → Search दबाएँ → पूरा अंग्रेज़ी परिणाम खुलने पर नीचे जानकारी आयात करें।'),
           Align(alignment: Alignment.centerLeft, child: TextButton.icon(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: widget.cnr));
@@ -132,10 +139,16 @@ class _CnrLookupScreenState extends State<CnrLookupScreen> {
         }, icon: const Icon(Icons.refresh), label: const Text('वेबसाइट फिर खोलें')),
       Expanded(child: WebViewWidget(controller: _controller)),
       SafeArea(top: false, child: Padding(padding: const EdgeInsets.all(12),
-        child: FilledButton.icon(
-          onPressed: _loading || _reading || _loadFailed ? null : _import,
-          icon: const Icon(Icons.download),
-          label: Text(_reading ? 'जानकारी पढ़ी जा रही है…' : 'जानकारी आयात करें'),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_reading) const LinearProgressIndicator(),
+            FilledButton.icon(
+              key: const ValueKey('cnr.import_visible_result'),
+              onPressed: _loading || _reading || _loadFailed ? null : _import,
+              icon: const Icon(Icons.download),
+              label: Text(_reading ? 'जानकारी पढ़ी जा रही है…' : 'जानकारी आयात करें'),
+            ),
+          ],
         ),
       )),
     ]),

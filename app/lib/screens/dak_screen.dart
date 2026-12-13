@@ -8,6 +8,8 @@ import '../services/dak_export_service.dart';
 import '../utils/constants.dart';
 import 'dak_detail_screen.dart';
 import 'dak_form_screen.dart';
+import 'dak_intake_screen.dart';
+import 'dak_export_screen.dart';
 import 'dak_widgets.dart';
 import 'gd_screen.dart';
 
@@ -177,7 +179,7 @@ class _DakScreenState extends State<DakScreen> {
     await _load();
   }
 
-  Future<void> _export(bool pdf) async {
+  Future<void> _export(DakExportFormat format) async {
     if (_exporting || _busy) return;
     final query = _search.text;
     final category = _category;
@@ -189,14 +191,6 @@ class _DakScreenState extends State<DakScreen> {
     final caseId = widget.caseId;
     setState(() => _exporting = true);
     try {
-      final confirmed = await confirmDakAction(
-        context,
-        title: 'डाक रिपोर्ट Export करें?',
-        message:
-            'वर्तमान सर्च और फिल्टर की डाक जानकारी ${pdf ? 'PDF' : 'Excel में खुलने वाली CSV'} में साझा होगी। दस्तावेज़ की मूल फ़ाइलें शामिल नहीं होंगी।',
-        action: 'रिपोर्ट बनाएँ',
-      );
-      if (!confirmed || !mounted) return;
       final all = <DakRecord>[];
       while (true) {
         if (!mounted) return;
@@ -224,10 +218,11 @@ class _DakScreenState extends State<DakScreen> {
         return;
       }
       if (!mounted) return;
-      if (pdf)
-        await DakExportService.sharePdf(all);
-      else
-        await DakExportService.shareCsv(all);
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => DakExportScreen(records: all, initialFormat: format),
+        ),
+      );
     } on FormatException catch (error) {
       if (mounted) dakMessage(context, error.message);
     } catch (_) {
@@ -272,6 +267,23 @@ class _DakScreenState extends State<DakScreen> {
                 label: const Text('नई डाक जोड़ें'),
               ),
               OutlinedButton.icon(
+                key: const ValueKey('dak-pending-drafts'),
+                onPressed: _exporting
+                    ? null
+                    : () async {
+                        await Navigator.of(context).push<bool>(
+                          MaterialPageRoute(
+                            builder: (_) => DakIntakeScreen(
+                              onDataChanged: widget.onDataChanged,
+                            ),
+                          ),
+                        );
+                        if (mounted) await _load();
+                      },
+                icon: const Icon(Icons.drafts_outlined),
+                label: const Text('डाक ड्राफ्ट'),
+              ),
+              OutlinedButton.icon(
                 key: const ValueKey('dak-gd-reports'),
                 onPressed: _openingGd || _exporting ? null : _openGd,
                 icon: const Icon(Icons.article_outlined),
@@ -289,14 +301,16 @@ class _DakScreenState extends State<DakScreen> {
               labelText: 'डाक खोजें',
               hintText: 'नाम, क्रमांक, अपराध या अपील संख्या',
               prefixIcon: const Icon(Icons.search),
-              suffixIcon: _search.text.isEmpty ? null : IconButton(
-                tooltip: 'खोज साफ़ करें',
-                icon: const Icon(Icons.clear),
-                onPressed: () {
-                  _search.clear();
-                  _load();
-                },
-              ),
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'खोज साफ़ करें',
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        _search.clear();
+                        _load();
+                      },
+                    ),
             ),
             onChanged: (_) {
               _debounce?.cancel();
@@ -319,14 +333,26 @@ class _DakScreenState extends State<DakScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                _metric('आज प्राप्त', summary.receivedToday,
-                    () => _showSummary(receivedToday: true)),
-                _metric('लंबित / प्राप्त', summary.pending,
-                    () => _showSummary(openOnly: true)),
-                _metric('आज पेशी', summary.dueToday,
-                    () => _showSummary(dueToday: true, openOnly: true)),
-                _metric('निस्तारित', summary.disposed,
-                    () => _showSummary(status: DakStatus.disposed)),
+                _metric(
+                  'आज प्राप्त',
+                  summary.receivedToday,
+                  () => _showSummary(receivedToday: true),
+                ),
+                _metric(
+                  'लंबित / प्राप्त',
+                  summary.pending,
+                  () => _showSummary(openOnly: true),
+                ),
+                _metric(
+                  'आज पेशी',
+                  summary.dueToday,
+                  () => _showSummary(dueToday: true, openOnly: true),
+                ),
+                _metric(
+                  'निस्तारित',
+                  summary.disposed,
+                  () => _showSummary(status: DakStatus.disposed),
+                ),
                 _metric('कुल डाक', summary.total, () => _showSummary()),
               ],
             ),
@@ -336,9 +362,11 @@ class _DakScreenState extends State<DakScreen> {
               tilePadding: const EdgeInsets.symmetric(horizontal: 12),
               childrenPadding: const EdgeInsets.all(12),
               title: const Text('फ़िल्टर और रिपोर्ट'),
-              subtitle: Text(applied.isEmpty
-                  ? 'श्रेणी, स्थिति, तारीख • PDF / Excel'
-                  : applied.join(' • ')),
+              subtitle: Text(
+                applied.isEmpty
+                    ? 'श्रेणी, स्थिति, तारीख • PDF / CSV / Excel'
+                    : applied.join(' • '),
+              ),
               children: [
                 DropdownButtonFormField<DakCategory?>(
                   key: ValueKey(_category),
@@ -346,7 +374,10 @@ class _DakScreenState extends State<DakScreen> {
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'श्रेणी'),
                   items: [
-                    const DropdownMenuItem(value: null, child: Text('सभी श्रेणियाँ')),
+                    const DropdownMenuItem(
+                      value: null,
+                      child: Text('सभी श्रेणियाँ'),
+                    ),
                     for (final category in DakCategory.values)
                       DropdownMenuItem(
                         value: category,
@@ -369,10 +400,19 @@ class _DakScreenState extends State<DakScreen> {
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'स्थिति'),
                   items: [
-                    const DropdownMenuItem(value: 'all', child: Text('सभी स्थितियाँ')),
-                    const DropdownMenuItem(value: 'open', child: Text('केवल लंबित / प्राप्त')),
+                    const DropdownMenuItem(
+                      value: 'all',
+                      child: Text('सभी स्थितियाँ'),
+                    ),
+                    const DropdownMenuItem(
+                      value: 'open',
+                      child: Text('केवल लंबित / प्राप्त'),
+                    ),
                     for (final status in DakStatus.values)
-                      DropdownMenuItem(value: status.name, child: Text(status.label)),
+                      DropdownMenuItem(
+                        value: status.name,
+                        child: Text(status.label),
+                      ),
                   ],
                   onChanged: (value) {
                     if (value == null) return;
@@ -416,7 +456,9 @@ class _DakScreenState extends State<DakScreen> {
                       ),
                     if (_due != null)
                       Chip(
-                        label: Text('पेशी: ${AppConstants.formatDisplayDate(_due!)}'),
+                        label: Text(
+                          'पेशी: ${AppConstants.formatDisplayDate(_due!)}',
+                        ),
                         onDeleted: () {
                           setState(() => _due = null);
                           _load();
@@ -433,12 +475,16 @@ class _DakScreenState extends State<DakScreen> {
                   runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
-                      onPressed: _exporting || _busy ? null : () => _export(true),
+                      onPressed: _exporting || _busy
+                          ? null
+                          : () => _export(DakExportFormat.pdf),
                       icon: const Icon(Icons.picture_as_pdf),
                       label: const Text('PDF रिपोर्ट'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _exporting || _busy ? null : () => _export(false),
+                      onPressed: _exporting || _busy
+                          ? null
+                          : () => _export(DakExportFormat.xlsx),
                       icon: const Icon(Icons.table_view),
                       label: const Text('CSV / Excel'),
                     ),

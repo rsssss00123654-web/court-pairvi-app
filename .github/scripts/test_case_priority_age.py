@@ -10,6 +10,7 @@ model = (root / "app/lib/models/case_model.dart").read_text(encoding="utf-8")
 form = (root / "app/lib/screens/case_form_screen.dart").read_text(encoding="utf-8")
 register = (root / "app/lib/screens/register_screen.dart").read_text(encoding="utf-8")
 backup = (root / "app/lib/screens/backup_screen.dart").read_text(encoding="utf-8")
+spreadsheet = (root / "app/lib/services/case_spreadsheet_import.dart").read_text(encoding="utf-8")
 
 version_match = re.search(r"static const int _dbVersion = (\d+);", database)
 if version_match is None or int(version_match.group(1)) < 9:
@@ -47,8 +48,26 @@ if "c.priorityLabel" not in register or "c.pendingAgeLabel()" not in register:
 for header in ("'priority'", "'priority_reason'", "'pending_since_date'"):
     if header not in model:
         raise SystemExit(f"C02 CSV compatibility header missing: {header}")
-if "headers.contains(name)" not in backup or "CaseModel.fromMap(data)" not in backup:
-    raise SystemExit("C02 CSV importer no longer accepts optional, header-mapped fields")
+# The header mapping and CaseModel conversion now live in the shared
+# spreadsheet service rather than in the backup screen. Verify the complete
+# read-to-import path; executable Dart tests exercise the actual field values.
+for required in (
+    "CaseModel.csvHeaders.where",
+    "_header(name): name",
+    "headers.map((h) => _keys[_header(h)])",
+    "data[key] = value",
+    "CaseModel.fromMap(data)",
+    "'pending_since_date',",
+):
+    if required not in spreadsheet:
+        raise SystemExit(f"C02 spreadsheet importer missing header-mapped optional fields: {required}")
+for required in (
+    "CaseSpreadsheetImport.decode",
+    "preview.rows.map((row) => row.item).toList()",
+    "DatabaseHelper.instance.importCases(",
+):
+    if required not in backup:
+        raise SystemExit(f"C02 spreadsheet import screen wiring is incomplete: {required}")
 
 # New fields are present in both fresh creation and additive upgrade paths.
 create_start = database.find("CREATE TABLE $tableCases")

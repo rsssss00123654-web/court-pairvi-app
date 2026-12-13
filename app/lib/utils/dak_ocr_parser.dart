@@ -50,13 +50,19 @@ class DakOcrParser {
     ).allMatches(text);
     for (final match in matches) {
       final date = PrintedOcrParser.date(match.group(1)!.replaceAll('.', '/'));
-      if (date == null || (expectedDate != null && date != expectedDate)) continue;
+      if (date == null || (expectedDate != null && date != expectedDate))
+        continue;
       final lineStart = text.lastIndexOf('\n', match.start);
       final lineEnd = text.indexOf('\n', match.end);
-      final line = text.substring(lineStart < 0 ? 0 : lineStart + 1,
-        lineEnd < 0 ? text.length : lineEnd);
-      if (!RegExp(r'पिछल|पूर्व\s*पेशी|निरस्त|रद्द|नहीं|\b(?:previous|last|cancelled|canceled|not)\b',
-          caseSensitive: false).hasMatch(line)) return true;
+      final line = text.substring(
+        lineStart < 0 ? 0 : lineStart + 1,
+        lineEnd < 0 ? text.length : lineEnd,
+      );
+      if (!RegExp(
+        r'पिछल|पूर्व\s*पेशी|निरस्त|रद्द|नहीं|\b(?:previous|last|cancelled|canceled|not)\b',
+        caseSensitive: false,
+      ).hasMatch(line))
+        return true;
     }
     return false;
   }
@@ -146,7 +152,9 @@ class DakOcrParser {
     )) {
       result.add(DakCategory.mediation);
     }
-    if (matches(r'(?:जमानत(?:दार)?\s*(?:का\s*)?सत्यापन|surety\s+verification)')) {
+    if (matches(
+      r'(?:जमानत(?:दार)?\s*(?:का\s*)?सत्यापन|surety\s+verification)',
+    )) {
       result.add(DakCategory.suretyVerification);
     }
     if (matches(
@@ -161,7 +169,9 @@ class DakOcrParser {
         matches(r'(?:प्रार्थना\s*पत्र|आवेदन|application)')) {
       result.add(DakCategory.application1734);
     }
-    if (matches(r'(?:वाहन\s*(?:रिलीज|रिहाई|अवमुक्ति)|vehicle\s+release)')) {
+    if (matches(
+      r'(?:वाहन\s*(?:रिलीज़?|रिहाई|अवमुक्ति)\s*(?:का\s*)?आदेश|vehicle\s+release\s+order)',
+    )) {
       result.add(DakCategory.vehicleRelease);
     }
     // Explicit form labels/IDs can also come from operator-entered text.
@@ -228,6 +238,8 @@ class DakOcrParser {
     'appeal no': 'appeal_no',
     'appeal number': 'appeal_no',
     'वादी बनाम': 'parties',
+    'पक्षकार': 'parties',
+    'केस शीर्षक': 'parties',
     'parties': 'parties',
     'विपक्षी का नाम': 'opponent_name',
     'विपक्षी नाम': 'opponent_name',
@@ -264,6 +276,123 @@ class DakOcrParser {
     'subject': 'subject',
   };
 
+  static final _labelPattern = () {
+    final aliases = <String>{
+      ..._aliases.keys,
+      ...DakRecord.fieldLabels.keys,
+      ...DakRecord.fieldLabels.values,
+    }.toList()..sort((a, b) => b.length.compareTo(a.length));
+    return RegExp(
+      '(^|[\\n\\r,;।])[ \\t]*('
+      '${aliases.map(RegExp.escape).join('|')}'
+      r')(?=[ \t]|[:：–-])[ \t]*(?:[:：–-][ \t]*)?',
+      caseSensitive: false,
+      multiLine: true,
+    );
+  }();
+
+  /// Source-preserving labelled facts, shared by the batch intake parser.
+  /// List order is the order in the letter. Conflicts remain visible to parse.
+  static List<DakLabelledValue> labelledValues(String text) {
+    final matches = _labelPattern.allMatches(text).toList();
+    final result = <DakLabelledValue>[];
+    for (var i = 0; i < matches.length; i++) {
+      final match = matches[i];
+      final label = match.group(2)!.toLowerCase().trim();
+      final key =
+          _aliases[label] ??
+          (DakRecord.fieldLabels.containsKey(label) ? label : null) ??
+          DakRecord.fieldLabels.entries
+              .where((entry) => entry.value == label)
+              .firstOrNull
+              ?.key;
+      if (key == null) continue;
+      var end = i + 1 < matches.length ? matches[i + 1].start : text.length;
+      // A following free-standing line is prose, never part of the scalar
+      // field. Explicit labels may contain spaces, but values cannot consume
+      // a whole subsequent document heading.
+      final newline = text.indexOf(RegExp(r'[\r\n]'), match.end);
+      if (newline >= 0 && newline < end) end = newline;
+      final value = text
+          .substring(match.end, end)
+          .replaceFirst(RegExp(r'[\s,;।]+$'), '')
+          .trim();
+      final evidence = text
+          .substring(match.start, end)
+          .replaceFirst(RegExp(r'^[\s,;।]+'), '')
+          .replaceFirst(RegExp(r'[\s,;।]+$'), '')
+          .trim();
+      if (key == 'recipient_name' && const {'समन', 'सम्मन'}.contains(value))
+        continue;
+      if (value.isNotEmpty) {
+        result.add(DakLabelledValue(key, label, value, evidence));
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
+  /// Separates explicitly entered letters. A blank paragraph or a repeated
+  /// heading starts a new letter; blank lines before another field remain in
+  /// the same letter. PDF page grouping is deliberately handled separately.
+  static List<String> splitLetters(String text) {
+    if (text.length > PrintedOcrParser.maxTextChars) {
+      throw const FormatException(
+        'डाक का पाठ बहुत लंबा है। कम डाक साथ में डालें।',
+      );
+    }
+    final lines = text
+        .trim()
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .replaceAllMapped(
+          RegExp(
+            r'।[ \t]+(?=(?:प्रार्थना\s*पत्र\s*आत्मसमर्पण|आत्मसमर्पण\s*(?:सूचना|आवेदन)|सूचना\s*आत्मसमर्पण|साक्षी\s*(?:समन|सम्मन)|मध्यस्थता\s*(?:केन्द्र|केंद्र)|जमानत(?:दार)?\s*सत्यापन|अग्रिम\s*जमानत|वाहन\s*रिलीज|उच्च\s*न्यायालय|धारा\s*173\s*\(\s*4\s*\)))',
+          ),
+          (_) => '।\n',
+        )
+        .split('\n');
+    final result = <String>[];
+    var current = <String>[];
+    var paragraphBreak = false;
+    bool hasFacts(List<String> value) =>
+        labelledValues(value.join('\n')).isNotEmpty;
+    void finish() {
+      final letter = current.join('\n').trim();
+      if (letter.isNotEmpty) result.add(letter);
+      current = [];
+    }
+
+    for (final line in lines) {
+      final value = line.trim();
+      if (value.isEmpty) {
+        paragraphBreak = current.isNotEmpty;
+        continue;
+      }
+      // The heading is the part before inline fields, including a conventional
+      // 1. / 2) list prefix. A court name inside a label is never a heading.
+      final unnumbered = value.replaceFirst(
+        RegExp(r'^\s*[0-9०-९]+[.)]\s*'),
+        '',
+      );
+      final startsWithSummons = RegExp(r'^साक्षी\s*(?:समन|सम्मन)(?:\s|,|$)')
+          .hasMatch(unnumbered);
+      final isField =
+          !startsWithSummons &&
+          _labelPattern.firstMatch(unnumbered)?.start == 0;
+      final knownHeading = !isField && categoriesIn(unnumbered).isNotEmpty;
+      if (current.isNotEmpty &&
+          ((paragraphBreak && !isField) ||
+              (knownHeading && hasFacts(current)))) {
+        finish();
+      }
+      if (paragraphBreak && current.isNotEmpty) current.add('');
+      current.add(line);
+      paragraphBreak = false;
+    }
+    finish();
+    return List.unmodifiable(result);
+  }
+
   static String? _normalize(String key, String raw) {
     final value = raw.trim();
     if (value.isEmpty ||
@@ -299,6 +428,7 @@ class DakOcrParser {
     DakCategory? category,
     int page = 1,
     String? sourceDocument,
+    bool fallbackToOther = false,
   }) {
     if (text.length > PrintedOcrParser.maxTextChars ||
         page < 0 ||
@@ -307,7 +437,12 @@ class DakOcrParser {
     }
     final categories = categoriesIn(text);
     final chosen =
-        category ?? (categories.length == 1 ? categories.single : null);
+        category ??
+        (categories.length == 1
+            ? categories.single
+            : fallbackToOther
+            ? DakCategory.other
+            : null);
     final warnings = <String>[];
     final requiresDocumentSplit = _hasMultipleHeadings(text);
     if (requiresDocumentSplit) {
@@ -331,33 +466,30 @@ class DakOcrParser {
         'चुनी श्रेणी और दस्तावेज़ का शीर्षक अलग हैं। मूल दस्तावेज़ जाँचें।',
       );
     }
+    if (fallbackToOther && categories.isEmpty && category == null) {
+      warnings.add('श्रेणी उपलब्ध नहीं है; डाक अन्य में रखी गई है।');
+    }
     final values = <String, Map<String, String>>{};
     final allowed = requiresDocumentSplit
         ? <String>{}
         : chosen?.fieldKeys.toSet() ?? <String>{};
-    for (final line in text.split(RegExp(r'[\r\n]+'))) {
-      final match = RegExp(r'^\s*([^:：–-]+?)\s*[:：–-]\s*(.+?)\s*$')
-          .firstMatch(line);
-      if (match == null) continue;
-      final label = match
-          .group(1)!
-          .trim()
-          .toLowerCase()
-          .replaceAll(RegExp(r'\s+'), ' ');
-      final key =
-          _aliases[label] ??
-          (DakRecord.fieldLabels.containsKey(label) ? label : null) ??
-          DakRecord.fieldLabels.entries
-              .where((e) => e.value == label)
-              .firstOrNull
-              ?.key;
-      if (key == null || !allowed.contains(key)) continue;
-      if ((label == 'प्रार्थी का पता' || label == 'आवेदक का पता') &&
-          chosen != DakCategory.application1734) continue;
-      final value = _normalize(key, match.group(2)!);
-      if (value == null || (key == 'next_date' &&
-          !hasHearingDateRole(line, expectedDate: value))) continue;
-      values.putIfAbsent(key, () => {})[value] = line.trim();
+    // Read explicit labels both in a column and in prose such as
+    // "अपराध संख्या 25/2025, धारा 323,504 IPC, आवेदक राम". A comma is
+    // only a separator when followed by another registered label, so comma-
+    // separated sections, names and addresses stay intact. Evidence remains
+    // a verbatim slice of the source rather than a rewritten synthetic line.
+    for (final item in labelledValues(text)) {
+      final key = item.key;
+      if (!allowed.contains(key)) continue;
+      if ((item.label == 'प्रार्थी का पता' || item.label == 'आवेदक का पता') &&
+          chosen != DakCategory.application1734)
+        continue;
+      final value = _normalize(key, item.value);
+      if (value == null ||
+          (key == 'next_date' &&
+              !hasHearingDateRole(item.evidence, expectedDate: value)))
+        continue;
+      values.putIfAbsent(key, () => {})[value] = item.evidence;
     }
     // Preserve the existing parser's supported FIR shorthand, court headers,
     // dashed labels and date validation. Only category-allowed scalar fields
@@ -375,11 +507,13 @@ class DakOcrParser {
             'parties',
           }.contains(key) ||
           !allowed.contains(key) ||
-          (values[key]?.values.contains(candidate.rawLine.trim()) ?? false))
+          (values[key]?.values.contains(candidate.rawLine.trim()) ?? false) ||
+          labelledValues(candidate.rawLine).length > 1)
         continue;
       final value = _normalize(key, candidate.value);
-      if (value != null && (key != 'next_date' ||
-          hasHearingDateRole(candidate.rawLine, expectedDate: value)))
+      if (value != null &&
+          (key != 'next_date' ||
+              hasHearingDateRole(candidate.rawLine, expectedDate: value)))
         values.putIfAbsent(key, () => {})[value] = candidate.rawLine.trim();
     }
     final fields = <String, String>{};
@@ -413,9 +547,11 @@ class DakOcrParser {
   /// Existing OCR retains primary/alternate recognition streams in rawText.
   /// Compare alternate streams within each page; contradictory values are not
   /// chosen. Never let the last page overwrite an earlier letter's identity.
+  /// Unknown pages can use Other without hiding conflicting known categories.
   static List<DakOcrResult> parseDraft(
     OcrDraft draft, {
     DakCategory? category,
+    bool fallbackToOther = false,
   }) {
     final markers = _pageMarker.allMatches(draft.rawText).toList();
     if (draft.pageCount < 1 ||
@@ -433,6 +569,8 @@ class DakOcrParser {
           category: category,
           page: draft.sourcePageNumbers.firstOrNull ?? 1,
           sourceDocument: draft.sourceDocuments.firstOrNull,
+          fallbackToOther:
+              fallbackToOther && categoriesIn(draft.rawText).isEmpty,
         ),
       ];
     }
@@ -463,6 +601,7 @@ class DakOcrParser {
               ? page
               : draft.sourcePageNumbers[page - 1],
           category: category,
+          fallbackToOther: fallbackToOther,
           sourceDocument: draft.sourceDocuments.length >= page
               ? draft.sourceDocuments[page - 1]
               : null,
@@ -474,11 +613,17 @@ class DakOcrParser {
     List<String> texts, {
     required int page,
     required DakCategory? category,
+    required bool fallbackToOther,
     String? sourceDocument,
   }) {
     final categories = {for (final text in texts) ...categoriesIn(text)};
     final chosen =
-        category ?? (categories.length == 1 ? categories.single : null);
+        category ??
+        (categories.length == 1
+            ? categories.single
+            : fallbackToOther && categories.isEmpty
+            ? DakCategory.other
+            : null);
     final parsed = texts
         .map(
           (text) => parse(
@@ -491,6 +636,9 @@ class DakOcrParser {
         .toList();
     final values = <String, Map<String, String>>{};
     final warnings = <String>{for (final result in parsed) ...result.warnings};
+    if (fallbackToOther && category == null && categories.isEmpty) {
+      warnings.add('श्रेणी उपलब्ध नहीं है; डाक अन्य में रखी गई है।');
+    }
     final conflictedFields = <String>{
       for (final result in parsed) ...result.conflictedFields,
     };
@@ -532,4 +680,11 @@ class DakOcrParser {
       requiresDocumentSplit: requiresDocumentSplit,
     );
   }
+}
+
+/// An exact source slice and its explicit role label. No field values are
+/// inferred and normalization happens only after a category is selected.
+class DakLabelledValue {
+  const DakLabelledValue(this.key, this.label, this.value, this.evidence);
+  final String key, label, value, evidence;
 }
