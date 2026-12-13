@@ -403,7 +403,23 @@ class _DakFormScreenState extends State<DakFormScreen> {
         ),
       );
       if (!mounted || chosen == null || !_category.fieldKeys.contains('court_name')) return;
-      _fields['court_name']!.text = chosen;
+      final old = _fields['court_name']!.text;
+      if (old.trim().isNotEmpty && old.trim() != chosen &&
+          DakLearning.validCourtPair(old, chosen)) {
+        final remember = await confirmDakAction(context, title: 'न्यायालय की वर्तनी याद रखें?',
+          message: 'इस श्रेणी में “$old” को “$chosen” के रूप में पहचानें। रद्द करने पर केवल इस डाक में चयन लागू होगा।',
+          action: 'याद रखें');
+        if (!mounted) return;
+        if (remember) {
+          try {
+            final learning = await DakLearning.load();
+            await learning.addCourt(_category,old,chosen).save();
+          } catch (_) {
+            if (mounted) dakMessage(context,'वर्तनी नियम सुरक्षित नहीं हुआ; इस डाक में चयन रहेगा।');
+          }
+        }
+      }
+      if (mounted && _category.fieldKeys.contains('court_name')) _fields['court_name']!.text = chosen;
     } catch (_) {
       if (mounted) dakMessage(context, 'न्यायालय के सुझाव नहीं मिले। स्वयं लिख सकते हैं।');
     }

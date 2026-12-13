@@ -46,7 +46,7 @@ class DakOcrParser {
   static bool hasHearingDateRole(String evidence, {String? expectedDate}) {
     final text = PrintedOcrParser.digits(evidence);
     final matches = RegExp(
-      r'(?:तारीख\s*पेशी|पेशी(?:\s*(?:की\s*तारीख|तिथि|दिनांक))?|अगली\s*(?:सुनवाई|तारीख|तिथि)|अग्रिम\s*(?:तिथि|तारीख)|next[_\s]+(?:hearing\s+)?date|hearing\s+date|date\s+of\s+(?:hearing|appearance)|appearance\s+date|उपस्थित(?:ि)?\s*(?:होने\s*)?(?:की\s*)?(?:तिथि|तारीख))\s*[:：.\-–]?\s*(?:को\s*)?(\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})',
+      r'(?:तारीख\s*पेशी|दिनांक\s*पेशी|अग्रिम\s*पेशी|पेशी(?:\s*(?:की\s*तारीख|तिथि|दिनांक))?|अगली\s*(?:सुनवाई|तारीख|तिथि)|अग्रिम\s*(?:तिथि|तारीख)|next[_\s]+(?:hearing\s+)?date|hearing\s+date|date\s+of\s+(?:hearing|appearance)|appearance\s+date|उपस्थित(?:ि)?\s*(?:होने\s*)?(?:की\s*)?(?:तिथि|तारीख))\s*[:：.\-–]?\s*(?:को\s*)?(\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})',
       caseSensitive: false,
     ).allMatches(text);
     for (final match in matches) {
@@ -198,6 +198,12 @@ class DakOcrParser {
     'अपराध संख्या': 'crime_no',
     'अपराध सं': 'crime_no',
     'मु अ सं': 'crime_no',
+    'मु अ सं०': 'crime_no',
+    'मु अ सं.': 'crime_no',
+    'मु०अ०सं.': 'crime_no',
+    'एफआईआर संख्या': 'crime_no',
+    'fir no': 'crime_no',
+    'fir no.': 'crime_no',
     'मु०अ०सं०': 'crime_no',
     'मु०अ०सं': 'crime_no',
     'मु.अ.सं.': 'crime_no',
@@ -233,6 +239,8 @@ class DakOcrParser {
     'court name': 'court_name',
     'तारीख पेशी': 'next_date',
     'पेशी दिनांक': 'next_date',
+    'दिनांक पेशी': 'next_date',
+    'अग्रिम पेशी': 'next_date',
     'पेशी की तारीख': 'next_date',
     'अग्रिम तिथि': 'next_date',
     'पेशी तिथि': 'next_date',
@@ -260,6 +268,8 @@ class DakOcrParser {
     'प्राप्तकर्ता': 'recipient_name',
     'साक्षी का नाम': 'recipient_name',
     'गवाह का नाम': 'recipient_name',
+    'साक्षी नाम': 'recipient_name',
+    'समन प्राप्तकर्ता': 'recipient_name',
     'recipient name': 'recipient_name',
     'witness name': 'recipient_name',
     'पिता का नाम': 'father_name',
@@ -274,6 +284,9 @@ class DakOcrParser {
     'case no': 'case_no',
     'case no.': 'case_no',
     'मुकदमा सं०': 'case_no',
+    'मु०न०': 'case_no',
+    'मु.न.': 'case_no',
+    'वाद सं०': 'case_no',
     'case number': 'case_no',
     'अभियुक्त का नाम': 'accused_name',
     'accused name': 'accused_name',
@@ -321,7 +334,7 @@ class DakOcrParser {
     final result = <DakLabelledValue>[];
     for (var i = 0; i < matches.length; i++) {
       final match = matches[i];
-      final label = match.group(2)!.toLowerCase().trim();
+      final label = DakLearning.labelKey(match.group(2)!);
       final key =
           _aliases[label] ??
           (DakRecord.fieldLabels.containsKey(label) ? label : null) ??
@@ -512,7 +525,9 @@ class DakOcrParser {
       if ((item.label == 'प्रार्थी का पता' || item.label == 'आवेदक का पता') &&
           chosen != DakCategory.application1734)
         continue;
-      final value = _normalize(key, item.value);
+      final parsedValue = _normalize(key, item.value);
+      final value = parsedValue != null && key == 'court_name' && chosen != null
+        ? learning.courtValue(chosen, parsedValue) : parsedValue;
       if (value == null ||
           (key == 'next_date' &&
               !hasHearingDateRole(item.evidence, expectedDate: value)))
@@ -538,7 +553,9 @@ class DakOcrParser {
           (values[key]?.values.contains(candidate.rawLine.trim()) ?? false) ||
           labelledValues(candidate.rawLine, learned: learned).length > 1)
         continue;
-      final value = _normalize(key, candidate.value);
+      final parsedValue = _normalize(key, candidate.value);
+      final value = parsedValue != null && key == 'court_name' && chosen != null
+        ? learning.courtValue(chosen, parsedValue) : parsedValue;
       if (value != null &&
           (key != 'next_date' ||
               hasHearingDateRole(candidate.rawLine, expectedDate: value)))

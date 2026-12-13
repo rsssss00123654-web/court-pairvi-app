@@ -87,6 +87,14 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
           ListTile(title: Text(entry.key), subtitle: Text(DakRecord.fieldLabels[entry.value]!),
             trailing: IconButton(tooltip: 'नियम हटाएँ', icon: const Icon(Icons.delete_outline),
               onPressed: _busy ? null : () => _run(() => _replace(_rules.remove(_category, entry.key))))),
+        if (_rules.courtsFor(_category).isNotEmpty) ...[
+          const Divider(),
+          const Text('सीखे न्यायालय नाम'),
+          for (final entry in _rules.courtsFor(_category).entries)
+            ListTile(title: Text(entry.key), subtitle: Text(entry.value),
+              trailing: IconButton(tooltip: 'न्यायालय नियम हटाएँ', icon: const Icon(Icons.delete_outline),
+                onPressed: _busy ? null : () => _run(() => _replace(_rules.removeCourt(_category, entry.key))))),
+        ],
         Wrap(spacing: 8, children: [
           OutlinedButton(onPressed: _busy ? null : () => _run(() async {
             await _rules.backup();
