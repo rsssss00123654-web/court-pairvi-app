@@ -534,14 +534,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     key: const ValueKey('screen-more'),
     padding: const EdgeInsets.all(16),
     children: [
-      Text('और काम', style: Theme.of(context).textTheme.headlineSmall),
-      const SizedBox(height: 8),
-      const Text(
-        'सूचना, साक्षी, रिपोर्ट और अपने डेटा की सुरक्षित कॉपी यहाँ खोलें।',
-      ),
-      const SizedBox(height: 16),
+      Text('रिपोर्ट और आँकड़े', style: Theme.of(context).textTheme.titleMedium),
       _menuAction('report.open', Icons.description_outlined, _openReports),
       _menuAction('statistics.open', Icons.bar_chart_outlined, _openStatistics),
+      const SizedBox(height: 16),
+      Text('साक्षी और समन', style: Theme.of(context).textTheme.titleMedium),
       _menuAction('witness.list', Icons.groups_outlined, _openWitnessOverview),
       _menuAction(
         'summons.pending',
@@ -551,6 +548,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           MaterialPageRoute(builder: (_) => const PendingSummonsScreen()),
         ),
       ),
+      const SizedBox(height: 16),
+      Text('सेटिंग्स', style: Theme.of(context).textTheme.titleMedium),
       _menuAction('backup.open', Icons.backup_outlined, _openBackup),
       _menuAction('settings.open', Icons.contrast, _openAppearance),
     ],
@@ -607,11 +606,19 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       4 => CalendarScreen(embedded: true, onDataChanged: _triggerRefresh),
       _ => _moreActions(),
     };
-    final bottomLabelHeight = MediaQuery.textScalerOf(context).scale(12) * 1.4;
+    final labelSize = Theme.of(context).textTheme.labelSmall?.fontSize ?? 13;
+    final bottomLabelHeight = MediaQuery.textScalerOf(context).scale(labelSize) * 1.4;
     return Scaffold(
       appBar: AppBar(
-        title: Text(titles[_tabIndex]),
+        title: Text(titles[_tabIndex], maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (_tabIndex == 0)
+            IconButton(
+              key: const ValueKey('home-appearance'),
+              tooltip: 'अक्षरों का आकार और थीम',
+              icon: const Icon(Icons.text_fields),
+              onPressed: _openAppearance,
+            ),
           IconButton(
             key: const ValueKey('action-ai.open'),
             tooltip: 'Pairvi AI',
@@ -724,10 +731,15 @@ class _AppSearchDialogState extends State<_AppSearchDialog> {
               autofocus: true,
               maxLength: 120,
               textInputAction: TextInputAction.search,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
+                suffixIcon: _controller.text.isEmpty ? null : IconButton(
+                  tooltip: 'खोज साफ़ करें',
+                  icon: const Icon(Icons.clear),
+                  onPressed: () => setState(_controller.clear),
+                ),
                 labelText: 'नाम, संख्या या काम लिखें',
                 hintText: 'जैसे कैलेंडर, साक्षी या 123/2026',
-                prefixIcon: Icon(Icons.search),
+                prefixIcon: const Icon(Icons.search),
               ),
               onChanged: (_) => setState(() {}),
               onSubmitted: (value) => Navigator.pop(

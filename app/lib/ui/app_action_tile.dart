@@ -9,12 +9,16 @@ class AppActionTile extends StatelessWidget {
     required this.onTap,
     this.icon = Icons.chevron_right,
     this.trailing,
+    this.compact = false,
+    this.highlight = false,
   });
 
   final AppActionSpec action;
   final VoidCallback? onTap;
   final IconData icon;
   final Widget? trailing;
+  final bool compact;
+  final bool highlight;
 
   /// Give dashboard columns enough width for a whole Hindi word. Labels are
   /// measured with the same font and accessibility scale as the visible tile.
@@ -57,13 +61,13 @@ class AppActionTile extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final titleStyle = text.bodyMedium!.copyWith(
       fontWeight: FontWeight.w600,
-      color: onTap == null ? colors.onSurfaceVariant : colors.onSurface,
+      color: onTap == null ? colors.onSurfaceVariant : highlight ? colors.onPrimaryContainer : colors.onSurface,
     );
     final largeText =
         MediaQuery.textScalerOf(context).scale(titleStyle.fontSize ?? 14) > 18;
     final leading = Icon(
       icon,
-      size: 20,
+      size: 22,
       color: onTap == null ? colors.onSurfaceVariant : colors.primary,
     );
     final title = Text(action.label, style: titleStyle);
@@ -76,7 +80,8 @@ class AppActionTile extends StatelessWidget {
       onTap: onTap,
       child: ExcludeSemantics(
         child: Card(
-          margin: const EdgeInsets.symmetric(vertical: 4),
+          color: highlight ? colors.primaryContainer : null,
+          margin: EdgeInsets.symmetric(vertical: compact ? 2 : 4),
           child: InkWell(
             key: ValueKey(action.id),
             onTap: onTap,
@@ -84,11 +89,11 @@ class AppActionTile extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                padding: compact ? const EdgeInsets.all(10) : const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (largeText) ...[
+                    if (largeText && !compact) ...[
                       Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: leading,
@@ -102,7 +107,7 @@ class AppActionTile extends StatelessWidget {
                         ),
                     ] else
                       Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           leading,
                           const SizedBox(width: 8),
@@ -113,7 +118,7 @@ class AppActionTile extends StatelessWidget {
                           ],
                         ],
                       ),
-                    if (action.description.isNotEmpty) ...[
+                    if (!compact && action.description.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(
                         action.description,

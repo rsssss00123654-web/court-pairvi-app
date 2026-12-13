@@ -1299,10 +1299,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
         key: _form,
         child: ListView(
           key: const ValueKey('dak-form'),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.all(16),
           children: [
             const Text(
-              'मूल दस्तावेज़ के अनुसार जानकारी भरें। दस्तावेज़ में न लिखे वैकल्पिक विवरण खाली रख सकते हैं।',
+              'श्रेणी चुनें और पत्र में दी गई जानकारी भरें। बाकी खाने खाली छोड़ सकते हैं।',
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<DakCategory>(

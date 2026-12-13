@@ -136,6 +136,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   void _scheduleSearchLoad() {
     _searchDebounce?.cancel();
+    // Invalidate the previous result before the debounce window starts.
+    ++_loadRequest;
+    setState(() => _loading = true);
     _searchDebounce = Timer(const Duration(milliseconds: 300), _loadData);
   }
 
@@ -147,6 +150,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _loadData() async {
+    _searchDebounce?.cancel();
     if (_draftsMode) {
       await _loadDrafts();
       return;
@@ -398,7 +402,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 child: Text(
                   draft.title,
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 17,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -463,7 +467,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               Text(
                 'मु.अ.सं. ${c.crimeNo} • ${c.parties}',
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 14,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
@@ -792,7 +796,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       child: TextField(
                         key: const ValueKey('register-search'),
                         controller: _searchCtrl,
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: (_) => _loadData(),
                         decoration: InputDecoration(
+                          suffixIcon: _searchCtrl.text.isEmpty ? null : IconButton(
+                            key: const ValueKey('register-clear-query'),
+                            tooltip: 'खोज साफ़ करें',
+                            icon: const Icon(Icons.clear),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              _filter = _filter.copyWith(search: '');
+                              _loadData();
+                            },
+                          ),
                           labelText: 'मुकदमा खोजें',
                           hintText: _draftsMode
                               ? 'ड्राफ्ट, मुकदमा या पक्षकार'
@@ -831,6 +847,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         Expanded(
           child: CustomScrollView(
       key: const ValueKey('screen-register'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
@@ -838,65 +855,81 @@ class _RegisterScreenState extends State<RegisterScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ChoiceChip(
-                      key: const ValueKey('register-compact'),
-                      label: const Text('संक्षिप्त सूची'),
-                      selected: _compact,
-                      onSelected: (_) => setState(() => _compact = true),
-                    ),
-                    ChoiceChip(
-                      key: const ValueKey('register-detailed'),
-                      label: const Text('विस्तृत सूची'),
-                      selected: !_compact,
-                      onSelected: (_) => setState(() => _compact = false),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'कौन-सी सूची?',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ChoiceChip(
-                      key: const ValueKey('register-view-active'),
-                      label: const Text('चालू मुकदमे'),
-                      showCheckmark: true,
-                      selected: active,
-                      onSelected: (_) => _showCases(),
-                    ),
-                    ChoiceChip(
-                      key: const ValueKey('register-view-drafts'),
-                      label: Text('ड्राफ्ट ($_draftCount)'),
-                      showCheckmark: true,
-                      selected: _draftsMode,
-                      onSelected: (_) => _showDrafts(),
-                    ),
-                    ChoiceChip(
-                      key: const ValueKey('register-view-archive'),
-                      label: Text('संग्रह ($_archivedCount)'),
-                      showCheckmark: true,
-                      selected: _archivedMode,
-                      onSelected: (_) => _showArchived(),
-                    ),
-                    ChoiceChip(
-                      key: const ValueKey('register-view-deleted'),
-                      label: Text('हटाए हुए ($_recycleBinCount)'),
-                      showCheckmark: true,
-                      selected: _recycleBinMode,
-                      onSelected: (_) => _showRecycleBin(),
-                    ),
-                  ],
+                Card(
+                  child: ExpansionTile(
+                    key: const PageStorageKey('register-view-options'),
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                    childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    title: Text(_draftsMode
+                        ? 'ड्राफ्ट ($_draftCount)'
+                        : _archivedMode
+                            ? 'संग्रह ($_archivedCount)'
+                            : _recycleBinMode
+                                ? 'हटाए हुए ($_recycleBinCount)'
+                                : _compact
+                                    ? 'चालू मुकदमे • संक्षिप्त सूची'
+                                    : 'चालू मुकदमे • विस्तृत सूची'),
+                    subtitle: const Text('सूची बदलें • ड्राफ्ट, संग्रह, हटाए हुए'),
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ChoiceChip(
+                            key: const ValueKey('register-view-active'),
+                            label: const Text('चालू मुकदमे'),
+                            showCheckmark: true,
+                            selected: active,
+                            onSelected: (_) => _showCases(),
+                          ),
+                          ChoiceChip(
+                            key: const ValueKey('register-view-drafts'),
+                            label: Text('ड्राफ्ट ($_draftCount)'),
+                            showCheckmark: true,
+                            selected: _draftsMode,
+                            onSelected: (_) => _showDrafts(),
+                          ),
+                          ChoiceChip(
+                            key: const ValueKey('register-view-archive'),
+                            label: Text('संग्रह ($_archivedCount)'),
+                            showCheckmark: true,
+                            selected: _archivedMode,
+                            onSelected: (_) => _showArchived(),
+                          ),
+                          ChoiceChip(
+                            key: const ValueKey('register-view-deleted'),
+                            label: Text('हटाए हुए ($_recycleBinCount)'),
+                            showCheckmark: true,
+                            selected: _recycleBinMode,
+                            onSelected: (_) => _showRecycleBin(),
+                          ),
+                        ],
+                      ),
+                      if (active) const Divider(),
+                      if (active)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            ChoiceChip(
+                              key: const ValueKey('register-compact'),
+                              label: const Text('संक्षिप्त सूची'),
+                              selected: _compact,
+                              onSelected: (_) => setState(() => _compact = true),
+                            ),
+                            ChoiceChip(
+                              key: const ValueKey('register-detailed'),
+                              label: const Text('विस्तृत सूची'),
+                              selected: !_compact,
+                              onSelected: (_) => setState(() => _compact = false),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
                 if (active) ...[
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 8),
                   Text(
                     'पेशी की तारीख',
                     style: Theme.of(context).textTheme.titleMedium,
@@ -956,7 +989,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                 ],
                 const SizedBox(height: 16),
-                if (!_loading && !_caseLoadError && !_draftLoadError)
+                if (!_loading && !(_draftsMode ? _draftLoadError : _caseLoadError))
                   Text(
                     '$count ${_draftsMode ? 'ड्राफ्ट' : 'मुकदमे'} मिले',
                     style: Theme.of(context).textTheme.titleMedium,
@@ -1303,7 +1336,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Chip(label: Text(c.courtName)),
-                const SizedBox(width: 6),
                 Chip(
                   label: Text(c.custodyStatus),
                   visualDensity: VisualDensity.compact,
@@ -1312,7 +1344,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 if (_recycleBinMode) const Chip(label: Text('हटाए हुए')),
                 Text(
                   CaseRegisterTools.validDate(c.nextDate)
-                      ? AppConstants.formatDisplayDate(c.nextDate)
+                      ? 'पेशी ${AppConstants.formatDisplayDate(c.nextDate)}'
                       : 'तिथि अज्ञात',
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
@@ -1333,7 +1365,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   label: Text(
                     'सूचना: ${c.suchnaTag}',
                     style: const TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -1347,13 +1379,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
               Text(
                 c.parties,
                 style: const TextStyle(
-                  fontSize: 15,
+                  fontSize: 17,
                   fontWeight: FontWeight.bold,
                 ),
               ),
-            Text(
-              'मु.सं. ${c.mukadmaNo} | अ.सं. ${c.crimeNo} (${c.year}) | ${c.sections}',
-            ),
+            const SizedBox(height: 4),
+            Text('मुकदमा संख्या ${c.mukadmaNo}'),
+            Text('अपराध संख्या ${c.crimeNo} (${c.year})'),
+            if (c.sections.trim().isNotEmpty) Text('धारा ${c.sections}'),
             Text(
               'कार्यवाही: ${AppFieldRegistry.optionLabel('stage', c.caseStage)} | स्थिति: ${c.disposalStatus}',
             ),

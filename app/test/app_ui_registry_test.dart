@@ -25,6 +25,37 @@ class _Preferences implements SecureValueStore {
 }
 
 void main() {
+  test('Readable body and secondary text in both themes', () {
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      expect(theme.textTheme.bodyMedium!.fontSize!, greaterThanOrEqualTo(16));
+      expect(theme.textTheme.bodySmall!.fontSize!, greaterThanOrEqualTo(14));
+      expect(theme.inputDecorationTheme.focusedBorder!.borderSide.width, 2);
+    }
+    for (final query in ['अक्षर', 'फ़ॉन्ट', 'font', 'text size']) {
+      expect(AppActionRegistry.searchable(query).map((item) => item.id),
+          contains('settings.open'));
+    }
+  });
+
+  test('Extra-large preference survives reopening and scales only once', () async {
+    final store = _Preferences();
+    final settings = AppAppearance(store: store);
+    final reopened = AppAppearance(store: store);
+    await settings.setTextSize(AppTextSize.extraLarge);
+    await reopened.load();
+    expect(reopened.textSize.value, AppTextSize.extraLarge);
+    const phone = TextScaler.linear(1.5);
+    final scaled = appTextScaler(phone, reopened.textSize.value);
+    expect(scaled.scale(16), closeTo(31.2, 0.001));
+    expect(appTextScaler(scaled, reopened.textSize.value).scale(16),
+        closeTo(31.2, 0.001));
+    expect(appTextScaler(scaled, AppTextSize.normal).scale(16), 24);
+    for (final appearance in [settings, reopened]) {
+      appearance.mode.dispose();
+      appearance.textSize.dispose();
+    }
+  });
+
   test(
     'Human action labels and aliases resolve to the same reviewed AI action',
     () {

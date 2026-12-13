@@ -154,7 +154,8 @@ class AppActionRegistry {
     AppActionSpec(
       'settings.open',
       'ऐप का रूप बदलें',
-      'हल्की, गहरी या फोन जैसी थीम चुनें',
+      'अक्षरों का आकार और हल्की या गहरी थीम चुनें',
+      aliases: ['फॉन्ट', 'फ़ॉन्ट', 'अक्षर', 'font', 'text size', 'theme'],
     ),
     AppActionSpec(
       'witness.attendance',

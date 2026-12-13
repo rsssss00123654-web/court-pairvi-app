@@ -150,12 +150,16 @@ class _HomeScreenState extends State<HomeScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(12),
         children: [
-          Text(
-            'आज की पैरवी',
-            style: Theme.of(context).textTheme.titleMedium,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            children: [
+              Text('आज की पैरवी', style: Theme.of(context).textTheme.titleLarge),
+              Text(AppConstants.formatDisplayDate(today),
+                  style: Theme.of(context).textTheme.bodyMedium),
+            ],
           ),
-          Text(AppConstants.formatDisplayDate(today),
-            style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 8),
           if (_loading)
             const LinearProgressIndicator(
@@ -275,10 +279,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _quickActionsSection() {
     final actions = <(String, VoidCallback)>[
       ('case.create', widget.onAddCase),
+      ('case.search', widget.onSearch),
       ('witness.add', widget.onAddWitness),
       ('hearing.add', widget.onAddHearingEntry),
       if (widget.onOpenAi != null) ('ai.open', widget.onOpenAi!),
-      ('case.search', widget.onSearch),
       ('summons.pending', widget.onOpenPendingSummons),
       ('report.open', widget.onOpenReports),
       ('backup.open', widget.onOpenBackup),
@@ -316,6 +320,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 width: width,
                 child: AppActionTile(
                   action: AppActionRegistry.byId(id)!,
+                  compact: true,
+                  highlight: id == 'case.create',
                   onTap: callback,
                   icon: switch (id) {
                     'case.create' => Icons.note_add_outlined,
@@ -339,14 +345,13 @@ class _HomeScreenState extends State<HomeScreen> {
     builder: (context, constraints) {
       final colors = Theme.of(context).colorScheme;
       final fontSize = Theme.of(context).textTheme.bodyMedium!.fontSize ?? 14;
-      final columns =
-          constraints.maxWidth < 320 ||
-              MediaQuery.textScalerOf(context).scale(fontSize) > 18
-          ? 1
-          : 2;
+      final scaled = MediaQuery.textScalerOf(context).scale(fontSize);
+      final columns = constraints.maxWidth >= 680 && scaled <= 20
+          ? 4
+          : constraints.maxWidth >= 280 && scaled <= 20 ? 2 : 1;
       final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
       return Padding(
-        padding: const EdgeInsets.only(top: 16),
+        padding: const EdgeInsets.only(top: 4),
         child: Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -386,7 +391,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: _kpiCard(
                 'पिछली तारीख बाकी',
                 '${summary.overdueCount}',
-                colors.error,
+                summary.overdueCount == 0 ? colors.primary : colors.error,
                 () => widget.onOpenRegister(
                   const RegisterFilter(preset: 'overdue'),
                 ),
@@ -681,10 +686,11 @@ class _HomeScreenState extends State<HomeScreen> {
     child: Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
           children: [
             Text(
               title,
@@ -693,7 +699,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const SizedBox(height: 6),
             Text(
               value,
               style: TextStyle(
@@ -714,7 +719,11 @@ class _HomeScreenState extends State<HomeScreen> {
       color: done ? Theme.of(context).colorScheme.secondaryContainer : null,
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
-        leading: Checkbox(value: done, onChanged: (_) => _toggleDone(c)),
+        leading: Checkbox(
+          semanticLabel: 'मुकदमा ${c.mukadmaNo} की पैरवी पूरी',
+          value: done,
+          onChanged: (_) => _toggleDone(c),
+        ),
         title: Text(
           c.parties,
           style: Theme.of(context).textTheme.bodyMedium!.copyWith(
