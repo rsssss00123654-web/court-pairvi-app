@@ -92,7 +92,8 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       return null;
     }
     return ImportedCasePerson(witness:p.witness,name:name,details:PersonDetails.fromMap(values),
-      phone:phone,role:values['role']!,examStatus:p.examStatus,testimonyDate:p.testimonyDate);
+      phone:phone,role:values['role']!,examStatus:p.examStatus,testimonyDate:p.testimonyDate,
+      summonStatus:p.summonStatus,custodyStatus:p.custodyStatus);
   }
   Future<void> _edit(int index) async {
     final row = _rows[index];
@@ -151,7 +152,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
               Row(children:[
                 Expanded(child:CheckboxListTile(value:kept.contains(i),
                   title:Text(people[i].reviewText),
-                  subtitle:Text(people[i].witness?'गवाह':'अभियुक्त'),
+                  subtitle:Text([people[i].witness?'गवाह':'अभियुक्त',people[i].examStatus,people[i].summonStatus,people[i].custodyStatus,people[i].testimonyDate].where((v)=>v.isNotEmpty).join(' · ')),
                   onChanged:(v)=>refresh(()=>v==true?kept.add(i):kept.remove(i)))),
                 IconButton(tooltip:'नाम / पता सुधारें',icon:const Icon(Icons.edit_outlined),onPressed:()async{
                   final edited=await _editPerson(people[i]);
@@ -253,7 +254,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
           subtitle:Text('${r.location} · ${!CaseImportMerge.validIdentity(c)?"अधूरा — ड्राफ्ट":matches.isEmpty?"नया":"समान रिकॉर्ड की समीक्षा"}\n${c.mukadmaNo} · ${c.nextDate}'),
           children:[
             ListTile(title:Text('${c.courtName} · ${c.sections}'),subtitle:Text(c.parties)),
-            for(final p in r.people) ListTile(dense:true,title:Text(p.reviewText),subtitle:Text(p.witness?'गवाह':'अभियुक्त')),
+            for(final p in r.people) ListTile(dense:true,title:Text(p.reviewText),subtitle:Text([p.witness?'गवाह':'अभियुक्त',p.examStatus,p.summonStatus,p.custodyStatus,p.testimonyDate].where((v)=>v.isNotEmpty).join(' · '))),
             if(r.notes.isNotEmpty)Padding(padding:const EdgeInsets.all(8),child:Text(r.notes.join('\n'))),
             if(c.remarks.isNotEmpty)Padding(padding:const EdgeInsets.all(8),child:Text(c.remarks)),
             TextButton(onPressed:()=>_edit(index),child:const Text('विवरण सुधारें / मुकदमा चुनें')),

@@ -2501,9 +2501,9 @@ class DatabaseHelper {
           final values = person.witness
               ? WitnessItem(caseId: caseId, name: person.name, role: person.role,
                   phone: person.phone, examStatus: person.examStatus,
-                  summonStatus: '', details: person.details).toMap()
+                  summonStatus: person.summonStatus, details: person.details).toMap()
               : AccusedItem(caseId: caseId, name: person.name,
-                  custodyStatus: '', details: person.details).toMap();
+                  custodyStatus: person.custodyStatus, details: person.details).toMap();
           values.remove('id');
           if (person.witness && WitnessEvent.validDate(person.testimonyDate)) {
             values['testimony_date'] = person.testimonyDate;

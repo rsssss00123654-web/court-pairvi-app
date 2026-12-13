@@ -26,7 +26,8 @@ import '../models/case_model.dart';
 import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
-import '../utils/pdf_report_helper.dart';
+import '../utils/officer_report_pdf.dart';
+import 'package:printing/printing.dart';
 import '../widgets/app_update_card.dart';
 import '../ui/app_actions.dart';
 import '../ui/app_choices.dart';
@@ -459,25 +460,46 @@ class _BackupScreenState extends State<BackupScreen> {
           dateFrom: AppConstants.todayYmd(),
           dateTo: AppConstants.todayYmd(),
         );
-        title = 'Today Cause List';
+        title = 'आज की पेशी';
       } else if (mode == 'week') {
         list = await DatabaseHelper.instance.getFilteredCases(
           dateFrom: AppConstants.todayYmd(),
           dateTo: AppConstants.addDaysYmd(7),
         );
-        title = 'Next 7 Days Cause List';
+        title = 'अगले 7 दिन की पेशी';
       } else {
         list = await DatabaseHelper.instance.getFilteredCases(
           fileCategory: 'Operation Conviction',
         );
-        title = 'Operation Conviction Progress';
+        title = 'Operation Conviction प्रगति';
       }
+      if(!mounted)return;
+      if(list.isEmpty){_snack('कोई केस उपलब्ध नहीं है।');return;}
+      final columns=await Navigator.of(context).push<Set<OfficerReportColumn>>(
+        MaterialPageRoute(builder:(_)=>OfficerReportColumnPicker(
+          selected:const {
+            OfficerReportColumn.serial,OfficerReportColumn.courtName,
+            OfficerReportColumn.caseNo,OfficerReportColumn.crimeNo,
+            OfficerReportColumn.sections,OfficerReportColumn.parties,
+            OfficerReportColumn.stage,OfficerReportColumn.nextDate,
+            OfficerReportColumn.remarks,
+          })));
+      if(!mounted||columns==null||columns.isEmpty)return;
+      final records=await OfficerReportRecord.load(cases:list,columns:columns,
+        loadAccused:DatabaseHelper.instance.getAccused,
+        loadWitnesses:(id)=>DatabaseHelper.instance.getWitnesses(id));
+      final bytes=await OfficerReportPdf.build(records:records,columns:columns,
+        reportDate:AppConstants.formatDisplayDate(AppConstants.todayYmd()),title:title);
+      if(!mounted)return;
       await DatabaseHelper.instance.recordAuditEvent(
-        eventType: 'report.exported',
-        entityType: 'report',
-        details: {'format': 'pdf', 'mode': mode, 'case_count': list.length},
+        eventType:'report.exported',entityType:'report',
+        details:{'format':'pdf','mode':mode,'case_count':list.length,
+          'columns':columns.map((c)=>c.name).toList()},
       );
-      await PdfReportHelper.generateAndShareReport(title: title, cases: list);
+      if(!mounted)return;
+      await Printing.sharePdf(bytes:bytes,filename:'pairvi_${mode}_${AppConstants.todayYmd()}.pdf');
+    } catch(_) {
+      _snack('PDF रिपोर्ट तैयार नहीं हुई।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

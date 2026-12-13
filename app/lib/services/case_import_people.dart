@@ -6,18 +6,61 @@ class ImportedCasePerson {
   const ImportedCasePerson({
     required this.witness, required this.name,
     this.details = const PersonDetails(), this.phone = '', this.role = '',
-    this.examStatus = '', this.testimonyDate = '',
+    this.examStatus = '', this.testimonyDate = '', this.summonStatus = '', this.custodyStatus = '',
   });
   final bool witness;
-  final String name, phone, role, examStatus, testimonyDate;
+  final String name, phone, role, examStatus, testimonyDate, summonStatus, custodyStatus;
   final PersonDetails details;
   static String key(String value) => value.toLowerCase().replaceAll(RegExp(r'[\s.,:;।]+'), '');
   String get identityKey => key(name);
   String get reviewText => details.combined(name);
   ImportedCasePerson withTestimonyDate(String date) => ImportedCasePerson(
     witness: witness, name: name, details: details, phone: phone, role: role,
-    examStatus: examStatus, testimonyDate: date,
+    examStatus: examStatus, testimonyDate: date, summonStatus:summonStatus,custodyStatus:custodyStatus,
   );
+
+  static List<String>? alignedValues(String source,int count){
+    if(count<=0)return null;
+    final lines=source.trim().split(RegExp(r'\r?\n')).where((v)=>v.trim().isNotEmpty).toList();
+    if(count==1&&lines.length==1){
+      return [lines.single.replaceFirst(RegExp(r'^\s*1[.)]\s*'),'').trim()];
+    }
+    if(lines.length!=count)return null;
+    final values=<String>[];
+    for(var i=0;i<count;i++){
+      final mark=RegExp(r'^\s*(\d+)[.)]\s*(.*)$').firstMatch(lines[i]);
+      if(mark==null||int.tryParse(mark[1]!)!=i+1)return null;
+      values.add(mark[2]!.trim());
+    }
+    return values;
+  }
+
+  ImportedCasePerson withSeparateFields({
+    String relationship='',String relativeName='',String residence='',
+    String policeStation='',String district='',String phone='',String role='',
+    String exam='',String summon='',String custody='',String testimonyDate='',
+  }){
+    String fill(String previous,String raw){
+      if(previous.isNotEmpty)return previous;
+      final value=raw.trim();
+      return const {'','-','—','nil','null','n/a','अज्ञात'}.contains(value.toLowerCase())?'':value;
+    }
+    return ImportedCasePerson(witness:witness,name:name,
+      details:PersonDetails(
+        relationship:fill(details.relationship,relationship),
+        relativeName:fill(details.relativeName,relativeName),
+        residence:fill(details.residence,residence),
+        policeStation:fill(details.policeStation,policeStation),
+        district:fill(details.district,district),
+      ),
+      phone:fill(this.phone,RegExp(r'^\d{10}$').hasMatch(phone)?phone:''),
+      role:fill(this.role,role),
+      examStatus:fill(examStatus,const {'परीक्षित','अपरीक्षित','जिरह जारी'}.contains(exam)?exam:''),
+      summonStatus:fill(summonStatus,const {'लंबित','समन जारी','तामील','BW जारी','NBW जारी','गवाही पूर्ण'}.contains(summon)?summon:''),
+      custodyStatus:fill(custodyStatus,const {'ज़मानत पर','जेल में','फरार / वांछित','हाज़िरी माफ़ी'}.contains(custody)?custody:''),
+      testimonyDate:fill(this.testimonyDate,testimonyDate),
+    );
+  }
 
   static List<String> _parts(String value) {
     final text = value.replaceAll(RegExp(r'[\r\n]+'), '\n').trim();

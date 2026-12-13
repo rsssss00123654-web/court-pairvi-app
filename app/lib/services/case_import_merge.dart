@@ -100,7 +100,8 @@ class CaseImportMerge {
       if (incoming.witness) ...{
         'phone': incoming.phone, 'role': incoming.role,
         'exam_status': incoming.examStatus, 'testimony_date': incoming.testimonyDate,
-      },
+        'summon_status':incoming.summonStatus,
+      } else 'custody_status':incoming.custodyStatus,
     };
     return {for (final e in data.entries)
       if (blank(before[e.key]) && !blank(e.value)) e.key: e.value};

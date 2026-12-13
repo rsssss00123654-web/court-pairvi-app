@@ -45,12 +45,12 @@ class CaseImportDraft {
       },
       'accused':[
         for(final p in row.people)if(!p.witness)
-          {'name':p.name,'custody':'',...p.details.toMap()},
+          {'name':p.name,'custody':p.custodyStatus,...p.details.toMap()},
       ],
       'witnesses':[
         for(final p in row.people)if(p.witness)
           {'name':p.name,'role':p.role,'phone':p.phone,'examStatus':p.examStatus,
-            'summonStatus':'',...p.details.toMap()},
+            'summonStatus':p.summonStatus,...p.details.toMap()},
       ],
     };
   }

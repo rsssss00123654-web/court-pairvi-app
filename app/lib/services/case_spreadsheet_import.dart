@@ -4,6 +4,7 @@ import 'package:csv/csv.dart';
 import 'package:excel_plus/excel_plus.dart' as excel;
 
 import '../models/case_model.dart';
+import '../utils/constants.dart';
 import 'case_import_people.dart';
 import 'case_import_document.dart';
 import 'cnr_case_import.dart';
@@ -155,6 +156,22 @@ class CaseSpreadsheetImport {
     'acquittal_source': ['दोषमुक्त', 'दोष्मुक्त का विवरण', 'दोषमुक्ति का विवरण'],
     'disposal_status': ['निस्तारण की स्थिति', 'निस्तारण स्थिति', 'disposal status'],
     'disposal_note': ['सजा / निस्तारण विवरण', 'निस्तारण विवरण'],
+    'accused_relationship_source': ['अभियुक्त का संबंध', 'accused relationship'],
+    'accused_relative_source': ['अभियुक्त के पिता का नाम', 'अभियुक्त के पिता / संबंधी का नाम', 'accused father name'],
+    'accused_residence_source': ['अभियुक्त का पता', 'अभियुक्त का निवास', 'accused address'],
+    'accused_station_source': ['अभियुक्त का थाना', 'अभियुक्त के निवास का थाना', 'accused residence police station'],
+    'accused_district_source': ['अभियुक्त का जनपद', 'accused district'],
+    'accused_custody_source': ['अभियुक्त की जमानत / हिरासत स्थिति', 'अभियुक्त की स्थिति', 'accused custody status'],
+    'witness_relationship_source': ['साक्षी का संबंध', 'गवाह का संबंध', 'witness relationship'],
+    'witness_relative_source': ['साक्षी के पिता / संबंधी का नाम', 'गवाह के पिता का नाम', 'साक्षी के पिता का नाम', 'witness father name'],
+    'witness_residence_source': ['साक्षी का पता', 'गवाह का पता', 'witness address'],
+    'witness_station_source': ['साक्षी का थाना', 'गवाह का थाना', 'witness residence police station'],
+    'witness_district_source': ['साक्षी का जनपद', 'गवाह का जनपद', 'witness district'],
+    'witness_phone_source': ['साक्षी का मोबाइल नंबर', 'गवाह का मोबाइल नंबर', 'witness phone'],
+    'witness_role_source': ['साक्षी का क्रम / भूमिका', 'गवाह का पद', 'साक्षी का पद', 'witness role'],
+    'witness_exam_source': ['साक्षी की परीक्षा की स्थिति', 'गवाह की परीक्षा की स्थिति', 'witness exam status'],
+    'witness_summon_source': ['साक्षी के समन / वारंट की स्थिति', 'गवाह का समन', 'witness summons status'],
+    'witness_testimony_date_source': ['गवाह की गवाही तारीख', 'साक्षी की गवाही तारीख', 'witness testimony date'],
     'chief_exam': ['मुख्य परीक्षा'],
     'cross_exam': ['प्रति परीक्षा'],
     're_exam': ['पुनः परीक्षा'],
@@ -207,6 +224,22 @@ class CaseSpreadsheetImport {
     'examined_witness_source':'परीक्षित गवाह संख्या',
     'police_report_source':'CS / FR / पुलिस रिपोर्ट',
     'conviction_source':'सजा विवरण', 'acquittal_source':'दोषमुक्ति विवरण',
+    'accused_relationship_source':'अभियुक्त का संबंध',
+    'accused_relative_source':'अभियुक्त के पिता का नाम',
+    'accused_residence_source':'अभियुक्त का पता',
+    'accused_station_source':'अभियुक्त का थाना',
+    'accused_district_source':'अभियुक्त का जनपद',
+    'accused_custody_source':'अभियुक्त की जमानत / हिरासत स्थिति',
+    'witness_relationship_source':'साक्षी का संबंध',
+    'witness_relative_source':'साक्षी के पिता / संबंधी का नाम',
+    'witness_residence_source':'साक्षी का पता',
+    'witness_station_source':'साक्षी का थाना',
+    'witness_district_source':'साक्षी का जनपद',
+    'witness_phone_source':'साक्षी का मोबाइल नंबर',
+    'witness_role_source':'साक्षी का क्रम / भूमिका',
+    'witness_exam_source':'साक्षी की परीक्षा की स्थिति',
+    'witness_summon_source':'साक्षी के समन / वारंट की स्थिति',
+    'witness_testimony_date_source':'गवाह की गवाही तारीख',
   };
 
   static String? detectColumn(String label) => _keys[_header(label)];
@@ -657,6 +690,22 @@ class CaseSpreadsheetImport {
         if(orderedDates.asMap().entries.any((e)=>e.key>0&&e.value.compareTo(orderedDates[e.key-1])<0)){
           notes.add('आरोपपत्र, संज्ञान और आरोप तय तारीखों का क्रम जाँचें।');
         }
+        // Unknown categorical values must not turn into a different real status.
+        final categories=<String,List<String>>{
+          'custody_status':AppConstants.custodyOptions,
+          'summon_status':AppConstants.caseSummonStatuses,
+          'file_category':AppConstants.fileCategories,
+          'priority':['high','normal','low'],
+        };
+        final priorityAlias=const {'उच्च':'high','सामान्य':'normal','कम':'low'}[get('priority')];
+        if(priorityAlias!=null)data['priority']=priorityAlias;
+        for(final entry in categories.entries){
+          final raw=get(entry.key);
+          if(raw.isNotEmpty&&!entry.value.contains(raw)){
+            if(!_blank(raw))extra.add('${fieldLabels[entry.key]}: $raw');
+            data[entry.key]='';
+          }
+        }
         final knownFields = <String>{
           for (final entry in data.entries)
             if (CaseModel.csvHeaders.contains(entry.key) && !_blank(entry.value.toString())) entry.key,
@@ -667,6 +716,37 @@ class CaseSpreadsheetImport {
           ...ImportedCasePerson.parse(accused, witness: false),
           ...ImportedCasePerson.parse(witnesses, witness: true),
         ];
+        // For several people, separately exported fields must have explicit,
+        // consecutive person numbers. Otherwise leave the source in remarks.
+        for(final isWitness in [false,true]){
+          final indexes=[for(var p=0;p<people.length;p++)if(people[p].witness==isWitness)p];
+          final prefix=isWitness?'witness':'accused';
+          String value(String field,int person){
+            final source=get('${prefix}_${field}_source');
+            if(_blank(source))return '';
+            final values=ImportedCasePerson.alignedValues(source,indexes.length);
+            if(values==null){
+              notes.add('व्यक्ति के अलग कॉलम का क्रम स्पष्ट नहीं; मूल विवरण टिप्पणी में है।');
+              return '';
+            }
+            return values[person];
+          }
+          for(var p=0;p<indexes.length;p++){
+            final pos=indexes[p];
+            final old=people[pos];
+            people[pos]=old.withSeparateFields(
+              relationship:value('relationship',p),relativeName:value('relative',p),
+              residence:value('residence',p),policeStation:value('station',p),
+              district:value('district',p),
+              phone:isWitness?value('phone',p):'',
+              role:isWitness?value('role',p):'',
+              exam:isWitness?value('exam',p):'',
+              summon:isWitness?value('summon',p):'',
+              custody:isWitness?'':value('custody',p),
+              testimonyDate:isWitness?_date(value('testimony_date',p)):'',
+            );
+          }
+        }
         if (!_blank(accused)) {
           extra.add('अभियुक्त का मूल विवरण: $accused');
           if (_blank(get('parties')) && people.any((p)=>!p.witness)) data['parties'] = 'अभियुक्त: ${people.where((p)=>!p.witness).map((p)=>p.name).join(', ')}';
@@ -678,7 +758,7 @@ class CaseSpreadsheetImport {
         if (scheduled.isNotEmpty && get('next_date').isNotEmpty) {
           for (final person in scheduled) {
             final matching = people.where((p) => p.witness && p.identityKey == person.identityKey).toList();
-            if (matching.length == 1) {
+            if (matching.length == 1 && (matching.single.testimonyDate.isEmpty || matching.single.testimonyDate==get('next_date'))) {
               final index = people.indexOf(matching.single);
               people[index] = matching.single.withTestimonyDate(get('next_date'));
             } else {

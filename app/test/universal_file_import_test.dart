@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/models/case_model.dart';
 import 'package:court_pairvi_register/models/officer_report_columns.dart';
 import 'package:court_pairvi_register/services/case_import_document.dart';
+import 'package:court_pairvi_register/services/case_import_draft.dart';
 import 'package:court_pairvi_register/services/case_import_merge.dart';
 import 'package:court_pairvi_register/services/case_import_people.dart';
 import 'package:court_pairvi_register/services/case_spreadsheet_import.dart';
@@ -135,4 +136,38 @@ void main() {
     expect(sheet.rows[1][1]!.value,isA<excel.TextCellValue>());
     expect(sheet.rows[1][1]!.value.toString(),'=1+1');
   });
+  test('separate numbered person columns align only when unambiguous',(){
+    final result=CaseSpreadsheetImport.fromSheets({'A':[
+      ['PS','FIR No','Act/Section','गवाह का नाम','गवाह के पिता का नाम','गवाह का पता','गवाह की परीक्षा की स्थिति'],
+      ['नमूना','7/25','323','1. प्रथम नमूना\n2. द्वितीय नमूना','1. प्रथम पिता\n2. द्वितीय पिता','अस्पष्ट पता','1. परीक्षित\n2. अपरीक्षित'],
+    ]});
+    final persons=result.rows.single.people;
+    expect(persons.length,2);
+    expect(persons.first.details.relativeName,'प्रथम पिता');
+    expect(persons.last.details.relativeName,'द्वितीय पिता');
+    expect(persons.first.details.residence,isEmpty);
+    expect(persons.first.examStatus,'परीक्षित');
+    expect(persons.last.examStatus,'अपरीक्षित');
+    expect(result.rows.single.item.remarks,contains('अस्पष्ट पता'));
+  });
+  test('draft payload preserves incomplete source and does not invent status',(){
+    final row=CaseSpreadsheetImport.fromSheets({'A':[
+      ['PS','FIR No','धारा','गवाह का नाम','अतिरिक्त'],
+      ['नमूना','','323','प्रथम नमूना','अधूरी सूचना'],
+    ]}).rows.single;
+    final payload=CaseImportDraft.payload(row);
+    expect(payload['version'],1);
+    expect(payload['fields']['year'],'');
+    expect(payload['fields']['custodyStatus'],'');
+    expect(payload['fields']['remarks'],contains('अधूरी सूचना'));
+    expect(payload['witnesses'][0]['name'],'प्रथम नमूना');
+    expect(payload['witnesses'][0]['examStatus'],'');
+  });
+  test('same CNR with conflicting FIR requires review',(){
+    final a=record.copyWith(cnrNo:'ABCD000000012025');
+    final other=a.copyWith(crimeNo:'99');
+    expect(CaseImportMerge.exact(a,other),isTrue);
+    expect(CaseImportMerge.identityConflict(a,other),isTrue);
+  });
+
 }
