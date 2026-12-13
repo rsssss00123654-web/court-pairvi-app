@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'case_import_mapping_screen.dart';
 import '../models/person_details.dart';
+import '../utils/case_identity.dart';
 
 import '../models/case_model.dart';
 import '../services/case_import_merge.dart';
@@ -37,7 +38,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       _preview=next;
       _rows..clear()..addAll(next.rows);
       _selected..clear()..addAll([
-        for(var i=0;i<_rows.length;i++)if(_drafts||CaseImportMerge.validIdentity(_rows[i].item))i,
+        for(var i=0;i<_rows.length;i++)if(_drafts||CaseImportMerge.validSourceIdentity(_rows[i].item))i,
       ]);
     });
   }
@@ -112,7 +113,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
     final accepted = await showDialog<bool>(context: context, builder: (ctx) =>
       StatefulBuilder(builder:(ctx,refresh){
         final matches=choices();
-        if(target!=null&&!matches.any((c)=>c.id==target&&c.archivedAtUtc==null)){
+        if(target!=null&&!matches.any((c)=>c.id==target&&c.archivedAtUtc==null&&!CaseImportMerge.identityConflict(CaseModel.fromMap({...map,for(final e in ctrls.entries)e.key:e.value.text.trim()}),c))){
           target=null;acceptedFields.clear();
         }
         final matched=matches.where((c)=>c.id==target).firstOrNull;
@@ -126,7 +127,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
               DropdownButton<int>(
                 isExpanded: true, value: target,
                 hint: const Text('मुकदमा चुनें'),
-                items: [for(final c in matches) if(c.archivedAtUtc == null)
+                items: [for(final c in matches) if(c.archivedAtUtc == null&&!CaseImportMerge.identityConflict(CaseModel.fromMap({...map,for(final e in ctrls.entries)e.key:e.value.text.trim()}),c))
                   DropdownMenuItem(value:c.id, child: Text('${c.thana} ${c.crimeNo}/${c.year} · ${c.mukadmaNo} · ${c.courtName}', overflow:TextOverflow.ellipsis))],
                 onChanged: (v) => refresh((){target=v;acceptedFields.clear();}),
               ),
@@ -191,7 +192,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
               if(overridable.contains(k)&&values[k]!=old[k]&&!CaseImportMerge.blank(values[k]))k:old[k],
         };
         setState((){_rows[index]=row.withReview(candidate,
-          [for(var i=0;i<people.length;i++)if(kept.contains(i))people[i]],fields,targetId:target,approved:approved);if(_drafts||CaseImportMerge.validIdentity(candidate)){_selected.add(index);}else{_selected.remove(index);}});
+          [for(var i=0;i<people.length;i++)if(kept.contains(i))people[i]],fields,targetId:target,approved:approved);if(_drafts||CaseImportMerge.validSourceIdentity(candidate)){_selected.add(index);}else{_selected.remove(index);}});
       }
     }
     for(final c in ctrls.values)c.dispose();
@@ -201,7 +202,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
     for(final i in _selected){
       final r=_rows[i];
       final fields=<String>{...r.sourceFields};
-      final draft=!CaseImportMerge.validIdentity(r.item);
+      final draft=!CaseImportMerge.validSourceIdentity(r.item);
       if(draft&&!_drafts)continue;
       fields.retainAll({..._fields,..._identity,'remarks'});
       if(!_remarks)fields.remove('remarks');
@@ -209,6 +210,12 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       for(final k in CaseModel.csvHeaders){
         if(k=='id'||fields.contains(k)||_identity.contains(k))continue;
         if(k=='remarks'||!_fields.contains(k))map[k]='';
+      }
+      // Explicit source FIR district is part of safe identity comparison;
+      // retain just this line even when ordinary remarks are deselected.
+      if(!_remarks){
+        map['remarks']=CaseIdentity.districtRemarks(r.item.remarks);
+        if(map['remarks'].toString().isNotEmpty)fields.add('remarks');
       }
       result.add(r.withReview(CaseModel.fromMap(map),
         r.people.where((p)=>p.witness?_witnesses:_accused).toList(),
@@ -233,11 +240,11 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
             subtitle:const Text('ड्राफ्ट सक्रिय मुकदमा नहीं बनेगा; बाद में पूरा करें।'),
             onChanged:(v)=>setState((){
               _drafts=v==true;
-              if(!_drafts)_selected.removeWhere((i)=>!CaseImportMerge.validIdentity(_rows[i].item));
+              if(!_drafts)_selected.removeWhere((i)=>!CaseImportMerge.validSourceIdentity(_rows[i].item));
             })),
-          CheckboxListTile(title:const Text('सभी उपलब्ध रिकॉर्ड'),value:_selected.length==_rows.where((r)=>_drafts||CaseImportMerge.validIdentity(r.item)).length&&_selected.isNotEmpty,
+          CheckboxListTile(title:const Text('सभी उपलब्ध रिकॉर्ड'),value:_selected.length==_rows.where((r)=>_drafts||CaseImportMerge.validSourceIdentity(r.item)).length&&_selected.isNotEmpty,
             onChanged:(v)=>setState((){_selected.clear();if(v==true)_selected.addAll([
-              for(var i=0;i<_rows.length;i++)if(_drafts||CaseImportMerge.validIdentity(_rows[i].item))i,
+              for(var i=0;i<_rows.length;i++)if(_drafts||CaseImportMerge.validSourceIdentity(_rows[i].item))i,
             ]);})),
           ListTile(title:const Text('Import के कॉलम चुनें'),subtitle:Text('${_fields.length} मुख्य कॉलम'),trailing:const Icon(Icons.checklist),onTap:_selectFields),
           CheckboxListTile(title:const Text('गवाह'),value:_witnesses,onChanged:(v)=>setState(()=>_witnesses=v==true)),
@@ -249,9 +256,9 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         final r=_rows[index], c=r.item;
         final matches=CaseImportMerge.candidates(c,widget.existing);
         return ExpansionTile(
-          leading:Checkbox(value:_selected.contains(index),onChanged:!_drafts&&!CaseImportMerge.validIdentity(c)?null:(v)=>setState(()=>v==true?_selected.add(index):_selected.remove(index))),
+          leading:Checkbox(value:_selected.contains(index),onChanged:!_drafts&&!CaseImportMerge.validSourceIdentity(c)?null:(v)=>setState(()=>v==true?_selected.add(index):_selected.remove(index))),
           title:Text('${c.thana} · ${c.crimeNo}/${c.year}'),
-          subtitle:Text('${r.location} · ${!CaseImportMerge.validIdentity(c)?"अधूरा — ड्राफ्ट":matches.isEmpty?"नया":"समान रिकॉर्ड की समीक्षा"}\n${c.mukadmaNo} · ${c.nextDate}'),
+          subtitle:Text('${r.location} · ${!CaseImportMerge.validSourceIdentity(c)?"अधूरा — ड्राफ्ट":matches.isEmpty?"नया":"समान रिकॉर्ड की समीक्षा"}\n${c.mukadmaNo} · ${c.nextDate}'),
           children:[
             ListTile(title:Text('${c.courtName} · ${c.sections}'),subtitle:Text(c.parties)),
             for(final p in r.people) ListTile(dense:true,title:Text(p.reviewText),subtitle:Text([p.witness?'गवाह':'अभियुक्त',p.examStatus,p.summonStatus,p.custodyStatus,p.testimonyDate].where((v)=>v.isNotEmpty).join(' · '))),

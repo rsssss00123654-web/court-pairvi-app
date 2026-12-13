@@ -848,7 +848,7 @@ class DatabaseHelper {
 
     final rows = await db.query(
       tableCases,
-      columns: ['id', 'cnr_no', 'year', 'court_name', 'mukadma_no', 'thana', 'crime_no'],
+      columns: ['id', 'cnr_no', 'year', 'court_name', 'mukadma_no', 'thana', 'crime_no', 'remarks'],
       where: "id != ? AND deleted_at_utc IS NULL AND (${predicates.join(' OR ')})",
       whereArgs: args,
     );
@@ -2385,10 +2385,12 @@ class DatabaseHelper {
       final existing = (await txn.query(tableCases, where: 'deleted_at_utc IS NULL'))
           .map(CaseModel.fromMap).toList();
       var inserted = 0, updated = 0, unchanged = 0, witnesses = 0, accused = 0, drafts = 0;
+      final batchTables=<int,String>{};
+      final personCache=<String,List<Map<String,Object?>>>{};
       final issues = <String>[];
       for (final row in rows) {
         final item = row.item;
-        if(row.saveAsDraft){
+        if(row.saveAsDraft||!CaseImportMerge.validSourceIdentity(item)){
           final payload=jsonEncode(CaseImportDraft.payload(row));
           if(payload.length>131072){
             issues.add('${row.location}: ड्राफ्ट बहुत बड़ा है; विवरण छोटे करें।');
@@ -2406,22 +2408,22 @@ class DatabaseHelper {
           drafts++;
           continue;
         }
-        if (!CaseImportMerge.validIdentity(item)) {
-          issues.add('${row.location}: थाना, अपराध संख्या, वर्ष या CNR अमान्य है।');
-          continue;
-        }
         final candidates = CaseImportMerge.candidates(item, existing);
         final exact = candidates.where((c) => CaseImportMerge.exact(item,c)).toList();
         CaseModel? old;
         if (row.targetCaseId != null) {
           final selected = candidates.where((c) => c.id == row.targetCaseId).toList();
-          if (selected.length != 1 || (exact.isNotEmpty && !exact.any((c) => c.id == row.targetCaseId))) {
+          if (selected.length != 1 || CaseImportMerge.identityConflict(item,selected.single) || (exact.isNotEmpty && !exact.any((c) => c.id == row.targetCaseId))) {
             issues.add('${row.location}: चुना हुआ मुकदमा अब मेल नहीं खाता; दोबारा समीक्षा करें।');
             continue;
           }
           old = selected.single;
         } else if (exact.length == 1 && candidates.length == 1 && !CaseImportMerge.identityConflict(item,exact.single)) {
           old = exact.single;
+        } else if (candidates.length==1 && row.sourceTable.isNotEmpty &&
+            batchTables[candidates.single.id]==row.sourceTable &&
+            CaseImportMerge.sameBatchCase(item,candidates.single)) {
+          old=candidates.single;
         } else if (candidates.isNotEmpty) {
           issues.add('${row.location}: संभावित समान मुकदमा है; पहले सही मुकदमा चुनें।');
           continue;
@@ -2436,6 +2438,7 @@ class DatabaseHelper {
           final values = item.toMap()..remove('id');
           caseId = await txn.insert(tableCases, values, conflictAlgorithm: ConflictAlgorithm.abort);
           existing.add(CaseModel.fromMap({...values, 'id': caseId}));
+          batchTables[caseId]=row.sourceTable;
           await AuditTrailService.append(txn, eventType: 'case.imported',
             entityType: 'case', entityId: '$caseId', details: {'source': source});
           inserted++;
@@ -2476,9 +2479,12 @@ class DatabaseHelper {
         for (final person in row.people) {
           if (person.name.trim().isEmpty || person.name.length > 120) continue;
           final table = person.witness ? tableWitnesses : tableAccused;
-          final all = await txn.query(table, where: 'case_id = ?', whereArgs: [caseId]);
-          final same = all.where((p) =>
-              ImportedCasePerson.key((p['name'] ?? '').toString()) == person.identityKey).toList();
+          final cacheKey='$table:$caseId';
+          final all=personCache[cacheKey]??=List<Map<String,Object?>>.of(
+            await txn.query(table,where:'case_id = ?',whereArgs:[caseId]));
+          final possible=all.where((p)=>CaseImportMerge.possiblePerson(p,person)).toList();
+          final strong=possible.where((p)=>CaseImportMerge.strongPerson(p,person)).toList();
+          final same=strong.isNotEmpty?strong:possible;
           if (same.length > 1 ||
               (same.length == 1 && (same.single['archived_at_utc'] != null ||
                 CaseImportMerge.personConflicts(same.single, person)))) {
@@ -2486,9 +2492,18 @@ class DatabaseHelper {
             continue;
           }
           if (same.length == 1) {
+            if(strong.isEmpty){
+              if(!CaseImportMerge.samePersonSnapshot(same.single,person)){
+                issues.add('${row.location}: समान नाम वाले व्यक्ति का स्पष्ट पहचान प्रमाण नहीं; मूल विवरण टिप्पणी में है।');
+              }else if(CaseImportMerge.personPatch(same.single,person).isNotEmpty){
+                issues.add('${row.location}: समान नाम के व्यक्ति की नई स्थिति/जानकारी की समीक्षा करें।');
+              }
+              continue;
+            }
             final patch = CaseImportMerge.personPatch(same.single, person);
             if (patch.isNotEmpty) {
               await txn.update(table, patch, where: 'id = ?', whereArgs: [same.single['id']]);
+              all[all.indexWhere((p)=>p['id']==same.single['id'])]={...same.single,...patch};
               changed = true;
               await AuditTrailService.append(txn,
                 eventType: person.witness ? 'witness.updated' : 'accused.replaced',
@@ -2509,6 +2524,7 @@ class DatabaseHelper {
             values['testimony_date'] = person.testimonyDate;
           }
           final id = await txn.insert(table, values, conflictAlgorithm: ConflictAlgorithm.abort);
+          all.add({...values,'id':id});
           if (person.witness) {
             witnesses++;
           } else {

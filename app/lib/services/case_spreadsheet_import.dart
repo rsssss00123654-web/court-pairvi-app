@@ -5,12 +5,13 @@ import 'package:excel_plus/excel_plus.dart' as excel;
 
 import '../models/case_model.dart';
 import '../utils/constants.dart';
+import '../utils/case_identity.dart';
 import 'case_import_people.dart';
 import 'case_import_document.dart';
 import 'cnr_case_import.dart';
 
 class CaseImportRow {
-  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false});
+  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = ''});
   final String location;
   final CaseModel item;
   final List<String> notes;
@@ -19,7 +20,9 @@ class CaseImportRow {
   final int? targetCaseId;
   final Map<String, Object?> approvedPrevious;
   final bool saveAsDraft;
-  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft);
+  /// In-memory table scope, never an app or database column.
+  final String sourceTable;
+  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable);
 }
 
 /// A reviewed mapping for one sheet. Indexes are zero-based. A null field
@@ -510,6 +513,7 @@ class CaseSpreadsheetImport {
         final extra = <String>[];
         final origins=<String,String>{};
         final conflicts=<String>{};
+        final districts=<String>{};
         for (var j = 0; j < row.length; j++) {
           final value = row[j].trim();
           if (value.isEmpty) continue;
@@ -517,6 +521,15 @@ class CaseSpreadsheetImport {
           final label = j < headers.length && headers[j].trim().isNotEmpty
               ? headers[j].replaceAll(RegExp(r'\s+'), ' ').trim()
               : 'कॉलम ${j + 1}';
+          // District is retained in remarks, not an additional case column.
+          final normalizedLabel=_header(label);
+          if(const {'firdistrict','crimedistrict','अपराधकाजनपद','अपराधजनपद',
+            'firजनपद','अभियोगकाजनपद','अपराधपंजीकृतजनपद','अपराधिकइतिहासजनपद',
+            'सम्पूर्णआपराधिकइतिहासजनपद','जनपदवगैरकासम्पूर्णआपराधिकइतिहासजनपद'}.contains(normalizedLabel) ||
+            (normalizedLabel=='district'&&headers.any((h)=>_header(h)=='ps')&&
+             !headers.any((h)=>_header(h).contains('residence')))){
+            if(!_blank(value))districts.add(value.replaceAll(RegExp(r'\s+'),' '));
+          }
           if (key != null) {
             if(conflicts.contains(key)){
               extra.add('$label: $value');
@@ -541,10 +554,16 @@ class CaseSpreadsheetImport {
           }
         }
         String get(String key) => (data[key] ?? '').toString().trim();
+        // Keep otherwise unmapped nonempty records for draft review. A
+        // recognized totals-only sheet has no case header and is not activated.
         if(!['crime_no','cnr_no','mukadma_no','sections','accused_source','witness_source']
             .any((k)=>!_blank(get(k))) && conflicts.isEmpty){
-          // Empty, title and count-only rows are not individual court cases.
-          continue;
+          if(extra.isEmpty&&data.values.every((v)=>_blank(v.toString())))continue;
+          notes.add('मुख्य पहचान उपलब्ध नहीं; मूल जानकारी ड्राफ्ट में रख सकते हैं।');
+        }
+        for(final district in districts)extra.add('${CaseIdentity.districtLabel}$district');
+        if(districts.map(CaseIdentity.normalize).toSet().length>1){
+          notes.add('FIR जनपद के अलग मान मिले; समीक्षा आवश्यक।');
         }
         if(conflicts.isNotEmpty){
           issues.add('$location: दोहराए हुए कॉलमों में अलग मान हैं; समीक्षा करें।');
@@ -749,7 +768,7 @@ class CaseSpreadsheetImport {
         }
         if (!_blank(accused)) {
           extra.add('अभियुक्त का मूल विवरण: $accused');
-          if (_blank(get('parties')) && people.any((p)=>!p.witness)) data['parties'] = 'अभियुक्त: ${people.where((p)=>!p.witness).map((p)=>p.name).join(', ')}';
+          // Do not treat a generated caption as a source-supplied case title.
         }
         if (!_blank(witnesses)) {
           extra.add('समस्त गवाहों का मूल विवरण: $witnesses');
@@ -788,6 +807,7 @@ class CaseSpreadsheetImport {
             List.unmodifiable(notes.toSet()),
             people: List.unmodifiable(people),
             sourceFields: Set.unmodifiable(knownFields),
+            sourceTable: '$sheetIndex:$blockIndex',
           ),
         );
         }

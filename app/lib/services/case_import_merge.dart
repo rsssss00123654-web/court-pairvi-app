@@ -1,5 +1,7 @@
 import '../models/case_model.dart';
 import '../utils/case_identity.dart';
+import '../utils/constants.dart';
+import '../utils/legal_alias_parser.dart';
 import 'case_import_people.dart';
 
 /// Conservative identity and merge rules shared by review and transactional writes.
@@ -13,11 +15,13 @@ class CaseImportMerge {
   static bool sameFir(CaseModel a, CaseModel b) =>
       a.year > 0 && a.year == b.year && a.thana.trim().isNotEmpty &&
       CaseIdentity.normalize(a.thana) == CaseIdentity.normalize(b.thana) &&
-      a.crimeNo.trim().isNotEmpty && _number(a.crimeNo) == _number(b.crimeNo);
+      a.crimeNo.trim().isNotEmpty && _number(a.crimeNo) == _number(b.crimeNo) &&
+      !CaseIdentity.districtConflict(a.remarks,b.remarks);
   static bool distinct(CaseModel a, CaseModel b) {
     final cnrA = CaseIdentity.normalize(a.cnrNo);
     final cnrB = CaseIdentity.normalize(b.cnrNo);
     if (cnrA.isNotEmpty && cnrB.isNotEmpty) return cnrA != cnrB;
+    if(CaseIdentity.districtConflict(a.remarks,b.remarks))return true;
     final noA = CaseIdentity.normalize(a.mukadmaNo);
     final noB = CaseIdentity.normalize(b.mukadmaNo);
     final courtA = CaseIdentity.normalize(a.courtName);
@@ -47,7 +51,27 @@ class CaseImportMerge {
   static bool identityConflict(CaseModel a,CaseModel b) =>
       (!blank(a.thana)&&!blank(b.thana)&&CaseIdentity.normalize(a.thana)!=CaseIdentity.normalize(b.thana)) ||
       (!blank(a.crimeNo)&&!blank(b.crimeNo)&&_number(a.crimeNo)!=_number(b.crimeNo)) ||
-      (a.year>0&&b.year>0&&a.year!=b.year);
+      (a.year>0&&b.year>0&&a.year!=b.year) ||
+      CaseIdentity.districtConflict(a.remarks,b.remarks) ||
+      (!blank(a.cnrNo)&&!blank(b.cnrNo)&&CaseIdentity.normalize(a.cnrNo)!=CaseIdentity.normalize(b.cnrNo)) ||
+      (!blank(a.mukadmaNo)&&!blank(b.mukadmaNo)&&CaseIdentity.normalize(a.mukadmaNo)!=CaseIdentity.normalize(b.mukadmaNo)) ||
+      (!blank(a.courtName)&&!blank(b.courtName)&&CaseIdentity.normalize(a.courtName)!=CaseIdentity.normalize(b.courtName));
+
+  /// Within a single table only, identical incomplete FIR identities may
+  /// represent several people. Never use this weak match across imports.
+  static bool sameBatchCase(CaseModel a,CaseModel b) {
+    if(!sameFir(a,b)||identityConflict(a,b))return false;
+    if(CaseIdentity.normalize(a.cnrNo)!=CaseIdentity.normalize(b.cnrNo)||
+       CaseIdentity.normalize(a.mukadmaNo)!=CaseIdentity.normalize(b.mukadmaNo)||
+       CaseIdentity.normalize(a.courtName)!=CaseIdentity.normalize(b.courtName))return false;
+    final x=CaseIdentity.districts(a.remarks),y=CaseIdentity.districts(b.remarks);
+    return x.length==y.length&&x.containsAll(y);
+  }
+
+  /// An explicitly unknown outcome is not a conviction/acquittal or proof of
+  /// pendency. It is eligible for date-based work until the user reviews it.
+  static bool validSourceIdentity(CaseModel item) =>
+      validIdentity(item)&&CaseIdentity.districts(item.remarks).length<=1;
 
   static bool blank(Object? value) =>
       const {'', '-', '--', '—', 'nil', 'null', 'n/a', 'na', 'नहीं', 'ना'}.contains(_text(value).toLowerCase());
@@ -68,6 +92,8 @@ class CaseImportMerge {
     final patch = <String, Object?>{};
     for (final key in fields) {
       if (!CaseModel.csvHeaders.contains(key) || key=='id') continue;
+      if (const {'disposal_status','disposal_note'}.contains(key) &&
+          AppConstants.disposalOptions.skip(1).contains(old.disposalStatus)) continue;
       if(const {'thana','crime_no','year'}.contains(key) &&
           !blank(before[key]) && before[key]!=0)continue;
       final value = after[key];
@@ -84,14 +110,49 @@ class CaseImportMerge {
     return patch;
   }
 
+  /// PNO is strong evidence; phone or explicit matching father/relative
+  /// plus the same name is corroboration. Bare names never gain confidence
+  /// merely because the spelling matches.
+  static String personNameKey(String name) =>
+      ImportedCasePerson.key(LegalAliasParser.withoutPno(name));
+  static bool possiblePerson(Map<String,Object?> before,ImportedCasePerson p) {
+    final name=_text(before['name']);
+    final a=LegalAliasParser.pno(name),b=LegalAliasParser.pno(p.name);
+    return (a!=null&&b!=null&&a==b)||personNameKey(name)==personNameKey(p.name);
+  }
+  static bool strongPerson(Map<String,Object?> before,ImportedCasePerson p) {
+    if(!possiblePerson(before,p)||personConflicts(before,p))return false;
+    final a=LegalAliasParser.pno(_text(before['name'])),b=LegalAliasParser.pno(p.name);
+    if(a!=null&&b!=null)return a==b;
+    final father=_text(before['relative_name']);
+    final relative=p.details.relativeName;
+    final phone=_text(before['phone']);
+    return (father.isNotEmpty&&relative.isNotEmpty&&
+      ImportedCasePerson.key(father)==ImportedCasePerson.key(relative))||
+      (p.witness&&phone.isNotEmpty&&p.phone.isNotEmpty&&phone==p.phone);
+  }
+  // An exact repeat of a bare name is skipped, not augmented with newly
+  // guessed identity details. Differently identified people require review.
+  static bool samePersonSnapshot(Map<String,Object?> before,ImportedCasePerson p) =>
+      ImportedCasePerson.key(_text(before['name']))==p.identityKey &&
+      p.details.toMap().entries.every((e)=>_text(before[e.key])==e.value) &&
+      (!p.witness||(_text(before['phone'])==p.phone&&_text(before['role'])==p.role));
+
   /// Name match alone is not permission to overwrite or merge conflicting people.
   static bool personConflicts(Map<String, Object?> before, ImportedCasePerson incoming) {
+    final a=LegalAliasParser.pno(_text(before['name'])),b=LegalAliasParser.pno(incoming.name);
+    if(a!=null&&b!=null&&a!=b)return true;
     for (final e in incoming.details.toMap().entries) {
       if (e.value.isNotEmpty && !blank(before[e.key]) &&
           ImportedCasePerson.key(_text(before[e.key])) != ImportedCasePerson.key(e.value)) return true;
     }
     return incoming.witness && incoming.phone.isNotEmpty && !blank(before['phone']) &&
         _text(before['phone']) != incoming.phone;
+  }
+
+  static bool _validDate(String value) {
+    final date=DateTime.tryParse(value);
+    return date!=null&&RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)&&date.toIso8601String().substring(0,10)==value;
   }
 
   static Map<String, Object?> personPatch(Map<String, Object?> before, ImportedCasePerson incoming) {
@@ -104,7 +165,8 @@ class CaseImportMerge {
       } else 'custody_status':incoming.custodyStatus,
     };
     return {for (final e in data.entries)
-      if (blank(before[e.key]) && !blank(e.value)) e.key: e.value};
+      if (blank(before[e.key]) && !blank(e.value) &&
+          (e.key!='testimony_date'||_validDate(e.value.toString()))) e.key: e.value};
   }
 }
 
