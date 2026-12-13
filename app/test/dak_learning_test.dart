@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/utils/secure_settings.dart';
+import 'package:court_pairvi_register/utils/secure_settings.dart';
 import 'support/dak_learning_store.dart';
-import '../lib/models/dak_record.dart';
-import '../lib/utils/dak_learning.dart';
-import '../lib/utils/dak_ocr_parser.dart';
+import 'package:court_pairvi_register/models/dak_record.dart';
+import 'package:court_pairvi_register/utils/dak_learning.dart';
+import 'package:court_pairvi_register/utils/dak_ocr_parser.dart';
 
 class _UnavailableLearningStore implements SecureValueStore {
   @override
