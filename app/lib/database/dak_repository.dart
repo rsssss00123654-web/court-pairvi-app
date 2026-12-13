@@ -338,6 +338,7 @@ class DakRepository {
     DakStatus? status,
     bool openOnly = false,
     bool? gdEntered,
+    bool newestFirst = true,
     String? receivedFrom,
     String? receivedTo,
     String? dueDate,
@@ -352,10 +353,12 @@ class DakRepository {
       args.add(value);
     }
 
-    final normalized = DakSearch.normalize(query);
-    if (normalized.isNotEmpty) {
-      const searchable = "serial_number || ' ' || fields_json || ' ' || information_text || ' ' || notes";
-      add('instr(${DakSearch.sqlNormalize(searchable)}, ?) > 0', normalized);
+    final variants = DakSearch.variants(query);
+    const searchable = "serial_number || ' ' || fields_json || ' ' || information_text || ' ' || notes";
+    final normalizedSql = DakSearch.sqlNormalize(searchable);
+    if (variants.isNotEmpty) {
+      where.add('(${List.filled(variants.length, 'instr($normalizedSql, ?) > 0').join(' OR ')})');
+      args.addAll(variants);
     }
     if (gdEntered != null) {
       where.add(gdEntered ? enteredGdExists : 'NOT ($enteredGdExists)');
@@ -368,11 +371,14 @@ class DakRepository {
     if (dueDate != null) add('due_date = ?', dueDate);
     if (caseId != null) add('case_id = ?', caseId);
     final db = await DatabaseHelper.instance.database;
+    final direction = newestFirst ? 'DESC' : 'ASC';
+    final matchOrder = variants.length > 1
+        ? 'CASE WHEN instr($normalizedSql, ?) > 0 THEN 0 ELSE 1 END, ' : '';
     final rows = await db.query(
       tableRecords,
       where: where.isEmpty ? null : where.join(' AND '),
-      whereArgs: args,
-      orderBy: 'received_date DESC, id DESC',
+      whereArgs: [...args, if (variants.length > 1) variants.first],
+      orderBy: '${matchOrder}received_date $direction, id $direction',
       limit: limit.clamp(1, 500),
       offset: offset < 0 ? 0 : offset,
     );

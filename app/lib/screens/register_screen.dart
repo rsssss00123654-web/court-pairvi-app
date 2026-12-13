@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import '../utils/secure_settings.dart';
+import 'officer_report_screen.dart';
 
 import 'package:flutter/material.dart';
 
@@ -110,6 +113,69 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _compact = false;
   Timer? _searchDebounce;
   int _loadRequest = 0;
+  static const _savedFilterKey = 'case_register_filter_v2';
+  Future<void> _savedFilter(String action) async {
+    try {
+      if (action == 'save') {
+        await SecureSettings.write(_savedFilterKey, jsonEncode({
+          'preset': _filter.preset, 'dateFrom': _filter.dateFrom, 'dateTo': _filter.dateTo,
+          'courtName': _filter.courtName, 'thana': _filter.thana,
+          'caseStage': _filter.caseStage, 'fileCategory': _filter.fileCategory,
+          'custodyStatus': _filter.custodyStatus, 'disposalStatus': _filter.disposalStatus,
+          'summonStatus': _filter.summonStatus, 'year': _filter.year,
+          'ascending': _filter.ascending, 'missingOnly': _missingOnly,
+        }));
+      } else if (action == 'delete') {
+        await SecureSettings.delete(_savedFilterKey);
+      } else {
+        final raw = await SecureSettings.read(_savedFilterKey);
+        if (!mounted) return;
+        if (raw == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('पहले पसंदीदा फ़िल्टर सुरक्षित करें।')));
+          return;
+        }
+        final data = jsonDecode(raw);
+        if (data is! Map) throw const FormatException('Invalid saved filter');
+        String? value(String key) => data[key] is String ? data[key] as String : null;
+        final preset = value('preset');
+        final year = data['year'];
+        _searchCtrl.clear();
+        setState(() {
+          _filter = RegisterFilter(
+            preset: const {'all','today','week','days15','overdue','custom'}.contains(preset)
+              ? preset! : 'all',
+            dateFrom: value('dateFrom'), dateTo: value('dateTo'),
+            courtName: value('courtName'), thana: value('thana'),
+            caseStage: value('caseStage'), fileCategory: value('fileCategory'),
+            custodyStatus: value('custodyStatus'), disposalStatus: value('disposalStatus'),
+            summonStatus: value('summonStatus'),
+            year: year is int && year >= 1900 && year <= 2100 ? year : null,
+            ascending: data['ascending'] != false,
+          );
+          _missingOnly = data['missingOnly'] == true;
+        });
+        await _loadData();
+        return;
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(action == 'save' ? 'पसंदीदा फ़िल्टर सुरक्षित हुआ।' : 'सुरक्षित फ़िल्टर हट गया।')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('पसंदीदा फ़िल्टर का काम पूरा नहीं हुआ।')));
+    }
+  }
+
+  void _exportVisible() {
+    final snapshot = List<CaseModel>.unmodifiable(_visibleCases);
+    if (snapshot.isEmpty || _loading || _caseLoadError) return;
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => OfficerReportScreen(
+        initialAllCases: true, loadCases: () async => snapshot,
+      ),
+    ));
+  }
+
   static const _viewKey = 'case_register_view_v2';
   static const _viewLabels = <String, String>{
     'mukadma_no': 'मुकदमा संख्या', 'crime_no': 'अपराध संख्या',
@@ -242,6 +308,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           disposalStatus: _filter.disposalStatus,
           summonStatus: _filter.summonStatus,
           year: _filter.year,
+          smartSearch: true,
           ascending: _filter.ascending,
         );
       }
@@ -1019,6 +1086,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         icon: const Icon(Icons.restart_alt),
                         label: const Text('फ़िल्टर हटाएँ'),
                       ),
+                      PopupMenuButton<String>(
+                        tooltip: 'पसंदीदा फ़िल्टर',
+                        onSelected: _savedFilter,
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'save', child: Text('वर्तमान फ़िल्टर सुरक्षित करें')),
+                          PopupMenuItem(value: 'load', child: Text('सुरक्षित फ़िल्टर लगाएँ')),
+                          PopupMenuItem(value: 'delete', child: Text('सुरक्षित फ़िल्टर हटाएँ')),
+                        ],
+                        child: const Padding(padding: EdgeInsets.all(10), child: Text('पसंदीदा फ़िल्टर')),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('register-export-visible'),
+                        onPressed: _loading || _caseLoadError || _visibleCases.isEmpty ? null : _exportVisible,
+                        icon: const Icon(Icons.ios_share),
+                        label: const Text('चुनी सूची की रिपोर्ट'),
+                      ),
                       TextButton.icon(
                         key: const ValueKey('register-bulk-edit'),
                         onPressed: _loading || _caseLoadError || _bulkBusy
@@ -1083,6 +1166,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ? AppConstants.formatDisplayDate(item.nextDate)
                   : item.toMap()[key]?.toString() ?? '',
                 onOpen: _openTableCase,
+                statusColor: (item, context) => item.disposalStatus == 'लंबित'
+                  ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           )

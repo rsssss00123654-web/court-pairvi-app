@@ -5,5 +5,7 @@ void main() {
     expect(DakSearch.normalize('राम सिंह १२५/२०२६'), 'रामसिंह125/2026');
     expect(DakSearch.normalize('रामसिंह125/2026'), 'रामसिंह125/2026');
     expect(DakSearch.normalize(' CJM 18 '), 'cjm18');
+    expect(DakSearch.variants('Ram Singh'), ['ramsingh', 'रामसिंह']);
+    expect(DakSearch.variants('unknown name'), ['unknownname']);
   });
 }

@@ -45,6 +45,7 @@ class _DakScreenState extends State<DakScreen> {
   bool _openOnly = false;
   bool _openingGd = false;
   bool? _gdEntered;
+  bool _newestFirst = true;
   String _reconciliationDay = AppConstants.todayYmd();
   ({int total, int entered, int reviewPending})? _reconciliation;
   static const _filterKey = 'dak_register_saved_filter_v2';
@@ -89,6 +90,7 @@ class _DakScreenState extends State<DakScreen> {
           'to': relativeToday ? null : _to,
           'dueToday': _due == today, 'due': _due == today ? null : _due,
           'gdEntered': _gdEntered,
+          'newestFirst': _newestFirst,
         }));
         if (mounted) dakMessage(context, 'पसंदीदा फ़िल्टर सुरक्षित हुआ।');
       } else if (action == 'delete') {
@@ -116,6 +118,7 @@ class _DakScreenState extends State<DakScreen> {
           _to = data['today'] == true ? today : date('to');
           _due = data['dueToday'] == true ? today : date('due');
           _gdEntered = data['gdEntered'] is bool ? data['gdEntered'] as bool : null;
+          _newestFirst = data['newestFirst'] != false;
         });
         await _load();
       }
@@ -273,6 +276,7 @@ class _DakScreenState extends State<DakScreen> {
           status: _status,
           openOnly: _openOnly,
           gdEntered: _gdEntered,
+          newestFirst: _newestFirst,
           receivedFrom: _from,
           receivedTo: _to,
           dueDate: _due,
@@ -368,6 +372,7 @@ class _DakScreenState extends State<DakScreen> {
     final status = _status;
     final openOnly = _openOnly;
     final gdEntered = _gdEntered;
+    final newestFirst = _newestFirst;
     final from = _from;
     final to = _to;
     final due = _due;
@@ -383,6 +388,7 @@ class _DakScreenState extends State<DakScreen> {
           status: status,
           openOnly: openOnly,
           gdEntered: gdEntered,
+          newestFirst: newestFirst,
           receivedFrom: from,
           receivedTo: to,
           dueDate: due,
@@ -672,9 +678,21 @@ class _DakScreenState extends State<DakScreen> {
                   ],
                 ),
                 Wrap(spacing: 8, children: [
-                  TextButton(onPressed: () => _savedFilter('save'), child: const Text('फ़िल्टर सुरक्षित करें')),
-                  TextButton(onPressed: () => _savedFilter('load'), child: const Text('सुरक्षित फ़िल्टर लगाएँ')),
-                  TextButton(onPressed: () => _savedFilter('delete'), child: const Text('सुरक्षित फ़िल्टर हटाएँ')),
+                  PopupMenuButton<String>(
+                    tooltip: 'पसंदीदा फ़िल्टर',
+                    onSelected: _savedFilter,
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'save', child: Text('वर्तमान फ़िल्टर सुरक्षित करें')),
+                      PopupMenuItem(value: 'load', child: Text('सुरक्षित फ़िल्टर लगाएँ')),
+                      PopupMenuItem(value: 'delete', child: Text('सुरक्षित फ़िल्टर हटाएँ')),
+                    ],
+                    child: const Padding(padding: EdgeInsets.all(10), child: Text('पसंदीदा फ़िल्टर')),
+                  ),
+                  TextButton.icon(
+                    icon: Icon(_newestFirst ? Icons.arrow_downward : Icons.arrow_upward),
+                    label: Text(_newestFirst ? 'नई डाक पहले' : 'पुरानी डाक पहले'),
+                    onPressed: () { setState(() => _newestFirst = !_newestFirst); _load(); },
+                  ),
                 ]),
                 Wrap(
                   spacing: 8,

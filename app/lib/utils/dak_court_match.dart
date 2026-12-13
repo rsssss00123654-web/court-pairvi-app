@@ -2,8 +2,8 @@
 /// existing suggestions. It never changes the source's stored spelling.
 class DakCourtMatch {
   static String key(String value) {
-    var text = value.toLowerCase().trim().replaceAll(RegExp(r'[\s.०_-]+'), '');
-    for (var i = 1; i < 10; i++) {
+    var text = value.toLowerCase().trim().replaceAll(RegExp(r'[\s._-]+'), '');
+    for (var i = 0; i < 10; i++) {
       text = text.replaceAll('०१२३४५६७८९'[i], '$i');
     }
     return text.replaceAll('एसीजेएम', 'acjm')

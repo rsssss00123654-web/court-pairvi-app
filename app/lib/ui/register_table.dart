@@ -260,7 +260,7 @@ class _RegisterTableState<T> extends State<RegisterTable<T>> {
                       right: BorderSide(color: scheme.outlineVariant))),
                     child: Text(widget.value(visible[i], key), maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: key == 'status' && widget.statusColor != null
+                      style: (key == 'status' || key == 'disposal_status') && widget.statusColor != null
                         ? TextStyle(color: widget.statusColor!(visible[i], context),
                           fontWeight: FontWeight.w600) : null)),
                 ),
