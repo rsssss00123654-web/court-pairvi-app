@@ -27,6 +27,7 @@ import '../utils/pdf_ocr_document.dart';
 import '../utils/printed_ocr_parser.dart';
 import 'cloud_ocr_settings_screen.dart';
 import 'dak_widgets.dart';
+import 'dak_source_selection.dart';
 import 'dak_intake_screen.dart';
 import 'ocr_photo_review.dart';
 import 'pairvi_ai_form.dart';
@@ -867,9 +868,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
         category: selectedCategory,
       ).firstWhere((candidate) => candidate.page == selectedPage);
     }
+    final pageIndex = draft.sourcePageNumbers.isEmpty
+      ? page.page : draft.sourcePageNumbers.indexOf(page.page) + 1;
     await _reviewFields(
       selectedCategory,
       page.fields,
+      sourceText: page.rawText,
+      preview: draft.previews[pageIndex],
       evidence: page.evidence,
       warnings: page.warnings,
       sourceLabels: {
@@ -1011,6 +1016,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
     Map<String, String> evidence = const {},
     List<String> warnings = const [],
     Map<String, String> sourceLabels = const {},
+    String sourceText = '',
+    OcrPagePreview? preview,
   }) async {
     final proposed = {
       for (final entry in values.entries)
@@ -1045,6 +1052,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   const Text(
                     'केवल सही जानकारी चुनें। यह अभी फॉर्म में भरेगी; सुरक्षित करने से पहले बदल सकते हैं।',
                   ),
+                  if (sourceText.isNotEmpty || preview != null)
+                    DakSourceSelection(category: category, text: sourceText,
+                      preview: preview, onAssign: (key, value) async {
+                        update(() { proposed[key] = value; selected.add(key); });
+                        return true;
+                      }),
                   for (final warning in warnings)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1413,10 +1426,18 @@ class _DakFormScreenState extends State<DakFormScreen> {
             padding: const EdgeInsets.all(16),
             children: [
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
-                ExpansionTile(
-                  title: const Text('मूल डाक का पाठ'),
-                  children: [SelectableText(widget.originalSourceText)],
-                ),
+                DakSourceSelection(category: _category, text: widget.originalSourceText,
+                  onAssign: (key, value) async {
+                    if (_busy || !_category.fieldKeys.contains(key)) return false;
+                    final old = key == 'next_date' && _fields[key]!.text.isEmpty
+                        ? _deadline.text : _fields[key]!.text;
+                    if (old.isNotEmpty && old != value &&
+                        !await confirmDakAction(context, title: 'पुराना मान बदलें?',
+                          message: 'पहले: $old\nनया: $value', action: 'बदलें')) return false;
+                    if (!mounted || !_category.fieldKeys.contains(key)) return false;
+                    _fields[key]!.text = value;
+                    return true;
+                  }),
               if (_draftWriteError.isNotEmpty) Text(_draftWriteError),
               if (!widget.draftReview && widget.record?.id == null)
                 Card(

@@ -403,6 +403,8 @@ class DakOcrParser {
     return List.unmodifiable(result);
   }
 
+  static String? normalizeField(String key, String raw) => _normalize(key, raw);
+
   static String? _normalize(String key, String raw) {
     final value = raw.trim();
     if (value.isEmpty ||
