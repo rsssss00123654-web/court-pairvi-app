@@ -107,7 +107,7 @@ class ImportedCasePerson {
           .replaceFirst(RegExp(r'^[0-9०-९]{1,2}\s*[.)\-।:]\s*'), '').trim();
       if (raw.isEmpty || raw.length > 500 ||
           RegExp(r'^(?:[-—]+|nil|null|n/?a|नहीं|ना|निल|अज्ञात)$', caseSensitive: false).hasMatch(raw) ||
-          RegExp(r'फाइल|पत्रावली|नहीं मिल|नही मिल|अज्ञात व्यक्ति|व्यक्ति नाम पता अज्ञात|तहत\s*313|^\d+$').hasMatch(raw)) continue;
+          RegExp(r'फाइल|पत्रावली|नहीं मिल|नही मिल|अज्ञात व्यक्ति|व्यक्ति नाम पता अज्ञात|तहत\s*313|^[0-9०-९]+$|^कुल\s*[0-9०-९]+|^[0-9०-९]+\s*(?:अभियुक्त|गवाह|साक्षी)$').hasMatch(raw)) continue;
       final phoneMatch = RegExp(r'(?:मो[०0.]?|मोबाइल|mobile|phone)\s*[:.\-]?\s*([0-9]{10})(?!\d)', caseSensitive: false).firstMatch(raw);
       final phone = phoneMatch?[1] ?? '';
       if (phoneMatch != null) raw = raw.replaceRange(phoneMatch.start, phoneMatch.end, '').trim();
@@ -122,10 +122,10 @@ class ImportedCasePerson {
       final cleanIdentity=LegalAliasParser.withoutPno(raw)
           .replaceAll(RegExp(r',\s*(?=निवासी|थाना|जनपद|r/o|p/s)',caseSensitive:false),' ');
       final identity = LegalAliasParser.parse(cleanIdentity);
-      var name = identity?.name ?? raw;
+      var name = identity?.name ?? cleanIdentity;
       if (identity == null) {
-        final marker = RegExp(r'\s+(?:पुत्री|पुत्र|पत्नी|पिता|निवासी|नि[०0.]|थाना|जनपद|[swd]/o|r/o|p/s|पता)(?=\s|:)', caseSensitive: false).firstMatch(raw);
-        if (marker != null) name = raw.substring(0, marker.start).trim();
+        final marker = RegExp(r'\s+(?:पुत्री|पुत्र|पत्नी|पिता|निवासी|नि[०0.]|थाना|जनपद|[swd]/o|r/o|p/s|पता)(?=\s|:)', caseSensitive: false).firstMatch(cleanIdentity);
+        if (marker != null) name = cleanIdentity.substring(0, marker.start).trim();
         if (name.contains(',')) name = name.split(',').first.trim();
       }
       name = name.replaceFirst(RegExp(r'\s+आदि$'), '').trim();

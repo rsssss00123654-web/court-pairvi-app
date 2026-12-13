@@ -11,7 +11,7 @@ import 'case_import_document.dart';
 import 'cnr_case_import.dart';
 
 class CaseImportRow {
-  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = ''});
+  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false});
   final String location;
   final CaseModel item;
   final List<String> notes;
@@ -22,7 +22,8 @@ class CaseImportRow {
   final bool saveAsDraft;
   /// In-memory table scope, never an app or database column.
   final String sourceTable;
-  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable);
+  final bool retainUnresolved;
+  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false, bool? retain}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable, retainUnresolved: retain ?? retainUnresolved);
 }
 
 /// A reviewed mapping for one sheet. Indexes are zero-based. A null field
@@ -323,7 +324,8 @@ class CaseSpreadsheetImport {
     if (!const {'xls', 'xlsx', 'xl'}.contains(format)) {
       throw const FormatException('CSV, XLS, XLSX या DOCX फ़ाइल चुनें।');
     }
-    final merges = format == 'xlsx' ? CaseImportDocument.xlsxMerges(bytes) : const <String,List<ImportCellMerge>>{};
+    final isZip=bytes.length>=4&&bytes[0]==0x50&&bytes[1]==0x4b;
+    final merges = format == 'xlsx'||isZip ? CaseImportDocument.xlsxMerges(bytes) : const <String,List<ImportCellMerge>>{};
     final workbook = excel.Excel.decodeBytes(bytes);
     final sheets = <String, List<List<String>>>{};
     var count = 0;
@@ -697,7 +699,7 @@ class CaseSpreadsheetImport {
         ]) {
           final raw = get(key);
           final normalized = _date(raw);
-          if (!_blank(raw) && normalized.isEmpty) {
+          if (raw.isNotEmpty && normalized.isEmpty && !_blank(raw)) {
             extra.add('मूल $key: $raw');
             notes.add('एक तारीख स्पष्ट नहीं है; मूल विवरण सुरक्षित है।');
           }
@@ -766,11 +768,11 @@ class CaseSpreadsheetImport {
             );
           }
         }
-        if (!_blank(accused)) {
+        if (accused.isNotEmpty) {
           extra.add('अभियुक्त का मूल विवरण: $accused');
           if (_blank(get('parties')) && people.any((p)=>!p.witness)) data['parties']='अभियुक्त: ${people.where((p)=>!p.witness).map((p)=>p.name).join(', ')}';
         }
-        if (!_blank(witnesses)) {
+        if (witnesses.isNotEmpty) {
           extra.add('समस्त गवाहों का मूल विवरण: $witnesses');
         }
         final scheduled = ImportedCasePerson.parse(get('scheduled_witness_source'), witness: true);
@@ -790,7 +792,9 @@ class CaseSpreadsheetImport {
         if (!data.containsKey('summon_status')) data['summon_status'] = '';
         if (!data.containsKey('case_stage')) data['case_stage'] = '';
         if (!data.containsKey('court_name')) data['court_name'] = '';
-        if (!data.containsKey('disposal_status')) data['disposal_status'] = '';
+        if (_blank(get('case_stage'))) data['case_stage'] = '';
+        if (_blank(get('disposal_status'))) data['disposal_status'] = '';
+        if (_blank(get('remaining_witnesses'))) data['remaining_witnesses'] = '';
         // Only the original parties column may update an existing case caption.
         final remarks = get('remarks');
         data['remarks'] = [

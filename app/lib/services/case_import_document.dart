@@ -99,18 +99,65 @@ class CaseImportDocument {
       if(resolved.startsWith('xl/worksheets/')&&resolved.endsWith('.xml'))targets[id]=resolved;
     }
     final result=<String,List<ImportCellMerge>>{};
+    var totalRows=0,totalCells=0;
     for(final sheet in _desc(book,'sheet')){
       final name=_attr(sheet,'name'),target=targets[_attr(sheet,'id')];
       if(name==null||target==null)continue;
       final xml=_xml(archive,target);
+      var maxRow=0;
+      int boundedRef(String ref) {
+        final match=RegExp(r'^([A-Z]{1,3})([1-9]\d{0,6})$').firstMatch(ref);
+        if(match==null)throw const FormatException('Excel cell का पता अमान्य है।');
+        final row=int.parse(match[2]!);
+        final col=_column(match[1]!);
+        if(row>_maxRows||col>=_maxColumns){
+          throw const FormatException('Excel में अत्यधिक पंक्तियाँ या कॉलम हैं।');
+        }
+        return row;
+      }
+      // Inspect coordinates BEFORE the spreadsheet package can allocate a
+      // dense grid from an attacker-controlled dimension or merge.
+      for(final dimension in _desc(xml,'dimension')){
+        final ref=_attr(dimension,'ref');
+        if(ref!=null){
+          for(final end in ref.split(':')){
+            final row=boundedRef(end);
+            if(row>maxRow)maxRow=row;
+          }
+        }
+      }
+      var physicalRows=0;
+      for(final rowNode in _desc(xml,'row')){
+        physicalRows++;
+        final row=int.tryParse(_attr(rowNode,'r')??'$physicalRows')??0;
+        if(row<=0||row>_maxRows||physicalRows>_maxRows)throw const FormatException('Excel row सीमा पार हुई।');
+        if(row>maxRow)maxRow=row;
+      }
+      for(final cell in _desc(xml,'c')){
+        if(++totalCells>_maxRows*_maxColumns)throw const FormatException('Excel cell सीमा पार हुई।');
+        final ref=_attr(cell,'r');
+        if(ref!=null){
+          final row=boundedRef(ref);
+          if(row>maxRow)maxRow=row;
+        }
+      }
       final merges=<ImportCellMerge>[];
       for(final m in _desc(xml,'mergeCell')){
-        final match=RegExp(r'^([A-Z]+)(\d+):([A-Z]+)(\d+)$').firstMatch(_attr(m,'ref')??'');
+        final ref=_attr(m,'ref')??'';
+        final ends=ref.split(':');
+        if(ends.length!=2)throw const FormatException('Excel merge अमान्य है।');
+        for(final end in ends){
+          final row=boundedRef(end);
+          if(row>maxRow)maxRow=row;
+        }
+        final match=RegExp(r'^([A-Z]+)(\d+):([A-Z]+)(\d+)$').firstMatch(ref);
         if(match==null||match[1]!=match[3])continue;
         final c=_column(match[1]!);
         final a=int.parse(match[2]!)-1,b=int.parse(match[4]!)-1;
         if(a>=0&&b>a&&b<_maxRows&&c>=0&&c<_maxColumns)merges.add(ImportCellMerge(a,b,c));
       }
+      totalRows+=maxRow;
+      if(totalRows>_maxRows)throw const FormatException('Excel में कुल पंक्तियाँ अधिक हैं।');
       result[name]=merges;
     }
     return result;

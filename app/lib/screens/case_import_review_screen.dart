@@ -223,7 +223,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       }
       result.add(r.withReview(CaseModel.fromMap(map),
         r.people.where((p)=>p.witness?_witnesses:_accused).map((p)=>p.linkedToCaseDate&&!fields.contains('next_date')?p.withTestimonyDate(''):p).toList(),
-        fields,targetId:r.targetCaseId,approved:r.approvedPrevious,draft:draft));
+        fields,targetId:r.targetCaseId,approved:r.approvedPrevious,draft:draft,retain:_drafts));
     }
     Navigator.pop(context,result);
   }
@@ -240,8 +240,8 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
             ListTile(leading:const Icon(Icons.table_chart_outlined),title:const Text('कॉलम पहचान बदलें'),
               subtitle:const Text('नई पहचान लगाने पर पिछली Preview editing रीसेट होगी।'),
               onTap:_mapColumns),
-          CheckboxListTile(title:const Text('अधूरी पहचान वाले रिकॉर्ड ड्राफ्ट में रखें'),value:_drafts,
-            subtitle:const Text('ड्राफ्ट सक्रिय मुकदमा नहीं बनेगा; बाद में पूरा करें।'),
+          CheckboxListTile(title:const Text('अधूरी या संदिग्ध पहचान ड्राफ्ट में रखें'),value:_drafts,
+            subtitle:const Text('ड्राफ्ट सक्रिय मुकदमा नहीं बनेगा; बाद में पहचान जाँचें।'),
             onChanged:(v)=>setState((){
               _drafts=v==true;
               if(!_drafts)_selected.removeWhere((i)=>!CaseImportMerge.validSourceIdentity(_rows[i].item));

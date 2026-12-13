@@ -2388,21 +2388,15 @@ class DatabaseHelper {
       final batchTables=<int,String>{};
       final personCache=<String,List<Map<String,Object?>>>{};
       final issues = <String>[];
-      for (final row in rows) {
-        final item = row.item;
-        final invalidFields=CaseImportMerge.validateFields(item.toMap());
-        if(invalidFields.isNotEmpty){
-          issues.add('${row.location}: अमान्य मान: ${invalidFields.join(", ")}');
-          continue;
-        }
-        if(row.saveAsDraft||!CaseImportMerge.validSourceIdentity(item)){
+      Future<void> preserveDraft(CaseImportRow row) async {
+        final item=row.item;
           final payload=jsonEncode(CaseImportDraft.payload(row));
           if(payload.length>131072){
             issues.add('${row.location}: ड्राफ्ट बहुत बड़ा है; विवरण छोटे करें।');
-            continue;
+            return;
           }
           final same=await txn.query(tableCaseDrafts,columns:['id'],where:'payload_json = ?',whereArgs:[payload],limit:1);
-          if(same.isNotEmpty){unchanged++;continue;}
+          if(same.isNotEmpty){unchanged++;return;}
           final now=DateTime.now().toUtc().toIso8601String();
           final id=await txn.insert(tableCaseDrafts,{
             'title':CaseImportDraft.title(item),'payload_json':payload,
@@ -2411,6 +2405,17 @@ class DatabaseHelper {
           await AuditTrailService.append(txn,eventType:'case_draft.created',
             entityType:'case_draft',entityId:'$id',details:{'source':source});
           drafts++;
+      }
+      for (final row in rows) {
+        final item = row.item;
+        final invalidFields=CaseImportMerge.validateFields(item.toMap());
+        if(invalidFields.isNotEmpty){
+          issues.add('${row.location}: अमान्य मान: ${invalidFields.join(", ")}');
+          if(row.retainUnresolved)await preserveDraft(row);
+          continue;
+        }
+        if(row.saveAsDraft||!CaseImportMerge.validSourceIdentity(item)){
+          await preserveDraft(row);
           continue;
         }
         final candidates = CaseImportMerge.candidates(item, existing);
@@ -2420,6 +2425,7 @@ class DatabaseHelper {
           final selected = candidates.where((c) => c.id == row.targetCaseId).toList();
           if (selected.length != 1 || CaseImportMerge.identityConflict(item,selected.single) || (exact.isNotEmpty && !exact.any((c) => c.id == row.targetCaseId))) {
             issues.add('${row.location}: चुना हुआ मुकदमा अब मेल नहीं खाता; दोबारा समीक्षा करें।');
+            if(row.retainUnresolved)await preserveDraft(row);
             continue;
           }
           old = selected.single;
@@ -2431,10 +2437,12 @@ class DatabaseHelper {
           old=candidates.single;
         } else if (candidates.isNotEmpty) {
           issues.add('${row.location}: संभावित समान मुकदमा है; पहले सही मुकदमा चुनें।');
+            if(row.retainUnresolved)await preserveDraft(row);
           continue;
         }
         if (old?.archivedAtUtc != null) {
           issues.add('${row.location}: आर्काइव मुकदमा सुरक्षित रखा गया।');
+            if(row.retainUnresolved)await preserveDraft(row);
           continue;
         }
         final int caseId;
@@ -2470,6 +2478,7 @@ class DatabaseHelper {
             final merged = CaseModel.fromMap({...old.toMap(), ...patch});
             if ((await _findDuplicateCases(txn, merged)).isNotEmpty) {
               issues.add('${row.location}: पहचान बदलने से दूसरा मुकदमा मिल रहा है।');
+            if(row.retainUnresolved)await preserveDraft(row);
               continue;
             }
             await txn.update(tableCases, patch, where: 'id = ?', whereArgs: [caseId]);

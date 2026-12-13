@@ -3,6 +3,9 @@ import 'package:archive/archive.dart';
 import 'package:excel_plus/excel_plus.dart' as excel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/models/case_model.dart';
+import 'package:court_pairvi_register/models/case_register_tools.dart';
+import 'package:court_pairvi_register/models/person_details.dart';
+import 'package:court_pairvi_register/utils/case_identity.dart';
 import 'package:court_pairvi_register/models/officer_report_columns.dart';
 import 'package:court_pairvi_register/services/case_import_document.dart';
 import 'package:court_pairvi_register/services/case_import_draft.dart';
@@ -168,6 +171,88 @@ void main() {
     final other=a.copyWith(crimeNo:'99');
     expect(CaseImportMerge.exact(a,other),isTrue);
     expect(CaseImportMerge.identityConflict(a,other),isTrue);
+  });
+
+  test('same table may group FIR-only rows; known different FIR districts never merge',(){
+    final preview=CaseSpreadsheetImport.fromSheets({'Sheet':[
+      ['PS','District','FIR No','Act/Section','Total Accused'],
+      ['नमूना','जनपद प्रथम','7/25','323','प्रथम नमूना'],
+      ['नमूना','जनपद प्रथम','007/25','323','द्वितीय नमूना'],
+      ['नमूना','जनपद द्वितीय','7/25','323','तृतीय नमूना'],
+    ]});
+    final a=preview.rows[0],b=preview.rows[1],c=preview.rows[2];
+    expect(a.sourceTable,b.sourceTable);
+    expect(CaseImportMerge.sameBatchCase(a.item,b.item),isTrue);
+    expect(CaseImportMerge.sameBatchCase(a.item,c.item),isFalse);
+    expect(CaseIdentity.districts(a.item.remarks),isNotEmpty);
+    expect(CaseImportMerge.identityConflict(a.item,c.item),isTrue);
+  });
+
+  test('same-name person needs corroboration before adding missing detail',(){
+    final before=<String,Object?>{'name':'नमूना साक्षी','relative_name':'प्रथम पिता','phone':''};
+    const wrong=ImportedCasePerson(witness:true,name:'नमूना साक्षी',
+      details:PersonDetails(relativeName:'द्वितीय पिता'));
+    const same=ImportedCasePerson(witness:true,name:'नमूना साक्षी',
+      phone:'9000000000',details:PersonDetails(relativeName:'प्रथम पिता'));
+    const bare=ImportedCasePerson(witness:true,name:'नमूना साक्षी');
+    expect(CaseImportMerge.possiblePerson(before,wrong),isTrue);
+    expect(CaseImportMerge.strongPerson(before,wrong),isFalse);
+    expect(CaseImportMerge.strongPerson(before,same),isTrue);
+    expect(CaseImportMerge.personPatch(before,same)['phone'],'9000000000');
+    expect(CaseImportMerge.strongPerson(before,bare),isFalse);
+    expect(ImportedCasePerson.parse('१५',witness:true),isEmpty);
+  });
+
+  test('unknown case outcome has hearing work but is not assigned pending status',(){
+    expect(CaseRegisterTools.needsHearingReview(''),isTrue);
+    expect(CaseRegisterTools.needsHearingReview('लंबित'),isTrue);
+    expect(CaseRegisterTools.needsHearingReview('सज़ा (Conviction)'),isFalse);
+    expect(CaseRegisterTools.needsHearingReview('दोषमुक्ति (Acquittal)'),isFalse);
+    expect(CaseRegisterTools.validPartialIdentity(thana:'',crimeNo:'',year:null,
+      cnr:'ABCD000000012025'),isTrue);
+    expect(CaseImportMerge.validateFields({'year':'invalid','next_date':'2026-02-30',
+      'remaining_witnesses':'-5','case_stage':'invalid'}).length,4);
+  });
+
+  test('known disposal cannot be modified by imported notes',(){
+    final existing=record.copyWith(disposalStatus:'सज़ा (Conviction)',disposalNote:'');
+    final incoming=record.copyWith(disposalStatus:'दोषमुक्ति (Acquittal)',disposalNote:'अलग विवरण');
+    expect(CaseImportMerge.casePatch(existing,incoming,{'disposal_status','disposal_note'}),isEmpty);
+  });
+
+  test('selected CSV and XLSX reimport the same existing case and people fields',(){
+    final report=OfficerReportRecord(record,
+      accused:[const AccusedItem(caseId:1,name:'प्रथम नमूना',details:PersonDetails(relativeName:'नमूना पिता'))],
+      witnesses:[const WitnessItem(caseId:1,name:'नमूना गवाह',role:'साक्षी',phone:'9000000000')]);
+    const columns={OfficerReportColumn.thana,OfficerReportColumn.crimeNo,
+      OfficerReportColumn.year,OfficerReportColumn.caseNo,OfficerReportColumn.courtName,
+      OfficerReportColumn.sections,OfficerReportColumn.nextDate,OfficerReportColumn.remarks,
+      OfficerReportColumn.accusedName,OfficerReportColumn.accusedRelative,
+      OfficerReportColumn.witnessName,OfficerReportColumn.witnessPhone};
+    for(final format in ['csv','xlsx']){
+      final bytes=format=='csv'?OfficerTableExport.csv([report],columns):OfficerTableExport.xlsx([report],columns);
+      final row=CaseSpreadsheetImport.decode(bytes,format).rows.single;
+      expect(row.item.crimeNo,record.crimeNo);
+      expect(row.item.year,record.year);
+      expect(row.item.nextDate,record.nextDate);
+      expect(row.item.remarks,contains(record.remarks));
+      expect(row.people.where((p)=>!p.witness).single.details.relativeName,'नमूना पिता');
+      expect(row.people.where((p)=>p.witness).single.phone,'9000000000');
+      expect(CaseImportMerge.exact(record,row.item),isTrue);
+    }
+  });
+
+  test('large sparse XLSX dimensions are refused before dense decoding',(){
+    final archive=Archive();
+    void add(String name,String value){
+      final data=utf8.encode(value);
+      archive.addFile(ArchiveFile(name,data.length,data));
+    }
+    add('xl/workbook.xml','<workbook xmlns:r="urn:rels"><sheets><sheet name="A" r:id="r1"/></sheets></workbook>');
+    add('xl/_rels/workbook.xml.rels','<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>');
+    add('xl/worksheets/sheet1.xml','<worksheet><dimension ref="A1:XFD1048576"/></worksheet>');
+    final List<int>? bytes=ZipEncoder().encode(archive);
+    expect(()=>CaseImportDocument.xlsxMerges(bytes!),throwsFormatException);
   });
 
 }

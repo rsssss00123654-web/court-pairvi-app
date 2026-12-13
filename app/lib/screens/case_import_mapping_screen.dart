@@ -31,6 +31,7 @@ class _CaseImportMappingScreenState extends State<CaseImportMappingScreen>{
     final saved=_mappings[name];
     if(saved!=null)return saved.headerRow;
     final rows=widget.preview.sourceSheets[name]!;
+    if(rows.isEmpty)return -1;
     var best=0,score=0;
     for(var i=0;i<rows.length&&i<200;i++){
       final count=rows[i].map(CaseSpreadsheetImport.detectColumn).whereType<String>().toSet().length;
