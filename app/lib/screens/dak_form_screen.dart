@@ -14,6 +14,7 @@ import '../models/case_model.dart';
 import '../models/dak_record.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/cloud_vision_ocr.dart';
+import '../services/local_ocr.dart';
 import '../services/dak_reminder_service.dart';
 import '../services/document_vault_storage.dart';
 import '../services/pairvi_ai.dart';
@@ -811,24 +812,28 @@ class _DakFormScreenState extends State<DakFormScreen> {
     }
   }
 
-  Future<void> _scan(String path, String name, String type, {List<int>? fixedPages}) async {
+  Future<void> _scan(String path, String name, String type, {
+    List<int>? fixedPages, bool useCloud = false,
+  }) async {
     if (_busy || _committed) return;
     setState(() {
       _busy = true;
       _cancelOcr = false;
-      _progress = 'OCR की तैयारी…';
+      _progress = useCloud ? 'Cloud OCR की तैयारी…' : 'फोन पर OCR की तैयारी…';
     });
     VaultPreviewFile? preview;
     try {
-      final key = await CloudVisionSettings.readKey();
+      final String? key = useCloud ? await CloudVisionSettings.readKey() : null;
       if (!mounted) return;
-      if (key == null) {
-        dakMessage(
-          context,
-          'दस्तावेज़ पहचान सेटिंग्स में पहले Google Vision API Key सुरक्षित करें।',
-        );
+      if (useCloud && key == null) {
+        dakMessage(context, 'Cloud OCR के लिए दस्तावेज़ पहचान सेटिंग में API Key सुरक्षित करें।');
         return;
       }
+      if (!useCloud && !await LocalOcrService.isReady()) {
+        if (mounted) dakMessage(context, 'पहले दस्तावेज़ पहचान सेटिंग में ऑफलाइन हिन्दी मॉडल तैयार करें। PDF का स्थानीय पाठ या स्वयं भरें विकल्प उपलब्ध है।');
+        return;
+      }
+      if (!mounted || _cancelOcr) return;
       preview = await AttachmentVaultService.instance.createPreview(
         vaultPath: path,
         originalFileName: name,
@@ -838,32 +843,41 @@ class _DakFormScreenState extends State<DakFormScreen> {
           : null;
       if (!mounted || (type == 'pdf' && selectedPages == null) || _cancelOcr)
         return;
-      final allow = await confirmDakAction(
-        context,
-        title: 'Google Vision OCR की अनुमति',
-        message:
-            '${type == 'pdf' ? 'PDF के पृष्ठ ${selectedPages!.join(', ')}' : 'इस चित्र के चुने हिस्से'} Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। मूल दस्तावेज़ इसी डाक के साथ सुरक्षित रहेगा।',
-        action: 'पहचान की अनुमति दें',
-      );
-      if (!allow || !mounted || _cancelOcr) return;
-      final cloud = CloudOcrSession(
-        apiKey: key,
-        isCancelled: () => !mounted || _cancelOcr,
-      );
+      if (useCloud) {
+        final allow = await confirmDakAction(
+          context,
+          title: 'Google Vision OCR की अनुमति',
+          message:
+              '${type == 'pdf' ? 'PDF के पृष्ठ ${selectedPages!.join(', ')}' : 'इस चित्र के चुने हिस्से'} Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। मूल दस्तावेज़ इसी डाक के साथ सुरक्षित रहेगा।',
+          action: 'पहचान की अनुमति दें',
+        );
+        if (!allow || !mounted || _cancelOcr) return;
+      }
+      final OcrRecognitionSession session = useCloud
+        ? CloudOcrSession(apiKey: key!, isCancelled: () => !mounted || _cancelOcr)
+        : LocalOcrSession(isCancelled: () => !mounted || _cancelOcr);
       final draft = await OcrHelper.scanFile(
         preview.file,
-        cloud: cloud,
+        cloud: session,
         selectedPages: selectedPages,
+        preferEmbeddedText: !useCloud,
+        keepUnreadableLocalPages: !useCloud,
         review: (bytes) => reviewOcrPhoto(context, bytes),
         onProgress: (done, total) {
           if (mounted) setState(() => _progress = 'पृष्ठ $done / $total');
         },
       );
       if (!mounted || _cancelOcr) return;
+      if (!draft.hasRecognizedText) {
+        dakMessage(context, 'स्पष्ट पाठ नहीं मिला। मूल सुरक्षित है। फोटो क्रॉप/सीधी करके फिर पढ़ें, स्वयं भरें या अलग से Cloud OCR/AI चुनें।');
+        return;
+      }
       await _reviewDraft(draft);
     } on OcrScanCancelled {
       if (mounted)
         dakMessage(context, 'पहचान रद्द हुई। दस्तावेज़ सुरक्षित है।');
+    } on LocalOcrException catch (error) {
+      if (mounted) dakMessage(context, error.message);
     } on CloudOcrException catch (error) {
       if (mounted) dakMessage(context, error.message);
     } on PdfOcrException catch (error) {
@@ -1045,7 +1059,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           if (!mounted || _cancelOcr) throw const OcrScanCancelled();
         },
         recognizePage: (page) async => throw PdfOcrException(
-          'पृष्ठ ${page.pageNumber} में पढ़ने योग्य PDF पाठ नहीं है। इस दस्तावेज़ के लिए Cloud OCR चुनें।',
+          'पृष्ठ ${page.pageNumber} में पढ़ने योग्य PDF पाठ नहीं है। इस दस्तावेज़ के लिए ऑफलाइन OCR या वैकल्पिक Cloud OCR चुनें।',
         ),
       );
       if (mounted && !_cancelOcr) await _reviewDraft(draft);
@@ -1058,7 +1072,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       if (mounted)
         dakMessage(
           context,
-          'PDF पाठ नहीं पढ़ा जा सका। Cloud OCR या स्वयं भरने का विकल्प चुनें।',
+          'PDF पाठ नहीं पढ़ा जा सका। ऑफलाइन OCR या स्वयं भरने का विकल्प चुनें।',
         );
     } finally {
       try {
@@ -1590,7 +1604,14 @@ class _DakFormScreenState extends State<DakFormScreen> {
                           source.filePath, source.name, source.fileType,
                           fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
                             widget.originalSourcePages[source.id] ?? const []) : null),
-                          child: const Text('अनुमति देकर Cloud OCR')),
+                          child: const Text('ऑफलाइन OCR')),
+                      if (source.fileType != 'pdf' || source.localPagesFor(
+                        widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
+                        TextButton(onPressed: _busy ? null : () => _scan(
+                          source.filePath, source.name, source.fileType, useCloud: true,
+                          fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
+                            widget.originalSourcePages[source.id] ?? const []) : null),
+                          child: const Text('Cloud OCR (वैकल्पिक)')),
                       if (source.fileType != 'pdf' || source.localPagesFor(
                         widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
                         TextButton(onPressed: _busy ? null : () => _aiFromAttachment(
@@ -1600,6 +1621,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
                           child: const Text('AI से नई जानकारी जाँचें')),
                     ]),
                   ])),
+              if (widget.draftReview && widget.originalSources.isNotEmpty)
+                TextButton.icon(onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => const CloudOcrSettingsScreen())),
+                  icon: const Icon(Icons.settings_outlined), label: const Text('OCR मॉडल / सेटिंग')),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
                 DakSourceSelection(category: _category, text: widget.originalSourceText,
                   onAssign: (key, value) async {
@@ -1662,7 +1687,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                                   ? null
                                   : () => _openIntake(sourceAction: 'pdf'),
                               icon: const Icon(Icons.picture_as_pdf),
-                              label: const Text('PDF का स्थानीय पाठ'),
+                              label: const Text('PDF जोड़ें / OCR'),
                             ),
                             OutlinedButton.icon(
                               onPressed: _busy
@@ -2071,7 +2096,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
           children: [
             TextButton(
               onPressed: _busy ? null : () => _scan(path, name, type),
-              child: const Text('Cloud OCR से पढ़ें'),
+              child: const Text('ऑफलाइन OCR से पढ़ें'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : () => _scan(path, name, type, useCloud: true),
+              child: const Text('Cloud OCR (वैकल्पिक)'),
             ),
             TextButton(
               onPressed: _busy

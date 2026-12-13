@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../utils/pdf_ocr_document.dart';
 import '../services/attachment_vault_service.dart';
+import '../services/local_ocr.dart';
+import '../utils/ocr_helper.dart';
 
 import 'package:flutter/material.dart';
 
@@ -20,6 +22,7 @@ import '../services/pairvi_ai.dart';
 import 'dak_form_screen.dart';
 import 'dak_widgets.dart';
 import 'dak_detail_screen.dart';
+import 'cloud_ocr_settings_screen.dart';
 import 'pairvi_ai_screen.dart';
 
 /// Review queue, independent of the AI conversation route. Going back from a
@@ -107,6 +110,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
   static String _error(Object error) {
     if (error is FormatException) return error.message;
     if (error is PairviAiException) return error.message;
+    if (error is LocalOcrException) return error.message;
     if (error is StateError) return '${error.message}';
     return 'काम पूरा नहीं हुआ। आपके ड्राफ्ट यहीं हैं; फिर प्रयास करें।';
   }
@@ -195,12 +199,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         final attachment = PairviAiAttachment(name: photo.name, bytes: bytes,
           mimeType: jpeg ? 'image/jpeg' : 'image/png', pages: 1);
         final source = (await _store.retainSources(batchId, [attachment])).single;
-        final batch = await _store.get(batchId);
-        if (!batch.drafts.any((draft) => draft.sourcePages.containsKey(source.id))) {
-          await _store.addCandidates(batchId,
-            [DakIntakeService.fromLocalPhoto(source.name)], requestSources: [source]);
-          added++;
-        }
+        added += await _readLocalPhotoSource(source);
       } catch (_) {
         failed++;
       }
@@ -210,6 +209,45 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
     if (mounted) setState(() => _message =
       '$added मूल फोटो के स्थानीय ड्राफ्ट तैयार।'
       '${failed == 0 ? '' : ' $failed फोटो नहीं जुड़ीं। JPG/PNG और 7 MB सीमा जाँचें; बड़ी फोटो मुख्य डाक फॉर्म में जोड़ें।'}');
+  });
+
+  Future<int> _readLocalPhotoSource(DakIntakeSource source) async {
+    if (source.fileType == 'pdf') return 0;
+    final batch = await _store.get(source.batchId);
+    if (!mounted || batch.drafts.any((d) => d.sourcePages.containsKey(source.id))) return 0;
+    var candidate = DakIntakeService.fromLocalPhoto(source.name);
+    if (await LocalOcrService.isReady() && mounted) {
+      try {
+        final preview = await AttachmentVaultService.instance.createPreview(
+          vaultPath: source.filePath, originalFileName: source.name);
+        try {
+          final draft = await OcrHelper.scanFile(preview.file,
+            cloud: LocalOcrSession(isCancelled: () => !mounted));
+          if (!mounted) return 0;
+          if (draft.hasRecognizedText) {
+            candidate = DakIntakeService.fromLocalPhotoScan(draft, source.name,
+              learning: await DakLearning.load());
+          }
+        } finally { await preview.dispose(); }
+      } on OcrScanCancelled {
+        return 0;
+      } catch (_) {
+        // The original has already been retained; keep a manual draft.
+      }
+    }
+    if (!mounted) return 0;
+    await _store.addCandidates(source.batchId, [candidate], requestSources: [source]);
+    return 1;
+  }
+
+  Future<void> _retryLocalSource(DakIntakeSource source) => _guard(() async {
+    final count = source.fileType == 'pdf'
+      ? await _readLocalSourcePages(source) : await _readLocalPhotoSource(source);
+    if (!mounted) return;
+    await _reload(source.batchId);
+    if (mounted) setState(() => _message = count == 0
+      ? 'मौजूदा ड्राफ्ट खोलकर ऑफलाइन OCR से फिर पढ़ें। आपके सुधार नहीं बदले गए।'
+      : '$count स्थानीय ड्राफ्ट तैयार।');
   });
 
   /// PDF text intake never calls a provider. Preserve exact source bytes first,
@@ -278,12 +316,31 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
     final preview = await AttachmentVaultService.instance.createPreview(
       vaultPath: source.filePath, originalFileName: source.name);
     try {
-      final draft = await PdfOcrDocument.read(preview.file,
-        selectedPages: remaining,
-        recognizePage: (_) async => '',
+      Future<OcrDraft> textOnly() => PdfOcrDocument.read(preview.file,
+        selectedPages: remaining, recognizePage: (_) async => '',
         onProgress: (_, __) {
           if (!mounted) throw const OcrScanCancelled();
         });
+      OcrDraft draft;
+      if (await LocalOcrService.isReady() && mounted) {
+        try {
+          draft = await OcrHelper.scanFile(preview.file,
+            cloud: LocalOcrSession(isCancelled: () => !mounted),
+            selectedPages: remaining, preferEmbeddedText: true,
+            keepUnreadableLocalPages: true,
+            onProgress: (_, __) {
+              if (!mounted) throw const OcrScanCancelled();
+            });
+        } on OcrScanCancelled {
+          rethrow;
+        } catch (_) {
+          // Even when raster recognition fails, preserve embedded text and
+          // all selected source page identities. No cloud call is made.
+          draft = await textOnly();
+        }
+      } else {
+        draft = await textOnly();
+      }
       if (!mounted) return 0;
       final candidates = DakIntakeService.fromLocalPdf(draft, name: source.name,
         originalPages: source.originalPages, learning: await DakLearning.load());
@@ -292,15 +349,6 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
       return candidates.length;
     } finally { await preview.dispose(); }
   }
-
-  Future<void> _retryLocalPdf(DakIntakeSource source) => _guard(() async {
-    final count = await _readLocalSourcePages(source);
-    if (!mounted) return;
-    await _reload(source.batchId);
-    if (mounted) setState(() => _message = count == 0
-      ? 'इस PDF के सभी पृष्ठ पहले से ड्राफ्ट में हैं।'
-      : '$count पृष्ठों के स्थानीय ड्राफ्ट तैयार।');
-  });
 
   Future<void> _readText() => _guard(() async {
     await _persistInput();
@@ -821,12 +869,12 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _localPdf,
                   icon: const Icon(Icons.picture_as_pdf),
-                  label: const Text('PDF का स्थानीय पाठ'),
+                  label: const Text('PDF जोड़ें / OCR'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _localPhoto,
                   icon: const Icon(Icons.photo),
-                  label: const Text('फोटो जोड़ें'),
+                  label: const Text('फोटो जोड़ें / OCR'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _localPhoto(camera: true),
@@ -835,10 +883,17 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                 ),
               ],
             ),
+            TextButton.icon(
+              key: const ValueKey('dak-local-ocr-settings'),
+              onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                MaterialPageRoute(builder: (_) => const CloudOcrSettingsScreen())),
+              icon: const Icon(Icons.settings_outlined),
+              label: const Text('ऑफलाइन OCR मॉडल / सेटिंग'),
+            ),
             const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
+              padding: EdgeInsets.symmetric(vertical: 8),
               child: Text(
-                'पाठ और पहचाने ड्राफ्ट अपने आप सुरक्षित रहते हैं। श्रेणी न मिलने पर अन्य डाक बनेगी। जाँची हुई डाक ही रजिस्टर में जाएगी।',
+                'फोटो और PDF पहले सुरक्षित होते हैं। मॉडल तैयार होने पर फोन पर पहचान होगी; AI केवल अलग से चुनने पर चलेगा। जाँची हुई डाक ही रजिस्टर में जाएगी।',
               ),
             ),
             for (final source in _batch!.sources)
@@ -849,10 +904,11 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                 ),
                 title: Text(source.name),
                 subtitle: Text('मूल पृष्ठ: ${source.originalPages.join(", ")}'),
-                trailing: source.fileType == 'pdf' ? IconButton(
-                  tooltip: 'स्थानीय PDF पाठ फिर पढ़ें', icon: const Icon(Icons.text_snippet_outlined),
-                  onPressed: _busy ? null : () => _retryLocalPdf(source),
-                ) : null,
+                trailing: IconButton(
+                  tooltip: 'मूल स्रोत का स्थानीय OCR फिर जाँचें',
+                  icon: const Icon(Icons.text_snippet_outlined),
+                  onPressed: _busy ? null : () => _retryLocalSource(source),
+                ),
                 onTap: () => showDakAttachment(
                   context,
                   filePath: source.filePath,

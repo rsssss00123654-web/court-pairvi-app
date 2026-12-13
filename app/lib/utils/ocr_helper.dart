@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../services/cloud_vision_ocr.dart';
+import '../services/local_ocr.dart';
 import 'pdf_ocr_document.dart';
 import 'ocr_image_tools.dart';
 import 'scan_compression.dart';
@@ -22,7 +23,7 @@ class OcrHelper {
     ImageSource source, {
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
-    required CloudOcrSession cloud,
+    required OcrRecognitionSession cloud,
   }) async {
     final picked = await _picker.pickImage(
       source: source,
@@ -36,7 +37,7 @@ class OcrHelper {
     OcrPageProgress? onProgress,
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
-    required CloudOcrSession cloud,
+    required OcrRecognitionSession cloud,
   }) async {
     final photos = await _picker.pickMultiImage(
       imageQuality: 100,
@@ -70,22 +71,30 @@ class OcrHelper {
     return fields.fold(0, (score, field) => score + (field.isPerson ? 20 : 2));
   }
 
-  static Future<({List<String> texts, OcrPagePreview preview, String inputPath})> _readCloudPage(
-    File file, CloudOcrSession cloud, OcrDocumentHint hint,
+  static Future<({List<String> texts, OcrPagePreview preview, String inputPath})> _readPage(
+    File file, OcrRecognitionSession cloud, OcrDocumentHint hint,
   ) async {
     final image = await OcrImageTools.decode(await file.readAsBytes());
     try {
       final area = ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
       // Re-encode selected pixels, removing original image metadata.
-      final selected = await OcrImageTools.crop(image, area, maxSide: ScanCompression.maxSide);
-      final ScanUploadCopy copy;
-      try {
-        copy = await ScanCompression.optimize(selected,
-          maxBytes: CloudVisionOcr.maxImageBytes);
-      } on ScanCompressionException catch (e) {
-        throw CloudOcrException(e.message);
+      final selected = await OcrImageTools.crop(image, area,
+        maxSide: cloud.isLocal ? LocalOcrService.maxSide : ScanCompression.maxSide);
+      final Uint8List input;
+      if (cloud.isLocal && selected.length <= LocalOcrService.maxImageBytes) {
+        // Lossless pixels for local inference. The original is never replaced.
+        input = selected;
+      } else {
+        try {
+          input = (await ScanCompression.optimize(selected,
+            maxBytes: cloud.isLocal ? LocalOcrService.maxImageBytes : CloudVisionOcr.maxImageBytes,
+            preferredBytes: cloud.isLocal ? LocalOcrService.maxImageBytes : ScanCompression.targetBytes)).bytes;
+        } on ScanCompressionException catch (e) {
+          if (cloud.isLocal) throw LocalOcrException(e.message);
+          throw CloudOcrException(e.message);
+        }
       }
-      final result = await cloud.recognize(copy.bytes);
+      final result = await cloud.recognize(input);
       final texts = <String>[result.layout.text,
         if (result.rawText != result.layout.text) result.rawText];
       if (texts.length > 1 && _fieldScore(texts.last, hint) > _fieldScore(texts.first, hint)) {
@@ -109,7 +118,7 @@ class OcrHelper {
     OcrPageProgress? onProgress,
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
-    required CloudOcrSession cloud,
+    required OcrRecognitionSession cloud,
     bool cleanupSources = true,
   }) async {
     Directory? work;
@@ -139,7 +148,7 @@ class OcrHelper {
           input = await File(p.join(work.path, 'review.png'))
               .writeAsBytes(selected);
         }
-        final page = await _readCloudPage(input, cloud, hint);
+        final page = await _readPage(input, cloud, hint);
         previews[pages.length + 1] = page.preview;
         final alternatives = <String>[];
         for (final text in page.texts) {
@@ -173,7 +182,7 @@ class OcrHelper {
   static Future<OcrDraft?> scanPdf({
     OcrPageProgress? onProgress,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
-    required CloudOcrSession cloud,
+    required OcrRecognitionSession cloud,
   }) async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -203,11 +212,13 @@ class OcrHelper {
   /// deleted; the caller remains responsible for its original/preview.
   static Future<OcrDraft> scanFile(
     File input, {
-    required CloudOcrSession cloud,
+    required OcrRecognitionSession cloud,
     Future<Uint8List?> Function(Uint8List bytes)? review,
     OcrPageProgress? onProgress,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
     List<int>? selectedPages,
+    bool preferEmbeddedText = false,
+    bool keepUnreadableLocalPages = false,
   }) async {
     final length = await input.length();
     if (length == 0 || length > _maxFileBytes) {
@@ -227,6 +238,8 @@ class OcrHelper {
         hint: hint,
         cloud: cloud,
         selectedPages: selectedPages,
+        preferEmbeddedText: preferEmbeddedText,
+        keepUnreadableLocalPages: keepUnreadableLocalPages,
       );
     }
     return _scanPicked(
@@ -241,10 +254,12 @@ class OcrHelper {
 
   static Future<OcrDraft> _scanPdfFile(
     File input, {
-    required CloudOcrSession cloud,
+    required OcrRecognitionSession cloud,
     OcrPageProgress? onProgress,
     OcrDocumentHint hint = OcrDocumentHint.automatic,
     List<int>? selectedPages,
+    bool preferEmbeddedText = false,
+    bool keepUnreadableLocalPages = false,
   }) async {
     Directory? work;
     try {
@@ -253,18 +268,27 @@ class OcrHelper {
       final draft = await PdfOcrDocument.read(
         input,
         onProgress: onProgress,
-        forceRaster: true,
+        forceRaster: !preferEmbeddedText,
         selectedPages: selectedPages,
+        onTextPage: (page, text) async {
+          alternatives[page.pageNumber] = [text.fullText];
+        },
         recognizePage: (page) async {
           final directory = work ??= await (await getTemporaryDirectory())
               .createTemp('court-ocr-');
           final image = File(p.join(directory.path, 'page.png'));
           try {
             await image.writeAsBytes(await PdfOcrDocument.renderPage(page));
-            final result = await _readCloudPage(image, cloud, hint);
+            final result = await _readPage(image, cloud, hint);
             previews[page.pageNumber] = result.preview;
             alternatives[page.pageNumber] = result.texts;
             return result.texts.first;
+          } on LocalOcrException {
+            if (!cloud.isLocal || !keepUnreadableLocalPages) rethrow;
+            // One unavailable scan must not erase the other pages. The
+            // empty page remains attached and requires manual review.
+            alternatives[page.pageNumber] = [''];
+            return '';
           } finally {
             if (await image.exists()) await image.delete();
           }
@@ -281,7 +305,7 @@ class OcrHelper {
             List.filled(draft.pageCount, document),
             previews: {
               for (var i = 0; i < sourcePages.length; i++)
-                i + 1: previews[sourcePages[i]]!,
+                if (previews.containsKey(sourcePages[i])) i + 1: previews[sourcePages[i]]!,
             },
           )
           .withSourcePageNumbers(sourcePages);

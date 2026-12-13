@@ -181,7 +181,7 @@ class DakIntakeService {
     category: DakCategory.other,
     fields: const {},
     originalText: '',
-    warnings: const ['मूल फोटो सुरक्षित है। स्थानीय फोटो OCR मॉडल उपलब्ध नहीं है; स्वयं भरें या अनुमति देकर OCR/AI चलाएँ।'],
+    warnings: const ['मूल फोटो सुरक्षित है। स्पष्ट स्थानीय OCR नहीं मिला। फॉर्म खोलकर ऑफलाइन OCR फिर चलाएँ, स्वयं भरें या अनुमति से Cloud OCR/AI चुनें।'],
     sourcePages: [DakIntakeSourcePage(attachmentIndex: 0, documentName: name,
       page: 1, uploadedPage: 1)],
     requiresSource: true,
@@ -192,6 +192,7 @@ class DakIntakeService {
     required String name,
     required List<int> originalPages,
     DakLearning learning = DakLearning.empty,
+    bool photo = false,
   }) {
     final localPages = draft.sourcePageNumbers.isEmpty
       ? List<int>.generate(draft.pageCount, (i) => i + 1)
@@ -204,12 +205,17 @@ class DakIntakeService {
     final byPage = {for (final page in parsed) page.page: page};
     return [
       for (final local in localPages)
-        _localPdfPage(byPage[local], name, originalPages[local - 1], local),
+        _localPdfPage(byPage[local], name, originalPages[local - 1], local, photo: photo),
     ];
   }
 
+  static DakIntakeCandidate fromLocalPhotoScan(OcrDraft draft, String name, {
+    DakLearning learning = DakLearning.empty,
+  }) => fromLocalPdf(draft, name: name, originalPages: const [1],
+      learning: learning, photo: true).single;
+
   static DakIntakeCandidate _localPdfPage(DakOcrResult? page,
-      String name, int original, int local) {
+      String name, int original, int local, {required bool photo}) {
     final text = page?.rawText ?? '';
     return DakIntakeCandidate(
       category: page?.category ?? DakCategory.other,
@@ -219,8 +225,8 @@ class DakIntakeService {
       warnings: [
         ...?page?.warnings,
         if (text.trim().isEmpty)
-          'इस पृष्ठ में PDF का पढ़ने योग्य पाठ नहीं है। मूल देखकर स्वयं भरें या अपनी अनुमति से OCR/AI चुनें।',
-        'मूल पृष्ठ $original अलग ड्राफ्ट है। एक ही पत्र के पृष्ठ समीक्षा के बाद जोड़ें।',
+          'स्पष्ट स्थानीय पाठ नहीं मिला। मूल देखकर स्वयं भरें या OCR/AI फिर चुनें।',
+        if (!photo) 'मूल पृष्ठ $original अलग ड्राफ्ट है। एक ही पत्र के पृष्ठ समीक्षा के बाद जोड़ें।',
       ],
       sourcePages: [DakIntakeSourcePage(attachmentIndex: 0,
         documentName: name, page: original, uploadedPage: local)],

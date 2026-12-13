@@ -40,8 +40,17 @@ class CloudVisionResult {
   final double width, height;
 }
 
+/// Common bounded recognition result; the existing layout/parser works with
+/// either on-device or explicitly authorized Cloud OCR.
+abstract interface class OcrRecognitionSession {
+  bool get isLocal;
+  Future<CloudVisionResult> recognize(Uint8List bytes);
+}
+
 /// One explicitly authorized scan. No persistence, retry or implicit upload.
-class CloudOcrSession {
+class CloudOcrSession implements OcrRecognitionSession {
+  @override
+  bool get isLocal => false;
   CloudOcrSession({
     required String apiKey,
     required bool Function() isCancelled,
@@ -54,6 +63,7 @@ class CloudOcrSession {
   final bool Function() _isCancelled;
   int _requests = 0;
 
+  @override
   Future<CloudVisionResult> recognize(Uint8List bytes) async {
     if (_isCancelled()) throw const OcrScanCancelled();
     if (_requests >= PrintedOcrParser.maxPages) {
