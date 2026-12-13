@@ -126,10 +126,38 @@ Future<void> _mount(
   await tester.pumpAndSettle();
 }
 
-Future<void> _tap(WidgetTester tester, String id) async {
-  await tester.pump();
-  await tester.ensureVisible(_id(id));
+// Larger Hindi text can move entire settings cards outside ListView's
+// cache. Scroll back to a known edge before searching for an unbuilt target.
+Finder _settingsScrollable() => find.descendant(
+  of: _id('ai.settings.scroll'),
+  matching: find.byType(Scrollable),
+).first;
+
+Future<void> _reveal(WidgetTester tester, String id) async {
   await tester.pumpAndSettle();
+  final target = _id(id);
+  if (target.evaluate().isEmpty) {
+    final scrollable = _settingsScrollable();
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(position.minScrollExtent);
+    await tester.pumpAndSettle();
+    if (target.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        target,
+        240,
+        scrollable: scrollable,
+        maxScrolls: 40,
+      );
+    }
+  }
+  expect(target, findsOneWidget);
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tap(WidgetTester tester, String id) async {
+  await _reveal(tester, id);
+  expect(_id(id).hitTestable(), findsOneWidget);
   await tester.tap(_id(id));
   await tester.pumpAndSettle();
 }
@@ -231,13 +259,19 @@ void main() {
       expect(store.values[_modelName], _model);
       expect(_id('ai.key.verified'), findsOneWidget);
       expect(find.text('API Key सत्यापित है'), findsOneWidget);
+      await _reveal(tester, 'ai.key.input');
       await tester.enterText(_id('ai.key.input'), 'AQ.different-test-key');
-      await tester.pump();
+      await tester.pumpAndSettle();
+      // Check the status area rather than asserting absence while it is
+      // simply outside the lazy viewport.
+      await _reveal(tester, 'ai-chatgpt-plan-settings');
       expect(_id('ai.key.verified'), findsNothing);
+      await _reveal(tester, 'ai.models.load');
       expect(
         tester.widget<OutlinedButton>(_id('ai.models.load')).onPressed,
         isNull,
       );
+      await _reveal(tester, 'ai.model.verify');
       expect(
         tester.widget<FilledButton>(_id('ai.model.verify')).onPressed,
         isNull,
@@ -334,15 +368,20 @@ void main() {
     await _tap(tester, 'ai.key.remove');
     expect(store.values[_keyName], isNull);
     expect(store.values[_modelName], isNull);
-    expect(_id('ai.model.open'), findsNothing);
+    await _reveal(tester, 'ai.key.input');
     expect(
       tester.widget<TextField>(_id('ai.key.input')).controller!.text,
       isEmpty,
     );
+    await _reveal(tester, 'ai.models.load');
+    expect(_id('ai.model.open'), findsNothing);
     expect(
       tester.widget<OutlinedButton>(_id('ai.models.load')).onPressed,
       isNull,
     );
+    await _reveal(tester, 'ai.model.verify');
+    expect(tester.widget<FilledButton>(_id('ai.model.verify')).onPressed, isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Silent write failure preserves input and never claims saved', (

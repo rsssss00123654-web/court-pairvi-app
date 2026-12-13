@@ -172,12 +172,14 @@ void main() {
         final text = theme.textTheme;
         for (final (style, size) in [
           (text.titleLarge, 20),
-          (text.titleMedium, 16),
-          (text.bodyLarge, 14),
-          (text.bodyMedium, 14),
-          (text.bodySmall, 12),
-          (text.labelLarge, 14),
-          (text.labelSmall, 12),
+          (text.titleMedium, 18),
+          (text.titleSmall, 16),
+          (text.bodyLarge, 16),
+          (text.bodyMedium, 16),
+          (text.bodySmall, 14),
+          (text.labelLarge, 15),
+          (text.labelMedium, 14),
+          (text.labelSmall, 13),
           (text.displaySmall, 24),
         ]) {
           expect(style?.fontFamily, 'Hind');
@@ -186,9 +188,11 @@ void main() {
         expect(theme.appBarTheme.titleTextStyle?.fontSize, 20);
         expect(
           theme.navigationBarTheme.labelTextStyle?.resolve({})?.fontSize,
-          12,
+          13,
         );
-        expect(theme.inputDecorationTheme.labelStyle?.fontSize, 14);
+        expect(theme.inputDecorationTheme.labelStyle?.fontSize, 16);
+        expect(theme.inputDecorationTheme.floatingLabelStyle?.fontSize, 16);
+        expect(theme.inputDecorationTheme.errorStyle?.fontSize, 14);
         expect(theme.inputDecorationTheme.constraints?.minHeight, 48);
         for (final button in [
           theme.filledButtonTheme.style,
