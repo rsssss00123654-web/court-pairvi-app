@@ -236,3 +236,42 @@ assert restored.execute(mark_sql, ('', None, later, '[]', later, new_id, 1, time
 db.close()
 restored.close()
 print('GD migration, exact snapshots, duplicate finalization, void, rollback and restore ID checks passed.')
+
+# Exercise the actual reconciliation SQL, independently of dashboard counts.
+# One live DAK counts once even when multiple reports have been entered.
+predicate = re.search(r'static const enteredGdExists = """(.*?)""";', dak, re.S).group(1)
+reconciliation = re.search(r'static const reconciliationSql = """(.*?)""";', dak, re.S).group(1)
+reconciliation = reconciliation.replace('$enteredGdExists', predicate)
+assert 'db.rawQuery(reconciliationSql, [day])' in dak
+with database(20) as daily:
+    migrate(daily)
+    add_dak(daily)
+    first = add_report(daily)
+    second = add_report(daily)
+    daily.commit()
+
+    def counts():
+        return daily.execute(reconciliation, (day,)).fetchone()
+
+    assert counts() == (1, 0), 'Draft reports must not count as entered'
+    mark(daily, first)
+    assert counts() == (1, 1)
+    mark(daily, second, (first,))
+    assert counts() == (1, 1), 'A DAK in two entered reports must count once'
+    assert daily.execute(reconciliation, ('2026-12-11',)).fetchone()[0] == 0
+    assert daily.execute(f'SELECT id FROM dak_records WHERE {predicate}').fetchall() == [(1,)]
+
+    # Void one report, then both. Only currently entered reports count.
+    assert daily.execute(void_sql, ('test correction', later, later, first, 2, later)).rowcount == 1
+    assert counts() == (1, 1)
+    assert daily.execute(void_sql, ('test correction', later, later, second, 2, later)).rowcount == 1
+    assert counts() == (1, 0)
+    assert daily.execute(f'SELECT id FROM dak_records WHERE NOT ({predicate})').fetchall() == [(1,)]
+
+    # Historical snapshots must not be mistaken for a current linked record.
+    third = add_report(daily)
+    mark(daily, third)
+    daily.execute('UPDATE gd_report_items SET dak_id=NULL WHERE report_id=?', (third,))
+    assert counts() == (1, 0), 'Unlinked historical snapshots do not count as live DAK'
+daily.close()
+print('DAK/GD reconciliation date, duplicate, void and live-link checks passed.')

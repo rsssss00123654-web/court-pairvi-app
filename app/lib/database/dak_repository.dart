@@ -454,20 +454,21 @@ class DakRepository {
     );
   }
 
-  Future<DakSummary> summary({String? today}) async {
-    final day = today ?? AppConstants.todayYmd();
-    final db = await DatabaseHelper.instance.database;
-    final rows = await db.rawQuery(
-      '''
+  // Named separately from reconciliationSql: dashboard counts and GD
+  // reconciliation have different bind parameters and result contracts.
+  static const summarySql = '''
       SELECT COUNT(*) AS total,
       SUM(CASE WHEN received_date = ? THEN 1 ELSE 0 END) AS received_today,
       SUM(CASE WHEN status IN ('received','pending') THEN 1 ELSE 0 END) AS pending,
       SUM(CASE WHEN due_date = ? AND status IN ('received','pending') THEN 1 ELSE 0 END) AS due_today,
       SUM(CASE WHEN status = 'disposed' THEN 1 ELSE 0 END) AS disposed
       FROM dak_records
-    ''',
-      [day, day],
-    );
+    ''';
+
+  Future<DakSummary> summary({String? today}) async {
+    final day = today ?? AppConstants.todayYmd();
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery(summarySql, [day, day]);
     int value(String key) => (rows.single[key] as num?)?.toInt() ?? 0;
     return DakSummary(
       total: value('total'),
