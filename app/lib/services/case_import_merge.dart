@@ -40,8 +40,9 @@ class CaseImportMerge {
           (exact(item,c) || (sameFir(item,c) && !distinct(item,c)))).toList();
 
   static bool validIdentity(CaseModel item) =>
-      item.thana.trim().isNotEmpty && RegExp(r'^\d+$').hasMatch(item.crimeNo) &&
-      item.year >= 1900 && item.year <= 2100;
+      RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(item.cnrNo.trim()) ||
+      (item.thana.trim().isNotEmpty && RegExp(r'^\d+$').hasMatch(item.crimeNo) &&
+      item.year >= 1900 && item.year <= 2100);
 
   static bool blank(Object? value) =>
       const {'', '-', '--', '—', 'nil', 'null', 'n/a', 'na', 'नहीं', 'ना'}.contains(_text(value).toLowerCase());
@@ -61,14 +62,15 @@ class CaseImportMerge {
     final before = old.toMap(), after = incoming.toMap();
     final patch = <String, Object?>{};
     for (final key in fields) {
-      if (!CaseModel.csvHeaders.contains(key) ||
-          const {'id','thana','crime_no','year'}.contains(key)) continue;
+      if (!CaseModel.csvHeaders.contains(key) || key=='id') continue;
+      if(const {'thana','crime_no','year'}.contains(key) &&
+          !blank(before[key]) && before[key]!=0)continue;
       final value = after[key];
-      if (blank(value) || value == before[key]) continue;
+      if (blank(value) || value == 0 && key=='year' || value == before[key]) continue;
       if (key == 'remarks') {
         final merged = appendRemarks(old.remarks, incoming.remarks);
         if (merged != old.remarks) patch[key] = merged;
-      } else if (blank(before[key]) ||
+      } else if (blank(before[key]) || (key=='year' && before[key]==0) ||
           (approvedPrevious.containsKey(key) && approvedPrevious[key] == before[key] &&
             !const {'cnr_no','mukadma_no','court_name','disposal_status','disposal_note'}.contains(key))) {
         patch[key] = value;

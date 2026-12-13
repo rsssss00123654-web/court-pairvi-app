@@ -35,6 +35,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
     final kept = {for (var i=0;i<people.length;i++) i};
     final choices = CaseImportMerge.candidates(row.item, widget.existing);
     int? target = row.targetCaseId;
+    bool replaceReviewedFields = false;
     final accepted = await showDialog<bool>(context: context, builder: (ctx) =>
       StatefulBuilder(builder: (ctx, refresh) => AlertDialog(
         title: Text(row.location),
@@ -50,6 +51,13 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
                 onChanged: (v) => refresh(()=>target=v),
               ),
             ],
+            if (choices.isNotEmpty)
+              CheckboxListTile(
+                value:replaceReviewedFields,
+                title:const Text('चुने मुकदमे की बदली हुई तारीख/मुख्य जानकारी अपडेट करें'),
+                subtitle:const Text('पहचान और पहले से दर्ज निस्तारण नहीं बदलेगा।'),
+                onChanged:(v)=>refresh(()=>replaceReviewedFields=v==true),
+              ),
             for(final e in ctrls.entries)
               Padding(padding:const EdgeInsets.only(bottom:8),
                 child: TextField(controller:e.value, maxLines:e.key=='remarks'?9:1,
@@ -71,6 +79,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       final values = <String,dynamic>{...map, for(final e in ctrls.entries) e.key:e.value.text.trim()};
       final fields = <String>{...row.sourceFields,
         for(final e in ctrls.entries) if(e.value.text.trim()!=(map[e.key]??'').toString()) e.key};
+      if(values['cnr_no'] is String)values['cnr_no']=(values['cnr_no'] as String).toUpperCase();
       final candidate=CaseModel.fromMap(values);
       final dates=['next_date','chargesheet_date','cognizance_date','charge_frame_date'];
       final validDates=dates.every((k){
@@ -83,8 +92,18 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
          (candidate.cnrNo.isNotEmpty&&!RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(candidate.cnrNo))){
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('पहचान, CNR या तारीख अमान्य है। संशोधन लागू नहीं हुआ।')));
       }else{
+        final matched=choices.where((c)=>c.id==target).firstOrNull;
+        final old=matched?.toMap()??const <String,Object?>{};
+        final approved=<String,Object?>{
+          if(replaceReviewedFields&&matched!=null)
+            for(final k in fields)
+              if(const {'next_date','sections','parties','case_stage','prosecution_officer',
+                'chargesheet_date','cognizance_date','charge_frame_date','remaining_witnesses',
+                'chief_exam','cross_exam','re_exam','next_action'}.contains(k) &&
+                values[k]!=old[k] && !CaseImportMerge.blank(values[k])) k:old[k],
+        };
         setState(()=>_rows[index]=row.withReview(candidate,
-          [for(var i=0;i<people.length;i++)if(kept.contains(i))people[i]],fields,targetId:target));
+          [for(var i=0;i<people.length;i++)if(kept.contains(i))people[i]],fields,targetId:target,approved:approved));
       }
     }
     for(final c in ctrls.values)c.dispose();
@@ -103,7 +122,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       }
       result.add(r.withReview(CaseModel.fromMap(map),
         r.people.where((p)=>p.witness?_witnesses:_accused).toList(),
-        fields,targetId:r.targetCaseId));
+        fields,targetId:r.targetCaseId,approved:r.approvedPrevious));
     }
     Navigator.pop(context,result);
   }
@@ -115,7 +134,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       itemBuilder:(context,i){
         if(i==0)return Column(children:[
           ListTile(title:Text('${_rows.length} मुकदमे · ${widget.preview.issues.length} समस्याएँ'),
-            subtitle:const Text('भरी हुई पुरानी जानकारी नहीं बदलेगी। संदिग्ध समान मुकदमे स्वयं चुनें।')),
+            subtitle:const Text('भरी हुई पुरानी जानकारी बिना चयन नहीं बदलेगी। अधूरी पहचान या समान मुकदमे की समीक्षा करें।')),
           CheckboxListTile(title:const Text('सभी मुकदमे'),value:_selected.length==_rows.length,
             onChanged:(v)=>setState(()=>v==true?_selected.addAll(List.generate(_rows.length,(i)=>i)):_selected.clear())),
           CheckboxListTile(title:const Text('मुख्य विवरण'),value:_fields,onChanged:(v)=>setState(()=>_fields=v==true)),

@@ -38,8 +38,20 @@ class ImportedCasePerson {
     }
     if (text.contains('\n') || text.contains(';')) return text.split(RegExp(r'[\n;]+'));
     final comma = text.split(',');
-    if (comma.length > 1 && comma.every((s) =>
-        RegExp(r'\b[swd]/o\b|पुत्र|पुत्री|पत्नी', caseSensitive: false).hasMatch(s))) return comma;
+    final marker = RegExp(r'\b[swd]/o\b|पुत्र|पुत्री|पत्नी',caseSensitive:false);
+    if(comma.length>1&&comma.where(marker.hasMatch).length>=2){
+      final result=<String>[];
+      for(final segment in comma){
+        final part=segment.trim();
+        if(part.isEmpty)continue;
+        if(result.isEmpty||marker.hasMatch(part)){
+          result.add(part);
+        }else{
+          result[result.length-1]='${result.last}, $part';
+        }
+      }
+      return result;
+    }
     return [text];
   }
 
@@ -61,7 +73,10 @@ class ImportedCasePerson {
       final role = witness ? roleMatch?.group(0) ?? '' : '';
       if (roleMatch != null && roleMatch.group(0)!.toUpperCase().startsWith('PW')) raw = raw.substring(roleMatch.end).trim();
       final pno = LegalAliasParser.pno(raw);
-      final identity = LegalAliasParser.parse(LegalAliasParser.withoutPno(raw));
+      // A comma before an explicitly labelled address is punctuation, not a person.
+      final cleanIdentity=LegalAliasParser.withoutPno(raw)
+          .replaceAll(RegExp(r',\s*(?=निवासी|थाना|जनपद|r/o|p/s)',caseSensitive:false),' ');
+      final identity = LegalAliasParser.parse(cleanIdentity);
       var name = identity?.name ?? raw;
       if (identity == null) {
         final marker = RegExp(r'\s+(?:पुत्री|पुत्र|पत्नी|पिता|निवासी|नि[०0.]|थाना|जनपद|[swd]/o|r/o|p/s|पता)(?=\s|:)', caseSensitive: false).firstMatch(raw);

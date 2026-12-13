@@ -2426,6 +2426,18 @@ class DatabaseHelper {
           final fields = row.sourceFields;
           final patch = CaseImportMerge.casePatch(old, item, fields,
               approvedPrevious: row.approvedPrevious);
+          final before=old.toMap(), incoming=item.toMap();
+          final conflicts=fields.where((k)=>k!='remarks'&&CaseModel.csvHeaders.contains(k)&&
+              !CaseImportMerge.blank(before[k])&&!CaseImportMerge.blank(incoming[k])&&
+              incoming[k]!=before[k]&&!patch.containsKey(k)).toList();
+          if(conflicts.isNotEmpty) {
+            issues.add('${row.location}: पहले से भरे अलग मान सुरक्षित रखे गए: ${conflicts.join(", ")}');
+            if(fields.contains('remarks')){
+              final note=conflicts.map((k)=>'Import $k: ${incoming[k]}').join('\n');
+              final combined=CaseImportMerge.appendRemarks((patch['remarks']??old.remarks).toString(),note);
+              if(combined!=old.remarks)patch['remarks']=combined;
+            }
+          }
           // A manually selected incomplete match cannot overwrite identity.
           if (patch.isNotEmpty) {
             final merged = CaseModel.fromMap({...old.toMap(), ...patch});

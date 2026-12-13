@@ -99,11 +99,11 @@ class CaseSpreadsheetImport {
       'न्यायालय का नाम',
       'court name', 'कोर्ट', 'मा0 न्यायालय का नाम',
     ],
-    'case_stage': ['मुकदमे की अवस्था', 'स्थिति', 'case stage', 'मा0न्या0 में वर्तमान स्थिति', 'मा0न्या0 में स्थिति', 'अभियोग की वर्तमान स्थिति', 'अभियोग की वर्तमान स्थिति (साक्ष्य/313 तहत /हाजिरी )'],
+    'case_stage': ['मुकदमे की अवस्था', 'स्थिति', 'मुकदमे की वर्तमान स्थिति', 'अभियोग की स्थिति', 'case stage', 'मा0न्या0 में वर्तमान स्थिति', 'मा0न्या0 में स्थिति', 'अभियोग की वर्तमान स्थिति', 'अभियोग की वर्तमान स्थिति (साक्ष्य/313 तहत /हाजिरी )'],
     'next_date': [
       'नियत अग्रिम तिथि',
       'अग्रिम तिथि',
-      'अगली तारीख पेशी',
+      'अगली तारीख पेशी', 'अगली पेशी की तारीख', 'next date',
       'तारीख पेशी',
       'next hearing date',
       'hearing date',
@@ -138,17 +138,19 @@ class CaseSpreadsheetImport {
     'police_report_source': ['Status', 'आरोप पत्र संख्या व दिनांक', 'आरो पत्र संख्या व दिनांक', 'आरोपपत्र संख्या व दिनांक', 'चार्जशीट संख्या व दिनांक'],
     'conviction_source': ['सजा का विवरण', 'सजा विवरण', 'दोषसिद्ध होने पर सजा का विवरण'],
     'acquittal_source': ['दोषमुक्त', 'दोष्मुक्त का विवरण', 'दोषमुक्ति का विवरण'],
+    'disposal_status': ['निस्तारण की स्थिति', 'निस्तारण स्थिति', 'disposal status'],
+    'disposal_note': ['सजा / निस्तारण विवरण', 'निस्तारण विवरण'],
     'chief_exam': ['मुख्य परीक्षा'],
     'cross_exam': ['प्रति परीक्षा'],
     're_exam': ['पुनः परीक्षा'],
     'next_action': ['अग्रिम कार्यवाही'],
     'cnr_no': ['CNR', 'CNR number', 'CNR नंबर'],
     'remarks': ['अन्य विवरण', 'टिप्पणी', 'पैरवी की टिप्पणी'],
-    'accused_source': ['अभियुक्त का नाम', 'अभियुक्त', 'accused name', 'नाम पता अभियुक्त', 'नाम पता अभि0', 'नाम पता अभि', 'नाम पता अभियुक्तगण', 'नाम/पता अभियुक्त', 'अभियुक्त का नाम पता', 'Total Accused', 'बनाम'],
+    'accused_source': ['अभियुक्त का नाम', 'अभियुक्त', 'accused name', 'नाम पता अभियुक्त', 'नाम पता अभि0', 'नाम पता अभि', 'नाम पता अभियुक्तगण', 'नाम/पता अभियुक्त', 'अभियुक्त का नाम / दर्ज पहचान', 'अभियुक्त का नाम पता', 'Total Accused', 'बनाम'],
     'witness_source': [
       'समस्त गवाहों का विवरण नाम/पता',
       'साक्षी का नाम',
-      'गवाह का नाम', 'गवाहों का नाम पता', 'साक्षियों का विवरण', 'witness name', 'witnesses',
+      'गवाह का नाम', 'गवाहों का नाम पता', 'साक्षी का नाम / दर्ज पहचान', 'साक्षियों का विवरण', 'witness name', 'witnesses',
     ],
   };
 
@@ -288,7 +290,7 @@ class CaseSpreadsheetImport {
 
   static bool _headerCandidate(List<String?> keys) {
     final set = keys.whereType<String>().toSet();
-    return set.contains('crime_no') && set.contains('thana') && set.length >= 3;
+    return (set.contains('crime_no') && set.length >= 3) || (set.contains('cnr_no') && set.length >= 2);
   }
 
   static List<String> _combinedHeader(List<String> top, List<String> bottom) {
@@ -408,18 +410,22 @@ class CaseSpreadsheetImport {
           crime = fir[1]!;
           year = inferred;
         }
-        if (!RegExp(r'^\d+$').hasMatch(crime) || _blank(crime) ||
-            _blank(get('thana')) ||
-            year == null ||
-            year < 1900 ||
-            year > 2100) {
+        final validCnr = CnrCaseImport.normalizeCnr(get('cnr_no')) != null;
+        final validCrime = RegExp(r'^\d+$').hasMatch(crime) && !_blank(crime);
+        final validYear = year != null && year >= 1900 && year <= 2100;
+        if (!validCnr && !validCrime && !_blank(crime)) {
           issues.add(
             '$location: थाना, अपराध संख्या या वैध अपराध वर्ष नहीं मिला।',
           );
           continue;
         }
-        data['crime_no'] = crime;
-        data['year'] = year;
+        if (!validCrime && !_blank(crime)) extra.add('मूल अपराध संख्या: $crime');
+        if (!validYear && !_blank(get('year'))) extra.add('मूल अपराध वर्ष: ${get('year')}');
+        data['crime_no'] = validCrime ? crime : '';
+        data['year'] = validYear ? year : 0;
+        if (!validCnr && (!validCrime || !validYear || _blank(get('thana')))) {
+          notes.add('पहचान अधूरी है; सुरक्षित करने से पहले थाना, FIR/वर्ष या CNR भरें।');
+        }
         if (_blank(get('mukadma_no'))) {
           data['mukadma_no'] = '';
           notes.add('वाद संख्या उपलब्ध नहीं; बाद में भरें।');
@@ -454,7 +460,36 @@ class CaseSpreadsheetImport {
             notes.add('मुकदमे की स्थिति की समीक्षा करें।');
           }
         }
+        final rawDisposition = get('disposal_status');
+        if (!_blank(rawDisposition)) {
+          final status = const {
+            'लंबित':'लंबित','pending':'लंबित','विचाराधीन':'लंबित',
+            'सज़ा (Conviction)':'सज़ा (Conviction)','convicted':'सज़ा (Conviction)',
+            'दोषमुक्ति (Acquittal)':'दोषमुक्ति (Acquittal)','acquitted':'दोषमुक्ति (Acquittal)',
+            'अन्य निस्तारण':'अन्य निस्तारण','case disposed':'अन्य निस्तारण',
+          }[rawDisposition] ?? const {
+            'pending':'लंबित','convicted':'सज़ा (Conviction)','acquitted':'दोषमुक्ति (Acquittal)',
+            'case disposed':'अन्य निस्तारण',
+          }[rawDisposition.toLowerCase()];
+          if (status == null) {
+            extra.add('मूल निस्तारण स्थिति: $rawDisposition');
+            data['disposal_status']='';
+          } else {
+            data['disposal_status']=status;
+          }
+        } else {
+          final stageText = extra.where((v)=>v.startsWith('मूल मुकदमे की स्थिति:')).join(' ');
+          if (RegExp(r':\s*(?:विचाराधीन(?:\s*न्यायालय)?|case pending)\s*$',caseSensitive:false).hasMatch(stageText)) {
+            data['disposal_status']='लंबित';
+          } else if(RegExp(r':\s*case\s+disposed\s*$',caseSensitive:false).hasMatch(stageText)) {
+            data['disposal_status']='अन्य निस्तारण';
+          }
+        }
         if (!_blank(get('conviction_source')) || !_blank(get('acquittal_source'))) {
+          if(_blank(get('disposal_note')))data['disposal_note']=[
+            if(!_blank(get('conviction_source'))) 'सजा विवरण: ${get('conviction_source')}',
+            if(!_blank(get('acquittal_source'))) 'दोषमुक्ति विवरण: ${get('acquittal_source')}',
+          ].join('\n');
           notes.add('सजा/दोषमुक्ति का विवरण मिला; पूरे मुकदमे का निस्तारण जाँचें।');
         }
         final remaining = get('remaining_witnesses');
@@ -491,6 +526,12 @@ class CaseSpreadsheetImport {
             notes.add('एक तारीख स्पष्ट नहीं है; मूल विवरण सुरक्षित है।');
           }
           data[key] = normalized;
+        }
+        final orderedDates = [
+          get('chargesheet_date'),get('cognizance_date'),get('charge_frame_date'),
+        ].where((s)=>s.isNotEmpty).toList();
+        if(orderedDates.asMap().entries.any((e)=>e.key>0&&e.value.compareTo(orderedDates[e.key-1])<0)){
+          notes.add('आरोपपत्र, संज्ञान और आरोप तय तारीखों का क्रम जाँचें।');
         }
         final knownFields = <String>{
           for (final entry in data.entries)
