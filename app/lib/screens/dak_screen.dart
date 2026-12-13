@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import '../utils/secure_settings.dart';
 
 import 'package:flutter/material.dart';
 
@@ -42,6 +44,85 @@ class _DakScreenState extends State<DakScreen> {
   int _request = 0;
   bool _openOnly = false;
   bool _openingGd = false;
+  bool? _gdEntered;
+  String _reconciliationDay = AppConstants.todayYmd();
+  ({int total, int entered, int reviewPending})? _reconciliation;
+  static const _filterKey = 'dak_register_saved_filter_v2';
+
+  Future<void> _loadReconciliation(int request, String day) async {
+    try {
+      final value = await _repository.reconciliation(day);
+      if (mounted && request == _request && _reconciliationDay == day) {
+        setState(() => _reconciliation = value);
+      }
+    } catch (_) {
+      if (mounted && request == _request && _reconciliationDay == day) {
+        setState(() => _reconciliation = null);
+      }
+    }
+  }
+
+  Future<void> _chooseReconciliationDay() async {
+    final day = await pickDakDate(context, _reconciliationDay);
+    if (!mounted || day == null) return;
+    setState(() { _reconciliationDay = day; _reconciliation = null; });
+    await _loadReconciliation(_request, day);
+  }
+
+  void _showReconciliation(bool? entered) {
+    _search.clear();
+    _category = null; _status = null; _openOnly = false;
+    _from = _to = _reconciliationDay; _due = null;
+    _gdEntered = entered;
+    _load();
+  }
+
+  Future<void> _savedFilter(String action) async {
+    try {
+      if (action == 'save') {
+        final today = AppConstants.todayYmd();
+        final relativeToday = _from == today && _to == today;
+        await SecureSettings.write(_filterKey, jsonEncode({
+          'category': _category?.name, 'status': _status?.name,
+          'open': _openOnly, 'today': relativeToday,
+          'from': relativeToday ? null : _from,
+          'to': relativeToday ? null : _to,
+          'dueToday': _due == today, 'due': _due == today ? null : _due,
+          'gdEntered': _gdEntered,
+        }));
+        if (mounted) dakMessage(context, 'पसंदीदा फ़िल्टर सुरक्षित हुआ।');
+      } else if (action == 'delete') {
+        await SecureSettings.delete(_filterKey);
+        if (mounted) dakMessage(context, 'सुरक्षित फ़िल्टर हट गया।');
+      } else {
+        final raw = await SecureSettings.read(_filterKey);
+        if (!mounted) return;
+        if (raw == null) {
+          dakMessage(context, 'पहले फ़िल्टर सुरक्षित करें।'); return;
+        }
+        final data = jsonDecode(raw);
+        if (data is! Map) throw const FormatException('Invalid filter');
+        final category = DakCategory.values.where((v) => v.name == data['category']).firstOrNull;
+        final status = DakStatus.values.where((v) => v.name == data['status']).firstOrNull;
+        String? date(String key) {
+          final value = data[key];
+          return value is String && DakRecord.validDate(value) ? value : null;
+        }
+        final today = AppConstants.todayYmd();
+        _search.clear();
+        setState(() {
+          _category = category; _status = status; _openOnly = data['open'] == true;
+          _from = data['today'] == true ? today : date('from');
+          _to = data['today'] == true ? today : date('to');
+          _due = data['dueToday'] == true ? today : date('due');
+          _gdEntered = data['gdEntered'] is bool ? data['gdEntered'] as bool : null;
+        });
+        await _load();
+      }
+    } catch (_) {
+      if (mounted) dakMessage(context, 'सुरक्षित फ़िल्टर का काम पूरा नहीं हुआ।');
+    }
+  }
   static const _viewKey = 'dak_register_view_v2';
   static const _viewColumns = <String, String>{
     'serial_number': 'डाक क्रमांक',
@@ -108,6 +189,7 @@ class _DakScreenState extends State<DakScreen> {
     _category = null;
     _status = status;
     _openOnly = openOnly;
+    _gdEntered = null;
     _from = _to = receivedToday ? today : null;
     _due = dueToday ? today : null;
     _load();
@@ -116,6 +198,9 @@ class _DakScreenState extends State<DakScreen> {
   Future<void> _load({bool append = false}) async {
     _debounce?.cancel();
     final request = ++_request;
+    if (widget.caseId == null) {
+      unawaited(_loadReconciliation(request, _reconciliationDay));
+    }
     setState(() {
       if (!append) {
         _records = [];
@@ -132,6 +217,7 @@ class _DakScreenState extends State<DakScreen> {
           category: _category,
           status: _status,
           openOnly: _openOnly,
+          gdEntered: _gdEntered,
           receivedFrom: _from,
           receivedTo: _to,
           dueDate: _due,
@@ -226,6 +312,7 @@ class _DakScreenState extends State<DakScreen> {
     final category = _category;
     final status = _status;
     final openOnly = _openOnly;
+    final gdEntered = _gdEntered;
     final from = _from;
     final to = _to;
     final due = _due;
@@ -240,6 +327,7 @@ class _DakScreenState extends State<DakScreen> {
           category: category,
           status: status,
           openOnly: openOnly,
+          gdEntered: gdEntered,
           receivedFrom: from,
           receivedTo: to,
           dueDate: due,
@@ -283,6 +371,7 @@ class _DakScreenState extends State<DakScreen> {
     final applied = <String>[
       if (_category != null) _category!.label,
       if (_openOnly) 'लंबित / प्राप्त',
+      if (_gdEntered != null) _gdEntered! ? 'GD में दर्ज' : 'GD में दर्ज होना बाकी',
       if (_status != null) _status!.label,
       if (_from != null) 'से ${AppConstants.formatDisplayDate(_from!)}',
       if (_to != null) 'तक ${AppConstants.formatDisplayDate(_to!)}',
@@ -397,6 +486,22 @@ class _DakScreenState extends State<DakScreen> {
                 _metric('कुल डाक', summary.total, () => _showSummary()),
               ],
             ),
+          if (widget.caseId == null && _reconciliation != null)
+            Card(child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('दैनिक डाक मिलान • ${AppConstants.formatDisplayDate(_reconciliationDay)}',
+                  style: Theme.of(context).textTheme.titleMedium),
+                TextButton(onPressed: _chooseReconciliationDay, child: const Text('प्राप्ति तिथि चुनें')),
+                Wrap(spacing: 6, runSpacing: 4, children: [
+                  _metric('प्राप्त', _reconciliation!.total, () => _showReconciliation(null)),
+                  _metric('GD में दर्ज', _reconciliation!.entered, () => _showReconciliation(true)),
+                  _metric('GD बाकी', _reconciliation!.total - _reconciliation!.entered, () => _showReconciliation(false)),
+                ]),
+                Text('अलग समीक्षा-लंबित ड्राफ्ट: ${_reconciliation!.reviewPending}'),
+                const Text('GD में दर्ज होना कार्यवाही निस्तारित होने से अलग है।'),
+              ]),
+            )),
           Card(
             child: ExpansionTile(
               key: const PageStorageKey('dak-filters-export'),
@@ -511,6 +616,11 @@ class _DakScreenState extends State<DakScreen> {
                     ),
                   ],
                 ),
+                Wrap(spacing: 8, children: [
+                  TextButton(onPressed: () => _savedFilter('save'), child: const Text('फ़िल्टर सुरक्षित करें')),
+                  TextButton(onPressed: () => _savedFilter('load'), child: const Text('सुरक्षित फ़िल्टर लगाएँ')),
+                  TextButton(onPressed: () => _savedFilter('delete'), child: const Text('सुरक्षित फ़िल्टर हटाएँ')),
+                ]),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,

@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:sqflite_sqlcipher/sqflite.dart';
+import '../utils/dak_search.dart';
 
 import '../models/case_model.dart';
 import '../models/dak_record.dart';
@@ -283,6 +285,7 @@ class DakRepository {
     DakCategory? category,
     DakStatus? status,
     bool openOnly = false,
+    bool? gdEntered,
     String? receivedFrom,
     String? receivedTo,
     String? dueDate,
@@ -297,11 +300,13 @@ class DakRepository {
       args.add(value);
     }
 
-    if (query.trim().isNotEmpty) {
-      add(
-        "instr(lower(serial_number || ' ' || fields_json || ' ' || information_text || ' ' || notes), lower(?)) > 0",
-        query.trim(),
-      );
+    final normalized = DakSearch.normalize(query);
+    if (normalized.isNotEmpty) {
+      const searchable = "serial_number || ' ' || fields_json || ' ' || information_text || ' ' || notes";
+      add('instr(${DakSearch.sqlNormalize(searchable)}, ?) > 0', normalized);
+    }
+    if (gdEntered != null) {
+      where.add(gdEntered ? enteredGdExists : 'NOT ($enteredGdExists)');
     }
     if (category != null) add('category = ?', category.name);
     if (openOnly) where.add("status IN ('received','pending')");
@@ -344,6 +349,40 @@ class DakRepository {
       orderBy: 'reminder_at_utc ASC, id ASC',
     );
     return rows.map(DakRecord.fromMap).toList();
+  }
+
+  /// Only finalized, non-void GD reports count; EXISTS prevents duplicates.
+  static const enteredGdExists = """
+    EXISTS (SELECT 1 FROM gd_report_items i
+      JOIN gd_reports r ON r.id = i.report_id
+      WHERE r.status = 'entered'
+        AND (i.source_dak_id = dak_records.id OR i.source_serial = dak_records.serial_number))
+  """;
+
+  static const reconciliationSql = """
+    SELECT COUNT(*) AS total,
+      SUM(CASE WHEN $enteredGdExists THEN 1 ELSE 0 END) AS entered
+      FROM dak_records WHERE received_date = ?
+  """;
+
+  Future<({int total, int entered, int reviewPending})> reconciliation(String day) async {
+    if (!DakRecord.validDate(day)) throw ArgumentError('Invalid receipt date');
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery(reconciliationSql, [day]);
+    final drafts = await db.query(
+      DakIntakeRepository.tableDrafts, columns: ['record_json'],
+      where: 'saved_dak_id IS NULL AND reviewed = 0',
+    );
+    var pending = 0;
+    for (final draft in drafts) {
+      final data = jsonDecode(draft['record_json'] as String);
+      if (data is Map && data['received_date'] == day) pending++;
+    }
+    return (
+      total: (rows.single['total'] as num?)?.toInt() ?? 0,
+      entered: (rows.single['entered'] as num?)?.toInt() ?? 0,
+      reviewPending: pending,
+    );
   }
 
   Future<DakSummary> summary({String? today}) async {
