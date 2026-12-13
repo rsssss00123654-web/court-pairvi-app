@@ -137,28 +137,45 @@ Future<String?> renameDakAttachment(BuildContext context, String name) async {
   return result;
 }
 
+
 class DakRecordTile extends StatelessWidget {
   const DakRecordTile({super.key, required this.record, required this.onTap, this.onEdit});
   final DakRecord record;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
   @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
-      isThreeLine: true,
-      title: Text('${record.serialNumber} • ${record.title}'),
-      subtitle: Text(
-        '${record.category.label}'
-        '${record.value('court_name').isEmpty ? '' : ' • ${record.value('court_name')}'}'
-        '${record.value('crime_no').isEmpty ? '' : '\nअपराध संख्या: ${record.value('crime_no')}'}'
-        '\n${record.status.label} • प्राप्त ${AppConstants.formatDisplayDate(record.receivedDate)}'
-        '${record.effectiveDueDate.isEmpty ? '' : '\n${record.value('next_date').isEmpty ? 'नियत तिथि' : 'पेशी'} ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'}',
-      ),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final secondary = <String>[
+      if (record.value('court_name').isNotEmpty) record.value('court_name'),
+      if (record.value('crime_no').isNotEmpty) 'अपराध संख्या: ${record.value('crime_no')}',
+      if (record.value('case_no').isNotEmpty) 'मुकदमा: ${record.value('case_no')}',
+    ];
+    return Card(child: InkWell(
       onTap: onTap,
-      trailing: onEdit == null
-        ? const Icon(Icons.chevron_right)
-        : IconButton(tooltip: 'डाक सुधारें', icon: const Icon(Icons.edit_outlined),
-            onPressed: onEdit),
-    ),
-  );
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${record.serialNumber} • ${record.title}',
+              style: theme.textTheme.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 4),
+            Text(record.category.label, style: theme.textTheme.bodyMedium),
+            if (secondary.isNotEmpty)
+              Text(secondary.join(' • '), maxLines: 3, overflow: TextOverflow.ellipsis),
+            Text('प्राप्त ${AppConstants.formatDisplayDate(record.receivedDate)}'),
+            if (record.effectiveDueDate.isNotEmpty)
+              Text('${record.value('next_date').isEmpty ? 'नियत तिथि' : 'पेशी'} ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'),
+            Text(record.status.label, style: TextStyle(fontWeight: FontWeight.w600,
+              color: record.status.isOpen ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant)),
+          ])),
+          if (onEdit != null)
+            IconButton(tooltip: 'डाक सुधारें', onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined))
+          else const Icon(Icons.chevron_right),
+        ]),
+      ),
+    ));
+  }
 }

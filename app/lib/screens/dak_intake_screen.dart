@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:pdfrx/pdfrx.dart';
 import '../utils/pdf_ocr_document.dart';
 import '../services/attachment_vault_service.dart';
@@ -81,6 +82,8 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
       if (mounted) setState(() => _busy = false);
       if (widget.initialSourceAction == 'pdf' && mounted) {
         await _localPdf();
+      } else if (const {'image','camera'}.contains(widget.initialSourceAction) && mounted) {
+        await _localPhoto(camera: widget.initialSourceAction == 'camera');
       } else if (widget.initialSourceAction != null && mounted) {
         await _ai(
           sourceAction: widget.initialSourceAction,
@@ -157,6 +160,56 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  /// Retain a camera/gallery original before any network OCR. A manual
+  /// proposal always remains usable, even if the provider is unavailable.
+  Future<void> _localPhoto({bool camera = false}) => _guard(() async {
+    await _persistInput();
+    final picker = ImagePicker();
+    final List<XFile> photos;
+    if (camera) {
+      final photo = await picker.pickImage(source: ImageSource.camera, imageQuality: 100);
+      photos = photo == null ? [] : [photo];
+    } else {
+      photos = await picker.pickMultiImage(imageQuality: 100);
+    }
+    if (!mounted || photos.isEmpty) return;
+    if (photos.length > PairviAiClient.maxAttachments) {
+      throw const FormatException('एक बार में अधिकतम 6 फोटो चुनें।');
+    }
+    final batchId = _batch!.id;
+    var added = 0, failed = 0;
+    for (final photo in photos) {
+      if (!mounted) return;
+      try {
+        final size = await photo.length();
+        if (size < 12 || size > PairviAiClient.maxFileBytes) {
+          throw const FormatException('ड्राफ्ट फोटो 7 MB तक होनी चाहिए।');
+        }
+        final bytes = await photo.readAsBytes();
+        final jpeg = bytes.length >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255;
+        final png = bytes.length >= 8 &&
+            bytes.take(8).join(',') == '137,80,78,71,13,10,26,10';
+        if (!jpeg && !png) throw const FormatException('JPG या PNG फोटो चुनें।');
+        final attachment = PairviAiAttachment(name: photo.name, bytes: bytes,
+          mimeType: jpeg ? 'image/jpeg' : 'image/png', pages: 1);
+        final source = (await _store.retainSources(batchId, [attachment])).single;
+        final batch = await _store.get(batchId);
+        if (!batch.drafts.any((draft) => draft.sourcePages.containsKey(source.id))) {
+          await _store.addCandidates(batchId,
+            [DakIntakeService.fromLocalPhoto(source.name)], requestSources: [source]);
+          added++;
+        }
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (!mounted) return;
+    await _reload(batchId);
+    if (mounted) setState(() => _message =
+      '$added मूल फोटो के स्थानीय ड्राफ्ट तैयार।'
+      '${failed == 0 ? '' : ' $failed फोटो नहीं जुड़ीं। JPG/PNG और 7 MB सीमा जाँचें; बड़ी फोटो मुख्य डाक फॉर्म में जोड़ें।'}');
+  });
 
   /// PDF text intake never calls a provider. Preserve exact source bytes first,
   /// then process each file independently; already reviewed pages are skipped.
@@ -759,12 +812,12 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                   label: const Text('PDF का स्थानीय पाठ'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _ai(sourceAction: 'image'),
+                  onPressed: _busy ? null : _localPhoto,
                   icon: const Icon(Icons.photo),
                   label: const Text('फोटो जोड़ें'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _ai(sourceAction: 'camera'),
+                  onPressed: _busy ? null : () => _localPhoto(camera: true),
                   icon: const Icon(Icons.camera_alt),
                   label: const Text('कैमरा'),
                 ),

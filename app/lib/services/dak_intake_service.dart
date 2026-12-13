@@ -177,6 +177,16 @@ class DakIntakeService {
 
   /// One local PDF page becomes one reviewable proposal. Scanned/empty pages
   /// retain the source identity without inventing fields; users may merge pages.
+  static DakIntakeCandidate fromLocalPhoto(String name) => DakIntakeCandidate(
+    category: DakCategory.other,
+    fields: const {},
+    originalText: '',
+    warnings: const ['मूल फोटो सुरक्षित है। स्थानीय फोटो OCR मॉडल उपलब्ध नहीं है; स्वयं भरें या अनुमति देकर OCR/AI चलाएँ।'],
+    sourcePages: [DakIntakeSourcePage(attachmentIndex: 0, documentName: name,
+      page: 1, uploadedPage: 1)],
+    requiresSource: true,
+  );
+
   static List<DakIntakeCandidate> fromLocalPdf(
     OcrDraft draft, {
     required String name,

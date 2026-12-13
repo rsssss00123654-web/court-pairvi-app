@@ -1464,12 +1464,23 @@ class _DakFormScreenState extends State<DakFormScreen> {
             children: [
               if (widget.draftReview)
                 for (final source in widget.originalSources)
-                  TextButton.icon(
-                    icon: Icon(source.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
-                    label: Text('मूल दस्तावेज़: ${source.name}', overflow: TextOverflow.ellipsis),
-                    onPressed: _busy ? null : () => showDakAttachment(context,
-                      filePath: source.filePath, fileName: source.name, fileType: source.fileType),
-                  ),
+                  Card(child: Column(children: [
+                    ListTile(
+                      leading: Icon(source.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
+                      title: Text(source.name, overflow: TextOverflow.ellipsis),
+                      subtitle: const Text('मूल दस्तावेज़'),
+                      onTap: _busy ? null : () => showDakAttachment(context,
+                        filePath: source.filePath, fileName: source.name, fileType: source.fileType),
+                    ),
+                    Wrap(spacing: 6, children: [
+                      if (source.fileType == 'pdf')
+                        TextButton(onPressed: _busy ? null : () => _readPdfText(
+                          source.filePath, source.name), child: const Text('स्थानीय पाठ पढ़ें')),
+                      TextButton(onPressed: _busy ? null : () => _scan(
+                        source.filePath, source.name, source.fileType),
+                        child: const Text('अनुमति देकर Cloud OCR')),
+                    ]),
+                  ])),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
                 DakSourceSelection(category: _category, text: widget.originalSourceText,
                   onAssign: (key, value) async {
@@ -1539,7 +1550,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                                   ? null
                                   : () => _openIntake(sourceAction: 'image'),
                               icon: const Icon(Icons.photo),
-                              label: const Text('फोटो जोड़कर भरें'),
+                              label: const Text('फोटो जोड़ें / पहचानें'),
                             ),
                             TextButton(
                               onPressed: _busy ? null : () => _openIntake(),
