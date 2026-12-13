@@ -22,6 +22,18 @@ void main() {
     expect(parsed.fields['crime_no'],'125/2026');
     expect(parsed.fields['next_date'],'2026-12-25');
   });
+  test('incomplete or unrecognized table columns cannot become false scalar fields', () {
+    final incomplete = DakOcrParser.parse('साक्षी सम्मन\nन्यायालय | अपराध संख्या | साक्षी');
+    expect(incomplete.requiresDocumentSplit,isTrue);
+    expect(incomplete.fields,isEmpty);
+    final unknown = DakOcrParser.parse('साक्षी सम्मन\nन्यायालय | अपराध संख्या | अज्ञात शीर्षक\nCJM-18 | 125/2026 | राम');
+    expect(unknown.requiresDocumentSplit,isTrue);
+    expect(unknown.fields,isEmpty);
+  });
+  test('wrapped CRLF input retains the explicit field role', () {
+    final parsed=DakOcrParser.parse('साक्षी सम्मन\r\nअपराध संख्या:\r\n१२५/२०२६');
+    expect(parsed.fields['crime_no'],'125/2026');
+  });
   test('unlabelled issue date is not converted to hearing date', () {
     final parsed=DakOcrParser.parse('साक्षी सम्मन\nजारी दिनांक: 10/12/2026');
     expect(parsed.fields['next_date'],isNull);

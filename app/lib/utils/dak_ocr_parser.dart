@@ -360,11 +360,11 @@ class DakOcrParser {
       if (labels.length<2 || labels.length>16) { remaining.add(line); continue; }
       final keys=labels.map((label) => _labelKey(label,learned)).toList();
       final known=keys.whereType<String>().toList();
-      if (known.length<2 || known.toSet().length!=known.length ||
+      if (known.length<2) { remaining.add(line); continue; }
+      final invalidHeader = known.toSet().length!=known.length ||
           List.generate(labels.length,(j)=>j).any((j)=>keys[j]==null &&
-            !ignored.contains(DakLearning.labelKey(labels[j])))) {
-        remaining.add(line); continue;
-      }
+            !ignored.contains(DakLearning.labelKey(labels[j])));
+      if (invalidHeader) ambiguous=true;
       // Optional Markdown-style separator; OCR generally emits plain rows.
       var cursor=i+1;
       if (cursor<lines.length && lines[cursor].contains(delimiter) &&
@@ -374,13 +374,13 @@ class DakOcrParser {
           lines[cursor].contains(delimiter)) {
         rows.add(lines[cursor++]);
       }
-      if(rows.isEmpty) { remaining.add(line); continue; }
+      if(rows.isEmpty) { ambiguous=true; continue; }
       tables++;
       if(tables>1 || rows.length!=1) ambiguous=true;
       final values=cells(rows.first,delimiter);
       if(values.length!=labels.length) {
         ambiguous=true;
-      } else if(rows.length==1) {
+      } else if(rows.length==1 && !invalidHeader) {
         for(var j=0;j<keys.length;j++) {
           final key=keys[j];
           if(key==null || values[j].isEmpty) continue;
@@ -422,7 +422,7 @@ class DakOcrParser {
       if (value.isEmpty && newline == end &&
           const {'crime_no','case_no','next_date','court_name','sections'}.contains(key) &&
           RegExp(r'[:：]\s*$').hasMatch(text.substring(match.start,match.end))) {
-        final nextStart=newline+1;
+        final nextStart = text.startsWith('\r\n',newline) ? newline+2 : newline+1;
         final nextBreak=text.indexOf(RegExp(r'[\r\n]'),nextStart);
         final nextEnd=nextBreak<0 ? text.length : nextBreak;
         final nextValue=text.substring(nextStart,nextEnd).trim();
@@ -515,8 +515,9 @@ class DakOcrParser {
 
   static String? _normalize(String key, String raw) {
     final value = raw.trim();
+    final maxLength = const {'address','opponent_address','recipient_name','opponent_name'}.contains(key) ? 2000 : 500;
     if (value.isEmpty ||
-        value.length > 500 ||
+        value.length > maxLength ||
         const {
           '-',
           '—',
