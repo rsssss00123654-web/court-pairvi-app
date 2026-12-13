@@ -15,6 +15,7 @@ import 'dak_export_screen.dart';
 import 'dak_widgets.dart';
 import 'gd_screen.dart';
 import '../ui/register_table.dart';
+import '../utils/dak_quick_edit.dart';
 
 class DakScreen extends StatefulWidget {
   const DakScreen({
@@ -158,28 +159,49 @@ class _DakScreenState extends State<DakScreen> {
     }));
   }
 
+
   Future<void> _quickEdit(DakRecord item) async {
     if (_exporting || _busy) return;
+    var field = 'notes';
     final controller = TextEditingController(text: item.notes);
-    final result = await showDialog<({bool full, String note})>(
+    final route = DialogRoute<({bool full, String key, String value})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('टिप्पणी जल्दी सुधारें'),
-        content: TextField(controller: controller, minLines: 3, maxLines: 6,
-          maxLength: 5000,
-          decoration: const InputDecoration(labelText: 'मौजूदा टिप्पणी')),
+      builder: (ctx) => StatefulBuilder(builder: (ctx, change) => AlertDialog(
+        title: const Text('जल्दी सुधारें'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButtonFormField<String>(
+            value: field,
+            decoration: const InputDecoration(labelText: 'कौन-सी जानकारी'),
+            items: [for (final entry in DakQuickEdit.labels.entries)
+              DropdownMenuItem(value: entry.key, child: Text(entry.value))],
+            onChanged: (next) {
+              if (next == null || next == field) return;
+              // Do not lose an edited value merely by switching the menu.
+              if (controller.text != DakQuickEdit.value(item, field)) {
+                dakMessage(context, 'पहले यह सुधार सुरक्षित करें या रद्द करें।');
+                return;
+              }
+              change(() { field = next; controller.text = DakQuickEdit.value(item, field); });
+            },
+          ),
+          if (field == 'information_text')
+            const Text('इससे भविष्य की GD सूचना बदलेगी। पहले की रिपोर्ट का सुरक्षित पाठ नहीं बदलेगा।'),
+          TextField(controller: controller, minLines: 3, maxLines: 6,
+            maxLength: DakQuickEdit.maxLength(field),
+            decoration: InputDecoration(labelText: DakQuickEdit.labels[field])),
+        ])),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx),
-            child: const Text('रद्द')),
-          TextButton(onPressed: () => Navigator.pop(ctx, (full: true, note: '')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+          TextButton(onPressed: () => Navigator.pop(ctx, (full: true, key: field, value: '')),
             child: const Text('पूरा फॉर्म')),
           FilledButton(onPressed: () => Navigator.pop(ctx,
-            (full: false, note: controller.text.trim())),
-            child: const Text('सुरक्षित करें')),
+            (full: false, key: field, value: controller.text)), child: const Text('सुरक्षित करें')),
         ],
-      ),
+      )),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+    final result = await Navigator.of(context).push(route);
+    await route.completed;
+    controller.dispose();
     if (!mounted || result == null) return;
     if (result.full) {
       await Navigator.of(context).push<bool>(MaterialPageRoute(
@@ -188,36 +210,38 @@ class _DakScreenState extends State<DakScreen> {
       if (mounted) await _load();
       return;
     }
-    if (result.note == item.notes) return;
+    final previous = DakQuickEdit.value(item, result.key);
+    if (result.value == previous) return;
     try {
-      final next = await _repository.updateNote(expected: item, note: result.note);
+      final next = await _repository.updateQuickField(expected: item, key: result.key, value: result.value);
       if (!mounted) return;
       widget.onDataChanged();
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(SnackBar(
-        content: const Text('टिप्पणी सुरक्षित हुई।'),
+        content: Text('${DakQuickEdit.labels[result.key]} सुरक्षित हुई।'),
         duration: const Duration(seconds: 8),
-        action: SnackBarAction(label: 'वापस करें', onPressed: () => _undoNote(next, item.notes)),
+        action: SnackBarAction(label: 'वापस करें', onPressed: () =>
+          _undoQuickField(next, result.key, previous)),
       ));
       await _load();
     } catch (_) {
-      if (mounted) dakMessage(context, 'टिप्पणी नहीं बदली। डाक दोबारा खोलकर जाँचें।');
+      if (mounted) dakMessage(context, 'सुधार सुरक्षित नहीं हुआ। डाक दोबारा खोलकर जाँचें।');
     }
   }
 
-  Future<void> _undoNote(DakRecord saved, String previous) async {
+  Future<void> _undoQuickField(DakRecord saved, String key, String previous) async {
     try {
-      await _repository.updateNote(expected: saved, note: previous, undo: true);
+      await _repository.updateQuickField(expected: saved, key: key, value: previous, undo: true);
       if (!mounted) return;
       widget.onDataChanged();
       if (mounted) {
-        dakMessage(context, 'पुरानी टिप्पणी वापस आ गई।');
+        dakMessage(context, 'पुराना मान वापस आ गया।');
         await _load();
       }
     } catch (_) {
-      if (mounted) dakMessage(context, 'नया बदलाव या त्रुटि मिली। पुरानी टिप्पणी नहीं लिखी गई।');
+      if (mounted) dakMessage(context, 'नया बदलाव या त्रुटि मिली। पुराना मान नहीं लिखा गया।');
     }
   }
 

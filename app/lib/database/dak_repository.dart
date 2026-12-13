@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/dak_search.dart';
 import '../utils/dak_identity.dart';
+import '../utils/dak_quick_edit.dart';
 
 import '../models/case_model.dart';
 import '../models/dak_record.dart';
@@ -276,7 +277,15 @@ class DakRepository {
     required DakRecord expected,
     required String note,
     bool undo = false,
+  }) => updateQuickField(expected: expected, key: 'notes', value: note, undo: undo);
+
+  Future<DakRecord> updateQuickField({
+    required DakRecord expected,
+    required String key,
+    required String value,
+    bool undo = false,
   }) async {
+    final previous = DakQuickEdit.value(expected, key);
     final id = expected.id;
     if (id == null || expected.updatedAt.isEmpty) {
       throw StateError('डाक फिर खोलकर जाँचें।');
@@ -287,25 +296,24 @@ class DakRepository {
         where: 'id = ?', whereArgs: [id], limit: 1);
       if (rows.length != 1) throw StateError('डाक अब उपलब्ध नहीं है।');
       final current = DakRecord.fromMap(rows.single);
-      if (current.updatedAt != expected.updatedAt || current.notes != expected.notes) {
+      if (current.updatedAt != expected.updatedAt || DakQuickEdit.value(current, key) != previous) {
         throw StateError('डाक में नया बदलाव हो चुका है। पुराना मान वापस नहीं किया गया।');
       }
-      if (current.notes == note) return current;
+      if (previous == value) return current;
       final now = DateTime.now().toUtc();
       final last = DateTime.tryParse(current.updatedAt);
       final version = (last != null && !now.isAfter(last)
         ? last.toUtc().add(const Duration(microseconds: 1)) : now).toIso8601String();
-      final next = current.copyWith(notes: note, updatedAt: version);
-      next.validate();
+      final next = DakQuickEdit.apply(current, key, value, version);
       final changed = await txn.update(tableRecords,
-        {'notes': next.notes, 'updated_at_utc': version},
-        where: 'id = ? AND updated_at_utc = ? AND notes = ?',
-        whereArgs: [id, current.updatedAt, current.notes]);
+        {key: DakQuickEdit.value(next, key), 'updated_at_utc': version},
+        where: 'id = ? AND updated_at_utc = ? AND $key = ?',
+        whereArgs: [id, current.updatedAt, previous]);
       if (changed != 1) throw StateError('डाक बदल गई। फिर से खोलें।');
       await AuditTrailService.append(txn,
         eventType: 'dak.updated', entityType: 'dak', entityId: '$id',
         details: {'category': current.category.name, 'status': current.status.name,
-          'field': 'notes', 'source': undo ? 'quick_undo' : 'quick_edit'});
+          'field': key, 'source': undo ? 'quick_undo' : 'quick_edit'});
       return next;
     });
   }

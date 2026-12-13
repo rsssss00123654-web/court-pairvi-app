@@ -417,6 +417,9 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
     bool chooseSources = true,
     DakIntakeDraft? retryDraft,
   }) => _guard(() async {
+    if (retryDraft?.hasReviewWork == true) {
+      throw StateError('सुधारी डाक की जानकारी सुरक्षित है। कॉलम / श्रेणी सुधारें में मूल पाठ या OCR से चुनकर भरें।');
+    }
     await _persistInput();
     final id = _batch!.id;
     // Each attempt uses an immutable source snapshot. A failed/cancelled AI

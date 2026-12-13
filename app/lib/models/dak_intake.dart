@@ -28,6 +28,25 @@ class DakIntakeDraft {
   final String error, updatedAt;
   bool get saved => savedDakId != null;
 
+  /// Re-identification cannot replace a manually edited/reviewed proposal.
+  bool get hasReviewWork {
+    if (reviewed || saved || record.category != candidate.category ||
+        record.caseId != null || record.notes.isNotEmpty ||
+        record.status != DakStatus.received || record.reminderAtUtc != null ||
+        record.sourceText != candidate.originalText ||
+        record.effectiveDueDate != (candidate.fields['next_date'] ?? '') ||
+        record.informationText != (candidate.originalText.length <= DakRecord.maxInformationLength
+          ? candidate.originalText : '')) return true;
+    final initial = {
+      for (final entry in candidate.fields.entries)
+        if (candidate.category.fieldKeys.contains(entry.key) && entry.value.length <= 2000 &&
+            (entry.key != 'next_date' || DakRecord.validDate(entry.value)))
+          entry.key: entry.value,
+    };
+    final keys = {...initial.keys, ...record.fields.keys};
+    return keys.any((key) => (initial[key] ?? '').trim() != record.value(key).trim());
+  }
+
   factory DakIntakeDraft.fromMap(Map<String, Object?> row) {
     final pages = jsonDecode(row['source_pages_json'] as String) as Map;
     return DakIntakeDraft(
