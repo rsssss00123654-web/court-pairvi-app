@@ -22,6 +22,7 @@ import '../utils/constants.dart';
 import '../utils/dak_ocr_parser.dart';
 import '../utils/dak_learning.dart';
 import '../utils/dak_court_match.dart';
+import '../utils/dak_identity.dart';
 import '../models/dak_intake.dart';
 import 'dak_learning_screen.dart';
 import '../utils/gd_text_builder.dart';
@@ -410,12 +411,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   Future<void> _pickCase() async {
     final result = await Navigator.of(context).push<CaseModel>(
-      MaterialPageRoute(builder: (_) => const _DakCasePicker()),
+      MaterialPageRoute(builder: (_) => _DakCasePicker(dak: _draftRecord())),
     );
     if (!mounted || result == null) return;
     setState(() {
       _caseId = result.id;
-      _caseLabel = '${result.mukadmaNo} • ${result.parties}';
+      _caseLabel = '${result.mukadmaNo} • ${result.parties}'
+        '${result.thana.isEmpty ? '' : ' • थाना ${result.thana}'}';
       _dirty = true;
     });
   }
@@ -1990,7 +1992,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
 }
 
 class _DakCasePicker extends StatefulWidget {
-  const _DakCasePicker();
+  const _DakCasePicker({required this.dak});
+  final DakRecord dak;
   @override
   State<_DakCasePicker> createState() => _DakCasePickerState();
 }
@@ -2021,10 +2024,16 @@ class _DakCasePickerState extends State<_DakCasePicker> {
     try {
       final cases = await DatabaseHelper.instance.getFilteredCases(
         query: _query.text,
+        smartSearch: true,
       );
+      final ranked = [...cases];
+      ranked.sort((a, b) {
+        final score = DakIdentity.caseScore(widget.dak, b).compareTo(DakIdentity.caseScore(widget.dak, a));
+        return score != 0 ? score : a.nextDate.compareTo(b.nextDate);
+      });
       if (mounted && request == _request)
         setState(() {
-          _cases = cases;
+          _cases = ranked;
           _busy = false;
         });
     } catch (_) {
@@ -2072,9 +2081,15 @@ class _DakCasePickerState extends State<_DakCasePicker> {
               return ListTile(
                 title: Text('${item.mukadmaNo} • ${item.parties}'),
                 subtitle: Text(
-                  '${item.courtName} • अपराध ${item.crimeNo}/${item.year}',
+                  '${item.courtName} • अपराध ${DakIdentity.caseCrime(item).isEmpty ? item.crimeNo : DakIdentity.caseCrime(item)}'
+                  '${item.thana.isEmpty ? '' : ' • थाना ${item.thana}'}'
+                  '${DakIdentity.caseScore(widget.dak,item) > 0 ? '\nसंभावित मिलान — जाँचें' : ''}',
                 ),
-                onTap: () => Navigator.pop(ctx, item),
+                onTap: () async {
+                  if (await confirmDakAction(context, title: 'इस मुकदमे से लिंक करें?',
+                    message: '${item.mukadmaNo} • ${item.parties}\n${item.courtName} • ${item.thana}\nकेवल लिंक बनेगा; मुकदमे की जानकारी या तारीख नहीं बदलेगी।',
+                    action: 'लिंक करें') && context.mounted) Navigator.pop(context, item);
+                },
               );
             },
           ),

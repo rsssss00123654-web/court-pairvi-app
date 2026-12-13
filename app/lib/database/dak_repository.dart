@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/dak_search.dart';
+import '../utils/dak_identity.dart';
 
 import '../models/case_model.dart';
 import '../models/dak_record.dart';
@@ -414,7 +415,9 @@ class DakRepository {
     EXISTS (SELECT 1 FROM gd_report_items i
       JOIN gd_reports r ON r.id = i.report_id
       WHERE r.status = 'entered'
-        AND (i.source_dak_id = dak_records.id OR i.source_serial = dak_records.serial_number))
+        AND i.dak_id = dak_records.id
+        AND i.source_dak_id = dak_records.id
+        AND i.source_serial = dak_records.serial_number)
   """;
 
   static const reconciliationSql = """
@@ -469,37 +472,14 @@ class DakRepository {
 
   /// Advisory only: repeated correspondence on one case can be legitimate.
   Future<List<DakRecord>> findDuplicates(DakRecord record) async {
-    final identity = <String, String>{
-      for (final key in const [
-        'crime_no',
-        'case_no',
-        'appeal_no',
-        'vehicle_no',
-        'applicant_name',
-        'recipient_name',
-        'parties',
-        'accused_name',
-        'surety_name',
-      ])
-        if (record.value(key).trim().isNotEmpty)
-          key: record.value(key).trim().toLowerCase(),
-    };
-    if (identity.isEmpty) return [];
     final db = await DatabaseHelper.instance.database;
     final rows = await db.query(
       tableRecords,
       where: 'category = ? AND received_date = ? AND id != ?',
       whereArgs: [record.category.name, record.receivedDate, record.id ?? 0],
     );
-    return rows
-        .map(DakRecord.fromMap)
-        .where(
-          (candidate) => identity.entries.every(
-            (entry) =>
-                candidate.value(entry.key).trim().toLowerCase() == entry.value,
-          ),
-        )
-        .toList();
+    return rows.map(DakRecord.fromMap)
+      .where((candidate) => DakIdentity.possibleDuplicate(record, candidate)).toList();
   }
 
   Future<List<DakAttachment>> attachments(int id) async {
