@@ -505,6 +505,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           initialAttachments: attachments,
           initialSourceAction: sourceAction,
           sendInitialInstruction: send && !choosingSources,
+          preferAiReview: true,
           onDakRequest: (instruction, files) async {
             if (retryDraft == null && instruction.trim().isNotEmpty)
               await _store.updateInput(id, instruction);

@@ -201,6 +201,8 @@ class OcrHelper {
         onProgress: onProgress,
         hint: hint,
         cloud: cloud,
+        preferEmbeddedText: cloud.isLocal,
+        keepUnreadableLocalPages: cloud.isLocal,
       );
     } finally {
       await _cleanup(path);

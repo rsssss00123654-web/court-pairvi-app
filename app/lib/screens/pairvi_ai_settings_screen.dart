@@ -7,6 +7,7 @@ import '../services/pairvi_ai.dart';
 import 'chatgpt_plan_settings_screen.dart';
 import 'pairvi_ai_fallback_settings.dart';
 import 'pairvi_ai_policy_editor.dart';
+import 'cloud_ocr_settings_screen.dart';
 import '../services/pairvi_ai_fusion.dart';
 import '../ui/app_choices.dart';
 
@@ -405,8 +406,9 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
             ],
           ),
           _section(
-            title: 'AI कार्यप्रणाली',
+            title: 'AI कार्यप्रणाली (पूरे ऐप के लिए)',
             children: [
+              const Text('यही सुरक्षित मॉडल, API Keys और AI मोड केस, डाक, साक्षी, पेशी, पैरवी कार्य और मुख्य Pairvi AI में उपयोग होते हैं। किसी एक अनुरोध का मोड अलग चुन सकते हैं।'),
               OutlinedButton.icon(
                 key: const ValueKey('ai-mode-settings'),
                 onPressed: _busy ? null : () async {
@@ -424,6 +426,19 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
                 },
                 icon: const Icon(Icons.tune),
                 label: const Text('Single / Fallback / Combined'),
+              ),
+            ],
+          ),
+          _section(
+            title: 'दस्तावेज़ पहचान (OCR)',
+            children: [
+              const Text('ऑफलाइन हिन्दी OCR और Google Vision की सेटिंग केस तथा डाक में साझा है। AI मॉडल का चयन ऊपर से करें।'),
+              OutlinedButton.icon(
+                key: const ValueKey('ai-shared-ocr-settings'),
+                onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => const CloudOcrSettingsScreen())),
+                icon: const Icon(Icons.document_scanner_outlined),
+                label: const Text('OCR मॉडल और Vision API'),
               ),
             ],
           ),

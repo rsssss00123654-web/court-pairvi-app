@@ -15,6 +15,8 @@ import '../models/dak_record.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/cloud_vision_ocr.dart';
 import '../services/local_ocr.dart';
+import '../services/pairvi_ai_dispatch.dart';
+import 'ocr_session_access.dart';
 import '../services/dak_reminder_service.dart';
 import '../services/document_vault_storage.dart';
 import '../services/pairvi_ai.dart';
@@ -823,17 +825,6 @@ class _DakFormScreenState extends State<DakFormScreen> {
     });
     VaultPreviewFile? preview;
     try {
-      final String? key = useCloud ? await CloudVisionSettings.readKey() : null;
-      if (!mounted) return;
-      if (useCloud && key == null) {
-        dakMessage(context, 'Cloud OCR के लिए दस्तावेज़ पहचान सेटिंग में API Key सुरक्षित करें।');
-        return;
-      }
-      if (!useCloud && !await LocalOcrService.isReady()) {
-        if (mounted) dakMessage(context, 'पहले दस्तावेज़ पहचान सेटिंग में ऑफलाइन हिन्दी मॉडल तैयार करें। PDF का स्थानीय पाठ या स्वयं भरें विकल्प उपलब्ध है।');
-        return;
-      }
-      if (!mounted || _cancelOcr) return;
       preview = await AttachmentVaultService.instance.createPreview(
         vaultPath: path,
         originalFileName: name,
@@ -843,19 +834,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
           : null;
       if (!mounted || (type == 'pdf' && selectedPages == null) || _cancelOcr)
         return;
-      if (useCloud) {
-        final allow = await confirmDakAction(
-          context,
-          title: 'Google Vision OCR की अनुमति',
-          message:
-              '${type == 'pdf' ? 'PDF के पृष्ठ ${selectedPages!.join(', ')}' : 'इस चित्र के चुने हिस्से'} Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। मूल दस्तावेज़ इसी डाक के साथ सुरक्षित रहेगा।',
-          action: 'पहचान की अनुमति दें',
-        );
-        if (!allow || !mounted || _cancelOcr) return;
-      }
-      final OcrRecognitionSession session = useCloud
-        ? CloudOcrSession(apiKey: key!, isCancelled: () => !mounted || _cancelOcr)
-        : LocalOcrSession(isCancelled: () => !mounted || _cancelOcr);
+      final session = await OcrSessionAccess.authorize(
+        context, useCloud: useCloud,
+        cancelled: () => !mounted || _cancelOcr,
+        allowEmbeddedText: type == 'pdf',
+        sourceDescription: type == 'pdf'
+          ? 'PDF के पृष्ठ ${selectedPages!.join(', ')}' : 'इस चित्र का चुना हिस्सा',
+      );
       final draft = await OcrHelper.scanFile(
         preview.file,
         cloud: session,
@@ -1188,7 +1173,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
       for (final key in proposed.keys)
         if (previous(key).trim().isEmpty) key,
     };
-    final confirmed = await showDialog<bool>(
+    final aiInstruction = PairviAiDispatch.ocrReviewInstruction(sourceText);
+    String? confirmed;
+    do {
+    confirmed = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
@@ -1244,19 +1232,20 @@ class _DakFormScreenState extends State<DakFormScreen> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('रद्द'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('फॉर्म में भरें'),
-            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+            if (aiInstruction != null)
+              TextButton(key: const ValueKey('dak-ocr-ai-review'),
+                onPressed: () => Navigator.pop(ctx, 'ai'), child: const Text('AI से पाठ जाँचें')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'apply'), child: const Text('फॉर्म में भरें')),
           ],
         ),
       ),
     );
-    if (!mounted || confirmed != true) return;
+    if (confirmed == 'ai' && mounted && aiInstruction != null) {
+      if (await _requestAiDraft(const [], initialInstruction: aiInstruction)) return;
+    }
+    } while (mounted && confirmed == 'ai');
+    if (!mounted || confirmed != 'apply') return;
     // A reviewed page can establish only its category when its text is
     // unreadable. Applying Other must not depend on an extracted field.
     if (selected.isEmpty && category == _category) return;
@@ -1268,24 +1257,27 @@ class _DakFormScreenState extends State<DakFormScreen> {
     setState(() => _dirty = true);
   }
 
-  Future<void> _requestAiDraft(
-    List<PairviAiAttachment> initialAttachments,
-  ) async {
-    if (widget.record?.id == null && !widget.draftReview) {
+  Future<bool> _requestAiDraft(
+    List<PairviAiAttachment> initialAttachments, {
+    String initialInstruction = '',
+  }) async {
+    if (initialInstruction.isEmpty && widget.record?.id == null && !widget.draftReview) {
       await _openIntake(attachments: initialAttachments);
-      return;
+      return true;
     }
     final result = await requestPairviFormDraft(
       context,
       form: PairviAiForm.dak,
       initialAttachments: initialAttachments,
+      initialInstruction: initialInstruction,
+      preferAiReview: initialInstruction.isNotEmpty,
       currentValues: {
         for (final key in _category.fieldKeys) key: _fields[key]!.text,
         'dak_category': _category.name,
       },
       allowedFields: {...DakRecord.fieldLabels.keys, 'dak_category'},
     );
-    if (!mounted || result == null) return;
+    if (!mounted || result == null) return false;
     final values = {
       for (final field in result.selected.fields) field.key: field.value,
     };
@@ -1314,6 +1306,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
             field.key: result.sourceLabels[field.page]!,
       },
     );
+    return true;
   }
 
   Future<void> _ai() async {
