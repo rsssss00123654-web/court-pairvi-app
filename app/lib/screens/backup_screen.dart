@@ -15,6 +15,9 @@ import '../database/database_helper.dart';
 import '../utils/portable_backup_service.dart';
 import '../services/backup_restore_file_service.dart';
 import '../services/case_spreadsheet_import.dart';
+import '../models/officer_report_columns.dart';
+import '../services/officer_table_export.dart';
+import 'officer_report_column_picker.dart';
 import 'case_import_review_screen.dart';
 import 'package:flutter/foundation.dart';
 import '../utils/full_backup.dart';
@@ -163,6 +166,35 @@ class _BackupScreenState extends State<BackupScreen> {
       ], subject: 'कोर्ट पैरवी रजिस्टर बैकअप');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportSelectedTable({required bool xlsx}) async {
+    if(_busy)return;
+    setState(()=>_busy=true);
+    try{
+      final cases=await DatabaseHelper.instance.getAllCases();
+      if(!mounted)return;
+      if(cases.isEmpty){_snack('कोई केस उपलब्ध नहीं है।');return;}
+      final columns=await Navigator.of(context).push<Set<OfficerReportColumn>>(
+        MaterialPageRoute(builder:(_)=>OfficerReportColumnPicker(selected:OfficerReportColumns.defaults)));
+      if(!mounted||columns==null||columns.isEmpty)return;
+      final records=await OfficerReportRecord.load(cases:cases,columns:columns,
+        loadAccused:DatabaseHelper.instance.getAccused,
+        loadWitnesses:(id)=>DatabaseHelper.instance.getWitnesses(id));
+      final format=xlsx?'xlsx':'csv';
+      final bytes=xlsx?OfficerTableExport.xlsx(records,columns):OfficerTableExport.csv(records,columns);
+      final dir=await getApplicationDocumentsDirectory();
+      final file=File('${dir.path}/pairvi_selected_${AppConstants.todayYmd()}.$format');
+      await file.writeAsBytes(bytes,flush:true);
+      await DatabaseHelper.instance.recordAuditEvent(eventType:'report.exported',entityType:'report',
+        details:{'format':format,'case_count':cases.length,'columns':columns.map((c)=>c.name).toList()});
+      if(!mounted)return;
+      await Share.shareXFiles([XFile(file.path)],subject:'कोर्ट पैरवी रजिस्टर');
+    }catch(_){
+      _snack('चुनी हुई तालिका साझा नहीं हो सकी।');
+    }finally{
+      if(mounted)setState(()=>_busy=false);
     }
   }
 
@@ -784,7 +816,17 @@ class _BackupScreenState extends State<BackupScreen> {
                 FilledButton.icon(
                   onPressed: _busy ? null : _exportCsv,
                   icon: const Icon(Icons.download),
-                  label: const Text('CSV बनाएँ और साझा करें'),
+                  label: const Text('मूल Case CSV साझा करें'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _exportSelectedTable(xlsx: false),
+                  icon: const Icon(Icons.table_chart_outlined),
+                  label: const Text('चुने हुए कॉलम — CSV'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _exportSelectedTable(xlsx: true),
+                  icon: const Icon(Icons.table_view),
+                  label: const Text('चुने हुए कॉलम — Excel'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _importCsv,

@@ -1,7 +1,5 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:csv/csv.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
@@ -11,6 +9,7 @@ import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../utils/constants.dart';
 import '../models/officer_report_columns.dart';
+import '../services/officer_table_export.dart';
 import '../utils/officer_report_pdf.dart';
 import '../utils/secure_settings.dart';
 import 'officer_report_column_picker.dart';
@@ -94,14 +93,14 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
     }
   }
 
-  Future<void> _share(bool pdf) async {
-    if (_exporting || _selectedCases.isEmpty || (pdf && _columns.isEmpty)) return;
+  Future<void> _share(bool pdf, {bool xlsx = false}) async {
+    if (_exporting || _selectedCases.isEmpty || _columns.isEmpty) return;
     setState(() => _exporting = true);
     try {
       if (pdf) {
         await _previewPdf();
       } else {
-        await _exportExcelCsv();
+        await _exportExcelCsv(xlsx: xlsx);
       }
     } catch (_) {
       if (mounted)
@@ -154,55 +153,22 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
     return 'सूचना — $_activeTag';
   }
 
-  Future<void> _exportExcelCsv() async {
-    final list = _selectedCases;
-    if (list.isEmpty) return;
-    const headers = [
-      'क्र0स0',
-      'थाना',
-      'मु0अ0सं0',
-      'धारा',
-      'आरोप पत्र प्रेषित का दिनांक',
-      'मा0 न्यायालय में संज्ञान लेने का दिनांक',
-      'मा0 न्यायालय में आरोप तय होने का दिनांक',
-      'मुख्य परीक्षा',
-      'प्रति परीक्षा',
-      'पुनः परीक्षा',
-      'शेष गवाह',
-      'अग्रिम कार्यवाही',
-      'अग्रिम तिथि',
-    ];
-    final rows = <List<dynamic>>[headers];
-    for (int i = 0; i < list.length; i++) {
-      final c = list[i];
-      rows.add([
-        i + 1,
-        c.thana,
-        c.crimeNo,
-        c.sections,
-        AppConstants.formatDisplayDate(c.chargesheetDate),
-        AppConstants.formatDisplayDate(c.cognizanceDate),
-        AppConstants.formatDisplayDate(c.chargeFrameDate),
-        c.chiefExam,
-        c.crossExam,
-        c.reExam,
-        c.remainingWitnesses,
-        c.nextAction.isNotEmpty ? c.nextAction : c.caseStage,
-        AppConstants.formatDisplayDate(c.nextDate),
-      ]);
-    }
-    await DatabaseHelper.instance.recordAuditEvent(
-      eventType: 'report.exported',
-      entityType: 'report',
-      details: {'format': 'csv', 'case_count': list.length},
-    );
-    final csvText = '\uFEFF${const ListToCsvConverter().convert(rows)}';
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File(
-      '${dir.path}/adhikari_suchna_${AppConstants.todayYmd()}.csv',
-    );
-    await file.writeAsString(csvText, encoding: utf8);
-    await Share.shareXFiles([XFile(file.path)], subject: _reportHeading);
+  Future<void> _exportExcelCsv({bool xlsx = false}) async {
+    final list=List<CaseModel>.of(_selectedCases);
+    final columns=Set<OfficerReportColumn>.of(_columns);
+    if(list.isEmpty||columns.isEmpty)return;
+    final records=await OfficerReportRecord.load(cases:list,columns:columns,
+      loadAccused:DatabaseHelper.instance.getAccused,
+      loadWitnesses:(id)=>DatabaseHelper.instance.getWitnesses(id));
+    final format=xlsx?'xlsx':'csv';
+    final bytes=xlsx?OfficerTableExport.xlsx(records,columns):OfficerTableExport.csv(records,columns);
+    final dir=await getApplicationDocumentsDirectory();
+    final file=File('${dir.path}/adhikari_suchna_${AppConstants.todayYmd()}.$format');
+    await file.writeAsBytes(bytes,flush:true);
+    await DatabaseHelper.instance.recordAuditEvent(eventType:'report.exported',entityType:'report',
+      details:{'format':format,'case_count':list.length,'columns':columns.map((c)=>c.name).toList()});
+    if(!mounted)return;
+    await Share.shareXFiles([XFile(file.path)],subject:_reportHeading);
   }
 
   Future<void> _previewPdf() async {
@@ -302,7 +268,7 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'मुकदमे और PDF के कॉलम चुनें। PDF देखकर ही साझा करें।',
+                  'मुकदमे और PDF, CSV या Excel के कॉलम चुनें। PDF देखकर ही साझा करें।',
                 ),
                 const SizedBox(height: 16),
                 Align(
@@ -314,11 +280,11 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
                     label: const Text('चुनी हुई जानकारी'),
                   ),
                 ),
-                Text('PDF: ${_columns.length} / ${OfficerReportColumn.values.length} कॉलम चुने हैं'),
+                Text('PDF / CSV / Excel: ${_columns.length} / ${OfficerReportColumn.values.length} कॉलम चुने हैं'),
                 if (_columnLoadFailed)
                   const Text('पिछला चयन नहीं खुला। चुनी हुई जानकारी से कॉलम दोबारा चुनें।'),
                 if (_columns.isEmpty)
-                  const Text('PDF बनाने के लिए कम से कम एक कॉलम चुनें।'),
+                  const Text('रिपोर्ट बनाने के लिए कम से कम एक कॉलम चुनें।'),
                 const SizedBox(height: 8),
                 AppChoiceField<String>(
                   id: 'report-category',
@@ -364,11 +330,15 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('report-share-csv'),
-                      onPressed: _exporting || _selectedCases.isEmpty
-                          ? null
-                          : () => _share(false),
+                      onPressed: !_canPdf ? null : () => _share(false),
                       icon: const Icon(Icons.table_chart_outlined),
                       label: const Text('CSV साझा करें'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('report-share-xlsx'),
+                      onPressed: _canPdf ? () => _share(false, xlsx: true) : null,
+                      icon: const Icon(Icons.table_view),
+                      label: const Text('Excel साझा करें'),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('report-preview-pdf'),
@@ -378,7 +348,7 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
                     ),
                   ],
                 ),
-                const Text('कॉलम चयन केवल PDF के लिए है। CSV पुराने निर्धारित प्रारूप में बनेगी।'),
+                const Text('तीनों रिपोर्ट में केवल चुने हुए कॉलम शामिल होंगे।'),
                 if (_exporting) const LinearProgressIndicator(),
                 const SizedBox(height: 12),
               ],

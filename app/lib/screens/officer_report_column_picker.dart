@@ -20,9 +20,9 @@ class _OfficerReportColumnPickerState extends State<OfficerReportColumnPicker> {
       key: const ValueKey('report-column-list'),
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('PDF में भेजने वाले कॉलम चुनें। सभी जानकारी भेजने के लिए सभी चुनें।'),
+        const Text('PDF, CSV और Excel में भेजने वाले कॉलम चुनें। सभी जानकारी भेजने के लिए सभी चुनें।'),
         const SizedBox(height: 8),
-        const Text('पुराने रिकॉर्ड में नाम के साथ संबंध या पता एक ही दर्ज पहचान में हो सकता है। साझा करने से पहले PDF देखें। फोटो और संलग्न दस्तावेज़ शामिल नहीं होंगे।'),
+        const Text('पुराने रिकॉर्ड में नाम के साथ संबंध या पता एक ही दर्ज पहचान में हो सकता है। साझा करने से पहले चयन जाँचें। फोटो और संलग्न दस्तावेज़ शामिल नहीं होंगे।'),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
           OutlinedButton(
