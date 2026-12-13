@@ -317,7 +317,7 @@ class DakOcrParser {
     }.toList()..sort((a, b) => b.length.compareTo(a.length));
     return RegExp(
       '(^|[\\n\\r,;।])[ \\t]*('
-      '${aliases.map(RegExp.escape).join('|')}'
+      '${aliases.map((label) => RegExp.escape(label).replaceAll(' ', r'[ \t]+')).join('|')}'
       r')(?=[ \t]|[:：–-])[ \t]*(?:[:：–-][ \t]*)?',
       caseSensitive: false,
       multiLine: true,

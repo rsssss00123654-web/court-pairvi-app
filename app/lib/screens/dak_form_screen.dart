@@ -425,6 +425,88 @@ class _DakFormScreenState extends State<DakFormScreen> {
     }
   }
 
+  /// Names and addresses are suggested only from the explicitly linked case.
+  /// Never copy unrelated persons or alter the main case.
+  Future<void> _suggestLinkedField(String key) async {
+    final id = _caseId;
+    if (_busy || id == null || !_category.fieldKeys.contains(key)) return;
+    final category = _category;
+    try {
+      final db = DatabaseHelper.instance;
+      final item = await db.getCaseById(id);
+      if (!mounted || _caseId != id || _category != category) return;
+      if (item == null || item.archivedAtUtc != null) {
+        dakMessage(context, 'जुड़ा सक्रिय मुकदमा उपलब्ध नहीं है।');
+        return;
+      }
+      final values = <String>{};
+      switch (key) {
+        case 'case_no': values.add(item.mukadmaNo); break;
+        case 'crime_no': values.add(DakIdentity.caseCrime(item)); break;
+        case 'sections': values.add(item.sections); break;
+        case 'parties': values.add(item.parties); break;
+        case 'accused_name':
+          values.addAll((await db.getAccused(id)).map((p) => p.name));
+          break;
+        case 'recipient_name':
+          if (category == DakCategory.witnessSummons) {
+            values.addAll((await db.getWitnesses(id)).where((p) => !p.isArchived).map((p) => p.name));
+          }
+          break;
+        case 'father_name':
+        case 'address':
+          if (category == DakCategory.witnessSummons) {
+            final name = DakIdentity.text(_fields['recipient_name']!.text);
+            final witnesses = (await db.getWitnesses(id)).where((p) =>
+              !p.isArchived && name.isNotEmpty && DakIdentity.text(p.name) == name).toList();
+            if (witnesses.length == 1) {
+              final details = witnesses.single.details;
+              if (key == 'father_name') {
+                final relation = details.relationship.trim().toLowerCase();
+                if (const {'पिता','father','पुत्र','पुत्री','s/o','d/o'}.contains(relation))
+                  values.add(details.relativeName);
+              } else {
+                values.add([details.residence,
+                  if (details.policeStation.isNotEmpty) 'थाना ${details.policeStation}',
+                  if (details.district.isNotEmpty) 'जनपद ${details.district}']
+                  .where((v) => v.trim().isNotEmpty).join(', '));
+              }
+            }
+          }
+          break;
+        default: return;
+      }
+      if (!mounted || _caseId != id || _category != category) return;
+      final options = values.where((v) => v.trim().isNotEmpty && v.length <= 2000).toList();
+      if (options.isEmpty) {
+        dakMessage(context,'जुड़े मुकदमे में इस जानकारी का स्पष्ट सुझाव नहीं है। मूल से स्वयं भरें।');
+        return;
+      }
+      final selected = await showDialog<String>(context:context, builder:(ctx) => SimpleDialog(
+        title: Text('जुड़े मुकदमे से ${DakRecord.fieldLabels[key]} चुनें'),
+        children: [
+          Padding(padding:const EdgeInsets.all(12),
+            child:Text('${item.mukadmaNo} • थाना ${item.thana}\nमूल डाक से मिलान करें।')),
+          for(final option in options)
+            SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,option), child:Text(option)),
+        ],
+      ));
+      if (!mounted || selected == null || _caseId != id || _category != category) return;
+      final old = _fields[key]!.text;
+      if (old.isNotEmpty && old != selected &&
+          !await confirmDakAction(context,title:'मौजूदा मान बदलें?',
+            message:'पहले: $old\nसुझाव: $selected',action:'बदलें')) return;
+      if (mounted && _caseId == id && _category == category) _fields[key]!.text = selected;
+    } catch (_) {
+      if(mounted) dakMessage(context,'मुकदमे के सुझाव नहीं मिले। डाक स्वयं भर सकते हैं।');
+    }
+  }
+
+  bool _canSuggestLinked(String key) => _caseId != null &&
+    (const {'case_no','crime_no','sections','parties','accused_name'}.contains(key) ||
+      _category == DakCategory.witnessSummons &&
+      const {'recipient_name','father_name','address'}.contains(key));
+
   Future<void> _pickCase() async {
     final result = await Navigator.of(context).push<CaseModel>(
       MaterialPageRoute(builder: (_) => _DakCasePicker(dak: _draftRecord())),
@@ -1651,7 +1733,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
                               ? IconButton(tooltip: 'पहले से दर्ज न्यायालय',
                                   onPressed: _busy ? null : _suggestCourt,
                                   icon: const Icon(Icons.list_alt))
-                              : null,
+                              : _canSuggestLinked(key)
+                                ? IconButton(tooltip:'जुड़े मुकदमे से सुझाव',
+                                    onPressed: _busy ? null : () => _suggestLinkedField(key),
+                                    icon: const Icon(Icons.list_alt))
+                                : null,
                           ),
                           maxLength:
                               key.contains('address') ||
