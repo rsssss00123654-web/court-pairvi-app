@@ -37,6 +37,31 @@ PairviAiPlan _decode(
 
 void main() {
   group('synthetic correspondence OCR fixtures', () {
+    test('verification and summons preserve distinct roles and dates', () {
+      final verification = DakOcrParser.parse(
+        'जमानत सत्यापन\nअभियुक्त: राम\nजमानतदार: मोहन\nपता: ग्राम उदाहरण',
+      );
+      expect(verification.category, DakCategory.suretyVerification);
+      expect(verification.fields['address'], 'ग्राम उदाहरण');
+      expect(verification.fields['surety_name'], 'मोहन');
+      final summons = DakOcrParser.parse(
+        'साक्षी सम्मन\nअभियुक्त: राम\nसाक्षी: श्याम\nपेशी तिथि: १५/०२/२०२७',
+      );
+      expect(summons.fields['accused_name'], 'राम');
+      expect(summons.fields['recipient_name'], 'श्याम');
+      expect(summons.fields['next_date'], '2027-02-15');
+    });
+
+    test('173(4) accepts an unprefixed heading and separate addresses', () {
+      final letter = DakOcrParser.parse(
+        '१७३(४) प्रार्थना पत्र\nप्रार्थी: उदाहरण\nप्रार्थी का पता: ग्राम अ\n'
+        'विपक्षीगण के नाम: प्रथम, द्वितीय\nविपक्षीगण के पते: ग्राम ब, ग्राम स',
+      );
+      expect(letter.category, DakCategory.application1734);
+      expect(letter.fields['address'], 'ग्राम अ');
+      expect(letter.fields['opponent_address'], 'ग्राम ब, ग्राम स');
+    });
+
     test('all category headings resolve independently', () {
       for (final category in DakCategory.values) {
         final result = DakOcrParser.parse(category.label);

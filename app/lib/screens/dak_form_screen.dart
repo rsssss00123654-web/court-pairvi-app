@@ -80,6 +80,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
   final _staged = <AttachmentItem>[];
   final _recovered = <String>{};
   List<DakAttachment> _existing = [];
+  bool _loadingFiles = false, _filesFailed = false;
+  bool get _filesBlocked => _busy || _loadingFiles || _filesFailed;
   late DakCategory _category;
   late DakStatus _status;
   late String _receivedDate;
@@ -130,15 +132,18 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _loadAttachments() async {
+    if (_loadingFiles) return;
+    setState(() {
+      _loadingFiles = true;
+      _filesFailed = false;
+    });
     try {
       final files = await _persistence.attachments(widget.record!.id!);
       if (mounted) setState(() => _existing = files);
     } catch (_) {
-      if (mounted)
-        dakMessage(
-          context,
-          'पुराने दस्तावेज़ नहीं पढ़े जा सके। मूल फ़ाइलें सुरक्षित हैं।',
-        );
+      if (mounted) setState(() => _filesFailed = true);
+    } finally {
+      if (mounted) setState(() => _loadingFiles = false);
     }
   }
 
@@ -180,11 +185,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
           return;
       }
       setState(() => _busy = true);
-      for (final file in _staged) {
+      for (final file in _staged.toList()) {
         if (!_recovered.contains(file.vaultId)) {
           await DatabaseHelper.instance.discardPendingVaultAttachment(
             file.vaultId!,
           );
+          _staged.remove(file);
         }
       }
       _staged.clear();
@@ -322,7 +328,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _attach({bool camera = false}) async {
-    if (_busy || _committed) return;
+    if (_filesBlocked || _committed) return;
     if (_staged.length + _existing.length >= 20) {
       dakMessage(context, 'एक डाक में अधिकतम 20 दस्तावेज़ जोड़ें।');
       return;
@@ -426,6 +432,15 @@ class _DakFormScreenState extends State<DakFormScreen> {
     if (_busy || _committed) return;
     setState(() => _busy = true);
     try {
+      final confirmed = await confirmDakAction(
+        context,
+        title: 'दस्तावेज़ हटाएँ?',
+        message: _recovered.contains(file.vaultId)
+            ? '${file.fileName} इस फॉर्म से हटेगा। इसे बाद में वापस जोड़ सकते हैं।'
+            : '${file.fileName} की अस्थायी प्रति इस फॉर्म से हट जाएगी।',
+        action: 'हटाएँ',
+      );
+      if (!mounted || !confirmed) return;
       if (!_recovered.contains(file.vaultId)) {
         await DatabaseHelper.instance.discardPendingVaultAttachment(
           file.vaultId!,
@@ -473,7 +488,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _recoverPending() async {
-    if (_busy || _committed) return;
+    if (_filesBlocked || _committed) return;
+    final remaining = 20 - _existing.length - _staged.length;
+    if (remaining <= 0) {
+      dakMessage(context, 'एक डाक में अधिकतम 20 दस्तावेज़ जोड़ें।');
+      return;
+    }
     setState(() => _busy = true);
     try {
       // The external Android camera may outlive the activity. Encrypt recovered
@@ -529,6 +549,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     const Text(
                       'पहले से सुरक्षित अधूरे दस्तावेज़ों में केवल इस डाक की फ़ाइलें चुनें। छोड़ी गई फ़ाइलें वापस जोड़ने के लिए उपलब्ध रहेंगी।',
                     ),
+                    Text('चुने दस्तावेज़: ${selected.length} / $remaining'),
                     for (var index = 0; index < pending.length; index++)
                       CheckboxListTile(
                         value: selected.contains(index),
@@ -934,9 +955,16 @@ class _DakFormScreenState extends State<DakFormScreen> {
       for (final entry in values.entries)
         if (category.fieldKeys.contains(entry.key)) entry.key: entry.value,
     };
+    // Accepting a hearing date clears the common deadline. Show both kinds
+    // of existing dates and require an explicit choice before replacing one.
+    String previous(String key) {
+      final value = _fields[key]!.text;
+      return key == 'next_date' && value.isEmpty ? _deadline.text : value;
+    }
+
     final selected = {
       for (final key in proposed.keys)
-        if (_fields[key]!.text.trim().isEmpty) key,
+        if (previous(key).trim().isEmpty) key,
     };
     final confirmed = await showDialog<bool>(
       context: context,
@@ -979,7 +1007,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                         '${DakRecord.fieldLabels[entry.key]}: ${entry.value}',
                       ),
                       subtitle: Text(
-                        '${_fields[entry.key]!.text.isEmpty ? '' : 'पहले: ${_fields[entry.key]!.text}\n'}'
+                        '${previous(entry.key).isEmpty ? '' : 'पहले: ${previous(entry.key)}\n'}'
                         '${evidence[entry.key] == null ? '' : 'स्रोत: ${evidence[entry.key]}'}',
                       ),
                     ),
@@ -1000,7 +1028,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         ),
       ),
     );
-    if (!mounted || confirmed != true) return;
+    if (!mounted || confirmed != true || selected.isEmpty) return;
     await _categoryChanged(category);
     if (!mounted || _category != category) return;
     for (final key in selected) {
@@ -1492,19 +1520,29 @@ class _DakFormScreenState extends State<DakFormScreen> {
             const Text(
               'फ़ोटो या PDF पहले जोड़ें। पहचान के लिए हर फ़ाइल पर OCR चुनें; फॉर्म की समीक्षा के बाद सुरक्षित करें।',
             ),
+            if (_loadingFiles) const LinearProgressIndicator(),
+            if (_filesFailed)
+              TextButton.icon(
+                key: const ValueKey('dak-retry-files'),
+                icon: const Icon(Icons.refresh),
+                onPressed: _busy ? null : _loadAttachments,
+                label: const Text('पुराने दस्तावेज़ नहीं खुले। दोबारा पढ़ें'),
+              ),
+            if (!_loadingFiles && !_filesFailed)
+              Text('जुड़े दस्तावेज़: ${_existing.length + _staged.length} / 20'),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
                 OutlinedButton.icon(
                   key: const ValueKey('dak-camera'),
-                  onPressed: _busy ? null : () => _attach(camera: true),
+                  onPressed: _filesBlocked ? null : () => _attach(camera: true),
                   icon: const Icon(Icons.camera_alt),
                   label: const Text('कैमरा'),
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('dak-attach'),
-                  onPressed: _busy ? null : _attach,
+                  onPressed: _filesBlocked ? null : _attach,
                   icon: const Icon(Icons.attach_file),
                   label: const Text('फ़ोटो / PDF जोड़ें'),
                 ),
@@ -1519,7 +1557,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   child: const Text('OCR सेटिंग्स'),
                 ),
                 TextButton(
-                  onPressed: _busy ? null : _recoverPending,
+                  onPressed: _filesBlocked ? null : _recoverPending,
                   child: const Text('अधूरे दस्तावेज़ वापस जोड़ें'),
                 ),
               ],

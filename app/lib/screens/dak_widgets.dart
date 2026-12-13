@@ -148,7 +148,7 @@ class DakRecordTile extends StatelessWidget {
       title: Text('${record.serialNumber} • ${record.title}'),
       subtitle: Text(
         '${record.category.label}\n${record.status.label} • प्राप्त ${AppConstants.formatDisplayDate(record.receivedDate)}'
-        '${record.effectiveDueDate.isEmpty ? '' : '\nपेशी ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'}',
+        '${record.effectiveDueDate.isEmpty ? '' : '\n${record.value('next_date').isEmpty ? 'नियत तिथि' : 'पेशी'} ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'}',
       ),
       onTap: onTap,
       trailing: const Icon(Icons.chevron_right),

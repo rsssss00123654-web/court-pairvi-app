@@ -193,6 +193,7 @@ void main() {
       DakCategory.suretyVerification: {
         'accused_name': 'नमूना अभियुक्त',
         'surety_name': 'नमूना जमानतदार',
+        'address': 'नमूना पता',
       },
       DakCategory.anticipatoryBail: {
         'applicant_name': 'नमूना आवेदक',

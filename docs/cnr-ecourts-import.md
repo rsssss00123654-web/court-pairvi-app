@@ -7,3 +7,10 @@
 - Registration Date is extracted only from Case Details and offered in the review as a mapping to the existing cognizance date (अधिक विवरण). Registration is not proof of cognizance; the review explicitly warns the operator to verify the court record and deselect if different. A new untouched empty field may be preselected; saved, restored, or changed/cleared dates require explicit selection. Missing, invalid or ambiguous registration dates are omitted, never substituted with filing or hearing dates. No database migration or extra stored date.
 - Original spelling is retained; names, legal sections, and custody must be verified. No witness or custody information is inferred. Existing form defaults remain unchanged. Case history and free-text stage are not automatically inserted into the hearing history/stage dropdown.
 - Synthetic parser/date tests; no real court records in repository. Before release, verify official-site terms/permission for integration, Android WebView compatibility, actual CAPTCHA and English result extraction, dates and existing-case editing on device. Manual form entry remains available.
+
+## Repeated-section import fix
+
+- A result can contain repeated non-imported history/order sections. They are boundaries only; none of their dates, names or values are read into the form.
+- Ignore empty duplicate headings and token-identical repetitions of import sections, including identical Case Details. Reject conflicting repeated import sections (including different registration details), and mismatched or ambiguous CNRs. Do not concatenate conflicting section contents.
+- Support colon-separated values and labels wrapped into up to four tokens; never use the next recognized field label as a missing value. The CNR remains an exact 16-character match, optionally followed by the standard note in parentheses.
+- The new tests are synthetic reproductions of possible visible-text layouts, not a captured live DOM. The reported error is explained by the old global duplicate-heading rejection, but the actual repeated heading on the device is not yet known. Re-test the same case on Android; no real court record or CNR is committed.

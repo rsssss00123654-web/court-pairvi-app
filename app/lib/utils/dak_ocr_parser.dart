@@ -106,7 +106,7 @@ class DakOcrParser {
       final standalone =
           DakCategory.values.any((category) => value == category.label) ||
           RegExp(
-            r'^(?:आत्मसमर्पण\s*सूचना|सूचना\s*आत्मसमर्पण|प्रार्थना\s*पत्र\s*आत्मसमर्पण|आत्मसमर्पण\s*आवेदन|साक्षी\s*सम्?मन|सम्?मन\s*साक्षी|मीडिएशन\s*सेन्टर|मध्यस्थता\s*(?:केन्द्र|केंद्र)\s*(?:नोटिस)?|वाहन\s*रिलीज\s*आदेश|जमानतदार\s*सत्यापन|अग्रिम\s*जमानत|surrender\s+(?:notice|application)|witness\s+summons|vehicle\s+release\s+order)$',
+            r'^(?:आत्मसमर्पण\s*सूचना|सूचना\s*आत्मसमर्पण|प्रार्थना\s*पत्र\s*आत्मसमर्पण|आत्मसमर्पण\s*आवेदन|साक्षी\s*सम्?मन|सम्?मन\s*साक्षी|मीडिएशन\s*सेन्टर|मध्यस्थता\s*(?:केन्द्र|केंद्र)\s*(?:नोटिस)?|वाहन\s*रिलीज\s*आदेश|जमानत(?:दार)?\s*सत्यापन|अग्रिम\s*जमानत|surrender\s+(?:notice|application)|witness\s+summons|vehicle\s+release\s+order)$',
             caseSensitive: false,
           ).hasMatch(value);
       if (standalone && ++headings > 1) return true;
@@ -146,7 +146,7 @@ class DakOcrParser {
     )) {
       result.add(DakCategory.mediation);
     }
-    if (matches(r'(?:जमानतदार\s*(?:का\s*)?सत्यापन|surety\s+verification)')) {
+    if (matches(r'(?:जमानत(?:दार)?\s*(?:का\s*)?सत्यापन|surety\s+verification)')) {
       result.add(DakCategory.suretyVerification);
     }
     if (matches(
@@ -157,7 +157,7 @@ class DakOcrParser {
     if (matches(r'(?:अग्रिम\s*जमानत|anticipatory\s+bail)')) {
       result.add(DakCategory.anticipatoryBail);
     }
-    if (matches(r'(?:धारा|section)\s*173\s*\(\s*4\s*\)') &&
+    if (matches(r'(?:^\s*|(?:धारा|section)\s*)173\s*\(\s*4\s*\)') &&
         matches(r'(?:प्रार्थना\s*पत्र|आवेदन|application)')) {
       result.add(DakCategory.application1734);
     }
@@ -197,6 +197,16 @@ class DakOcrParser {
     'आवेदक का नाम': 'applicant_name',
     'प्रार्थी का नाम': 'applicant_name',
     'आवेदक': 'applicant_name',
+    'प्रार्थी': 'applicant_name',
+    'प्रार्थी का पता': 'address',
+    'आवेदक का पता': 'address',
+    'विपक्षीगण के नाम': 'opponent_name',
+    'विपक्षीगण के पते': 'opponent_address',
+    'अभियुक्त': 'accused_name',
+    'जमानतदार': 'surety_name',
+    'प्रतिभू': 'surety_name',
+    'साक्षी': 'recipient_name',
+    'गवाह': 'recipient_name',
     'applicant name': 'applicant_name',
     'न्यायालय का नाम': 'court_name',
     'न्यायालय': 'court_name',
@@ -206,6 +216,10 @@ class DakOcrParser {
     'पेशी दिनांक': 'next_date',
     'पेशी की तारीख': 'next_date',
     'अग्रिम तिथि': 'next_date',
+    'पेशी तिथि': 'next_date',
+    'अग्रिम तारीख': 'next_date',
+    'अगली सुनवाई': 'next_date',
+    'hearing date': 'next_date',
     'अगली पेशी': 'next_date',
     'अगली तारीख': 'next_date',
     'next date': 'next_date',
@@ -338,6 +352,8 @@ class DakOcrParser {
               .firstOrNull
               ?.key;
       if (key == null || !allowed.contains(key)) continue;
+      if ((label == 'प्रार्थी का पता' || label == 'आवेदक का पता') &&
+          chosen != DakCategory.application1734) continue;
       final value = _normalize(key, match.group(2)!);
       if (value == null || (key == 'next_date' &&
           !hasHearingDateRole(line, expectedDate: value))) continue;

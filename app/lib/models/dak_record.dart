@@ -35,6 +35,8 @@ enum DakCategory {
       'next_date',
     ],
     surrenderNotice => const [
+      'accused_name',
+      'surety_name',
       'crime_no',
       'sections',
       'applicant_name',
@@ -50,6 +52,7 @@ enum DakCategory {
       'next_date',
     ],
     suretyVerification => const [
+      'address',
       'crime_no',
       'sections',
       'court_name',
@@ -58,6 +61,8 @@ enum DakCategory {
       'next_date',
     ],
     witnessSummons => const [
+      'accused_name',
+      'surety_name',
       'court_name',
       'case_no',
       'crime_no',
@@ -171,6 +176,10 @@ class DakRecord {
       'parties',
       'accused_name',
       'vehicle_no',
+      'surety_name',
+      'appeal_no',
+      'case_no',
+      'crime_no',
     ]) {
       final value = fields[key]?.trim() ?? '';
       if (value.isNotEmpty) return value;

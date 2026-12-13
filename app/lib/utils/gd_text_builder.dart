@@ -51,6 +51,8 @@ class GdTextBuilder {
         add('आवेदक', 'applicant_name');
       case DakCategory.surrenderNotice:
         parts.add('सूचना आत्मसमर्पण');
+        add('अभियुक्त', 'accused_name');
+        add('जमानतदार', 'surety_name');
         courtAndCase();
         add('आवेदक', 'applicant_name');
       case DakCategory.highCourt:
@@ -69,9 +71,12 @@ class GdTextBuilder {
         courtAndCase();
         add('अभियुक्त', 'accused_name');
         add('जमानतदार', 'surety_name');
+        add('पता', 'address');
       case DakCategory.witnessSummons:
         parts.add('साक्षी सम्मन');
         courtAndCase(caseNumber: true);
+        add('अभियुक्त', 'accused_name');
+        add('जमानतदार', 'surety_name');
         add('पक्षकार', 'parties');
         add('साक्षी', 'recipient_name');
         add('पिता:', 'father_name');

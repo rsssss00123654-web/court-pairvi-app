@@ -37,6 +37,7 @@ class _DakScreenState extends State<DakScreen> {
   String? _from, _to, _due;
   bool _busy = true, _failed = false, _more = false, _exporting = false;
   int _request = 0;
+  bool _openOnly = false;
   bool _openingGd = false;
 
   @override
@@ -52,9 +53,31 @@ class _DakScreenState extends State<DakScreen> {
     super.dispose();
   }
 
+  // Dashboard counts cover the entire register, independent of old filters.
+  void _showSummary({
+    bool receivedToday = false,
+    bool dueToday = false,
+    bool openOnly = false,
+    DakStatus? status,
+  }) {
+    final today = AppConstants.todayYmd();
+    _search.clear();
+    _category = null;
+    _status = status;
+    _openOnly = openOnly;
+    _from = _to = receivedToday ? today : null;
+    _due = dueToday ? today : null;
+    _load();
+  }
+
   Future<void> _load({bool append = false}) async {
+    _debounce?.cancel();
     final request = ++_request;
     setState(() {
+      if (!append) {
+        _records = [];
+        _more = false;
+      }
       _busy = true;
       _failed = false;
     });
@@ -65,6 +88,7 @@ class _DakScreenState extends State<DakScreen> {
           query: _search.text,
           category: _category,
           status: _status,
+          openOnly: _openOnly,
           receivedFrom: _from,
           receivedTo: _to,
           dueDate: _due,
@@ -158,6 +182,7 @@ class _DakScreenState extends State<DakScreen> {
     final query = _search.text;
     final category = _category;
     final status = _status;
+    final openOnly = _openOnly;
     final from = _from;
     final to = _to;
     final due = _due;
@@ -179,6 +204,7 @@ class _DakScreenState extends State<DakScreen> {
           query: query,
           category: category,
           status: status,
+          openOnly: openOnly,
           receivedFrom: from,
           receivedTo: to,
           dueDate: due,
@@ -246,23 +272,15 @@ class _DakScreenState extends State<DakScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                _metric('आज प्राप्त', summary.receivedToday, () {
-                  setState(() {
-                    _from = _to = AppConstants.todayYmd();
-                    _due = null;
-                  });
-                  _load();
-                }),
-                _metric('लंबित / प्राप्त', summary.pending, null),
-                _metric('आज पेशी', summary.dueToday, () {
-                  setState(() => _due = AppConstants.todayYmd());
-                  _load();
-                }),
-                _metric('निस्तारित', summary.disposed, () {
-                  setState(() => _status = DakStatus.disposed);
-                  _load();
-                }),
-                _metric('कुल डाक', summary.total, null),
+                _metric('आज प्राप्त', summary.receivedToday,
+                    () => _showSummary(receivedToday: true)),
+                _metric('लंबित / प्राप्त', summary.pending,
+                    () => _showSummary(openOnly: true)),
+                _metric('आज पेशी', summary.dueToday,
+                    () => _showSummary(dueToday: true, openOnly: true)),
+                _metric('निस्तारित', summary.disposed,
+                    () => _showSummary(status: DakStatus.disposed)),
+                _metric('कुल डाक', summary.total, () => _showSummary()),
               ],
             ),
           const SizedBox(height: 12),
@@ -299,6 +317,13 @@ class _DakScreenState extends State<DakScreen> {
             ),
             onChanged: (_) {
               _debounce?.cancel();
+              ++_request;
+              setState(() {
+                _busy = true;
+                _failed = false;
+                _records = [];
+                _more = false;
+              });
               _debounce = Timer(
                 const Duration(milliseconds: 300),
                 () => _load(),
@@ -307,6 +332,7 @@ class _DakScreenState extends State<DakScreen> {
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<DakCategory?>(
+            key: ValueKey(_category),
             value: _category,
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'श्रेणी'),
@@ -328,17 +354,23 @@ class _DakScreenState extends State<DakScreen> {
             },
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField<DakStatus?>(
-            value: _status,
+          DropdownButtonFormField<String>(
+            key: ValueKey((_status, _openOnly)),
+            value: _openOnly ? 'open' : _status?.name ?? 'all',
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'स्थिति'),
             items: [
-              const DropdownMenuItem(value: null, child: Text('सभी स्थितियाँ')),
+              const DropdownMenuItem(value: 'all', child: Text('सभी स्थितियाँ')),
+              const DropdownMenuItem(value: 'open', child: Text('केवल लंबित / प्राप्त')),
               for (final status in DakStatus.values)
-                DropdownMenuItem(value: status, child: Text(status.label)),
+                DropdownMenuItem(value: status.name, child: Text(status.label)),
             ],
             onChanged: (value) {
-              setState(() => _status = value);
+              if (value == null) return;
+              _openOnly = value == 'open';
+              _status = _openOnly || value == 'all'
+                  ? null
+                  : DakStatus.values.byName(value);
               _load();
             },
           ),
@@ -363,6 +395,16 @@ class _DakScreenState extends State<DakScreen> {
                       : 'तक: ${AppConstants.formatDisplayDate(_to!)}',
                 ),
               ),
+              if (_due == null)
+                OutlinedButton(
+                  onPressed: () async {
+                    final date = await pickDakDate(context, '');
+                    if (!mounted || date == null) return;
+                    _due = date;
+                    _load();
+                  },
+                  child: const Text('पेशी / नियत तिथि'),
+                ),
               if (_due != null)
                 Chip(
                   label: Text('पेशी: ${AppConstants.formatDisplayDate(_due!)}'),
@@ -372,18 +414,7 @@ class _DakScreenState extends State<DakScreen> {
                   },
                 ),
               TextButton(
-                onPressed: () {
-                  _search.clear();
-                  _debounce?.cancel();
-                  setState(() {
-                    _category = null;
-                    _status = null;
-                    _from = null;
-                    _to = null;
-                    _due = null;
-                  });
-                  _load();
-                },
+                onPressed: () => _showSummary(),
                 child: const Text('फिल्टर हटाएँ'),
               ),
             ],
@@ -413,8 +444,9 @@ class _DakScreenState extends State<DakScreen> {
                 'इस सूची में डाक नहीं है। नई डाक जोड़ें या फिल्टर बदलें।',
               ),
             ),
-          for (final item in _records)
-            DakRecordTile(record: item, onTap: () => _open(item)),
+          if (!_failed)
+            for (final item in _records)
+              DakRecordTile(record: item, onTap: () => _open(item)),
           if (_more && !_failed)
             TextButton(
               onPressed: _busy ? null : () => _load(append: true),

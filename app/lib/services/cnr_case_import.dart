@@ -68,16 +68,85 @@ class CnrCaseImport {
       value.isNotEmpty && value.length <= max &&
       !const {'null', 'nil', 'n/a', 'na', 'not available', '-', '--'}.contains(_key(value));
 
-  static const _headings = {
+  // Only these six sections contain importable data. Other headings are
+  // boundaries, not result identities; courts can render several history or
+  // order tables, sometimes with identical headings.
+  static const _importHeadings = {
     'case details', 'case status', 'petitioner and advocate',
-    'respondent and advocate', 'acts', 'fir details', 'case history',
-    'orders', 'order(s)', 'judgment', 'judgements', 'transfer details',
-    'case transfer details', 'interim orders', 'final orders',
-    'case transfer', 'process details', 'ia details',
+    'respondent and advocate', 'acts', 'fir details',
   };
 
-  /// The browser supplies visible text only, with table cells separated by tabs
-  /// and rows by newlines. Sections prevent FIR/registration/history mix-ups.
+  static const _otherHeadings = {
+    'case history', 'orders', 'order(s)', 'judgment', 'judgments',
+    'judgement', 'judgements', 'transfer details', 'case transfer details',
+    'interim orders', 'final orders', 'case transfer', 'process details',
+    'ia details', 'history of case hearing', 'case history details',
+    'order details', 'orders/judgments', 'orders / judgments',
+    'orders/judgements', 'orders / judgements', 'interlocutory applications',
+  };
+
+  static String _labelKey(String value) =>
+      _key(value).replaceFirst(RegExp(r'\s*:$'), '').trim();
+
+  static bool _sameTokens(List<String> first, List<String> second) {
+    if (first.length != second.length) return false;
+    for (var i = 0; i < first.length; i++) {
+      if (first[i] != second[i]) return false;
+    }
+    return true;
+  }
+
+  static const _fieldLabels = {
+    'case type', 'filing number', 'filing date', 'registration number',
+    'registration date', 'cnr number', 'first hearing date',
+    'next hearing date', 'case stage', 'court number and judge',
+    'police station', 'fir number', 'year', 'decision date',
+    'nature of disposal', 'case status', 'disposal date',
+  };
+
+  /// Recognize a complete known label, including a colon or up to four
+  /// wrapped fragments. Never accept a fuzzy/prefix match to a field name.
+  static ({String name, int end, String? value})? _labelAt(
+      List<String> section, int start) {
+    var combined = '';
+    for (var i = start; i < section.length && i < start + 4; i++) {
+      combined = _clean('$combined ${section[i]}');
+      final colon = combined.indexOf(':');
+      final label = _key(colon < 0 ? combined : combined.substring(0, colon));
+      if (_fieldLabels.contains(label)) {
+        final inline = colon < 0 ? '' : combined.substring(colon + 1).trim();
+        final end = colon < 0 && i + 1 < section.length &&
+            section[i + 1] == ':' ? i + 1 : i;
+        return (name: label, end: end, value: inline.isEmpty ? null : inline);
+      }
+      if (colon >= 0) break;
+    }
+    return null;
+  }
+
+  /// Read only the requested label from its own section. A missing cell
+  /// followed by another recognized label is not that label's value.
+  static String _field(List<String>? section, String label) {
+    if (section == null) return '';
+    final values = <String>{};
+    for (var i = 0; i < section.length; i++) {
+      final match = _labelAt(section, i);
+      if (match == null) continue;
+      i = match.end;
+      if (match.name != label) continue;
+      final value = match.value ??
+          (i + 1 < section.length && _labelAt(section, i + 1) == null
+              ? section[i + 1] : '');
+      if (_usable(value)) values.add(value);
+    }
+    return values.length == 1 ? values.single : '';
+  }
+
+  /// Visible table cells are separated by tabs and rows by newlines.
+  /// Do not merge independent case results. Empty repeated headings and
+  /// token-identical copies of sections are harmless; conflicting imported
+  /// sections, including Case Details, are not. Exact copies cannot add any
+  /// new information; the retained CNR must still match the requested CNR.
   static CnrCaseImport parse(String text, String requestedCnr) {
     final expected = normalizeCnr(requestedCnr);
     if (expected == null || text.length > 250000) {
@@ -86,48 +155,47 @@ class CnrCaseImport {
     final tokens = text.split(RegExp(r'[\t\r\n]+'))
         .map(_clean).where((s) => s.isNotEmpty).toList();
     final sections = <String, List<String>>{};
-    List<String>? current;
-    for (final token in tokens) {
-      final key = _key(token);
-      if (_headings.contains(key)) {
-        if (sections.containsKey(key)) {
-          throw const FormatException('एक से अधिक परिणाम या अस्पष्ट अनुभाग।');
-        }
-        current = sections[key] = <String>[];
-      } else {
-        current?.add(token);
+    String? activeHeading;
+    List<String> current = <String>[];
+
+    void finishSection() {
+      final heading = activeHeading;
+      if (heading == null || current.isEmpty) return;
+      final previous = sections[heading];
+      if (previous == null) {
+        sections[heading] = current;
+      } else if (!_sameTokens(previous, current)) {
+        // The heading is from a fixed allowlist, never arbitrary page text.
+        throw FormatException('एक से अधिक परिणाम या अलग जानकारी वाला अनुभाग: ${heading}।');
       }
     }
+
+    for (final token in tokens) {
+      final key = _labelKey(token);
+      if (_importHeadings.contains(key) || _otherHeadings.contains(key)) {
+        finishSection();
+        // Repeated order/history headings must end the current import
+        // section, but their content is never retained or validated.
+        activeHeading = _importHeadings.contains(key) ? key : null;
+        current = <String>[];
+      } else if (activeHeading != null) {
+        current.add(token);
+      }
+    }
+    finishSection();
     final details = sections['case details'];
     final status = sections['case status'];
     if (details == null || status == null) {
       throw const FormatException('पहले eCourts पर अंग्रेज़ी में पूरा केस परिणाम खोलें।');
     }
 
-    String field(List<String>? section, String label) {
-      if (section == null) return '';
-      final values = <String>{};
-      for (var i = 0; i < section.length - 1; i++) {
-        var end = i;
-        if (_key(section[i]) != label) {
-          if (i + 2 >= section.length ||
-              _key('${section[i]} ${section[i + 1]}') != label) {
-            continue;
-          }
-          end++;
-        }
-        final value = section[end + 1];
-        if (_usable(value)) values.add(value);
-      }
-      return values.length == 1 ? values.single : '';
-    }
-
-    final cnrText = field(details, 'cnr number');
-    final found = RegExp(r'^[A-Za-z0-9]{16}\b').firstMatch(cnrText)?.group(0);
+    final cnrText = _field(details, 'cnr number');
+    final found = RegExp(r'^([A-Za-z0-9]{16})(?:\s*\(note\b[^)]*\))?$',
+        caseSensitive: false).firstMatch(cnrText)?.group(1);
     if (found == null || normalizeCnr(found) != expected) {
       throw const FormatException('खोले गए केस का CNR दर्ज CNR से मेल नहीं खाता।');
     }
-    final registration = field(details, 'registration number');
+    final registration = _field(details, 'registration number');
     if (!RegExp(r'^\d{1,12}/\d{4}$').hasMatch(registration)) {
       throw const FormatException('पंजीकरण संख्या स्पष्ट नहीं है।');
     }
@@ -140,23 +208,23 @@ class CnrCaseImport {
     // Registration is a source fact, not proof of the date of cognizance.
     // Keep it separate from filing, hearing and history dates. The form
     // offers an explicitly labelled, user-confirmed mapping.
-    final registrationDate = parseDate(field(details, 'registration date'));
+    final registrationDate = parseDate(_field(details, 'registration date'));
     if (registrationDate != null) {
       put('registration_date', _ymd(registrationDate));
     }
 
     final fir = sections['fir details'];
-    final crime = field(fir, 'fir number');
-    final year = field(fir, 'year');
+    final crime = _field(fir, 'fir number');
+    final year = _field(fir, 'year');
     if (RegExp(r'^\d{1,12}$').hasMatch(crime)) put('crime_no', crime);
     if (RegExp(r'^(19|20)\d{2}$').hasMatch(year)) put('year', year);
-    put('thana', field(fir, 'police station'), max: 120);
+    put('thana', _field(fir, 'police station'), max: 120);
 
-    final court = field(status, 'court number and judge');
+    final court = _field(status, 'court number and judge');
     final cjm = RegExp(r'^(\d+)\s*-\s*chief judicial magistrate$', caseSensitive: false).firstMatch(court);
     put('court', cjm == null ? court : 'CJM-${cjm[1]}', max: 120);
 
-    final date = parseDate(field(status, 'next hearing date'));
+    final date = parseDate(_field(status, 'next hearing date'));
     if (date != null) {
       put('next_date', _ymd(date));
     }
@@ -201,10 +269,10 @@ class CnrCaseImport {
     if (petitioners.isNotEmpty && respondents.isNotEmpty) {
       put('parties', '${petitioners.join(', ')} बनाम ${respondents.join(', ')}', max: 1500);
     }
-    final caseType = _key(field(details, 'case type'));
+    final caseType = _key(_field(details, 'case type'));
     final criminal = RegExp(r'\bcriminal\b').hasMatch(caseType);
     return CnrCaseImport._(Map.unmodifiable(fields),
         List.unmodifiable(criminal ? respondents : <String>[]),
-        field(status, 'case stage'));
+        _field(status, 'case stage'));
   }
 }

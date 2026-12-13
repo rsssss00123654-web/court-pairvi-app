@@ -48,12 +48,103 @@ void main() {
     expect(data.accused, ['Synthetic Person A', 'Synthetic Person B']);
     expect(data.fields['parties'], 'State Government बनाम Synthetic Person A, Synthetic Person B');
   });
-  test('reject wrong CNR, search page, duplicate result and missing registration', () {
+  test('reject wrong CNR, search page and missing registration', () {
     expect(() => CnrCaseImport.parse(fixture, 'UPXX010012352026'), throwsFormatException);
     expect(() => CnrCaseImport.parse('Search by CNR number\n$cnr', cnr), throwsFormatException);
-    expect(() => CnrCaseImport.parse('$fixture\n$fixture', cnr), throwsFormatException);
     expect(() => CnrCaseImport.parse(fixture.replaceFirst('Registration Number', 'Other'), cnr), throwsFormatException);
   });
+  test('repeated history and order headings do not block a single case', () {
+    final page = fixture + '''
+Orders
+Order number	1
+Orders
+Order number	2
+Case History
+Next Hearing Date	31-12-2026
+Registration Date	01-01-2000
+History of Case Hearing
+Court Number and Judge	Unrelated court
+FIR Number	999
+''';
+    final data = CnrCaseImport.parse(page, cnr);
+    expect(data.fields, CnrCaseImport.parse(fixture, cnr).fields);
+    expect(data.accused, ['Synthetic Person A', 'Synthetic Person B']);
+    expect(data.stage, 'Awaiting execution of Service Summons/BW');
+  });
+
+  test('empty repeated headings and identical copied status or parties are safe', () {
+    final page = fixture
+        .replaceFirst('Case Details', 'Case Details:\nCase Details')
+        .replaceFirst('Case Status', 'Case Status\nCase Status:')
+        .replaceFirst('Petitioner and Advocate', '''
+Case Status
+First Hearing Date	05th May 2025
+Next Hearing Date	15th December 2026
+Case Stage	Awaiting execution of Service Summons/BW
+Court Number and Judge	18-Chief Judicial Magistrate
+Petitioner and Advocate''')
+        .replaceFirst('Acts', '''
+Respondent and Advocate
+1) Synthetic Person A
+2) Synthetic Person B
+Advocate-null
+Acts''');
+    final data = CnrCaseImport.parse(page, cnr);
+    expect(data.fields, CnrCaseImport.parse(fixture, cnr).fields);
+    expect(data.accused, ['Synthetic Person A', 'Synthetic Person B']);
+  });
+
+  test('identical full result copies do not duplicate imported fields or people', () {
+    final one = CnrCaseImport.parse(fixture, cnr);
+    final repeated = CnrCaseImport.parse('$fixture\n$fixture', cnr);
+    expect(repeated.fields, one.fields);
+    expect(repeated.accused, one.accused);
+    expect(repeated.stage, one.stage);
+  });
+
+  test('different identity or conflicting repeated imported sections are rejected', () {
+    for (final tail in [
+      fixture.replaceFirst('123/2025', '456/2025'),
+      fixture.replaceAll(cnr, 'UPXX010012352026'),
+      'Case Status\nNext Hearing Date\t30-12-2026',
+      'Respondent and Advocate\n1) Different Person',
+      'FIR Details\nFIR Number\t999\nYear\t2025',
+      'Acts\nUnder Act(s)\tUnder Section(s)\nOther Act\t999',
+    ]) {
+      expect(() => CnrCaseImport.parse('$fixture\n$tail', cnr), throwsFormatException);
+    }
+  });
+
+  test('wrapped labels and colon-separated values retain their source fields', () {
+    final page = fixture
+        .replaceFirst('Registration Number\t123/2025', 'Registration\nNumber: 123/2025')
+        .replaceFirst('CNR Number\t$cnr', 'CNR Number: $cnr (Note the CNR number for future reference)')
+        .replaceFirst('Next Hearing Date\t15th December 2026', 'Next\nHearing\nDate: 15th December 2026')
+        .replaceFirst('Court Number and Judge\t18-Chief Judicial Magistrate',
+            'Court Number\nand\nJudge: 18-Chief Judicial Magistrate')
+        .replaceFirst('Police Station\tEXAMPLE STATION', 'Police\nStation: EXAMPLE STATION');
+    final result = CnrCaseImport.parse(page, cnr);
+    expect(result.fields, CnrCaseImport.parse(fixture, cnr).fields);
+    expect(result.stage, 'Awaiting execution of Service Summons/BW');
+  });
+
+  test('missing values are not populated from the next field label', () {
+    final page = fixture.replaceFirst('Police Station\tEXAMPLE STATION', 'Police Station:')
+        .replaceFirst('Next Hearing Date\t15th December 2026', 'Next Hearing Date:');
+    final result = CnrCaseImport.parse(page, cnr);
+    expect(result.fields.containsKey('thana'), isFalse);
+    expect(result.fields.containsKey('next_date'), isFalse);
+    expect(result.fields['crime_no'], '25');
+    expect(result.stage, 'Awaiting execution of Service Summons/BW');
+  });
+
+  test('CNR must match exactly, including rejecting ambiguous extra identifiers', () {
+    expect(() => CnrCaseImport.parse(fixture.replaceFirst('CNR Number\t$cnr',
+        'CNR Number\t$cnr UPXX010012352026'), cnr), throwsFormatException);
+    expect(() => CnrCaseImport.parse(fixture.replaceFirst('Case Status',
+        'CNR Number\tUPXX010012352026\nCase Status'), cnr), throwsFormatException);
+  });
+
   test('no FIR or next date invented from filing or history', () {
     final data = CnrCaseImport.parse(fixture
         .replaceFirst('FIR Number\t25', 'FIR Number\t-')

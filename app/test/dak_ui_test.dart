@@ -324,6 +324,36 @@ void main() {
     },
   );
 
+  testWidgets('failed document lookup can be retried in the same draft', (tester) async {
+    var attempts = 0;
+    await _openForm(
+      tester,
+      DakFormScreen(
+        record: const DakRecord(id: 9, receivedDate: '2026-12-12'),
+        persistence: DakFormPersistence(
+          attachments: (_) async {
+            if (++attempts == 1) throw StateError('temporary read failure');
+            return [];
+          },
+          findDuplicates: (_) async => [],
+          save: (_, files) async => 9,
+          reconcileReminders: () async {},
+        ),
+        onDataChanged: () {},
+      ),
+      (_) {},
+    );
+    final retry = find.byKey(const ValueKey('dak-retry-files'));
+    await _reveal(tester, retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(retry, findsNothing);
+    final attach = find.byKey(const ValueKey('dak-attach'));
+    await _reveal(tester, attach);
+    expect(tester.widget<OutlinedButton>(attach).onPressed, isNotNull);
+  });
+
   testWidgets('rapid text-import actions open only one input dialog', (
     tester,
   ) async {
@@ -518,6 +548,7 @@ void main() {
             record: const DakRecord(
               receivedDate: '2026-12-12',
               category: DakCategory.surrenderApplication,
+              dueDate: '2027-02-01',
               fields: {'applicant_name': 'पहले से दर्ज नाम'},
             ),
             onDataChanged: () {},
@@ -534,7 +565,7 @@ void main() {
       );
       await tester.enterText(
         input,
-        'प्रार्थना पत्र आत्मसमर्पण\nआवेदक का नाम: राम प्रसाद\nन्यायालय का नाम: CJM-18',
+        'प्रार्थना पत्र आत्मसमर्पण\nआवेदक का नाम: राम प्रसाद\nतारीख पेशी: 15/02/2027\nन्यायालय का नाम: CJM-18',
       );
       await tester.tap(find.text('जानकारी पढ़ें'));
       await _waitForReview(tester);
@@ -543,6 +574,12 @@ void main() {
         CheckboxListTile,
         'आवेदक का नाम: राम प्रसाद',
       );
+      final dateCheckbox = find.widgetWithText(
+        CheckboxListTile,
+        'तारीख पेशी / अग्रिम तिथि: 2027-02-15',
+      );
+      expect(tester.widget<CheckboxListTile>(dateCheckbox).value, isFalse);
+      expect(find.textContaining('पहले: 2027-02-01'), findsOneWidget);
       expect(nameCheckbox, findsOneWidget);
       expect(tester.widget<CheckboxListTile>(nameCheckbox).value, isFalse);
       await tester.tap(find.text('फॉर्म में भरें'));

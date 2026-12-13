@@ -16,6 +16,7 @@ void main() {
           'subject': '=HYPERLINK("https://example.invalid")',
           'recipient_name': 'नाम, परिचय\nपता',
         },
+        informationText: '=सूचना, पहली पंक्ति\nदूसरी पंक्ति',
         notes: ' \t+SUM(1,2)',
       ),
     ]);
@@ -34,6 +35,7 @@ void main() {
         'टिप्पणी',
       ]),
     );
+    expect(rows[1][header.indexOf('सूचना')], "'=सूचना, पहली पंक्ति\nदूसरी पंक्ति");
     expect(rows[1][header.indexOf('विषय')], startsWith("'=HYPERLINK"));
     expect(
       rows[1][header.indexOf('प्राप्तकर्ता / साक्षी का नाम')],
@@ -75,6 +77,7 @@ void main() {
           'father_name': 'नियुक्ति प्रसाद',
           'address': 'ग्राम रामपुर जिला मथुरा',
         },
+        informationText: List.filled(80, 'लिखी हुई सूचना।').join('\n'),
         notes: List.filled(50, 'मध्यस्थता केन्द्र का नोटिस प्राप्त।').join(' '),
       ),
       const DakRecord(
