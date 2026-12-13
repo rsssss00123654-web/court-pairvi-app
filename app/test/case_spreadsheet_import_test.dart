@@ -107,6 +107,9 @@ void main() {
       nextDate: '2026-11-26',
       fileCategory: 'General',
       remarks: 'original',
+      priority: 'high',
+      priorityReason: 'Synthetic priority reason',
+      pendingSinceDate: '2025-03-09',
     );
     final csv = const ListToCsvConverter().convert([
       CaseModel.csvHeaders,
@@ -116,6 +119,32 @@ void main() {
     expect(result.issues, isEmpty);
     final actual = result.rows.single.item;
     expect(actual.toMap(), item.toMap()..remove('id'));
+  });
+
+  test('optional priority fields survive reordered native headers; older CSV defaults remain compatible', () {
+    final imported = CaseSpreadsheetImport.fromSheets({
+      'Reordered': [
+        ['priority_reason', 'pending_since_date', 'crime_no', 'thana',
+          'priority', 'year', 'mukadma_no'],
+        ['Synthetic reason', '09/03/2025', '0007', 'Example',
+          'high', '2025', '001/2025'],
+      ],
+      'Legacy': [
+        ['mukadma_no', 'year', 'thana', 'crime_no'],
+        ['002/2025', '2025', 'Example', '0008'],
+      ],
+    });
+    expect(imported.issues, isEmpty);
+    expect(imported.rows.length, 2);
+    final current = imported.rows.first.item;
+    expect(current.priority, 'high');
+    expect(current.priorityReason, 'Synthetic reason');
+    expect(current.pendingSinceDate, '2025-03-09');
+    expect(current.crimeNo, '0007');
+    final legacy = imported.rows.last.item;
+    expect(legacy.priority, 'normal');
+    expect(legacy.priorityReason, isEmpty);
+    expect(legacy.pendingSinceDate, isEmpty);
   });
 
   test('multiple sheets, invalid rows and duplicate columns are reported without inventing values', () {
