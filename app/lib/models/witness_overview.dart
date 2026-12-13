@@ -1,4 +1,5 @@
 import 'witness_event.dart';
+import 'case_register_tools.dart';
 
 class WitnessOverview {
   final int id;
@@ -35,7 +36,7 @@ class WitnessOverview {
         caseNumber: row['mukadma_no'] as String,
         caseDate: (row['next_date'] ?? '').toString(),
         activeCase: row['case_archived'] == null && row['case_deleted'] == null &&
-            row['disposal_status'] == 'लंबित',
+            CaseRegisterTools.needsHearingReview(row['disposal_status']),
         archived: row['archived_at_utc'] != null,
         events: WitnessEvent.decode(row['event_history_json']),
         offsets: parseOffsets((row['reminder_offsets'] ?? '').toString()),

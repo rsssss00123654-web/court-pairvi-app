@@ -10,6 +10,17 @@ class CaseRegisterTools {
   }
 
   static bool validYear(int? year) => year != null && year >= 1900 && year <= 2100;
+  static const disposedStatuses={'सज़ा (Conviction)','दोषमुक्ति (Acquittal)','अन्य निस्तारण'};
+  // Unknown outcomes stay unknown in reports. Their explicit dates still
+  // need attention; do not quietly hide upcoming court work.
+  static bool needsHearingReview(Object? status) =>
+      !disposedStatuses.contains((status??'').toString().trim());
+  static String hearingReviewSql([String prefix='']) =>
+      "COALESCE(TRIM(${prefix}disposal_status),'') NOT IN ('सज़ा (Conviction)','दोषमुक्ति (Acquittal)','अन्य निस्तारण')";
+  static bool validPartialIdentity({required String thana,required String crimeNo,
+      required int? year,required String cnr}) =>
+      RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(cnr.trim()) ||
+      (thana.trim().isNotEmpty&&RegExp(r'^\d+$').hasMatch(crimeNo.trim())&&validYear(year));
 
   static List<String> missingFields(CaseModel item) => [
     if (item.thana.trim().isEmpty) 'थाना',
@@ -21,7 +32,7 @@ class CaseRegisterTools {
     if (item.courtName.trim().isEmpty || item.courtName == 'अन्य (मैन्युअल लिखें)') 'न्यायालय',
     if (item.caseStage.trim().isEmpty) 'केस स्टेज',
     if (item.fileCategory.trim().isEmpty) 'फाइल श्रेणी',
-    if (!validDate(item.nextDate) && item.disposalStatus == 'लंबित') 'अग्रिम तिथि',
+    if (!validDate(item.nextDate) && needsHearingReview(item.disposalStatus)) 'अग्रिम तिथि',
     if (item.cnrNo.trim().isEmpty) 'CNR (वैकल्पिक)',
   ];
 

@@ -91,6 +91,7 @@ class OfficerReportPdf {
     required List<OfficerReportRecord> records,
     required Set<OfficerReportColumn> columns,
     required String reportDate,
+    String title = 'अधिकारी सूचना प्रारूप',
   }) async {
     if (records.isEmpty) throw ArgumentError('No report cases selected.');
     final layout = bands(columns);
@@ -121,7 +122,7 @@ class OfficerReportPdf {
       pw.Widget heading(String? recordLabel) => pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          typography.text('अधिकारी सूचना प्रारूप', fontSize: 14, bold: true),
+          typography.text(title, fontSize: 14, bold: true),
           typography.text('रिपोर्ट दिनांक: $reportDate', fontSize: 10),
           if (recordLabel != null) typography.text(recordLabel, fontSize: 10),
           pw.SizedBox(height: 8),

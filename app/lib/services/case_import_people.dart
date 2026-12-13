@@ -1,0 +1,148 @@
+import '../models/person_details.dart';
+import '../utils/legal_alias_parser.dart';
+
+/// A reviewable candidate, not evidence of service or testimony.
+class ImportedCasePerson {
+  const ImportedCasePerson({
+    required this.witness, required this.name,
+    this.details = const PersonDetails(), this.phone = '', this.role = '',
+    this.examStatus = '', this.testimonyDate = '', this.summonStatus = '', this.custodyStatus = '', this.linkedToCaseDate = false,
+  });
+  final bool witness;
+  final String name, phone, role, examStatus, testimonyDate, summonStatus, custodyStatus;
+  final PersonDetails details;
+  // Preview provenance only; no extra database column.
+  final bool linkedToCaseDate;
+  static String key(String value) => value.toLowerCase().replaceAll(RegExp(r'[\s.,:;।]+'), '');
+  String get identityKey => key(name);
+  String get reviewText => details.combined(name);
+  ImportedCasePerson withTestimonyDate(String date,{bool linked = false}) => ImportedCasePerson(
+    witness: witness, name: name, details: details, phone: phone, role: role,
+    examStatus: examStatus, testimonyDate: date, summonStatus:summonStatus,custodyStatus:custodyStatus,linkedToCaseDate:linked,
+  );
+
+  static List<String>? alignedValues(String source,int count){
+    if(count<=0)return null;
+    final lines=source.trim().split(RegExp(r'\r?\n')).where((v)=>v.trim().isNotEmpty).toList();
+    if(count==1&&lines.length==1){
+      return [lines.single.replaceFirst(RegExp(r'^\s*1[.)]\s*'),'').trim()];
+    }
+    if(lines.length!=count)return null;
+    final values=<String>[];
+    for(var i=0;i<count;i++){
+      final mark=RegExp(r'^\s*(\d+)[.)]\s*(.*)$').firstMatch(lines[i]);
+      if(mark==null||int.tryParse(mark[1]!)!=i+1)return null;
+      values.add(mark[2]!.trim());
+    }
+    return values;
+  }
+
+  ImportedCasePerson withSeparateFields({
+    String relationship='',String relativeName='',String residence='',
+    String policeStation='',String district='',String phone='',String role='',
+    String exam='',String summon='',String custody='',String testimonyDate='',
+  }){
+    String fill(String previous,String raw){
+      if(previous.isNotEmpty)return previous;
+      final value=raw.trim();
+      return const {'','-','—','nil','null','n/a','अज्ञात'}.contains(value.toLowerCase())?'':value;
+    }
+    return ImportedCasePerson(witness:witness,name:name,
+      details:PersonDetails(
+        relationship:fill(details.relationship,relationship),
+        relativeName:fill(details.relativeName,relativeName),
+        residence:fill(details.residence,residence),
+        policeStation:fill(details.policeStation,policeStation),
+        district:fill(details.district,district),
+      ),
+      phone:fill(this.phone,RegExp(r'^\d{10}$').hasMatch(phone)?phone:''),
+      role:fill(this.role,role),
+      examStatus:fill(examStatus,const {'परीक्षित','अपरीक्षित','जिरह जारी'}.contains(exam)?exam:''),
+      summonStatus:fill(summonStatus,const {'लंबित','समन जारी','तामील','BW जारी','NBW जारी','गवाही पूर्ण'}.contains(summon)?summon:''),
+      custodyStatus:fill(custodyStatus,const {'ज़मानत पर','जेल में','फरार / वांछित','हाज़िरी माफ़ी'}.contains(custody)?custody:''),
+      testimonyDate:fill(this.testimonyDate,testimonyDate), linkedToCaseDate:linkedToCaseDate,
+    );
+  }
+
+  static List<String> _parts(String value) {
+    final text = value.replaceAll(RegExp(r'[\r\n]+'), '\n').trim();
+    final marks = RegExp(r'(?:^|[\s,;])([0-9०-९]{1,2})\s*([.)\-।:]|\s+)(?=\s*[\u0900-\u097fA-Za-z])').allMatches(text).toList();
+    final chosen = <RegExpMatch>[];
+    var expected = 1;
+    for (final mark in marks) {
+      final n = int.tryParse(mark[1]!.replaceAllMapped(
+        RegExp(r'[०-९]'), (m) => '${m[0]!.codeUnitAt(0)-0x0966}'));
+      if (n == expected) { chosen.add(mark); expected++; }
+    }
+    if (chosen.length >= 2 && chosen.first.start == 0) {
+      return [
+        for (var i = 0; i < chosen.length; i++)
+          text.substring(chosen[i].end, i+1 < chosen.length ? chosen[i+1].start : text.length)
+              .trim().replaceFirst(RegExp(r'[,;]\s*$'), ''),
+      ];
+    }
+    if (text.contains('\n') || text.contains(';')) return text.split(RegExp(r'[\n;]+'));
+    final comma = text.split(',');
+    final marker = RegExp(r'\b[swd]/o\b|पुत्र|पुत्री|पत्नी',caseSensitive:false);
+    if(comma.length>1&&comma.where(marker.hasMatch).length>=2){
+      final result=<String>[];
+      for(final segment in comma){
+        final part=segment.trim();
+        if(part.isEmpty)continue;
+        if(result.isEmpty||marker.hasMatch(part)){
+          result.add(part);
+        }else{
+          result[result.length-1]='${result.last}, $part';
+        }
+      }
+      return result;
+    }
+    return [text];
+  }
+
+  static List<ImportedCasePerson> parse(String source, {required bool witness}) {
+    final list = <ImportedCasePerson>[];
+    for (final part in _parts(source)) {
+      var raw = part.trim().replaceFirst(RegExp(r'^[\s,.\-]+'), '')
+          .replaceFirst(RegExp(r'^[0-9०-९]{1,2}\s*[.)\-।:]\s*'), '').trim();
+      if (raw.isEmpty || raw.length > 500 ||
+          RegExp(r'^(?:[-—]+|nil|null|n/?a|नहीं|ना|निल|अज्ञात)$', caseSensitive: false).hasMatch(raw) ||
+          RegExp(r'फाइल|पत्रावली|नहीं मिल|नही मिल|अज्ञात व्यक्ति|व्यक्ति नाम पता अज्ञात|तहत\s*313|^[0-9०-९]+$|^कुल\s*[0-9०-९]+|^[0-9०-९]+\s*(?:अभियुक्त|गवाह|साक्षी)$').hasMatch(raw)) continue;
+      final phoneMatch = RegExp(r'(?:मो[०0.]?|मोबाइल|mobile|phone)\s*[:.\-]?\s*([0-9]{10})(?!\d)', caseSensitive: false).firstMatch(raw);
+      final phone = phoneMatch?[1] ?? '';
+      if (phoneMatch != null) raw = raw.replaceRange(phoneMatch.start, phoneMatch.end, '').trim();
+      final exam = witness && RegExp(r'(?:[-–:]\s*)?(?:गवाही पूर्ण|गवाही हो गई|गवाही हुई|गवाही हूई|परीक्षित|परिक्षित)\s*$').hasMatch(raw) &&
+          !RegExp(r'अपरीक्षित|अपरिक्षित|नहीं|नही|न हुई').hasMatch(raw) ? 'परीक्षित' : '';
+      if (exam.isNotEmpty) raw = raw.replaceFirst(RegExp(r'\s*[-–:]?\s*(गवाही पूर्ण|गवाही हो गई|गवाही हुई|गवाही हूई|परीक्षित|परिक्षित)\s*$'), '').trim();
+      final roleMatch = RegExp(r'^(?:PW\s*[-.]?\s*\d+|उ[०0.]\s*नि[०0.]|हे[०0.]\s*का[०0.]|का[०0.]|नि[०0.]|कां[०0.]|आरक्षी|उपनिरीक्षक)(?=\s)', caseSensitive: false).firstMatch(raw);
+      final role = witness ? roleMatch?.group(0) ?? '' : '';
+      if (roleMatch != null && roleMatch.group(0)!.toUpperCase().startsWith('PW')) raw = raw.substring(roleMatch.end).trim();
+      final pno = LegalAliasParser.pno(raw);
+      // A comma before an explicitly labelled address is punctuation, not a person.
+      final cleanIdentity=LegalAliasParser.withoutPno(raw)
+          .replaceAll(RegExp(r',\s*(?=निवासी|थाना|जनपद|r/o|p/s)',caseSensitive:false),' ');
+      final identity = LegalAliasParser.parse(cleanIdentity);
+      var name = identity?.name ?? cleanIdentity;
+      if (identity == null) {
+        final marker = RegExp(r'\s+(?:पुत्री|पुत्र|पत्नी|पिता|निवासी|नि[०0.]|थाना|जनपद|[swd]/o|r/o|p/s|पता)(?=\s|:)', caseSensitive: false).firstMatch(cleanIdentity);
+        if (marker != null) name = cleanIdentity.substring(0, marker.start).trim();
+        if (name.contains(',')) name = name.split(',').first.trim();
+      }
+      name = name.replaceFirst(RegExp(r'\s+आदि$'), '').trim();
+      if (name.isEmpty || name.length > 120 ||
+          !RegExp(r'[\u0900-\u097fA-Za-z]').hasMatch(name) ||
+          RegExp(r'^(?:गवाह|साक्षी|अभियुक्त|अज्ञात|पता|नाम)$').hasMatch(name)) continue;
+      final details = PersonDetails(
+        relationship: identity?.relationship ?? '', relativeName: identity?.relativeName ?? '',
+        residence: identity?.residence ?? '', policeStation: identity?.policeStation ?? '',
+        district: identity?.district ?? '',
+      );
+      final person = ImportedCasePerson(witness: witness,
+        name: LegalAliasParser.withPno(name, pno), details: details,
+        role: role, phone: phone, examStatus: exam);
+      if (!list.any((p) => p.identityKey == person.identityKey &&
+          p.reviewText == person.reviewText && p.phone == person.phone)) list.add(person);
+    }
+    return list;
+  }
+}

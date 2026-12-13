@@ -1,25 +1,12 @@
-# Case spreadsheet import
-The old backup CSV required nine exact English column names. The new offline
-import accepts UTF-8 CSV (BOM and LF/CRLF, quoted multiline cells), XLSX and
-BIFF8 XLS via the pinned excel_plus reader. It recognizes explicit aliases for
-the app export and Hindi court register tables, including the 26-column
-layout reported by the operator. This is not a universal arbitrary-column
-mapper. It finds a header in the first 30 rows of each nonempty sheet.
+# Universal case table import (feature branch)
 
-FIR number/year separated at a slash; two-digit years 00–49 become 2000–2049,
-50–99 become 1950–1999. Dates are validated, including dot-separated dates.
-No missing case number is fabricated. Review shows incomplete/invalid fields,
-unrecognized sheets and rows before writing. Extra original columns are
-preserved as remarks, including combined witness/accused identity/address
-text; no automatic splitting of uncertain names or invented relationships.
-No history, attachment or witness row is reconstructed from aggregate counts.
-Native CSV IDs are ignored. Duplicate detection uses existing case identity;
-exact repeat incomplete identities are skipped. No replacement/deletion.
-All accepted inserts and audit entries are transactional.
+Offline CSV, XLS/XLSX and DOCX table import. CSV supports UTF-8 BOM and UTF-16 BOM, quoted multiline cells and separator detection. Excel is read with excel_plus; Word and explicit XLSX merge metadata are read using local OOXML. Multi-row headers and sheets use explicit Hindi/English aliases. Only actual vertical merges in selected context columns (accused, FIR station, court) are filled; an ordinary blank never inherits a previous row. The residence police station is not used as the case police station.
 
-Limits: 8 MB file, 10,000 rows, 128 columns, 32,000 chars per cell. Excel formula
-results are read only if cached; formulas are never evaluated. The reader runs
-on a worker isolate. Unsupported legacy/encrypted/corrupt spreadsheets require
-conversion to UTF-8 CSV/XLSX. Actual XLS device testing, dependency resolution,
-memory limits and real-file import require CI/device verification. Synthetic
-fixtures contain no actual court names, addresses, phone numbers or case IDs.
+Source data that cannot be mapped, including aggregate counts, raw people lists and ambiguous legal status, is preserved in remarks. The review screen permits row selection, field editing, person selection and existing-case selection. Complete FIR identity or valid CNR is required to create an active record; incomplete entries can be corrected or stored as non-active drafts. Cases sharing a FIR but different case identities are not silently merged. Reimport fills missing values, appends nonduplicate remarks, and protects existing values unless the user explicitly reviews eligible updates. Conflicting same-name people are not silently merged. No hearing event is invented from aggregate counts, and FR is not an acquittal. Explicit testimony dates require a matching person and valid next date. Existing attachments/history are never deleted by this import.
+
+The writer uses a database transaction with authenticated audit entries. The remarks box is now nine lines rather than three, with no font-size change. Officer report PDF/CSV/XLSX share the existing selected-column allowlist; the original native Case CSV export remains available separately. Report CSV values that resemble formulas are escaped; XLSX writes literal text cells.
+
+Limits: 8 MB compressed input, 10,000 rows, 128 columns, 32,000 chars per cell; Office ZIP metadata is checked for large declared expansion. Duplicate-header conflicts keep both original values and expose the row for review. A manual column-mapping screen supports unknown headers, alternate header rows and headerless tables; later repeated headers are independently mapped. Incomplete identities may be retained as encrypted, non-active case drafts, using the existing draft schema. Explicitly numbered separate person-detail columns are aligned only when their count and numbering match. Unclear detail stays in remarks. DOCX support is table-only; scanned images and legacy DOC require conversion. Exported reports are selective views, not full restorable backups. Existing database schema is reused. Synthetic regression tests cover Word, Excel merges, witness parsing, encodings, identity, merge and column selection; Flutter analysis, test execution and real Android acceptance remain required. No private sample file is committed.
+
+## Review hardening (CSV-32–41)
+No database migration, schema version change, model CSV header additions or new mandatory app fields. Explicit FIR district is preserved in the existing remarks, not inferred from residence. A repeated incomplete FIR may group only within the same import table and compatible identity; cross-import weak matches need review. A same-name person is not automatically augmented without corroboration (PNO, matching relative or witness phone). Unknown outcomes remain unknown and date-based work lists include them until reviewed; confirmed disposed cases are excluded. Existing partial cases can be edited with valid FIR or CNR, while normal new-case validation is unchanged. Linked witness dates are cleared if the case date is changed or excluded in review; independent explicit dates stay intact. Unresolved rows can be retained using existing encrypted drafts. Office worksheet coordinates and dimensions are bounded before spreadsheet decoding. Regression tests cover the above and selected CSV/XLSX round-trip. Device-level encrypted database and actual Flutter test execution remain required. No real legal records are used as fixtures.

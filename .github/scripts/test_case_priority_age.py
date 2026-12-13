@@ -54,8 +54,9 @@ for header in ("'priority'", "'priority_reason'", "'pending_since_date'"):
 for required in (
     "CaseModel.csvHeaders.where",
     "_header(name): name",
-    "headers.map((h) => _keys[_header(h)])",
-    "data[key] = value",
+    "static String? detectColumn(String label) => _keys[_header(label)]",
+    "detectColumn(labels[c])",
+    "data[key]=value",
     "CaseModel.fromMap(data)",
     "'pending_since_date',",
 ):
@@ -63,13 +64,27 @@ for required in (
         raise SystemExit(f"C02 spreadsheet importer missing header-mapped optional fields: {required}")
 for required in (
     "CaseSpreadsheetImport.decode",
-    "preview.rows.map((row) => row.item).toList()",
-    "DatabaseHelper.instance.importCases(",
+    "CaseImportReviewScreen(",
+    "DatabaseHelper.instance.importReviewedSpreadsheet(",
+    "reviewed, source: extension",
 ):
     if required not in backup:
         raise SystemExit(f"C02 spreadsheet import screen wiring is incomplete: {required}")
 
-# New fields are present in both fresh creation and additive upgrade paths.
+# Confirm the reviewed import does not silently drop the existing optional
+# fields or bypass the writer's merge safeguards.
+review = (root / "app/lib/screens/case_import_review_screen.dart").read_text(encoding="utf-8")
+merge = (root / "app/lib/services/case_import_merge.dart").read_text(encoding="utf-8")
+for required in ("CaseModel.csvHeaders.contains(e.key)", "r.sourceFields", "fields.retainAll(", "r.withReview("):
+    if required not in review:
+        raise SystemExit(f"C02 reviewed import loses field selection: {required}")
+for required in ("CaseImportMerge.casePatch(old, item, fields", "approvedPrevious: row.approvedPrevious"):
+    if required not in database:
+        raise SystemExit(f"C02 transactional import merge missing: {required}")
+if "'priority':" not in spreadsheet or "'priority_reason':" not in spreadsheet or "प्राथमिकता का कारण" not in merge:
+    raise SystemExit("C02 reviewed priority handling is missing")
+
+# Existing fields remain present in both fresh creation and additive upgrade paths.
 create_start = database.find("CREATE TABLE $tableCases")
 upgrade_start = database.find("const caseColumns")
 if create_start < 0 or upgrade_start < 0:

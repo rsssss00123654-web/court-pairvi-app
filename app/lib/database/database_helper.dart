@@ -5,6 +5,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import '../utils/secure_settings.dart';
 import '../models/case_model.dart';
+import '../services/case_spreadsheet_import.dart';
+import '../services/case_import_merge.dart';
+import '../services/case_import_draft.dart';
 import '../models/ocr_source_audit.dart';
 import '../models/case_register_tools.dart';
 import '../models/witness_edit_plan.dart';
@@ -844,7 +847,7 @@ class DatabaseHelper {
 
     final rows = await db.query(
       tableCases,
-      columns: ['id', 'cnr_no', 'year', 'court_name', 'mukadma_no', 'thana', 'crime_no'],
+      columns: ['id', 'cnr_no', 'year', 'court_name', 'mukadma_no', 'thana', 'crime_no', 'remarks'],
       where: "id != ? AND deleted_at_utc IS NULL AND (${predicates.join(' OR ')})",
       whereArgs: args,
     );
@@ -1078,7 +1081,7 @@ class DatabaseHelper {
       final currentCourt = (current['court_name'] ?? '').toString();
       final currentDisposal = (current['disposal_status'] ?? '').toString();
       final currentDisposalNote = (current['disposal_note'] ?? '').toString();
-      if (currentCourt.trim() != item.courtName.trim()) {
+      if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
         throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
       }
       if (AppConstants.disposalOptions.contains(currentDisposal) &&
@@ -1272,7 +1275,7 @@ class DatabaseHelper {
         final currentCourt = (current['court_name'] ?? '').toString();
         final currentDisposal = (current['disposal_status'] ?? '').toString();
         final currentDisposalNote = (current['disposal_note'] ?? '').toString();
-        if (currentCourt.trim() != item.courtName.trim()) {
+        if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
           throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
         }
         if (AppConstants.disposalOptions.contains(currentDisposal) &&
@@ -2363,6 +2366,208 @@ class DatabaseHelper {
     });
   }
 
+  /// The same identity rules used in preview are rechecked inside the write
+  /// transaction. Neither existing people nor any related records are deleted.
+  Future<List<CaseModel>> spreadsheetImportExistingCases() async {
+    final db = await database;
+    final rows = await db.query(tableCases, where: 'deleted_at_utc IS NULL');
+    return rows.map(CaseModel.fromMap).toList();
+  }
+
+  Future<CaseImportResult> importReviewedSpreadsheet(List<CaseImportRow> rows,
+      {required String source}) async {
+    if (!const {'csv','xls','xlsx','xl','docx'}.contains(source)) {
+      throw ArgumentError('Unsupported import format');
+    }
+    final db = await database;
+    return db.transaction((txn) async {
+      final existing = (await txn.query(tableCases, where: 'deleted_at_utc IS NULL'))
+          .map(CaseModel.fromMap).toList();
+      var inserted = 0, updated = 0, unchanged = 0, witnesses = 0, accused = 0, drafts = 0;
+      final batchTables=<int,String>{};
+      final personCache=<String,List<Map<String,Object?>>>{};
+      final issues = <String>[];
+      Future<void> preserveDraft(CaseImportRow row) async {
+        final item=row.item;
+          final payload=jsonEncode(CaseImportDraft.payload(row));
+          if(payload.length>131072){
+            issues.add('${row.location}: ड्राफ्ट बहुत बड़ा है; विवरण छोटे करें।');
+            return;
+          }
+          final same=await txn.query(tableCaseDrafts,columns:['id'],where:'payload_json = ?',whereArgs:[payload],limit:1);
+          if(same.isNotEmpty){unchanged++;return;}
+          final now=DateTime.now().toUtc().toIso8601String();
+          final id=await txn.insert(tableCaseDrafts,{
+            'title':CaseImportDraft.title(item),'payload_json':payload,
+            'created_at_utc':now,'updated_at_utc':now,
+          },conflictAlgorithm:ConflictAlgorithm.abort);
+          await AuditTrailService.append(txn,eventType:'case_draft.created',
+            entityType:'case_draft',entityId:'$id',details:{'source':source});
+          drafts++;
+      }
+      for (final row in rows) {
+        final item = row.item;
+        final invalidFields=CaseImportMerge.validateFields(item.toMap());
+        if(invalidFields.isNotEmpty){
+          issues.add('${row.location}: अमान्य मान: ${invalidFields.join(", ")}');
+          if(row.retainUnresolved)await preserveDraft(row);
+          continue;
+        }
+        if(row.saveAsDraft||!CaseImportMerge.validSourceIdentity(item)){
+          await preserveDraft(row);
+          continue;
+        }
+        final candidates = CaseImportMerge.candidates(item, existing);
+        final exact = candidates.where((c) => CaseImportMerge.exact(item,c)).toList();
+        CaseModel? old;
+        if (row.targetCaseId != null) {
+          final selected = candidates.where((c) => c.id == row.targetCaseId).toList();
+          if (selected.length != 1 || CaseImportMerge.identityConflict(item,selected.single) || (exact.isNotEmpty && !exact.any((c) => c.id == row.targetCaseId))) {
+            issues.add('${row.location}: चुना हुआ मुकदमा अब मेल नहीं खाता; दोबारा समीक्षा करें।');
+            if(row.retainUnresolved)await preserveDraft(row);
+            continue;
+          }
+          old = selected.single;
+        } else if (exact.length == 1 && candidates.length == 1 && CaseImportMerge.safeAutomaticMatch(item,exact.single)) {
+          old = exact.single;
+        } else if (candidates.length==1 && row.sourceTable.isNotEmpty &&
+            batchTables[candidates.single.id]==row.sourceTable &&
+            CaseImportMerge.sameBatchCase(item,candidates.single)) {
+          old=candidates.single;
+        } else if (candidates.isNotEmpty) {
+          issues.add('${row.location}: संभावित समान मुकदमा है; पहले सही मुकदमा चुनें।');
+            if(row.retainUnresolved)await preserveDraft(row);
+          continue;
+        }
+        if (old?.archivedAtUtc != null) {
+          issues.add('${row.location}: आर्काइव मुकदमा सुरक्षित रखा गया।');
+            if(row.retainUnresolved)await preserveDraft(row);
+          continue;
+        }
+        final int caseId;
+        var changed = false;
+        if (old == null) {
+          final values = item.toMap()..remove('id');
+          caseId = await txn.insert(tableCases, values, conflictAlgorithm: ConflictAlgorithm.abort);
+          existing.add(CaseModel.fromMap({...values, 'id': caseId}));
+          batchTables[caseId]=row.sourceTable;
+          await AuditTrailService.append(txn, eventType: 'case.imported',
+            entityType: 'case', entityId: '$caseId', details: {'source': source});
+          inserted++;
+        } else {
+          caseId = old.id!;
+          await _ensureCaseActive(txn, caseId);
+          final fields = row.sourceFields;
+          final patch = CaseImportMerge.casePatch(old, item, fields,
+              approvedPrevious: row.approvedPrevious);
+          final before=old.toMap(), incoming=item.toMap();
+          final conflicts=fields.where((k)=>k!='remarks'&&CaseModel.csvHeaders.contains(k)&&
+              !CaseImportMerge.blank(before[k])&&!CaseImportMerge.blank(incoming[k])&&
+              incoming[k]!=before[k]&&!patch.containsKey(k)).toList();
+          if(conflicts.isNotEmpty) {
+            issues.add('${row.location}: पहले से भरे अलग मान सुरक्षित रखे गए: ${conflicts.join(", ")}');
+            if(fields.contains('remarks')){
+              final note=conflicts.map((k)=>'Import $k: ${incoming[k]}').join('\n');
+              final combined=CaseImportMerge.appendRemarks((patch['remarks']??old.remarks).toString(),note);
+              if(combined!=old.remarks)patch['remarks']=combined;
+            }
+          }
+          // A manually selected incomplete match cannot overwrite identity.
+          if (patch.isNotEmpty) {
+            final merged = CaseModel.fromMap({...old.toMap(), ...patch});
+            if ((await _findDuplicateCases(txn, merged)).isNotEmpty) {
+              issues.add('${row.location}: पहचान बदलने से दूसरा मुकदमा मिल रहा है।');
+            if(row.retainUnresolved)await preserveDraft(row);
+              continue;
+            }
+            await txn.update(tableCases, patch, where: 'id = ?', whereArgs: [caseId]);
+            existing[existing.indexWhere((c) => c.id == caseId)] = merged;
+            await AuditTrailService.append(txn, eventType: 'case.updated',
+              entityType: 'case', entityId: '$caseId',
+              details: {'source': source, 'fields': patch.keys.toList()});
+            changed = true;
+          }
+        }
+
+        for (final sourcePerson in row.people) {
+          // A user-selected case-date conflict must not attach a witness to the wrong date.
+          final current=existing.firstWhere((c)=>c.id==caseId);
+          final person=sourcePerson.linkedToCaseDate&&sourcePerson.testimonyDate!=current.nextDate
+              ? sourcePerson.withTestimonyDate('') : sourcePerson;
+          if (person.name.trim().isEmpty || person.name.length > 120) continue;
+          final table = person.witness ? tableWitnesses : tableAccused;
+          final cacheKey='$table:$caseId';
+          final all=personCache[cacheKey]??=List<Map<String,Object?>>.of(
+            await txn.query(table,where:'case_id = ?',whereArgs:[caseId]));
+          final possible=all.where((p)=>CaseImportMerge.possiblePerson(p,person)).toList();
+          final strong=possible.where((p)=>CaseImportMerge.strongPerson(p,person)).toList();
+          final same=strong.isNotEmpty?strong:possible;
+          if (same.length > 1 ||
+              (same.length == 1 && (same.single['archived_at_utc'] != null ||
+                CaseImportMerge.personConflicts(same.single, person)))) {
+            issues.add('${row.location}: समान नाम वाले व्यक्ति की अलग से समीक्षा करें।');
+            continue;
+          }
+          if (same.length == 1) {
+            if(strong.isEmpty){
+              if(!CaseImportMerge.samePersonSnapshot(same.single,person)){
+                issues.add('${row.location}: समान नाम वाले व्यक्ति का स्पष्ट पहचान प्रमाण नहीं; मूल विवरण टिप्पणी में है।');
+              }else if(CaseImportMerge.personPatch(same.single,person).isNotEmpty){
+                issues.add('${row.location}: समान नाम के व्यक्ति की नई स्थिति/जानकारी की समीक्षा करें।');
+              }
+              continue;
+            }
+            final patch = CaseImportMerge.personPatch(same.single, person);
+            if (patch.isNotEmpty) {
+              await txn.update(table, patch, where: 'id = ?', whereArgs: [same.single['id']]);
+              all[all.indexWhere((p)=>p['id']==same.single['id'])]={...same.single,...patch};
+              changed = true;
+              await AuditTrailService.append(txn,
+                eventType: person.witness ? 'witness.updated' : 'accused.replaced',
+                entityType: person.witness ? 'witness' : 'accused_group',
+                entityId: person.witness ? '${same.single['id']}' : '$caseId',
+                details: {'case_id': caseId, 'source': source, 'fields': patch.keys.toList()});
+            }
+            continue;
+          }
+          final values = person.witness
+              ? WitnessItem(caseId: caseId, name: person.name, role: person.role,
+                  phone: person.phone, examStatus: person.examStatus,
+                  summonStatus: person.summonStatus, details: person.details).toMap()
+              : AccusedItem(caseId: caseId, name: person.name,
+                  custodyStatus: person.custodyStatus, details: person.details).toMap();
+          values.remove('id');
+          if (person.witness && WitnessEvent.validDate(person.testimonyDate)) {
+            values['testimony_date'] = person.testimonyDate;
+          }
+          final id = await txn.insert(table, values, conflictAlgorithm: ConflictAlgorithm.abort);
+          all.add({...values,'id':id});
+          if (person.witness) {
+            witnesses++;
+          } else {
+            accused++;
+          }
+          changed = true;
+          await AuditTrailService.append(txn,
+            eventType: person.witness ? 'witness.created' : 'accused.replaced',
+            entityType: person.witness ? 'witness' : 'accused_group',
+            entityId: person.witness ? '$id' : '$caseId',
+            details: {'source': source, 'case_id': caseId, 'operation': 'append'});
+        }
+        if (old != null) {
+          if (changed) {
+            updated++;
+          } else {
+            unchanged++;
+          }
+        }
+      }
+      return CaseImportResult(inserted: inserted, updated: updated,
+          unchanged: unchanged, witnesses: witnesses, accused: accused,
+          issues: List.unmodifiable(issues), drafts: drafts);
+    });
+  }
+
   // Hearing History CRUD
   Future<int> addHearingHistory(HearingHistoryItem item) async {
     final db = await database;
@@ -2645,11 +2850,11 @@ class DatabaseHelper {
         'c.thana, c.crime_no, c.sections, c.parties, c.court_name, '
         'c.file_category, c.next_date '
         'FROM $tableWitnesses w JOIN $tableCases c ON c.id = w.case_id '
-        'WHERE c.next_date = ? AND c.disposal_status = ? '
+        'WHERE c.next_date = ? AND ${CaseRegisterTools.hearingReviewSql("c.")} '
         'AND c.archived_at_utc IS NULL AND c.deleted_at_utc IS NULL '
         'AND w.archived_at_utc IS NULL '
         'ORDER BY c.thana, c.court_name, c.crime_no, c.id, w.id',
-        [hearingDate, 'लंबित']);
+        [hearingDate]);
     final today = PendingSummonsRow.istDate(DateTime.now());
     return rows.map((row) => PendingSummonsRow.fromMap(row, today))
         .whereType<PendingSummonsRow>().toList(growable: false);
@@ -2807,6 +3012,7 @@ class DatabaseHelper {
 
   Future<List<CaseModel>> getFilteredCases({
     String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
+    bool hearingReviewOnly = false,
     String? thana,
     String? courtName, String? caseStage, String? fileCategory,
     String? custodyStatus, String? disposalStatus, String? summonStatus,
@@ -2817,7 +3023,7 @@ class DatabaseHelper {
     final args = <Object?>[];
 
     if (overdueOnly) {
-      where.add("date(next_date) = next_date AND next_date < ? AND disposal_status = 'लंबित' AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
+      where.add("date(next_date) = next_date AND next_date < ? AND ${CaseRegisterTools.hearingReviewSql()} AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
       args.add(AppConstants.todayYmd());
     } else {
       // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
@@ -2827,6 +3033,9 @@ class DatabaseHelper {
       }
       if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
       if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
+    }
+    if (hearingReviewOnly && !overdueOnly) {
+      where.add(CaseRegisterTools.hearingReviewSql());
     }
     if (thana != null && thana.trim().isNotEmpty) {
       where.add('TRIM(thana) = ?'); args.add(thana.trim());
@@ -3068,7 +3277,7 @@ class DatabaseHelper {
       SELECT
         COUNT(*) AS total_count,
         SUM(CASE
-          WHEN disposal_status = 'लंबित'
+          WHEN ${CaseRegisterTools.hearingReviewSql()}
             AND date(next_date) = next_date
             AND next_date < ?
             AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
@@ -3082,10 +3291,10 @@ class DatabaseHelper {
             OR date(next_date) IS NULL OR date(next_date) != next_date
           THEN 1 ELSE 0 END) AS unknown_date_count,
         SUM(CASE
-          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date = ?
+          WHEN ${CaseRegisterTools.hearingReviewSql()} AND date(next_date) = next_date AND next_date = ?
           THEN 1 ELSE 0 END) AS today_count,
         SUM(CASE
-          WHEN disposal_status = 'लंबित' AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
+          WHEN ${CaseRegisterTools.hearingReviewSql()} AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
           THEN 1 ELSE 0 END) AS next7_count
       FROM $tableCases
       WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
@@ -3094,13 +3303,13 @@ class DatabaseHelper {
 
     final todayRows = await db.query(
       tableCases,
-      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND disposal_status = 'लंबित'",
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND ${CaseRegisterTools.hearingReviewSql()}",
       whereArgs: [today],
       orderBy: 'court_name ASC, id DESC',
     );
     final upcomingRows = await db.query(
       tableCases,
-      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND disposal_status = 'लंबित'",
+      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND ${CaseRegisterTools.hearingReviewSql()}",
       whereArgs: [today, weekEnd],
       orderBy: 'next_date ASC, court_name ASC, id DESC',
     );
