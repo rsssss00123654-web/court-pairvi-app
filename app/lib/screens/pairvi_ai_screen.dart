@@ -15,6 +15,7 @@ import '../services/pairvi_ai_scan_upload.dart';
 import '../services/pairvi_ai_fallback.dart';
 import '../services/pairvi_ai_fusion.dart';
 import 'pairvi_ai_policy_editor.dart';
+import '../services/pairvi_ai_dispatch.dart';
 import '../services/pairvi_ai_context.dart';
 import '../ui/app_actions.dart';
 import '../utils/pdf_ocr_document.dart';
@@ -111,6 +112,7 @@ class PairviAiScreen extends StatefulWidget {
     this.onDakPlan,
     this.initialSourceAction,
     this.sendInitialInstruction = false,
+    this.preferAiReview = false,
   });
   final bool caseOnly;
   final Future<bool> Function(PairviAiSelection selection)? onOpenCase;
@@ -132,6 +134,7 @@ class PairviAiScreen extends StatefulWidget {
   onDakPlan;
   final String? initialSourceAction;
   final bool sendInitialInstruction;
+  final bool preferAiReview;
 
   @override
   State<PairviAiScreen> createState() => _PairviAiScreenState();
@@ -152,6 +155,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
   PairviAiCancellation? _cancellation;
   _AiTurn? _activeTurn;
   PairviAiPolicy? _nextPolicy;
+  late bool _explicitAiReview;
 
   bool get _disabled => _busy || _listening;
   PairviAiContext get _context =>
@@ -177,6 +181,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
   void initState() {
     super.initState();
     _instruction = TextEditingController(text: widget.initialInstruction);
+    _explicitAiReview = widget.preferAiReview;
     try {
       PairviAiClient.validateAttachments(widget.initialAttachments);
       _documents.addAll(widget.initialAttachments);
@@ -774,13 +779,12 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       r'पिछल|इसमें|इसको|उसमें|बदल|सुधार|मिलाकर|जोड़कर|तुलना|previous|change|correct|replace|compare',
       caseSensitive: false,
     ).hasMatch(instruction);
-    final cloud =
-        !navigation &&
-        !blankDraft &&
-        (_documents.isNotEmpty ||
-            local == null ||
-            history.isNotEmpty ||
-            needsReasoning);
+    final cloud = PairviAiDispatch.useCloud(
+      navigation: navigation, blankDraft: blankDraft,
+      hasDocuments: _documents.isNotEmpty, hasLocalPlan: local != null,
+      hasHistory: history.isNotEmpty, needsReasoning: needsReasoning,
+      explicitAi: _explicitAiReview || _nextPolicy != null,
+    );
     final request = _AiRequest(
       instruction: instruction,
       cloud: cloud,
@@ -1327,6 +1331,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       _documents.clear();
       _instruction.clear();
       _segment++;
+      _explicitAiReview = widget.preferAiReview;
+      _nextPolicy = null;
       _notice = '';
     });
   }
@@ -1854,11 +1860,24 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_nextPolicy != null)
-                Text(
-                  'अगला AI अनुरोध: ${_nextPolicy!.mode.label}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              Wrap(spacing: 8, runSpacing: 0,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilterChip(
+                    key: const ValueKey('pairvi-ai-explicit-review'),
+                    label: const Text('AI से जाँचें'),
+                    selected: _explicitAiReview,
+                    onSelected: _disabled ? null : (value) =>
+                      setState(() => _explicitAiReview = value),
+                  ),
+                  if (_nextPolicy != null)
+                    Text('अगला AI अनुरोध: ${_nextPolicy!.mode.label}',
+                      style: Theme.of(context).textTheme.bodySmall)
+                  else
+                    Text(_explicitAiReview ? 'सुरक्षित AI मोड' : 'स्थानीय काम पहले',
+                      style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
               if (_documents.isNotEmpty)
                 SizedBox(
                   height: 56,

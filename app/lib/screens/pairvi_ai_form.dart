@@ -20,6 +20,8 @@ Future<PairviAiSelection?> requestPairviFormDraft(
   Set<String>? allowedFields,
   Set<String>? allowedEventStatuses,
   List<PairviAiAttachment> initialAttachments = const [],
+  String initialInstruction = '',
+  bool preferAiReview = false,
 }) async {
   final attachments = List<PairviAiAttachment>.unmodifiable(initialAttachments);
   final editable = PairviAiRegistry.editableFields(form)
@@ -29,6 +31,8 @@ Future<PairviAiSelection?> requestPairviFormDraft(
       builder: (_) => PairviAiScreen(
         caseOnly: true,
         initialAttachments: attachments,
+        initialInstruction: initialInstruction,
+        preferAiReview: preferAiReview,
         form: form,
         allowedFields: editable,
         personKind: form == PairviAiForm.witness ? 'witness' : null,

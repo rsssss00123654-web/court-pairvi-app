@@ -28,6 +28,25 @@ class DakIntakeDraft {
   final String error, updatedAt;
   bool get saved => savedDakId != null;
 
+  /// Re-identification cannot replace a manually edited/reviewed proposal.
+  bool get hasReviewWork {
+    if (reviewed || saved || record.category != candidate.category ||
+        record.caseId != null || record.notes.isNotEmpty ||
+        record.status != DakStatus.received || record.reminderAtUtc != null ||
+        record.sourceText != candidate.originalText ||
+        record.effectiveDueDate != (candidate.fields['next_date'] ?? '') ||
+        record.informationText != (candidate.originalText.length <= DakRecord.maxInformationLength
+          ? candidate.originalText : '')) return true;
+    final initial = {
+      for (final entry in candidate.fields.entries)
+        if (candidate.category.fieldKeys.contains(entry.key) && entry.value.length <= 2000 &&
+            (entry.key != 'next_date' || DakRecord.validDate(entry.value)))
+          entry.key: entry.value,
+    };
+    final keys = {...initial.keys, ...record.fields.keys};
+    return keys.any((key) => (initial[key] ?? '').trim() != record.value(key).trim());
+  }
+
   factory DakIntakeDraft.fromMap(Map<String, Object?> row) {
     final pages = jsonDecode(row['source_pages_json'] as String) as Map;
     return DakIntakeDraft(
@@ -72,6 +91,16 @@ class DakIntakeSource {
   final int id, batchId;
   final String name, filePath, fileType, vaultId, mimeType, fingerprint;
   final List<int> originalPages;
+  /// The retained PDF may contain only a subset of the original pages.
+  /// Convert provenance numbers into 1-based positions in that retained PDF.
+  List<int> localPagesFor(List<int> assigned) {
+    if (assigned.isEmpty || assigned.any((page) => !originalPages.contains(page))) {
+      return const [];
+    }
+    return [for (var i = 0; i < originalPages.length; i++)
+      if (assigned.contains(originalPages[i])) i + 1];
+  }
+
   factory DakIntakeSource.fromMap(Map<String, Object?> row) => DakIntakeSource(
     id: row['id'] as int,
     batchId: row['batch_id'] as int,

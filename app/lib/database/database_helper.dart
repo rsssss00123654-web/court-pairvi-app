@@ -18,6 +18,7 @@ import '../models/case_checklist_item.dart';
 import '../models/case_draft.dart';
 import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
+import '../utils/dak_search.dart';
 import '../utils/case_identity.dart';
 import '../utils/attachment_storage.dart';
 import '../services/document_vault_storage.dart';
@@ -3016,7 +3017,7 @@ class DatabaseHelper {
     String? thana,
     String? courtName, String? caseStage, String? fileCategory,
     String? custodyStatus, String? disposalStatus, String? summonStatus,
-    int? year, bool ascending = true,
+    int? year, bool ascending = true, bool smartSearch = false,
   }) async {
     final db = await database;
     final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];
@@ -3050,17 +3051,39 @@ class DatabaseHelper {
       args.add(summonStatus);
     }
     if (year != null) { where.add('year = ?'); args.add(year); }
+    String priority = '';
     if (query != null && query.trim().isNotEmpty) {
-      final like = '%${query.trim()}%';
-      where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR cnr_no LIKE ? OR thana LIKE ? OR court_name LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND w.name LIKE ?))');
-      args.addAll(List.filled(11, like));
+      if (smartSearch) {
+        final variants = DakSearch.variants(query);
+        const columns = ['mukadma_no','crime_no','sections','parties',
+          'prosecution_officer','remarks','cnr_no','thana','court_name'];
+        final combined = columns.map((name) => "COALESCE($name, '')").join(' || char(31) || ');
+        final scalar = DakSearch.sqlNormalize(combined);
+        final accused = DakSearch.sqlNormalize("COALESCE(a.name, '')");
+        final witness = DakSearch.sqlNormalize("COALESCE(w.name, '')");
+        final match = '(instr($scalar, ?) > 0 OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND instr($accused, ?) > 0) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND instr($witness, ?) > 0))';
+        if (variants.isNotEmpty) {
+          where.add('(${List.filled(variants.length, match).join(' OR ')})');
+          for (final variant in variants) {
+            args.addAll(List.filled(3, variant));
+          }
+          if (variants.length > 1) {
+            priority = 'CASE WHEN $match THEN 0 ELSE 1 END, ';
+            args.addAll(List.filled(3, variants.first));
+          }
+        }
+      } else {
+        final like = '%${query.trim()}%';
+        where.add('(mukadma_no LIKE ? OR crime_no LIKE ? OR sections LIKE ? OR parties LIKE ? OR prosecution_officer LIKE ? OR remarks LIKE ? OR cnr_no LIKE ? OR thana LIKE ? OR court_name LIKE ? OR EXISTS (SELECT 1 FROM $tableAccused a WHERE a.case_id = $tableCases.id AND a.name LIKE ?) OR EXISTS (SELECT 1 FROM $tableWitnesses w WHERE w.case_id = $tableCases.id AND w.archived_at_utc IS NULL AND w.name LIKE ?))');
+        args.addAll(List.filled(11, like));
+      }
     }
 
     final rows = await db.query(
       tableCases,
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: args.isEmpty ? null : args,
-      orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+      orderBy: '${priority}next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
     );
     return rows.map(CaseModel.fromMap).toList();
   }

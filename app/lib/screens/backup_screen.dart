@@ -223,13 +223,17 @@ class _BackupScreenState extends State<BackupScreen> {
     return eligibleTasks;
   }
 
-  Future<void> _fullBackup(bool restore) async {
+  // Keep restore/export entry points stable; verification shares the bounded
+  // picker and authenticated inspection, but never writes into the register.
+  Future<void> _fullBackup(bool restore) => _backupOperation(restore);
+
+  Future<void> _backupOperation(bool restore, {bool verifyOnly = false}) async {
     String password = '';
     final accepted = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
-          restore ? 'एन्क्रिप्टेड बैकअप Restore' : 'एन्क्रिप्टेड पूर्ण बैकअप',
+          verifyOnly ? 'बैकअप की जाँच' : restore ? 'एन्क्रिप्टेड बैकअप Restore' : 'एन्क्रिप्टेड पूर्ण बैकअप',
         ),
         content: TextField(
           obscureText: true,
@@ -261,7 +265,7 @@ class _BackupScreenState extends State<BackupScreen> {
     setState(() => _busy = true);
     File? stagedRestoreFile;
     try {
-      if (restore) {
+      if (restore || verifyOnly) {
         FilePickerResult? picked;
         try {
           // Android document providers do not consistently expose custom
@@ -290,7 +294,7 @@ class _BackupScreenState extends State<BackupScreen> {
           maxBytes: PortableBackupService.maxContainerBytes,
         ).stage(selected);
         final selectedFile = stagedRestoreFile;
-        final destinationEmpty = await FullBackup.isRegisterEmpty();
+        final destinationEmpty = verifyOnly || await FullBackup.isRegisterEmpty();
         if (!destinationEmpty) {
           _snack(
             'इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।',
@@ -302,6 +306,21 @@ class _BackupScreenState extends State<BackupScreen> {
           password,
         );
         if (!mounted) return;
+        if (verifyOnly) {
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('बैकअप की जाँच सफल'),
+              content: Text('पासवर्ड और उपलब्ध अखंडता जाँच सफल।\n'
+                'केस: ${inspection.caseCount} • डाक: ${inspection.dakCount}\n'
+                'दस्तावेज: ${inspection.attachmentCount} • GD: ${inspection.gdReportCount}\n\n'
+                'जीवित रजिस्टर नहीं बदला गया। पूरा restore परीक्षण नहीं हुआ है।'),
+              actions: [TextButton(onPressed: () => Navigator.pop(ctx),
+                child: const Text('ठीक है'))],
+            ),
+          );
+          return;
+        }
         final confirmRestore = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
@@ -372,6 +391,7 @@ class _BackupScreenState extends State<BackupScreen> {
       } else {
         final file = await PortableBackupService.instance.export(password);
         if (!mounted) return;
+        _snack('बैकअप बन गया और अखंडता जाँची गई। पूर्ण restore परीक्षण नहीं हुआ।');
         await Share.shareXFiles(
           [XFile(file.path)],
           subject: 'कोर्ट पैरवी रजिस्टर – एन्क्रिप्टेड पूर्ण बैकअप',
@@ -814,6 +834,12 @@ class _BackupScreenState extends State<BackupScreen> {
                   icon: const Icon(Icons.restore),
                   key: const ValueKey('backup.restore'),
                   label: Text(AppActionRegistry.label('backup.restore')),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('backup.verify'),
+                  onPressed: _busy ? null : () => _backupOperation(false, verifyOnly: true),
+                  icon: const Icon(Icons.verified_outlined),
+                  label: const Text('बैकअप की जाँच करें (Restore नहीं)'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _shareExistingBackup,

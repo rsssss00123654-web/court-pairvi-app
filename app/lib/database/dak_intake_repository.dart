@@ -375,6 +375,9 @@ class DakIntakeRepository implements DakIntakeStore {
         );
         if (rows.length != 1)
           throw StateError('यह ड्राफ्ट बदल गया है। पहचान दोबारा खोलें।');
+        if (DakIntakeDraft.fromMap(rows.single).hasReviewWork) {
+          throw StateError('सुधारी हुई डाक को बदलना सुरक्षित नहीं है। फॉर्म में नई पहचान की समीक्षा करें।');
+        }
       }
       var replacementFound = false, keepPrevious = false;
       for (final candidate in candidates) {

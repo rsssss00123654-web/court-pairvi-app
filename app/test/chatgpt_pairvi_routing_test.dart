@@ -155,6 +155,32 @@ void main() {
     });
   }
 
+  testWidgets('explicit text review uses saved ChatGPT instead of local parser', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(600, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _Store(modes['single']!);
+    final responses = _Responses();
+    const text = 'न्यायालय: नमूना';
+    await tester.pumpWidget(MaterialApp(home: PairviAiScreen(
+      caseOnly: true, initialInstruction: text, preferAiReview: true,
+      settingsStore: store,
+      chatGptService: ChatGptPlanService(store: store, transport: responses.send),
+    )));
+    await tester.pump();
+    expect(responses.requests, isEmpty);
+    expect(tester.widget<FilterChip>(find.byKey(
+      const ValueKey('pairvi-ai-explicit-review'))).selected, isTrue);
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
+    await _until(tester, find.byKey(const ValueKey('pairvi-ai-upload-consent')));
+    expect(responses.requests, isEmpty);
+    await _approve(tester);
+    await _until(tester, find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
+    expect(responses.requests, hasLength(1));
+    expect(responses.requests.single['model'], 'model-a');
+    expect(jsonEncode(responses.requests.single['input']), contains(text));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('changed model during consent cannot send using the old approval', (tester) async {
     final store = _Store(modes['single']!);
     final responses = _Responses();

@@ -18,6 +18,9 @@ import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
 import '../services/cloud_vision_ocr.dart';
+import '../services/local_ocr.dart';
+import '../services/pairvi_ai_dispatch.dart';
+import 'ocr_session_access.dart';
 import 'cloud_ocr_settings_screen.dart';
 import '../utils/pdf_ocr_document.dart';
 import 'pairvi_ai_screen.dart';
@@ -116,6 +119,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   final Set<TextEditingController> _retiredControllers = {};
   bool _relatedLoadFailed = false;
   bool _showOcrTools = false;
+  bool _useCloudOcr = false;
   final _thanaCtrl = TextEditingController();
   final _customCourtCtrl = TextEditingController();
   final _cnrCtrl = TextEditingController();
@@ -855,26 +859,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
-  Future<CloudOcrSession> _authorizeCloud() async {
-    final key = await CloudVisionSettings.readKey();
-    if (!mounted) throw const OcrScanCancelled();
-    if (key == null) throw const CloudOcrException('Cloud OCR सेटिंग्स में पहले API Key सुरक्षित करें।');
-    final allow = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('Google Vision OCR की अनुमति'),
-      content: const Text('चुने पृष्ठ Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। केवल विभागीय अनुमति वाले दस्तावेज भेजें।'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('अनुमति दें')),
-      ],
-    ));
-    if (allow != true || !mounted || _cancelOcr) throw const OcrScanCancelled();
-    return CloudOcrSession(apiKey: key, isCancelled: () => !mounted || _cancelOcr);
-  }
+  Future<OcrRecognitionSession> _authorizeOcr({bool pdf = false}) =>
+      OcrSessionAccess.authorize(
+        context, useCloud: _useCloudOcr,
+        cancelled: () => !mounted || _cancelOcr,
+        allowEmbeddedText: pdf,
+        sourceDescription: pdf ? 'चुनी PDF के पृष्ठ' : 'चुनी फोटो का हिस्सा',
+      );
 
   Future<void> _runOcr(ImageSource source) {
     final hint = _ocrDocumentHint;
     return _runOcrJob(() async {
-      final cloud = await _authorizeCloud();
+      final cloud = await _authorizeOcr();
       return OcrHelper.scanImage(source, hint: hint, cloud: cloud,
         review: (bytes) => reviewOcrPhoto(context, bytes));
     });
@@ -895,23 +891,32 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         (widget.existingCase != null && _loadedWitnessIds == null)) return;
     setState(() => _scanning = true);
     try {
-      final result = await Navigator.of(context).push<PairviAiScreenResult>(
-        MaterialPageRoute(builder: (_) => PairviAiScreen(
-          caseOnly: true,
-          aiContext: PairviAiContext(
-            form: PairviAiForm.caseDraft,
-            currentValues: {
-              for (final key in PairviAiRegistry.fields.keys) key: _aiCurrent(key),
-            },
-            caseIdentity: {
-              for (final key in PairviAiRegistry.identityFields) key: _aiCurrent(key),
-            },
-          ),
-        )));
-      if (mounted && result?.selection != null) await _applyPairviAi(result!.selection!);
+      await _openPairviAiReview();
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
+  }
+
+  Future<bool> _openPairviAiReview({String initialInstruction = ''}) async {
+    if (!mounted || _saving) return false;
+    final result = await Navigator.of(context).push<PairviAiScreenResult>(
+      MaterialPageRoute(builder: (_) => PairviAiScreen(
+        caseOnly: true,
+        initialInstruction: initialInstruction,
+        preferAiReview: initialInstruction.isNotEmpty,
+        aiContext: PairviAiContext(
+          form: PairviAiForm.caseDraft,
+          currentValues: {
+            for (final key in PairviAiRegistry.fields.keys) key: _aiCurrent(key),
+          },
+          caseIdentity: {
+            for (final key in PairviAiRegistry.identityFields) key: _aiCurrent(key),
+          },
+        ),
+      )));
+    if (!mounted || result?.selection == null) return false;
+    await _applyPairviAi(result!.selection!);
+    return true;
   }
 
   Future<void> _importCnr() async {
@@ -1361,7 +1366,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           selected.add(i);
         });
       }
-      final confirmed = await showDialog<String>(context: context, builder: (ctx) =>
+      final aiInstruction = result.hasRecognizedText
+          ? PairviAiDispatch.ocrReviewInstruction(result.rawText) : null;
+      String? confirmed;
+      do {
+      confirmed = await showDialog<String>(context: context, builder: (ctx) =>
           StatefulBuilder(builder: (ctx, setDlg) => AlertDialog(
         title: const Text('OCR — जानकारी की पुष्टि'),
         content: SizedBox(width: 520, height: 420, child: ListView.builder(
@@ -1464,10 +1473,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
           TextButton(onPressed: () => Navigator.pop(ctx, 'retry'), child: const Text('दोबारा स्कैन')),
+          if (aiInstruction != null)
+            TextButton(key: const ValueKey('case-ocr-ai-review'),
+              onPressed: () => Navigator.pop(ctx, 'ai'), child: const Text('AI से पाठ जाँचें')),
           FilledButton(onPressed: selected.isEmpty ? null : () => Navigator.pop(ctx, 'apply'),
               child: Text(selected.any((i) => candidates[i].isPerson) ? 'चुने व्यक्ति जोड़ें' : 'चुनी जानकारी भरें')),
         ],
       )));
+      if (confirmed == 'ai' && mounted && aiInstruction != null) {
+        if (await _openPairviAiReview(initialInstruction: aiInstruction)) return;
+      }
+      } while (mounted && confirmed == 'ai');
       retry = confirmed == 'retry';
       if (!mounted || confirmed != 'apply') return;
       final confirmedAt = DateTime.now().toUtc();
@@ -1483,6 +1499,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       );
     } on OcrScanCancelled {
       // The scanner releases its files and returns without applying any fields.
+    } on LocalOcrException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
     } on CloudOcrException catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
     } on PdfOcrException catch (error) {
@@ -2136,7 +2154,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           child: Text('AI या फोटो से मिली जानकारी पहले जाँचें, फिर सुरक्षित करें।')),
         if (_showOcrTools) ...[
           const Divider(height: 24),
-          Text('Google Vision से दस्तावेज़ पढ़ें', style: Theme.of(context).textTheme.titleSmall),
+          Text('दस्तावेज़ पहचान', style: Theme.of(context).textTheme.titleSmall),
+          Wrap(spacing: 8, children: [
+            ChoiceChip(key: const ValueKey('case-ocr-local-engine'),
+              label: const Text('ऑफलाइन OCR'), selected: !_useCloudOcr,
+              onSelected: _scanning || _saving ? null : (_) => setState(() => _useCloudOcr = false)),
+            ChoiceChip(key: const ValueKey('case-ocr-cloud-engine'),
+              label: const Text('Cloud Vision'), selected: _useCloudOcr,
+              onSelected: _scanning || _saving ? null : (_) => setState(() => _useCloudOcr = true)),
+          ]),
+          Text(_useCloudOcr ? 'Cloud पहचान अलग अनुमति से होगी।' :
+            'पहले फोन पर पहचान। PDF का पढ़ने योग्य पाठ मॉडल के बिना भी पढ़ सकते हैं।'),
           AppChoiceGroup<OcrDocumentHint>(
             id: 'case.ocr.document_hint', label: 'किस तरह का पन्ना है?', value: _ocrDocumentHint,
             options: const [
@@ -2161,7 +2189,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               onPressed: _scanning || _saving ? null : () {
                 final hint = _ocrDocumentHint;
                 unawaited(_runOcrJob(() async {
-                  final cloud = await _authorizeCloud();
+                  final cloud = await _authorizeOcr();
                   return OcrHelper.scanPhotos(hint: hint, cloud: cloud, onProgress: _reportOcrProgress, review: (bytes) => reviewOcrPhoto(context, bytes));
                 }));
               },
@@ -2172,7 +2200,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               onPressed: _scanning || _saving ? null : () {
                 final hint = _ocrDocumentHint;
                 unawaited(_runOcrJob(() async {
-                  final cloud = await _authorizeCloud();
+                  final cloud = await _authorizeOcr(pdf: true);
                   return OcrHelper.scanPdf(hint: hint, cloud: cloud, onProgress: _reportOcrProgress);
                 }));
               },

@@ -328,7 +328,10 @@ for index, status in enumerate(('received', 'pending', 'actionCompleted', 'dispo
     row[3] = status
     row[5] = '2026-12-21' if index == 4 else '2026-12-20'
     db.execute(insert_record, row)
-summary = re.search(r'SELECT COUNT\(\*\) AS total,.*?FROM dak_records', source, re.S).group()
+# Extract the named dashboard statement, not the first SELECT COUNT
+# (the separate GD reconciliation statement also counts DAK records).
+summary = re.search(r"static const summarySql = '''(.*?)''';", source, re.S).group(1)
+assert 'db.rawQuery(summarySql, [day, day])' in source
 active = re.search(r"""if \(openOnly\) where.add\("([^"]+)"\)""", source).group(1)
 counts = db.execute(summary, ('2026-12-12', '2026-12-20')).fetchone()
 assert counts == (5, 5, 3, 2, 1)

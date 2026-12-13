@@ -1,5 +1,6 @@
 import '../models/dak_record.dart';
 import '../utils/dak_ocr_parser.dart';
+import '../utils/dak_learning.dart';
 import '../utils/printed_ocr_parser.dart';
 import 'pairvi_ai.dart';
 
@@ -174,18 +175,77 @@ class DakIntakeCandidate {
 class DakIntakeService {
   static const maxCandidates = 100;
 
-  static List<DakIntakeCandidate> fromText(String text) {
+  /// One local PDF page becomes one reviewable proposal. Scanned/empty pages
+  /// retain the source identity without inventing fields; users may merge pages.
+  static DakIntakeCandidate fromLocalPhoto(String name) => DakIntakeCandidate(
+    category: DakCategory.other,
+    fields: const {},
+    originalText: '',
+    warnings: const ['मूल फोटो सुरक्षित है। स्पष्ट स्थानीय OCR नहीं मिला। फॉर्म खोलकर ऑफलाइन OCR फिर चलाएँ, स्वयं भरें या अनुमति से Cloud OCR/AI चुनें।'],
+    sourcePages: [DakIntakeSourcePage(attachmentIndex: 0, documentName: name,
+      page: 1, uploadedPage: 1)],
+    requiresSource: true,
+  );
+
+  static List<DakIntakeCandidate> fromLocalPdf(
+    OcrDraft draft, {
+    required String name,
+    required List<int> originalPages,
+    DakLearning learning = DakLearning.empty,
+    bool photo = false,
+  }) {
+    final localPages = draft.sourcePageNumbers.isEmpty
+      ? List<int>.generate(draft.pageCount, (i) => i + 1)
+      : draft.sourcePageNumbers;
+    if (localPages.any((p) => p < 1 || p > originalPages.length)) {
+      throw const FormatException('PDF के मूल पृष्ठ मेल नहीं खाते।');
+    }
+    final parsed = DakOcrParser.parseDraft(draft,
+      fallbackToOther: true, learning: learning);
+    final byPage = {for (final page in parsed) page.page: page};
+    return [
+      for (final local in localPages)
+        _localPdfPage(byPage[local], name, originalPages[local - 1], local, photo: photo),
+    ];
+  }
+
+  static DakIntakeCandidate fromLocalPhotoScan(OcrDraft draft, String name, {
+    DakLearning learning = DakLearning.empty,
+  }) => fromLocalPdf(draft, name: name, originalPages: const [1],
+      learning: learning, photo: true).single;
+
+  static DakIntakeCandidate _localPdfPage(DakOcrResult? page,
+      String name, int original, int local, {required bool photo}) {
+    final text = page?.rawText ?? '';
+    return DakIntakeCandidate(
+      category: page?.category ?? DakCategory.other,
+      fields: page?.fields ?? const {},
+      originalText: text,
+      evidence: page?.evidence ?? const {},
+      warnings: [
+        ...?page?.warnings,
+        if (text.trim().isEmpty)
+          'स्पष्ट स्थानीय पाठ नहीं मिला। मूल देखकर स्वयं भरें या OCR/AI फिर चुनें।',
+        if (!photo) 'मूल पृष्ठ $original अलग ड्राफ्ट है। एक ही पत्र के पृष्ठ समीक्षा के बाद जोड़ें।',
+      ],
+      sourcePages: [DakIntakeSourcePage(attachmentIndex: 0,
+        documentName: name, page: original, uploadedPage: local)],
+      requiresSource: true,
+    );
+  }
+
+  static List<DakIntakeCandidate> fromText(String text, {DakLearning learning = DakLearning.empty}) {
     final letters = DakOcrParser.splitLetters(text);
     if (letters.length > maxCandidates) {
       throw const FormatException('एक बार में अधिकतम 100 डाक का पाठ डालें।');
     }
     return List.unmodifiable([
-      for (final letter in letters) _fromTextLetter(letter),
+      for (final letter in letters) _fromTextLetter(letter, learning),
     ]);
   }
 
-  static DakIntakeCandidate _fromTextLetter(String text) {
-    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true);
+  static DakIntakeCandidate _fromTextLetter(String text, DakLearning learning) {
+    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true, learning: learning);
     final category = parsed.category ?? DakCategory.other;
     final fields = Map<String, String>.of(parsed.fields);
     final evidence = Map<String, String>.of(parsed.evidence);

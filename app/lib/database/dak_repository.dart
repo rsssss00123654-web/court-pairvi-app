@@ -1,4 +1,8 @@
+import 'dart:convert';
 import 'package:sqflite_sqlcipher/sqflite.dart';
+import '../utils/dak_search.dart';
+import '../utils/dak_identity.dart';
+import '../utils/dak_quick_edit.dart';
 
 import '../models/case_model.dart';
 import '../models/dak_record.dart';
@@ -267,6 +271,65 @@ class DakRepository {
     });
   }
 
+  /// A single safe, non-identity field. Optimistic version and old value are
+  /// checked inside the audit transaction; an undo cannot overwrite newer work.
+  Future<DakRecord> updateNote({
+    required DakRecord expected,
+    required String note,
+    bool undo = false,
+  }) => updateQuickField(expected: expected, key: 'notes', value: note, undo: undo);
+
+  Future<DakRecord> updateQuickField({
+    required DakRecord expected,
+    required String key,
+    required String value,
+    bool undo = false,
+  }) async {
+    final previous = DakQuickEdit.value(expected, key);
+    final id = expected.id;
+    if (id == null || expected.updatedAt.isEmpty) {
+      throw StateError('डाक फिर खोलकर जाँचें।');
+    }
+    final db = await DatabaseHelper.instance.database;
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableRecords,
+        where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.length != 1) throw StateError('डाक अब उपलब्ध नहीं है।');
+      final current = DakRecord.fromMap(rows.single);
+      if (current.updatedAt != expected.updatedAt || DakQuickEdit.value(current, key) != previous) {
+        throw StateError('डाक में नया बदलाव हो चुका है। पुराना मान वापस नहीं किया गया।');
+      }
+      if (previous == value) return current;
+      final now = DateTime.now().toUtc();
+      final last = DateTime.tryParse(current.updatedAt);
+      final version = (last != null && !now.isAfter(last)
+        ? last.toUtc().add(const Duration(microseconds: 1)) : now).toIso8601String();
+      final next = DakQuickEdit.apply(current, key, value, version);
+      final changed = await txn.update(tableRecords,
+        {key: DakQuickEdit.value(next, key), 'updated_at_utc': version},
+        where: 'id = ? AND updated_at_utc = ? AND $key = ?',
+        whereArgs: [id, current.updatedAt, previous]);
+      if (changed != 1) throw StateError('डाक बदल गई। फिर से खोलें।');
+      await AuditTrailService.append(txn,
+        eventType: 'dak.updated', entityType: 'dak', entityId: '$id',
+        details: {'category': current.category.name, 'status': current.status.name,
+          'field': key, 'source': undo ? 'quick_undo' : 'quick_edit'});
+      return next;
+    });
+  }
+
+  /// Existing court spellings only. Never creates a new case or field.
+  Future<List<String>> courtSuggestions() async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery("""
+      SELECT DISTINCT TRIM(court_name) AS name FROM cases
+      WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
+        AND TRIM(court_name) <> ''
+      ORDER BY name LIMIT 200
+    """);
+    return rows.map((row) => row['name'] as String).toList();
+  }
+
   Future<DakRecord?> get(int id) async {
     final db = await DatabaseHelper.instance.database;
     final rows = await db.query(
@@ -283,6 +346,8 @@ class DakRepository {
     DakCategory? category,
     DakStatus? status,
     bool openOnly = false,
+    bool? gdEntered,
+    bool newestFirst = true,
     String? receivedFrom,
     String? receivedTo,
     String? dueDate,
@@ -297,11 +362,15 @@ class DakRepository {
       args.add(value);
     }
 
-    if (query.trim().isNotEmpty) {
-      add(
-        "instr(lower(serial_number || ' ' || fields_json || ' ' || information_text || ' ' || notes), lower(?)) > 0",
-        query.trim(),
-      );
+    final variants = DakSearch.variants(query);
+    const searchable = "serial_number || ' ' || fields_json || ' ' || information_text || ' ' || notes";
+    final normalizedSql = DakSearch.sqlNormalize(searchable);
+    if (variants.isNotEmpty) {
+      where.add('(${List.filled(variants.length, 'instr($normalizedSql, ?) > 0').join(' OR ')})');
+      args.addAll(variants);
+    }
+    if (gdEntered != null) {
+      where.add(gdEntered ? enteredGdExists : 'NOT ($enteredGdExists)');
     }
     if (category != null) add('category = ?', category.name);
     if (openOnly) where.add("status IN ('received','pending')");
@@ -311,11 +380,14 @@ class DakRepository {
     if (dueDate != null) add('due_date = ?', dueDate);
     if (caseId != null) add('case_id = ?', caseId);
     final db = await DatabaseHelper.instance.database;
+    final direction = newestFirst ? 'DESC' : 'ASC';
+    final matchOrder = variants.length > 1
+        ? 'CASE WHEN instr($normalizedSql, ?) > 0 THEN 0 ELSE 1 END, ' : '';
     final rows = await db.query(
       tableRecords,
       where: where.isEmpty ? null : where.join(' AND '),
-      whereArgs: args,
-      orderBy: 'received_date DESC, id DESC',
+      whereArgs: [...args, if (variants.length > 1) variants.first],
+      orderBy: '${matchOrder}received_date $direction, id $direction',
       limit: limit.clamp(1, 500),
       offset: offset < 0 ? 0 : offset,
     );
@@ -346,20 +418,57 @@ class DakRepository {
     return rows.map(DakRecord.fromMap).toList();
   }
 
-  Future<DakSummary> summary({String? today}) async {
-    final day = today ?? AppConstants.todayYmd();
+  /// Only finalized, non-void GD reports count; EXISTS prevents duplicates.
+  static const enteredGdExists = """
+    EXISTS (SELECT 1 FROM gd_report_items i
+      JOIN gd_reports r ON r.id = i.report_id
+      WHERE r.status = 'entered'
+        AND i.dak_id = dak_records.id
+        AND i.source_dak_id = dak_records.id
+        AND i.source_serial = dak_records.serial_number)
+  """;
+
+  static const reconciliationSql = """
+    SELECT COUNT(*) AS total,
+      SUM(CASE WHEN $enteredGdExists THEN 1 ELSE 0 END) AS entered
+      FROM dak_records WHERE received_date = ?
+  """;
+
+  Future<({int total, int entered, int reviewPending})> reconciliation(String day) async {
+    if (!DakRecord.validDate(day)) throw ArgumentError('Invalid receipt date');
     final db = await DatabaseHelper.instance.database;
-    final rows = await db.rawQuery(
-      '''
+    final rows = await db.rawQuery(reconciliationSql, [day]);
+    final drafts = await db.query(
+      DakIntakeRepository.tableDrafts, columns: ['record_json'],
+      where: 'saved_dak_id IS NULL AND reviewed = 0',
+    );
+    var pending = 0;
+    for (final draft in drafts) {
+      final data = jsonDecode(draft['record_json'] as String);
+      if (data is Map && data['received_date'] == day) pending++;
+    }
+    return (
+      total: (rows.single['total'] as num?)?.toInt() ?? 0,
+      entered: (rows.single['entered'] as num?)?.toInt() ?? 0,
+      reviewPending: pending,
+    );
+  }
+
+  // Named separately from reconciliationSql: dashboard counts and GD
+  // reconciliation have different bind parameters and result contracts.
+  static const summarySql = '''
       SELECT COUNT(*) AS total,
       SUM(CASE WHEN received_date = ? THEN 1 ELSE 0 END) AS received_today,
       SUM(CASE WHEN status IN ('received','pending') THEN 1 ELSE 0 END) AS pending,
       SUM(CASE WHEN due_date = ? AND status IN ('received','pending') THEN 1 ELSE 0 END) AS due_today,
       SUM(CASE WHEN status = 'disposed' THEN 1 ELSE 0 END) AS disposed
       FROM dak_records
-    ''',
-      [day, day],
-    );
+    ''';
+
+  Future<DakSummary> summary({String? today}) async {
+    final day = today ?? AppConstants.todayYmd();
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery(summarySql, [day, day]);
     int value(String key) => (rows.single[key] as num?)?.toInt() ?? 0;
     return DakSummary(
       total: value('total'),
@@ -372,37 +481,14 @@ class DakRepository {
 
   /// Advisory only: repeated correspondence on one case can be legitimate.
   Future<List<DakRecord>> findDuplicates(DakRecord record) async {
-    final identity = <String, String>{
-      for (final key in const [
-        'crime_no',
-        'case_no',
-        'appeal_no',
-        'vehicle_no',
-        'applicant_name',
-        'recipient_name',
-        'parties',
-        'accused_name',
-        'surety_name',
-      ])
-        if (record.value(key).trim().isNotEmpty)
-          key: record.value(key).trim().toLowerCase(),
-    };
-    if (identity.isEmpty) return [];
     final db = await DatabaseHelper.instance.database;
     final rows = await db.query(
       tableRecords,
       where: 'category = ? AND received_date = ? AND id != ?',
       whereArgs: [record.category.name, record.receivedDate, record.id ?? 0],
     );
-    return rows
-        .map(DakRecord.fromMap)
-        .where(
-          (candidate) => identity.entries.every(
-            (entry) =>
-                candidate.value(entry.key).trim().toLowerCase() == entry.value,
-          ),
-        )
-        .toList();
+    return rows.map(DakRecord.fromMap)
+      .where((candidate) => DakIdentity.possibleDuplicate(record, candidate)).toList();
   }
 
   Future<List<DakAttachment>> attachments(int id) async {

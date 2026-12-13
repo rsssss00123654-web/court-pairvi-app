@@ -16,7 +16,8 @@ import 'officer_report_column_picker.dart';
 import '../ui/app_choices.dart';
 
 class OfficerReportScreen extends StatefulWidget {
-  const OfficerReportScreen({super.key, this.columnStore, this.loadCases});
+  const OfficerReportScreen({super.key, this.columnStore, this.loadCases, this.initialAllCases = false});
+  final bool initialAllCases;
   final SecureValueStore? columnStore;
   final Future<List<CaseModel>> Function()? loadCases;
 
@@ -38,6 +39,7 @@ class _OfficerReportScreenState extends State<OfficerReportScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialAllCases) _activeTag = 'ALL_CASES';
     _load();
   }
 

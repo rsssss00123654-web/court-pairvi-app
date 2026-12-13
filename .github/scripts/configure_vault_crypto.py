@@ -31,6 +31,7 @@ replacement = """class MainActivity : FlutterFragmentActivity() {
         HealthCheckChannel.register(this, flutterEngine)
         AppUpdateInstallerChannel.register(this, flutterEngine)
         PairviVoiceChannel.register(this, flutterEngine)
+        PairviLocalOcrChannel.register(this, flutterEngine)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -565,4 +566,10 @@ object PairviVoiceChannel {
 '''
 (activity_path.parent / "PairviVoiceChannel.kt").write_text(
     voice_source.replace("__PACKAGE__", package_name), encoding="utf-8"
+)
+
+# Reuse the generated native host; no new Flutter plugin or runtime permissions.
+local_ocr_source = (Path(__file__).resolve().parent / "local_ocr_channel.kt").read_text(encoding="utf-8")
+(activity_path.parent / "PairviLocalOcrChannel.kt").write_text(
+    local_ocr_source.replace("__PACKAGE__", package_name), encoding="utf-8"
 )

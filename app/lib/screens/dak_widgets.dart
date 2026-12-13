@@ -36,6 +36,34 @@ Future<bool> confirmDakAction(
     ) ==
     true;
 
+/// An existing letter can be opened and edited without saving or deleting
+/// the current draft. No automatic merging or transfer of source attachments.
+Future<({bool saveNew, int? existingId})> reviewDakDuplicates(
+    BuildContext context, List<DakRecord> duplicates, {required String newLabel}) async {
+  final result = await showDialog<({bool saveNew, int? existingId})>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('मिलती-जुलती डाक पहले से है'),
+      content: SizedBox(width:420,child: SingleChildScrollView(child: Column(
+        mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+          const Text('यह केवल संभावित मिलान है। अलग पत्र होने पर ही नई डाक बनाएँ। पुरानी डाक खोलकर स्वयं सुधार सकते हैं।'),
+          for(final item in duplicates.take(20))
+            ListTile(contentPadding:EdgeInsets.zero,
+              title:Text('${item.serialNumber} • ${item.title}'),
+              subtitle:Text('${item.category.label} • ${AppConstants.formatDisplayDate(item.receivedDate)}'),
+              trailing:item.id==null ? null : const Icon(Icons.open_in_new),
+              onTap:item.id==null ? null : ()=>Navigator.pop(ctx,(saveNew:false,existingId:item.id))),
+        ],
+      ))),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('रद्द')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,(saveNew:true,existingId:null)),child:Text(newLabel)),
+      ],
+    ),
+  );
+  return result ?? (saveNew:false,existingId:null);
+}
+
 Future<String?> pickDakDate(BuildContext context, String current) async {
   final date = await showDatePicker(
     context: context,
@@ -137,21 +165,45 @@ Future<String?> renameDakAttachment(BuildContext context, String name) async {
   return result;
 }
 
+
 class DakRecordTile extends StatelessWidget {
-  const DakRecordTile({super.key, required this.record, required this.onTap});
+  const DakRecordTile({super.key, required this.record, required this.onTap, this.onEdit});
   final DakRecord record;
   final VoidCallback onTap;
+  final VoidCallback? onEdit;
   @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
-      isThreeLine: true,
-      title: Text('${record.serialNumber} • ${record.title}'),
-      subtitle: Text(
-        '${record.category.label}\n${record.status.label} • प्राप्त ${AppConstants.formatDisplayDate(record.receivedDate)}'
-        '${record.effectiveDueDate.isEmpty ? '' : '\n${record.value('next_date').isEmpty ? 'नियत तिथि' : 'पेशी'} ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'}',
-      ),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final secondary = <String>[
+      if (record.value('court_name').isNotEmpty) record.value('court_name'),
+      if (record.value('crime_no').isNotEmpty) 'अपराध संख्या: ${record.value('crime_no')}',
+      if (record.value('case_no').isNotEmpty) 'मुकदमा: ${record.value('case_no')}',
+    ];
+    return Card(child: InkWell(
       onTap: onTap,
-      trailing: const Icon(Icons.chevron_right),
-    ),
-  );
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${record.serialNumber} • ${record.title}',
+              style: theme.textTheme.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 4),
+            Text(record.category.label, style: theme.textTheme.bodyMedium),
+            if (secondary.isNotEmpty)
+              Text(secondary.join(' • '), maxLines: 3, overflow: TextOverflow.ellipsis),
+            Text('प्राप्त ${AppConstants.formatDisplayDate(record.receivedDate)}'),
+            if (record.effectiveDueDate.isNotEmpty)
+              Text('${record.value('next_date').isEmpty ? 'नियत तिथि' : 'पेशी'} ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'),
+            Text(record.status.label, style: TextStyle(fontWeight: FontWeight.w600,
+              color: record.status.isOpen ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant)),
+          ])),
+          if (onEdit != null)
+            IconButton(tooltip: 'डाक सुधारें', onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined))
+          else const Icon(Icons.chevron_right),
+        ]),
+      ),
+    ));
+  }
 }

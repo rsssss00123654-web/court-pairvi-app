@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import '../utils/secure_settings.dart';
+import 'officer_report_screen.dart';
 
 import 'package:flutter/material.dart';
 
@@ -11,6 +14,7 @@ import 'case_detail_screen.dart';
 import 'case_form_screen.dart';
 import '../ui/app_choices.dart';
 import '../ui/app_fields.dart';
+import '../ui/register_table.dart';
 
 class RegisterFilter {
   final String search;
@@ -109,6 +113,106 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _compact = false;
   Timer? _searchDebounce;
   int _loadRequest = 0;
+  static const _savedFilterKey = 'case_register_filter_v2';
+  Future<void> _savedFilter(String action) async {
+    try {
+      if (action == 'save') {
+        await SecureSettings.write(_savedFilterKey, jsonEncode({
+          'preset': _filter.preset, 'dateFrom': _filter.dateFrom, 'dateTo': _filter.dateTo,
+          'courtName': _filter.courtName, 'thana': _filter.thana,
+          'caseStage': _filter.caseStage, 'fileCategory': _filter.fileCategory,
+          'custodyStatus': _filter.custodyStatus, 'disposalStatus': _filter.disposalStatus,
+          'summonStatus': _filter.summonStatus, 'year': _filter.year,
+          'ascending': _filter.ascending, 'missingOnly': _missingOnly,
+        }));
+      } else if (action == 'delete') {
+        await SecureSettings.delete(_savedFilterKey);
+      } else {
+        final raw = await SecureSettings.read(_savedFilterKey);
+        if (!mounted) return;
+        if (raw == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('पहले पसंदीदा फ़िल्टर सुरक्षित करें।')));
+          return;
+        }
+        final data = jsonDecode(raw);
+        if (data is! Map) throw const FormatException('Invalid saved filter');
+        String? value(String key) => data[key] is String ? data[key] as String : null;
+        final preset = value('preset');
+        final year = data['year'];
+        _searchCtrl.clear();
+        setState(() {
+          _filter = RegisterFilter(
+            preset: const {'all','today','week','days15','overdue','custom'}.contains(preset)
+              ? preset! : 'all',
+            dateFrom: value('dateFrom'), dateTo: value('dateTo'),
+            courtName: value('courtName'), thana: value('thana'),
+            caseStage: value('caseStage'), fileCategory: value('fileCategory'),
+            custodyStatus: value('custodyStatus'), disposalStatus: value('disposalStatus'),
+            summonStatus: value('summonStatus'),
+            year: year is int && year >= 1900 && year <= 2100 ? year : null,
+            ascending: data['ascending'] != false,
+          );
+          _missingOnly = data['missingOnly'] == true;
+        });
+        await _loadData();
+        return;
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(action == 'save' ? 'पसंदीदा फ़िल्टर सुरक्षित हुआ।' : 'सुरक्षित फ़िल्टर हट गया।')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('पसंदीदा फ़िल्टर का काम पूरा नहीं हुआ।')));
+    }
+  }
+
+  void _exportVisible() {
+    final snapshot = List<CaseModel>.unmodifiable(_visibleCases);
+    if (snapshot.isEmpty || _loading || _caseLoadError) return;
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => OfficerReportScreen(
+        initialAllCases: true, loadCases: () async => snapshot,
+      ),
+    ));
+  }
+
+  static const _viewKey = 'case_register_view_v2';
+  static const _viewLabels = <String, String>{
+    'mukadma_no': 'मुकदमा संख्या', 'crime_no': 'अपराध संख्या',
+    'year': 'वर्ष', 'parties': 'पक्षकार', 'court_name': 'न्यायालय',
+    'thana': 'थाना', 'sections': 'धारा', 'next_date': 'पेशी की तारीख',
+    'case_stage': 'चरण', 'disposal_status': 'स्थिति',
+    'file_category': 'श्रेणी', 'cnr_no': 'CNR',
+    'summon_status': 'समन स्थिति', 'custody_status': 'अभिरक्षा',
+    'prosecution_officer': 'अभियोजन अधिकारी',
+  };
+  static const _defaultColumns = [
+    'crime_no', 'year', 'parties', 'court_name', 'next_date', 'disposal_status',
+  ];
+  RegisterTableSettings _view = const RegisterTableSettings(columns: _defaultColumns);
+  int _viewRevision = 0;
+
+  Future<void> _loadView() async {
+    final revision = _viewRevision;
+    final value = await RegisterTableSettings.load(_viewKey, _viewLabels, _defaultColumns);
+    if (mounted && revision == _viewRevision) setState(() => _view = value);
+  }
+  void _setView(RegisterTableSettings value) {
+    ++_viewRevision;
+    setState(() => _view = value);
+    unawaited(value.save(_viewKey).catchError((Object _) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('व्यू का चुनाव याद नहीं रखा जा सका।')));
+    }));
+  }
+  void _openTableCase(CaseModel item) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => CaseDetailScreen(caseItem: item, onUpdated: () {
+        widget.onDataChanged();
+        if (mounted) _loadData();
+      }),
+    ));
+  }
 
   @override
   void initState() {
@@ -116,6 +220,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _filter = widget.initialFilter;
     _missingOnly = widget.initialMissingOnly;
     _searchCtrl.text = _filter.search;
+    _loadView();
     _loadData();
     _loadDraftCount();
   }
@@ -203,6 +308,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           disposalStatus: _filter.disposalStatus,
           summonStatus: _filter.summonStatus,
           year: _filter.year,
+          smartSearch: true,
           ascending: _filter.ascending,
         );
       }
@@ -930,6 +1036,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                 ),
                 if (active) ...[
+                  RegisterViewControls(settings: _view, labels: _viewLabels,
+                    defaults: _defaultColumns, onChanged: _setView),
                   const SizedBox(height: 8),
                   Text(
                     'पेशी की तारीख',
@@ -977,6 +1085,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         },
                         icon: const Icon(Icons.restart_alt),
                         label: const Text('फ़िल्टर हटाएँ'),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: 'पसंदीदा फ़िल्टर',
+                        onSelected: _savedFilter,
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'save', child: Text('वर्तमान फ़िल्टर सुरक्षित करें')),
+                          PopupMenuItem(value: 'load', child: Text('सुरक्षित फ़िल्टर लगाएँ')),
+                          PopupMenuItem(value: 'delete', child: Text('सुरक्षित फ़िल्टर हटाएँ')),
+                        ],
+                        child: const Padding(padding: EdgeInsets.all(10), child: Text('पसंदीदा फ़िल्टर')),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('register-export-visible'),
+                        onPressed: _loading || _caseLoadError || _visibleCases.isEmpty ? null : _exportVisible,
+                        icon: const Icon(Icons.ios_share),
+                        label: const Text('चुनी सूची की रिपोर्ट'),
                       ),
                       TextButton.icon(
                         key: const ValueKey('register-bulk-edit'),
@@ -1029,6 +1153,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
               padding: const EdgeInsets.all(24),
               child: Text(
                 _draftsMode ? 'अभी कोई ड्राफ्ट नहीं है।' : 'इस खोज में कोई मुकदमा नहीं मिला। नाम या फ़िल्टर बदलकर देखें।',
+              ),
+            ),
+          )
+        else if (active && _view.table)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+              child: RegisterTable<CaseModel>(
+                rows: _visibleCases, settings: _view, labels: _viewLabels,
+                value: (item, key) => key == 'next_date'
+                  ? AppConstants.formatDisplayDate(item.nextDate)
+                  : item.toMap()[key]?.toString() ?? '',
+                onOpen: _openTableCase,
+                statusColor: (item, context) => item.disposalStatus == 'लंबित'
+                  ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           )

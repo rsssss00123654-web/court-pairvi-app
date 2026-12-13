@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/cloud_vision_ocr.dart';
+import 'local_ocr_setup.dart';
 
 class CloudOcrSettingsScreen extends StatefulWidget {
   const CloudOcrSettingsScreen({super.key});
@@ -88,6 +89,8 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        const LocalOcrSetup(),
+        const SizedBox(height: 12),
         const Text(
           'Google Cloud Vision API (वैकल्पिक)। अपने Google Cloud project में Vision API और billing सक्षम करें। Key को केवल Vision API तक सीमित रखें तथा quota और खर्च की निगरानी करें।',
         ),
@@ -123,7 +126,7 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
         ),
         const SizedBox(height: 16),
         const Text(
-          'दस्तावेज़ पहचान के लिए इंटरनेट और Cloud OCR की अनुमति आवश्यक है। चुने हुए पृष्ठ Google के सर्वर पर जाते हैं और शुल्क लग सकता है। विभागीय अनुमति के बिना संवेदनशील रिकॉर्ड न भेजें। फोन में रखी API Key भी पूरी तरह चोरी-रोधी नहीं है।',
+          'केवल वैकल्पिक Cloud OCR के लिए इंटरनेट और आपकी अनुमति आवश्यक है। चुने हुए पृष्ठ Google के सर्वर पर जाते हैं और शुल्क लग सकता है। विभागीय अनुमति के बिना संवेदनशील रिकॉर्ड न भेजें। फोन में रखी API Key भी पूरी तरह चोरी-रोधी नहीं है।',
         ),
       ],
     ),

@@ -14,12 +14,21 @@ import '../models/case_model.dart';
 import '../models/dak_record.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/cloud_vision_ocr.dart';
+import '../services/local_ocr.dart';
+import '../services/pairvi_ai_dispatch.dart';
+import 'ocr_session_access.dart';
 import '../services/dak_reminder_service.dart';
 import '../services/document_vault_storage.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_scan_upload.dart';
 import '../utils/constants.dart';
 import '../utils/dak_ocr_parser.dart';
+import '../utils/dak_learning.dart';
+import '../utils/secure_settings.dart';
+import '../utils/dak_court_match.dart';
+import '../utils/dak_identity.dart';
+import '../models/dak_intake.dart';
+import 'dak_learning_screen.dart';
 import '../utils/gd_text_builder.dart';
 import '../utils/notification_helper.dart';
 import '../utils/ocr_helper.dart';
@@ -27,6 +36,8 @@ import '../utils/pdf_ocr_document.dart';
 import '../utils/printed_ocr_parser.dart';
 import 'cloud_ocr_settings_screen.dart';
 import 'dak_widgets.dart';
+import 'dak_detail_screen.dart';
+import 'dak_source_selection.dart';
 import 'dak_intake_screen.dart';
 import 'ocr_photo_review.dart';
 import 'pairvi_ai_form.dart';
@@ -62,14 +73,20 @@ class DakFormScreen extends StatefulWidget {
     this.persistence,
     this.draftReview = false,
     this.originalSourceText = '',
+    this.originalSources = const [],
+    this.originalSourcePages = const {},
     this.onRetainDraft,
+    this.learningStore,
     required this.onDataChanged,
   });
   final DakRecord? record;
   final int? initialCaseId;
   final DakFormPersistence? persistence;
+  final SecureValueStore? learningStore;
   final bool draftReview;
   final String originalSourceText;
+  final List<DakIntakeSource> originalSources;
+  final Map<int, List<int>> originalSourcePages;
   final Future<void> Function(DakRecord)? onRetainDraft;
   final VoidCallback onDataChanged;
   @override
@@ -371,14 +388,142 @@ class _DakFormScreenState extends State<DakFormScreen> {
     }
   }
 
+  Future<void> _suggestCourt() async {
+    if (_busy || !_category.fieldKeys.contains('court_name')) return;
+    try {
+      final courts = await DakRepository.instance.courtSuggestions();
+      if (!mounted) return;
+      final ranked = DakCourtMatch.suggestions(_fields['court_name']!.text, courts);
+      if (ranked.isEmpty) {
+        dakMessage(context, 'अभी पुराने मुकदमों में न्यायालय का नाम नहीं मिला।');
+        return;
+      }
+      final chosen = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('पहले से दर्ज न्यायालय चुनें'),
+          children: [
+            for (final name in ranked)
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, name),
+                child: Text(name)),
+          ],
+        ),
+      );
+      if (!mounted || chosen == null || !_category.fieldKeys.contains('court_name')) return;
+      final old = _fields['court_name']!.text;
+      if (old.trim().isNotEmpty && old.trim() != chosen &&
+          DakLearning.validCourtPair(old, chosen)) {
+        final remember = await confirmDakAction(context, title: 'न्यायालय की वर्तनी याद रखें?',
+          message: 'इस श्रेणी में “$old” को “$chosen” के रूप में पहचानें। रद्द करने पर केवल इस डाक में चयन लागू होगा।',
+          action: 'याद रखें');
+        if (!mounted) return;
+        if (remember) {
+          try {
+            final learning = await DakLearning.load(store: widget.learningStore,
+              requireAvailable: true);
+            await learning.addCourt(_category,old,chosen).save(store: widget.learningStore);
+          } catch (_) {
+            if (mounted) dakMessage(context,'वर्तनी नियम सुरक्षित नहीं हुआ; इस डाक में चयन रहेगा।');
+          }
+        }
+      }
+      if (mounted && _category.fieldKeys.contains('court_name')) _fields['court_name']!.text = chosen;
+    } catch (_) {
+      if (mounted) dakMessage(context, 'न्यायालय के सुझाव नहीं मिले। स्वयं लिख सकते हैं।');
+    }
+  }
+
+  /// Names and addresses are suggested only from the explicitly linked case.
+  /// Never copy unrelated persons or alter the main case.
+  Future<void> _suggestLinkedField(String key) async {
+    final id = _caseId;
+    if (_busy || id == null || !_category.fieldKeys.contains(key)) return;
+    final category = _category;
+    try {
+      final db = DatabaseHelper.instance;
+      final item = await db.getCaseById(id);
+      if (!mounted || _caseId != id || _category != category) return;
+      if (item == null || item.archivedAtUtc != null) {
+        dakMessage(context, 'जुड़ा सक्रिय मुकदमा उपलब्ध नहीं है।');
+        return;
+      }
+      final values = <String>{};
+      switch (key) {
+        case 'case_no': values.add(item.mukadmaNo); break;
+        case 'crime_no': values.add(DakIdentity.caseCrime(item)); break;
+        case 'sections': values.add(item.sections); break;
+        case 'parties': values.add(item.parties); break;
+        case 'accused_name':
+          values.addAll((await db.getAccused(id)).map((p) => p.name));
+          break;
+        case 'recipient_name':
+          if (category == DakCategory.witnessSummons) {
+            values.addAll((await db.getWitnesses(id)).where((p) => !p.isArchived).map((p) => p.name));
+          }
+          break;
+        case 'father_name':
+        case 'address':
+          if (category == DakCategory.witnessSummons) {
+            final name = DakIdentity.text(_fields['recipient_name']!.text);
+            final witnesses = (await db.getWitnesses(id)).where((p) =>
+              !p.isArchived && name.isNotEmpty && DakIdentity.text(p.name) == name).toList();
+            if (witnesses.length == 1) {
+              final details = witnesses.single.details;
+              if (key == 'father_name') {
+                final relation = details.relationship.trim().toLowerCase();
+                if (const {'पिता','father','पुत्र','पुत्री','s/o','d/o'}.contains(relation))
+                  values.add(details.relativeName);
+              } else {
+                values.add([details.residence,
+                  if (details.policeStation.isNotEmpty) 'थाना ${details.policeStation}',
+                  if (details.district.isNotEmpty) 'जनपद ${details.district}']
+                  .where((v) => v.trim().isNotEmpty).join(', '));
+              }
+            }
+          }
+          break;
+        default: return;
+      }
+      if (!mounted || _caseId != id || _category != category) return;
+      final options = values.where((v) => v.trim().isNotEmpty && v.length <= 2000).toList();
+      if (options.isEmpty) {
+        dakMessage(context,'जुड़े मुकदमे में इस जानकारी का स्पष्ट सुझाव नहीं है। मूल से स्वयं भरें।');
+        return;
+      }
+      final selected = await showDialog<String>(context:context, builder:(ctx) => SimpleDialog(
+        title: Text('जुड़े मुकदमे से ${DakRecord.fieldLabels[key]} चुनें'),
+        children: [
+          Padding(padding:const EdgeInsets.all(12),
+            child:Text('${item.mukadmaNo} • थाना ${item.thana}\nमूल डाक से मिलान करें।')),
+          for(final option in options)
+            SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,option), child:Text(option)),
+        ],
+      ));
+      if (!mounted || selected == null || _caseId != id || _category != category) return;
+      final old = _fields[key]!.text;
+      if (old.isNotEmpty && old != selected &&
+          !await confirmDakAction(context,title:'मौजूदा मान बदलें?',
+            message:'पहले: $old\nसुझाव: $selected',action:'बदलें')) return;
+      if (mounted && _caseId == id && _category == category) _fields[key]!.text = selected;
+    } catch (_) {
+      if(mounted) dakMessage(context,'मुकदमे के सुझाव नहीं मिले। डाक स्वयं भर सकते हैं।');
+    }
+  }
+
+  bool _canSuggestLinked(String key) => _caseId != null &&
+    (const {'case_no','crime_no','sections','parties','accused_name'}.contains(key) ||
+      _category == DakCategory.witnessSummons &&
+      const {'recipient_name','father_name','address'}.contains(key));
+
   Future<void> _pickCase() async {
     final result = await Navigator.of(context).push<CaseModel>(
-      MaterialPageRoute(builder: (_) => const _DakCasePicker()),
+      MaterialPageRoute(builder: (_) => _DakCasePicker(dak: _draftRecord())),
     );
     if (!mounted || result == null) return;
     setState(() {
       _caseId = result.id;
-      _caseLabel = '${result.mukadmaNo} • ${result.parties}';
+      _caseLabel = '${result.mukadmaNo} • ${result.parties}'
+        '${result.thana.isEmpty ? '' : ' • थाना ${result.thana}'}';
       _dirty = true;
     });
   }
@@ -673,59 +818,55 @@ class _DakFormScreenState extends State<DakFormScreen> {
     }
   }
 
-  Future<void> _scan(String path, String name, String type) async {
+  Future<void> _scan(String path, String name, String type, {
+    List<int>? fixedPages, bool useCloud = false,
+  }) async {
     if (_busy || _committed) return;
     setState(() {
       _busy = true;
       _cancelOcr = false;
-      _progress = 'OCR की तैयारी…';
+      _progress = useCloud ? 'Cloud OCR की तैयारी…' : 'फोन पर OCR की तैयारी…';
     });
     VaultPreviewFile? preview;
     try {
-      final key = await CloudVisionSettings.readKey();
-      if (!mounted) return;
-      if (key == null) {
-        dakMessage(
-          context,
-          'दस्तावेज़ पहचान सेटिंग्स में पहले Google Vision API Key सुरक्षित करें।',
-        );
-        return;
-      }
       preview = await AttachmentVaultService.instance.createPreview(
         vaultPath: path,
         originalFileName: name,
       );
       final selectedPages = type == 'pdf'
-          ? await _selectPdfPages(preview.file)
+          ? (fixedPages ?? await _selectPdfPages(preview.file))
           : null;
       if (!mounted || (type == 'pdf' && selectedPages == null) || _cancelOcr)
         return;
-      final allow = await confirmDakAction(
-        context,
-        title: 'Google Vision OCR की अनुमति',
-        message:
-            '${type == 'pdf' ? 'PDF के पृष्ठ ${selectedPages!.join(', ')}' : 'इस चित्र के चुने हिस्से'} Google के सर्वर पर भेजे जाएँगे। शुल्क लग सकता है। मूल दस्तावेज़ इसी डाक के साथ सुरक्षित रहेगा।',
-        action: 'पहचान की अनुमति दें',
-      );
-      if (!allow || !mounted || _cancelOcr) return;
-      final cloud = CloudOcrSession(
-        apiKey: key,
-        isCancelled: () => !mounted || _cancelOcr,
+      final session = await OcrSessionAccess.authorize(
+        context, useCloud: useCloud,
+        cancelled: () => !mounted || _cancelOcr,
+        allowEmbeddedText: type == 'pdf',
+        sourceDescription: type == 'pdf'
+          ? 'PDF के पृष्ठ ${selectedPages!.join(', ')}' : 'इस चित्र का चुना हिस्सा',
       );
       final draft = await OcrHelper.scanFile(
         preview.file,
-        cloud: cloud,
+        cloud: session,
         selectedPages: selectedPages,
+        preferEmbeddedText: !useCloud,
+        keepUnreadableLocalPages: !useCloud,
         review: (bytes) => reviewOcrPhoto(context, bytes),
         onProgress: (done, total) {
           if (mounted) setState(() => _progress = 'पृष्ठ $done / $total');
         },
       );
       if (!mounted || _cancelOcr) return;
+      if (!draft.hasRecognizedText) {
+        dakMessage(context, 'स्पष्ट पाठ नहीं मिला। मूल सुरक्षित है। फोटो क्रॉप/सीधी करके फिर पढ़ें, स्वयं भरें या अलग से Cloud OCR/AI चुनें।');
+        return;
+      }
       await _reviewDraft(draft);
     } on OcrScanCancelled {
       if (mounted)
         dakMessage(context, 'पहचान रद्द हुई। दस्तावेज़ सुरक्षित है।');
+    } on LocalOcrException catch (error) {
+      if (mounted) dakMessage(context, error.message);
     } on CloudOcrException catch (error) {
       if (mounted) dakMessage(context, error.message);
     } on PdfOcrException catch (error) {
@@ -825,7 +966,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _reviewDraft(OcrDraft draft) async {
-    final pages = DakOcrParser.parseDraft(draft, fallbackToOther: true);
+    final learning = await DakLearning.load(store: widget.learningStore);
+    if (!mounted) return;
+    final pages = DakOcrParser.parseDraft(draft, fallbackToOther: true, learning: learning);
     if (pages.isEmpty) {
       dakMessage(context, 'पढ़ने योग्य जानकारी नहीं मिली। फॉर्म स्वयं भरें।');
       return;
@@ -865,11 +1008,16 @@ class _DakFormScreenState extends State<DakFormScreen> {
       page = DakOcrParser.parseDraft(
         draft,
         category: selectedCategory,
+        learning: learning,
       ).firstWhere((candidate) => candidate.page == selectedPage);
     }
+    final pageIndex = draft.sourcePageNumbers.isEmpty
+      ? page.page : draft.sourcePageNumbers.indexOf(page.page) + 1;
     await _reviewFields(
       selectedCategory,
       page.fields,
+      sourceText: page.rawText,
+      preview: draft.previews[pageIndex],
       evidence: page.evidence,
       warnings: page.warnings,
       sourceLabels: {
@@ -878,7 +1026,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     );
   }
 
-  Future<void> _readPdfText(String path, String name) async {
+  Future<void> _readPdfText(String path, String name, {List<int>? fixedPages}) async {
     if (_busy || _committed) return;
     setState(() {
       _busy = true;
@@ -891,7 +1039,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         vaultPath: path,
         originalFileName: name,
       );
-      final selectedPages = await _selectPdfPages(preview.file);
+      final selectedPages = fixedPages ?? await _selectPdfPages(preview.file);
       if (!mounted || selectedPages == null || _cancelOcr) return;
       final draft = await PdfOcrDocument.read(
         preview.file,
@@ -900,7 +1048,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           if (!mounted || _cancelOcr) throw const OcrScanCancelled();
         },
         recognizePage: (page) async => throw PdfOcrException(
-          'पृष्ठ ${page.pageNumber} में पढ़ने योग्य PDF पाठ नहीं है। इस दस्तावेज़ के लिए Cloud OCR चुनें।',
+          'पृष्ठ ${page.pageNumber} में पढ़ने योग्य PDF पाठ नहीं है। इस दस्तावेज़ के लिए ऑफलाइन OCR या वैकल्पिक Cloud OCR चुनें।',
         ),
       );
       if (mounted && !_cancelOcr) await _reviewDraft(draft);
@@ -913,7 +1061,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       if (mounted)
         dakMessage(
           context,
-          'PDF पाठ नहीं पढ़ा जा सका। Cloud OCR या स्वयं भरने का विकल्प चुनें।',
+          'PDF पाठ नहीं पढ़ा जा सका। ऑफलाइन OCR या स्वयं भरने का विकल्प चुनें।',
         );
     } finally {
       try {
@@ -1011,6 +1159,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
     Map<String, String> evidence = const {},
     List<String> warnings = const [],
     Map<String, String> sourceLabels = const {},
+    String sourceText = '',
+    OcrPagePreview? preview,
   }) async {
     final proposed = {
       for (final entry in values.entries)
@@ -1027,7 +1177,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
       for (final key in proposed.keys)
         if (previous(key).trim().isEmpty) key,
     };
-    final confirmed = await showDialog<bool>(
+    final aiInstruction = PairviAiDispatch.ocrReviewInstruction(sourceText);
+    String? confirmed;
+    do {
+    confirmed = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
@@ -1045,6 +1198,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   const Text(
                     'केवल सही जानकारी चुनें। यह अभी फॉर्म में भरेगी; सुरक्षित करने से पहले बदल सकते हैं।',
                   ),
+                  if (sourceText.isNotEmpty || preview != null)
+                    DakSourceSelection(category: category, text: sourceText,
+                      learningStore: widget.learningStore,
+                      preview: preview, onAssign: (key, value) async {
+                        update(() { proposed[key] = value; selected.add(key); });
+                        return true;
+                      }),
                   for (final warning in warnings)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1077,19 +1237,20 @@ class _DakFormScreenState extends State<DakFormScreen> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('रद्द'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('फॉर्म में भरें'),
-            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+            if (aiInstruction != null)
+              TextButton(key: const ValueKey('dak-ocr-ai-review'),
+                onPressed: () => Navigator.pop(ctx, 'ai'), child: const Text('AI से पाठ जाँचें')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'apply'), child: const Text('फॉर्म में भरें')),
           ],
         ),
       ),
     );
-    if (!mounted || confirmed != true) return;
+    if (confirmed == 'ai' && mounted && aiInstruction != null) {
+      if (await _requestAiDraft(const [], initialInstruction: aiInstruction)) return;
+    }
+    } while (mounted && confirmed == 'ai');
+    if (!mounted || confirmed != 'apply') return;
     // A reviewed page can establish only its category when its text is
     // unreadable. Applying Other must not depend on an extracted field.
     if (selected.isEmpty && category == _category) return;
@@ -1101,24 +1262,27 @@ class _DakFormScreenState extends State<DakFormScreen> {
     setState(() => _dirty = true);
   }
 
-  Future<void> _requestAiDraft(
-    List<PairviAiAttachment> initialAttachments,
-  ) async {
-    if (widget.record?.id == null && !widget.draftReview) {
+  Future<bool> _requestAiDraft(
+    List<PairviAiAttachment> initialAttachments, {
+    String initialInstruction = '',
+  }) async {
+    if (initialInstruction.isEmpty && widget.record?.id == null && !widget.draftReview) {
       await _openIntake(attachments: initialAttachments);
-      return;
+      return true;
     }
     final result = await requestPairviFormDraft(
       context,
       form: PairviAiForm.dak,
       initialAttachments: initialAttachments,
+      initialInstruction: initialInstruction,
+      preferAiReview: initialInstruction.isNotEmpty,
       currentValues: {
         for (final key in _category.fieldKeys) key: _fields[key]!.text,
         'dak_category': _category.name,
       },
       allowedFields: {...DakRecord.fieldLabels.keys, 'dak_category'},
     );
-    if (!mounted || result == null) return;
+    if (!mounted || result == null) return false;
     final values = {
       for (final field in result.selected.fields) field.key: field.value,
     };
@@ -1147,6 +1311,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
             field.key: result.sourceLabels[field.page]!,
       },
     );
+    return true;
   }
 
   Future<void> _ai() async {
@@ -1173,6 +1338,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => DakIntakeScreen(
+          learningStore: widget.learningStore,
           onDataChanged: widget.onDataChanged,
           initialText: _intakeText.text,
           initialAttachments: attachments,
@@ -1189,7 +1355,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       _pop(true);
   }
 
-  Future<void> _aiFromAttachment(String path, String name, String type) async {
+  Future<void> _aiFromAttachment(String path, String name, String type, {List<int>? fixedPages}) async {
     if (_busy || _committed) return;
     setState(() {
       _busy = true;
@@ -1205,8 +1371,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
       if (!mounted || _cancelOcr) return;
       final PairviAiAttachment prepared;
       if (type == 'pdf') {
-        final pages = await _selectPdfPages(preview.file);
-        if (!mounted || pages == null || _cancelOcr) return;
+        final pages = fixedPages ?? await _selectPdfPages(preview.file);
+        if (!mounted || pages == null || pages.isEmpty || _cancelOcr) return;
         prepared = await PairviAiScanUpload.pdfSubset(
           name: name,
           file: preview.file,
@@ -1333,17 +1499,17 @@ class _DakFormScreenState extends State<DakFormScreen> {
       record.validate();
       final duplicates = await _persistence.findDuplicates(record);
       if (!mounted) return;
-      if (duplicates.isNotEmpty &&
-          !await confirmDakAction(
-            context,
-            title: 'मिलती-जुलती डाक पहले से है',
-            message:
-                'इसी प्राप्ति तिथि और पहचान की डाक मिली: '
-                '${duplicates.take(5).map((item) => item.serialNumber).join(', ')}। '
-                'यदि यह अलग पत्र है तभी नई प्रविष्टि सुरक्षित करें।',
-            action: 'अलग डाक के रूप में सुरक्षित करें',
-          )) {
-        return;
+      if (duplicates.isNotEmpty) {
+        final choice = await reviewDakDuplicates(context, duplicates,
+          newLabel: 'अलग डाक के रूप में सुरक्षित करें');
+        if (!mounted) return;
+        if (choice.existingId != null) {
+          await Navigator.of(context).push<void>(MaterialPageRoute(
+            builder: (_) => DakDetailScreen(dakId: choice.existingId!,
+              onDataChanged: widget.onDataChanged)));
+          return;
+        }
+        if (!choice.saveNew) return;
       }
       if (!mounted) return;
       await _persistence.save(record, List.unmodifiable(_staged));
@@ -1412,11 +1578,72 @@ class _DakFormScreenState extends State<DakFormScreen> {
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.all(16),
             children: [
+              if (widget.draftReview)
+                for (final source in widget.originalSources)
+                  Card(child: Column(children: [
+                    ListTile(
+                      leading: Icon(source.fileType == 'pdf' ? Icons.picture_as_pdf : Icons.image),
+                      title: Text(source.name, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(source.fileType == 'pdf'
+                        ? 'इस डाक के मूल पृष्ठ: ${(widget.originalSourcePages[source.id] ?? const <int>[]).join(', ')}'
+                        : 'मूल दस्तावेज़'),
+                      onTap: _busy ? null : () => showDakAttachment(context,
+                        filePath: source.filePath, fileName: source.name, fileType: source.fileType),
+                    ),
+                    Wrap(spacing: 6, children: [
+                      if (source.fileType == 'pdf' && source.localPagesFor(
+                        widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
+                        TextButton(onPressed: _busy ? null : () => _readPdfText(
+                          source.filePath, source.name, fixedPages: source.localPagesFor(
+                            widget.originalSourcePages[source.id] ?? const [])),
+                          child: const Text('इस डाक का स्थानीय पाठ पढ़ें')),
+                      if (source.fileType != 'pdf' || source.localPagesFor(
+                        widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
+                        TextButton(onPressed: _busy ? null : () => _scan(
+                          source.filePath, source.name, source.fileType,
+                          fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
+                            widget.originalSourcePages[source.id] ?? const []) : null),
+                          child: const Text('ऑफलाइन OCR')),
+                      if (source.fileType != 'pdf' || source.localPagesFor(
+                        widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
+                        TextButton(onPressed: _busy ? null : () => _scan(
+                          source.filePath, source.name, source.fileType, useCloud: true,
+                          fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
+                            widget.originalSourcePages[source.id] ?? const []) : null),
+                          child: const Text('Cloud OCR (वैकल्पिक)')),
+                      if (source.fileType != 'pdf' || source.localPagesFor(
+                        widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
+                        TextButton(onPressed: _busy ? null : () => _aiFromAttachment(
+                          source.filePath, source.name, source.fileType,
+                          fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
+                            widget.originalSourcePages[source.id] ?? const []) : null),
+                          child: const Text('AI से नई जानकारी जाँचें')),
+                    ]),
+                  ])),
+              if (widget.draftReview && widget.originalSources.isNotEmpty)
+                TextButton.icon(onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => const CloudOcrSettingsScreen())),
+                  icon: const Icon(Icons.settings_outlined), label: const Text('OCR मॉडल / सेटिंग')),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
-                ExpansionTile(
-                  title: const Text('मूल डाक का पाठ'),
-                  children: [SelectableText(widget.originalSourceText)],
-                ),
+                DakSourceSelection(category: _category, text: widget.originalSourceText,
+                   learningStore: widget.learningStore,
+                  onAssign: (key, value) async {
+                    if (_busy || !_category.fieldKeys.contains(key)) return false;
+                    final old = key == 'next_date' && _fields[key]!.text.isEmpty
+                        ? _deadline.text : _fields[key]!.text;
+                    if (old.isNotEmpty && old != value &&
+                        !await confirmDakAction(context, title: 'पुराना मान बदलें?',
+                          message: 'पहले: $old\nनया: $value', action: 'बदलें')) return false;
+                    if (!mounted || !_category.fieldKeys.contains(key)) return false;
+                    _fields[key]!.text = value;
+                    return true;
+                  }),
+              TextButton.icon(
+                onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => DakLearningScreen(category: _category))),
+                icon: const Icon(Icons.tune),
+                label: const Text('OCR के सीखे लेबल'),
+              ),
               if (_draftWriteError.isNotEmpty) Text(_draftWriteError),
               if (!widget.draftReview && widget.record?.id == null)
                 Card(
@@ -1460,14 +1687,14 @@ class _DakFormScreenState extends State<DakFormScreen> {
                                   ? null
                                   : () => _openIntake(sourceAction: 'pdf'),
                               icon: const Icon(Icons.picture_as_pdf),
-                              label: const Text('PDF जोड़कर भरें'),
+                              label: const Text('PDF जोड़ें / OCR'),
                             ),
                             OutlinedButton.icon(
                               onPressed: _busy
                                   ? null
                                   : () => _openIntake(sourceAction: 'image'),
                               icon: const Icon(Icons.photo),
-                              label: const Text('फोटो जोड़कर भरें'),
+                              label: const Text('फोटो जोड़ें / पहचानें'),
                             ),
                             TextButton(
                               onPressed: _busy ? null : () => _openIntake(),
@@ -1535,6 +1762,15 @@ class _DakFormScreenState extends State<DakFormScreen> {
                           enabled: !_busy,
                           decoration: InputDecoration(
                             labelText: DakRecord.fieldLabels[key],
+                            suffixIcon: key == 'court_name'
+                              ? IconButton(tooltip: 'पहले से दर्ज न्यायालय',
+                                  onPressed: _busy ? null : _suggestCourt,
+                                  icon: const Icon(Icons.list_alt))
+                              : _canSuggestLinked(key)
+                                ? IconButton(tooltip:'जुड़े मुकदमे से सुझाव',
+                                    onPressed: _busy ? null : () => _suggestLinkedField(key),
+                                    icon: const Icon(Icons.list_alt))
+                                : null,
                           ),
                           maxLength:
                               key.contains('address') ||
@@ -1860,7 +2096,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
           children: [
             TextButton(
               onPressed: _busy ? null : () => _scan(path, name, type),
-              child: const Text('Cloud OCR से पढ़ें'),
+              child: const Text('ऑफलाइन OCR से पढ़ें'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : () => _scan(path, name, type, useCloud: true),
+              child: const Text('Cloud OCR (वैकल्पिक)'),
             ),
             TextButton(
               onPressed: _busy
@@ -1891,7 +2131,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
 }
 
 class _DakCasePicker extends StatefulWidget {
-  const _DakCasePicker();
+  const _DakCasePicker({required this.dak});
+  final DakRecord dak;
   @override
   State<_DakCasePicker> createState() => _DakCasePickerState();
 }
@@ -1922,10 +2163,16 @@ class _DakCasePickerState extends State<_DakCasePicker> {
     try {
       final cases = await DatabaseHelper.instance.getFilteredCases(
         query: _query.text,
+        smartSearch: true,
       );
+      final ranked = [...cases];
+      ranked.sort((a, b) {
+        final score = DakIdentity.caseScore(widget.dak, b).compareTo(DakIdentity.caseScore(widget.dak, a));
+        return score != 0 ? score : a.nextDate.compareTo(b.nextDate);
+      });
       if (mounted && request == _request)
         setState(() {
-          _cases = cases;
+          _cases = ranked;
           _busy = false;
         });
     } catch (_) {
@@ -1973,9 +2220,15 @@ class _DakCasePickerState extends State<_DakCasePicker> {
               return ListTile(
                 title: Text('${item.mukadmaNo} • ${item.parties}'),
                 subtitle: Text(
-                  '${item.courtName} • अपराध ${item.crimeNo}/${item.year}',
+                  '${item.courtName} • अपराध ${DakIdentity.caseCrime(item).isEmpty ? item.crimeNo : DakIdentity.caseCrime(item)}'
+                  '${item.thana.isEmpty ? '' : ' • थाना ${item.thana}'}'
+                  '${DakIdentity.caseScore(widget.dak,item) > 0 ? '\nसंभावित मिलान — जाँचें' : ''}',
                 ),
-                onTap: () => Navigator.pop(ctx, item),
+                onTap: () async {
+                  if (await confirmDakAction(context, title: 'इस मुकदमे से लिंक करें?',
+                    message: '${item.mukadmaNo} • ${item.parties}\n${item.courtName} • ${item.thana}\nकेवल लिंक बनेगा; मुकदमे की जानकारी या तारीख नहीं बदलेगी।',
+                    action: 'लिंक करें') && context.mounted) Navigator.pop(context, item);
+                },
               );
             },
           ),
