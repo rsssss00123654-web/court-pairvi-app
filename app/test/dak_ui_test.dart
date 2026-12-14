@@ -179,6 +179,10 @@ void main() {
         ),
         (_) {},
       );
+      final roles = find.byKey(const ValueKey('dak-person-fields-application1734'));
+      await _reveal(tester, roles);
+      await tester.tap(find.descendant(of: roles, matching: find.text('भूमिका अनुसार अलग संपादन')));
+      await tester.pumpAndSettle();
       final name = find.byKey(const ValueKey('dak-field-applicant_name'));
       await _reveal(tester, name);
       await tester.enterText(name, 'बदला हुआ उदाहरण नाम');

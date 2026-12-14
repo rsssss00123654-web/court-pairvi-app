@@ -23,6 +23,7 @@ import '../utils/printed_ocr_parser.dart';
 import '../services/dak_reminder_service.dart';
 import '../services/pairvi_ai.dart';
 import 'dak_form_screen.dart';
+import 'dak_smart_preview.dart';
 import 'dak_widgets.dart';
 import 'dak_detail_screen.dart';
 import 'cloud_ocr_settings_screen.dart';
@@ -913,6 +914,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
               },
             ),
             if (_inputError.isNotEmpty) Text(_inputError),
+            DakSmartPreview(controller: _text, learningStore: widget.learningStore),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -1090,7 +1092,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
               contentPadding: EdgeInsets.zero,
               value: _selected.contains(draft.id),
               title: Text(draft.record.title),
-              subtitle: Text(draft.record.category.label),
+              subtitle: Text('${draft.record.mainCategoryLabel} • ${draft.record.letterTypeLabel}'),
               onChanged: _busy
                   ? null
                   : (selected) => setState(() {
