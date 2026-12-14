@@ -197,8 +197,8 @@ class DakRecord {
       'case_no',
       'crime_no',
     ]) {
-      final value = this.value(key).trim();
-      if (value.isNotEmpty) return value;
+      final text = value(key).trim();
+      if (text.isNotEmpty) return text;
     }
     return category.label;
   }
@@ -241,7 +241,7 @@ class DakRecord {
       return heading;
     }
     bool starts(String pattern) => RegExp(
-      '^(?:$pattern)(?=$|[\\s:：–-])',
+      '^(?:$pattern)(?=\$|[\\s:：–-])',
       caseSensitive: false,
     ).hasMatch(heading);
     if (starts(r'पर्चा\s*फैसला|फैसला\s*सूचना')) return decisionType;
