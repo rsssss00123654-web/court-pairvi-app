@@ -683,8 +683,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     List<PairviAiProvider> providers,
     Map<PairviAiProvider, PairviCustomAiConfig> customConfigs,
     List<PairviAiProvider> textReviewers,
-    ChatGptPlanSelection? chatGptSelection,
-  ) async {
+    ChatGptPlanSelection? chatGptSelection, {
+    Set<PairviAiProvider> ocrTextProviders = const {},
+  }) async {
     final hasPdf = request.attachments.any(
       (d) => d.mimeType == 'application/pdf',
     );
@@ -711,8 +712,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     Text(
                       customConfigs.containsKey(p)
                           ? '${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n${customConfigs[p]!.endpoint}'
-                          : p.labelFor(request.attachments),
+                          : p.labelFor(ocrTextProviders.contains(p) ? const [] : request.attachments),
                     ),
+                  if (ocrTextProviders.isNotEmpty)
+                    Text('केवल निकाला हुआ OCR पाठ (फोटो/PDF नहीं): ' +
+                      ocrTextProviders.map((p) => p.label).join(', ')),
                   for (final p in textReviewers)
                     Text(
                       '${p.label}: ${customConfigs[p]!.name} · ${customConfigs[p]!.model}\n'
@@ -887,7 +891,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           final send = online && (augmented != null || request.attachments.isNotEmpty);
           request = _AiRequest(instruction: augmented ?? request.instruction,
             cloud: send, segment: request.segment, attachments: request.attachments,
-            history: send ? request.history : const [],
+            history: const [],
             localPlan: evidence.localPlan(withAttachments: request.attachments.isNotEmpty),
             policy: request.policy, ocrMode: ocrMode, ocrEvidence: evidence);
           turn.usedCloud = false;
@@ -911,6 +915,15 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         if (!current()) return;
         turn.executionPolicy = policy;
         final results = <PairviProviderResult>[];
+        final derivedResults = <PairviProviderResult>[];
+        final ocrTextProviders = <PairviAiProvider>{};
+        final textInput = evidence?.hasText == true
+          ? evidence!.instruction(turn.request.instruction, withAttachments: false)
+          : null;
+        void recordResult(PairviAiProvider provider, PairviAiPlan plan) {
+          (ocrTextProviders.contains(provider) ? derivedResults : results)
+            .add(PairviProviderResult(provider, plan));
+        }
         final notes = <String>[...?evidence?.warnings];
         PairviAiException? failure;
         final combined = policy.mode == PairviAiMode.combined;
@@ -918,7 +931,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         final textReviewers = <PairviAiProvider>[];
         String labelFor(PairviAiProvider p) => customConfigs.containsKey(p)
             ? '${p.label} · ${customConfigs[p]!.name}'
-            : p.labelFor(request.attachments);
+            : p.labelFor(ocrTextProviders.contains(p) ? const [] : request.attachments);
         bool stopFurther = false;
         ChatGptPlanSelection? chatGptSelection;
         Future<String?> keyFor(PairviAiProvider provider) async {
@@ -938,10 +951,13 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 );
         }
 
-        Future<PairviAiPlan> invoke(
+        Future<PairviAiPlan> invokeProvider(
           PairviAiProvider provider,
-          String key,
-        ) async {
+          String key, {
+          required String instruction,
+          required List<PairviAiAttachment> attachments,
+          required List<PairviAiHistoryTurn> history,
+        }) async {
           final alternate = provider.alternative;
           token.throwIfCancelled();
           if (provider == PairviAiProvider.chatgpt) {
@@ -955,9 +971,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             return (widget.chatGptService ?? ChatGptPlanService.instance)
                 .propose(
                   selection: selected,
-                  instruction: request.instruction,
-                  attachments: request.attachments,
-                  history: request.history,
+                  instruction: instruction,
+                  attachments: attachments,
+                  history: history,
                   cancellation: token,
                   caseOnly: widget.caseOnly,
                   form: widget.form,
@@ -968,9 +984,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           if (alternate == null) {
             return PairviAiClient.propose(
               apiKey: key,
-              instruction: request.instruction,
-              attachments: request.attachments,
-              history: request.history,
+              instruction: instruction,
+              attachments: attachments,
+              history: history,
               cancellation: token,
               caseOnly: widget.caseOnly,
               form: widget.form,
@@ -982,9 +998,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           return PairviFallbackClient.propose(
             provider: alternate,
             apiKey: key,
-            instruction: request.instruction,
-            attachments: request.attachments,
-            history: request.history,
+            instruction: instruction,
+            attachments: attachments,
+            history: history,
             cancellation: token,
             caseOnly: widget.caseOnly,
             form: widget.form,
@@ -993,6 +1009,17 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             transport: widget.transport,
             expectedCustom: customConfigs[provider],
           );
+        }
+
+        Future<PairviAiPlan> invoke(PairviAiProvider provider, String key) async {
+          final textOnly = ocrTextProviders.contains(provider);
+          final result = await invokeProvider(provider, key,
+            instruction: textOnly ? textInput! : request.instruction,
+            attachments: textOnly ? const [] : request.attachments,
+            history: textOnly || evidence != null ? const [] : request.history);
+          return textOnly
+            ? evidence!.mapTextReview(result, withAttachments: request.attachments.isNotEmpty)
+            : result;
         }
 
         // Resolve the eligible configured destinations before sending. A
@@ -1016,26 +1043,34 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             }
             customConfigs[provider] = config;
             if (!config.vision && request.attachments.isNotEmpty) {
-              if (combined) {
-                textReviewers.add(provider);
+              if (textInput != null) {
+                ocrTextProviders.add(provider);
               } else {
-                notes.add('${labelFor(provider)}: केवल टेक्स्ट समर्थित है।');
-                failure ??= const PairviAiException(
-                  'चुना Custom AI केवल टेक्स्ट के लिए है।',
-                  code: PairviAiErrorCode.requestRejected,
-                );
+                if (combined) {
+                  textReviewers.add(provider);
+                } else {
+                  notes.add('${labelFor(provider)}: केवल टेक्स्ट समर्थित है।');
+                  failure ??= const PairviAiException(
+                    'चुना Custom AI केवल टेक्स्ट के लिए है।',
+                    code: PairviAiErrorCode.requestRejected,
+                  );
+                }
+                continue;
               }
-              continue;
             }
           }
           final label = labelFor(provider);
           if (!provider.supports(request.attachments)) {
-            notes.add('$label: दस्तावेज़ की सीमा समर्थित नहीं।');
-            failure ??= const PairviAiException(
-              'चुना AI इस दस्तावेज़ को नहीं पढ़ सकता।',
-              code: PairviAiErrorCode.requestRejected,
-            );
-            continue;
+            if (textInput != null) {
+              ocrTextProviders.add(provider);
+            } else {
+              notes.add('$label: दस्तावेज़ की सीमा समर्थित नहीं।');
+              failure ??= const PairviAiException(
+                'चुना AI इस दस्तावेज़ को नहीं पढ़ सकता।',
+                code: PairviAiErrorCode.requestRejected,
+              );
+              continue;
+            }
           }
           final key = customConfigs[provider]?.apiKey ?? await keyFor(provider);
           if (!current()) return;
@@ -1052,6 +1087,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           }
           configured[provider] = key;
         }
+        ocrTextProviders.retainAll(configured.keys.toSet());
         if (configured.isEmpty) {
           throw failure ??
               const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
@@ -1063,6 +1099,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           customConfigs,
           textReviewers,
           chatGptSelection,
+          ocrTextProviders: ocrTextProviders,
         )) {
           if (evidence != null) throw const PairviAiException('ऑनलाइन AI की अनुमति नहीं मिली।');
           if (current())
@@ -1086,8 +1123,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             final provider = outcome.item.key;
             final value = outcome.plan;
             if (value != null) {
-              results.add(PairviProviderResult(provider, value));
-              notes.add('${labelFor(provider)}: परिणाम प्राप्त।');
+              recordResult(provider, value);
+              notes.add('${labelFor(provider)}: ${ocrTextProviders.contains(provider) ? "OCR पाठ की समीक्षा (स्वतंत्र प्रमाण नहीं)" : "परिणाम"} प्राप्त।');
             } else if (outcome.error != null) {
               final e = outcome.error!;
               failure = e;
@@ -1105,8 +1142,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             try {
               final value = await invoke(provider, key);
               if (!current()) return;
-              results.add(PairviProviderResult(provider, value));
-              notes.add('$label: परिणाम प्राप्त।');
+              recordResult(provider, value);
+              notes.add('$label: ${ocrTextProviders.contains(provider) ? "OCR पाठ की समीक्षा (स्वतंत्र प्रमाण नहीं)" : "परिणाम"} प्राप्त।');
               if (!combined) {
                 plan = value;
                 break;
@@ -1120,7 +1157,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   e.code == PairviAiErrorCode.storage ||
                   e.code == PairviAiErrorCode.settingsChanged) {
                 stopFurther = true;
-                if (results.isEmpty) rethrow;
+                if (results.isEmpty && derivedResults.isEmpty) rethrow;
                 break;
               }
               // A safety block or invalid/rejected payload must not trigger an
@@ -1128,7 +1165,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               // but stop the remaining calls on these failures as well.
               if (!PairviFallbackSettings.eligible(e.code)) {
                 stopFurther = true;
-                if (results.isEmpty) rethrow;
+                if (results.isEmpty && derivedResults.isEmpty) rethrow;
                 break;
               }
               if (policy.mode == PairviAiMode.single) rethrow;
@@ -1247,6 +1284,16 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           turn.providerLabel =
               '${policy.parallel ? "Parallel" : "Sequential"} संयुक्त AI · ${results.length}/${configured.length}';
         }
+        // Derivative text reviewers never receive an independent image vote.
+        // If they are the only available providers, their source-mapped
+        // proposal remains reviewable and is checked against every OCR reading.
+        if (plan == null && derivedResults.isNotEmpty) {
+          plan = derivedResults.first.plan;
+          turn.providerLabel = 'OCR पाठ की AI समीक्षा';
+        }
+        if (derivedResults.isNotEmpty) {
+          notes.addAll(derivedResults.expand((r) => r.plan.recognitionWarnings));
+        }
         turn.providerNotes = List.unmodifiable(notes);
         turn.sourceResults = List.unmodifiable(results);
         if (plan == null) {
@@ -1255,7 +1302,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         }
         if (evidence != null) {
           plan = evidence.constrain(plan, withAttachments: request.attachments.isNotEmpty,
-            providerPlans: results.map((r) => r.plan).toList());
+            providerPlans: [...results, ...derivedResults].map((r) => r.plan).toList());
           turn.providerNotes = [...notes, ...plan.recognitionWarnings].toSet().take(80).toList();
         }
         } on PairviAiException catch (e) {
