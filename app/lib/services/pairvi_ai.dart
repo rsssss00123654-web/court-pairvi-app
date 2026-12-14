@@ -326,10 +326,12 @@ class PairviAiCase {
 }
 
 class PairviAiPlan {
-  const PairviAiPlan(this.action, {this.cases = const [], this.query = ''});
+  const PairviAiPlan(this.action, {this.cases = const [], this.query = '',
+    this.recognitionWarnings = const []});
   final PairviAiAction action;
   final List<PairviAiCase> cases;
   final String query;
+  final List<String> recognitionWarnings;
 }
 
 /// A request owns its bytes, so changing the picker/composer cannot change an

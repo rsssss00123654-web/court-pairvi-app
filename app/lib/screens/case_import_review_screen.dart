@@ -103,19 +103,24 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       k: TextEditingController(text: (map[k] ?? '').toString())};
     final people = List<ImportedCasePerson>.of(row.people);
     final kept = {for (var i=0;i<people.length;i++) i};
-    List<CaseModel> choices()=>CaseImportMerge.candidates(
-      CaseModel.fromMap({...map,for(final e in ctrls.entries)e.key:e.value.text.trim()}),widget.existing);
+    CaseModel current()=>CaseModel.fromMap(
+      {...map,for(final e in ctrls.entries)e.key:e.value.text.trim()});
+    List<CaseModel> choices()=>CaseImportMerge.candidates(current(),widget.existing);
     int? target=row.targetCaseId;
+    String? separate=row.approvedSeparate;
     const overridable={'next_date','sections','parties','case_stage','prosecution_officer',
       'chargesheet_date','cognizance_date','charge_frame_date','remaining_witnesses',
       'chief_exam','cross_exam','re_exam','next_action'};
     final acceptedFields=<String>{...row.approvedPrevious.keys};
     final accepted = await showDialog<bool>(context: context, builder: (ctx) =>
       StatefulBuilder(builder:(ctx,refresh){
+        final item=current();
         final matches=choices();
-        if(target!=null&&!matches.any((c)=>c.id==target&&c.archivedAtUtc==null&&!CaseImportMerge.identityConflict(CaseModel.fromMap({...map,for(final e in ctrls.entries)e.key:e.value.text.trim()}),c))){
+        if(target!=null&&!matches.any((c)=>c.id==target&&CaseImportMerge.canChooseExisting(item,c,matches))){
           target=null;acceptedFields.clear();
         }
+        final separation=CaseImportMerge.separateApproval(item,matches);
+        if(separate!=separation)separate=null;
         final matched=matches.where((c)=>c.id==target).firstOrNull;
         final previous=matched?.toMap()??const <String,dynamic>{};
         return AlertDialog(
@@ -123,14 +128,32 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         content: SizedBox(width: double.maxFinite, child: SingleChildScrollView(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (matches.isNotEmpty) ...[
-              const Text('समान मुकदमा — सही रिकॉर्ड चुनें।'),
+              const Text('संभावित समान मुकदमा — नया रिकॉर्ड स्वतः नहीं बनेगा।', style: TextStyle(fontWeight: FontWeight.bold)),
+              for(final c in matches)
+                ListTile(
+                  contentPadding: EdgeInsets.zero, dense: true,
+                  title: Text('रिकॉर्ड #${c.id} · ${c.thana} · ${c.crimeNo}/${c.year}'),
+                  subtitle: Text('${c.mukadmaNo} · ${c.courtName}\nCNR: ${c.cnrNo.isEmpty ? "उपलब्ध नहीं" : c.cnrNo}'
+                    '\n${c.archivedAtUtc != null ? "आर्काइव — बदलाव नहीं" : CaseImportMerge.identityConflict(item,c) ? "पहचान अलग — पहले मूल विवरण जाँचें" : "संभावित मिलान"}'),
+                ),
               DropdownButton<int>(
+                key: const ValueKey('case-import-existing-target'),
                 isExpanded: true, value: target,
-                hint: const Text('मुकदमा चुनें'),
-                items: [for(final c in matches) if(c.archivedAtUtc == null&&!CaseImportMerge.identityConflict(CaseModel.fromMap({...map,for(final e in ctrls.entries)e.key:e.value.text.trim()}),c))
-                  DropdownMenuItem(value:c.id, child: Text('${c.thana} ${c.crimeNo}/${c.year} · ${c.mukadmaNo} · ${c.courtName}', overflow:TextOverflow.ellipsis))],
-                onChanged: (v) => refresh((){target=v;acceptedFields.clear();}),
+                hint: const Text('पुराना मुकदमा चुनें'),
+                items: [for(final c in matches) if(CaseImportMerge.canChooseExisting(item,c,matches))
+                  DropdownMenuItem(value:c.id, child: Text('#${c.id} ${c.thana} ${c.crimeNo}/${c.year} · ${c.mukadmaNo} · ${c.courtName}', overflow:TextOverflow.ellipsis))],
+                onChanged: (value) => refresh((){target=value;separate=null;acceptedFields.clear();}),
               ),
+              if(separation!=null)
+                CheckboxListTile(
+                  key: const ValueKey('case-import-confirm-separate'),
+                  value: separate==separation,
+                  title: const Text('मूल दस्तावेज़ जाँच लिया: यह वास्तविक अलग थाना / वाद है'),
+                  subtitle: const Text('केवल अलग वर्तनी या खाली कॉलम के कारण नया मुकदमा न बनाएँ।'),
+                  onChanged: (value)=>refresh((){separate=value==true?separation:null;if(value==true){target=null;acceptedFields.clear();}}),
+                )
+              else
+                const Text('अलग पहचान साबित न होने पर पुराना मुकदमा चुनें, सही पहचान भरें या इसे ड्राफ्ट में रखें।'),
             ],
             if(matched!=null)...[
               const Text('पुराने और नए अलग मानों को देखें। केवल टिक किए हुए मान बदलेंगे।'),
@@ -146,7 +169,10 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
               Padding(padding:const EdgeInsets.only(bottom:8),
                 child: TextField(controller:e.value, maxLines:e.key=='remarks'?9:1,
                   keyboardType:const {'year','crime_no','remaining_witnesses'}.contains(e.key)?TextInputType.number:TextInputType.text,
-                  onChanged:(_)=>refresh(()=>acceptedFields.remove(e.key)),
+                  onChanged:(_)=>refresh((){
+                    acceptedFields.remove(e.key);
+                    if(_identity.contains(e.key)||e.key=='remarks'){separate=null;acceptedFields.clear();}
+                  }),
                   decoration:InputDecoration(labelText:_labels[e.key],border:const OutlineInputBorder()))),
             const Text('जोड़ने वाले गवाह / अभियुक्त चुनें'),
             for(var i=0;i<people.length;i++)
@@ -196,7 +222,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
           [for(var i=0;i<people.length;i++)if(kept.contains(i))
             if(people[i].linkedToCaseDate&&candidate.nextDate!=row.item.nextDate)
               people[i].withTestimonyDate('')
-            else people[i]],fields,targetId:target,approved:approved);if(_drafts||CaseImportMerge.validSourceIdentity(candidate)){_selected.add(index);}else{_selected.remove(index);}});
+            else people[i]],fields,targetId:target,approved:approved,separate:separate);if(_drafts||CaseImportMerge.validSourceIdentity(candidate)){_selected.add(index);}else{_selected.remove(index);}});
       }
     }
     for(final c in ctrls.values)c.dispose();
@@ -228,7 +254,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       }
       result.add(r.withReview(CaseModel.fromMap(map),
         r.people.where((p)=>p.witness?_witnesses:_accused).map((p)=>p.linkedToCaseDate&&!fields.contains('next_date')?p.withTestimonyDate(''):p).toList(),
-        fields,targetId:r.targetCaseId,approved:r.approvedPrevious,draft:draft,retain:_drafts));
+        fields,targetId:r.targetCaseId,approved:r.approvedPrevious,draft:draft,retain:_drafts,separate:r.approvedSeparate));
     }
     Navigator.pop(context,result);
   }
@@ -240,7 +266,7 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
       itemBuilder:(context,i){
         if(i==0)return Column(children:[
           ListTile(title:Text('${_rows.length} मुकदमे · ${_preview.issues.length} समस्याएँ'),
-            subtitle:const Text('भरी हुई पुरानी जानकारी बिना चयन नहीं बदलेगी। अधूरी पहचान या समान मुकदमे की समीक्षा करें।')),
+            subtitle:const Text('संदिग्ध मुकदमा दोबारा नहीं जोड़ा जाएगा। सही पुराना रिकॉर्ड चुनें; अनसुलझी पहचान ड्राफ्ट में रहेगी या छोड़ी जाएगी। भरे हुए पुराने मान बिना अनुमति नहीं बदलेंगे।')),
           if(_preview.sourceSheets.isNotEmpty)
             ListTile(leading:const Icon(Icons.table_chart_outlined),title:const Text('कॉलम पहचान बदलें'),
               subtitle:const Text('नई पहचान लगाने पर पिछली Preview editing रीसेट होगी।'),
@@ -264,10 +290,17 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         final index=i-1-_preview.issues.length;
         final r=_rows[index], c=r.item;
         final matches=CaseImportMerge.candidates(c,widget.existing);
+        final decision=CaseImportMerge.resolve(c,matches,targetId:r.targetCaseId,approvedSeparate:r.approvedSeparate);
+        final incomplete=!CaseImportMerge.validSourceIdentity(c);
+        final label=incomplete?'अधूरा — ड्राफ्ट':
+          decision.issue!=null?'संदिग्ध समान मुकदमा — नया रिकॉर्ड रोका गया':
+          decision.existing!=null?'मौजूदा मुकदमा #${decision.existing!.id} — अपडेट / अपरिवर्तित':
+          matches.isNotEmpty?'अलग मुकदमा — पुष्टि की गई':'नया मुकदमा';
         return ExpansionTile(
           leading:Checkbox(value:_selected.contains(index),onChanged:!_drafts&&!CaseImportMerge.validSourceIdentity(c)?null:(v)=>setState(()=>v==true?_selected.add(index):_selected.remove(index))),
           title:Text('${c.thana} · ${c.crimeNo}/${c.year}'),
-          subtitle:Text('${r.location} · ${!CaseImportMerge.validSourceIdentity(c)?"अधूरा — ड्राफ्ट":matches.isEmpty?"नया":"समान रिकॉर्ड की समीक्षा"}\n${c.mukadmaNo} · ${c.nextDate}'),
+          subtitle:Text('${r.location} · $label\n${c.mukadmaNo} · ${c.nextDate}', style: decision.issue!=null
+             ? TextStyle(color:Theme.of(context).colorScheme.error) : null),
           children:[
             ListTile(title:Text('${c.courtName} · ${c.sections}'),subtitle:Text(c.parties)),
             for(final p in r.people) ListTile(dense:true,title:Text(p.reviewText),subtitle:Text([p.witness?'गवाह':'अभियुक्त',p.examStatus,p.summonStatus,p.custodyStatus,p.testimonyDate].where((v)=>v.isNotEmpty).join(' · '))),

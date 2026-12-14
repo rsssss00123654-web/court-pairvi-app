@@ -2419,30 +2419,19 @@ class DatabaseHelper {
           continue;
         }
         final candidates = CaseImportMerge.candidates(item, existing);
-        final exact = candidates.where((c) => CaseImportMerge.exact(item,c)).toList();
-        CaseModel? old;
-        if (row.targetCaseId != null) {
-          final selected = candidates.where((c) => c.id == row.targetCaseId).toList();
-          if (selected.length != 1 || CaseImportMerge.identityConflict(item,selected.single) || (exact.isNotEmpty && !exact.any((c) => c.id == row.targetCaseId))) {
-            issues.add('${row.location}: चुना हुआ मुकदमा अब मेल नहीं खाता; दोबारा समीक्षा करें।');
-            if(row.retainUnresolved)await preserveDraft(row);
-            continue;
-          }
-          old = selected.single;
-        } else if (exact.length == 1 && candidates.length == 1 && CaseImportMerge.safeAutomaticMatch(item,exact.single)) {
-          old = exact.single;
-        } else if (candidates.length==1 && row.sourceTable.isNotEmpty &&
-            batchTables[candidates.single.id]==row.sourceTable &&
-            CaseImportMerge.sameBatchCase(item,candidates.single)) {
-          old=candidates.single;
-        } else if (candidates.isNotEmpty) {
-          issues.add('${row.location}: संभावित समान मुकदमा है; पहले सही मुकदमा चुनें।');
-            if(row.retainUnresolved)await preserveDraft(row);
+        final decision = CaseImportMerge.resolve(item, candidates,
+          targetId: row.targetCaseId, approvedSeparate: row.approvedSeparate,
+          sameTableNewCase: candidates.length == 1 && row.sourceTable.isNotEmpty &&
+              batchTables[candidates.single.id] == row.sourceTable);
+        if (decision.issue != null) {
+          issues.add('${row.location}: ${decision.issue}');
+          if (row.retainUnresolved) await preserveDraft(row);
           continue;
         }
+        final old = decision.existing;
         if (old?.archivedAtUtc != null) {
           issues.add('${row.location}: आर्काइव मुकदमा सुरक्षित रखा गया।');
-            if(row.retainUnresolved)await preserveDraft(row);
+          if(row.retainUnresolved)await preserveDraft(row);
           continue;
         }
         final int caseId;
@@ -2476,7 +2465,8 @@ class DatabaseHelper {
           // A manually selected incomplete match cannot overwrite identity.
           if (patch.isNotEmpty) {
             final merged = CaseModel.fromMap({...old.toMap(), ...patch});
-            if ((await _findDuplicateCases(txn, merged)).isNotEmpty) {
+            if (existing.any((c) => c.id != caseId && CaseImportMerge.exact(merged,c)) ||
+                (await _findDuplicateCases(txn, merged)).isNotEmpty) {
               issues.add('${row.location}: पहचान बदलने से दूसरा मुकदमा मिल रहा है।');
             if(row.retainUnresolved)await preserveDraft(row);
               continue;
@@ -3125,6 +3115,45 @@ class DatabaseHelper {
         count++;
       }
       return count;
+    });
+  }
+
+  /// All-or-nothing soft deletion; retain every case ID and child record.
+  Future<int> bulkDeleteCases({
+    required List<CaseModel> expectedCases,
+    required String reason,
+  }) async {
+    final cleanReason = reason.trim();
+    final expected = List<CaseModel>.unmodifiable(expectedCases);
+    if (cleanReason.isEmpty || cleanReason.length > 1000 ||
+        expected.isEmpty || expected.length > CaseRegisterTools.maxBulk ||
+        expected.any((item) => !CaseRegisterTools.canBulkDelete(item)) ||
+        expected.map((item) => item.id).toSet().length != expected.length) {
+      throw ArgumentError('चयनित मुकदमे या हटाने का कारण अमान्य है।');
+    }
+    final db = await database;
+    return db.transaction((txn) async {
+      for (final item in expected) {
+        final rows = await txn.query(tableCases,
+          where: 'id = ?', whereArgs: [item.id], limit: 1);
+        if (rows.length != 1 ||
+            !CaseRegisterTools.matchesBulkDeleteSnapshot(
+              item, CaseModel.fromMap(Map<String, dynamic>.from(rows.single)))) {
+          throw StateError('चयनित मुकदमा बदल गया है। सूची ताज़ा करके फिर चुनें।');
+        }
+      }
+      final removedAt = DateTime.now().toUtc().toIso8601String();
+      for (final item in expected) {
+        final changed = await txn.update(tableCases, {'deleted_at_utc': removedAt},
+          where: 'id = ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL',
+          whereArgs: [item.id]);
+        if (changed != 1) throw StateError('समूह हटाना पूरा नहीं हुआ।');
+        await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case',
+          entityId: '${item.id}', details: {
+            'reason': cleanReason, 'source': 'bulk_delete', 'batch_size': expected.length,
+          });
+      }
+      return expected.length;
     });
   }
 

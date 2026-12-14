@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../services/cloud_vision_ocr.dart';
 import '../services/local_ocr.dart';
+import '../services/unified_ocr.dart';
 import 'pdf_ocr_document.dart';
 import 'ocr_image_tools.dart';
 import 'scan_compression.dart';
@@ -71,7 +72,7 @@ class OcrHelper {
     return fields.fold(0, (score, field) => score + (field.isPerson ? 20 : 2));
   }
 
-  static Future<({List<String> texts, OcrPagePreview preview, String inputPath})> _readPage(
+  static Future<({List<String> texts, OcrPagePreview preview, String inputPath, List<String> notes, OcrPageImage? aiImage})> _readPage(
     File file, OcrRecognitionSession cloud, OcrDocumentHint hint,
   ) async {
     final image = await OcrImageTools.decode(await file.readAsBytes());
@@ -95,8 +96,19 @@ class OcrHelper {
         }
       }
       final result = await cloud.recognize(input);
-      final texts = <String>[result.layout.text,
-        if (result.rawText != result.layout.text) result.rawText];
+      final texts = <String>{
+        result.layout.text, result.rawText, ...result.alternativeTexts,
+      }.where((text) => text.trim().isNotEmpty).toList();
+      if (texts.isEmpty) texts.add('');
+      OcrPageImage? aiImage;
+      if (cloud is UnifiedOcrSession && cloud.mode.usesCloud && cloud.collectAiImages) {
+        try {
+          final copy = await ScanCompression.optimize(selected, maxBytes: 7000000);
+          aiImage = OcrPageImage(copy.bytes, copy.mimeType);
+        } on ScanCompressionException {
+          // Text and original source remain available.
+        }
+      }
       if (texts.length > 1 && _fieldScore(texts.last, hint) > _fieldScore(texts.first, hint)) {
         texts.insert(0, texts.removeLast());
       }
@@ -109,7 +121,8 @@ class OcrHelper {
         }
       }
       return (texts: texts, preview: OcrPagePreview(
-        await OcrImageTools.crop(image, area, maxSide: 850), regions), inputPath: file.path);
+        await OcrImageTools.crop(image, area, maxSide: 850), regions), inputPath: file.path,
+        notes: result.engineNotes, aiImage: aiImage);
     } finally { image.dispose(); }
   }
 
@@ -132,7 +145,9 @@ class OcrHelper {
       final pages = <List<String>>[];
       final documents = <String>[];
       final previews = <int, OcrPagePreview>{};
-      var totalChars = 0;
+      var totalChars = 0, aiBytes = 0;
+      final notes = <String>[];
+      final aiImages = <int, OcrPageImage>{};
       onProgress?.call(0, photos.length);
       for (final photo in photos) {
         if (await File(photo.path).length() > _maxFileBytes) {
@@ -150,11 +165,16 @@ class OcrHelper {
         }
         final page = await _readPage(input, cloud, hint);
         previews[pages.length + 1] = page.preview;
+        notes.addAll(page.notes.map((note) => 'पृष्ठ ${pages.length + 1}: $note'));
+        if (page.aiImage case final copy?) {
+          if (aiImages.length < 6 && aiBytes + copy.bytes.length <= 7000000) {
+            aiImages[pages.length + 1] = copy; aiBytes += copy.bytes.length;
+          }
+        }
         final alternatives = <String>[];
         for (final text in page.texts) {
           if (totalChars + text.length > PrintedOcrParser.maxTextChars) {
-            if (alternatives.isEmpty) throw ArgumentError('OCR text too large');
-            continue;
+            throw ArgumentError('OCR text too large; fewer pages needed');
           }
           alternatives.add(text);
           totalChars += text.length;
@@ -165,7 +185,8 @@ class OcrHelper {
       return PrintedOcrParser.parseAlternatives(
         pages,
         hint: hint,
-      ).withSourceDocuments(documents, fromPhotos: true, previews: previews);
+      ).withSourceDocuments(documents, fromPhotos: true, previews: previews)
+        .withRecognition(cloud is UnifiedOcrSession ? cloud.mode.name : 'offline', notes, aiImages);
     } finally {
       try {
         await work?.delete(recursive: true);
@@ -267,6 +288,9 @@ class OcrHelper {
     try {
       final previews = <int, OcrPagePreview>{};
       final alternatives = <int, List<String>>{};
+      final notes = <String>[];
+      final aiImages = <int, OcrPageImage>{};
+      var aiBytes = 0;
       final draft = await PdfOcrDocument.read(
         input,
         onProgress: onProgress,
@@ -274,6 +298,7 @@ class OcrHelper {
         selectedPages: selectedPages,
         onTextPage: (page, text) async {
           alternatives[page.pageNumber] = [text.fullText];
+          notes.add('पृष्ठ ${page.pageNumber}: PDF का मूल टेक्स्ट।');
         },
         recognizePage: (page) async {
           final directory = work ??= await (await getTemporaryDirectory())
@@ -284,6 +309,12 @@ class OcrHelper {
             final result = await _readPage(image, cloud, hint);
             previews[page.pageNumber] = result.preview;
             alternatives[page.pageNumber] = result.texts;
+            notes.addAll(result.notes.map((note) => 'पृष्ठ ${page.pageNumber}: $note'));
+            if (result.aiImage case final copy?) {
+              if (aiImages.length < 6 && aiBytes + copy.bytes.length <= 7000000) {
+                aiImages[page.pageNumber] = copy; aiBytes += copy.bytes.length;
+              }
+            }
             return result.texts.first;
           } on LocalOcrException {
             if (!cloud.isLocal || !keepUnreadableLocalPages) rethrow;
@@ -310,7 +341,11 @@ class OcrHelper {
                 if (previews.containsKey(sourcePages[i])) i + 1: previews[sourcePages[i]]!,
             },
           )
-          .withSourcePageNumbers(sourcePages);
+          .withSourcePageNumbers(sourcePages)
+          .withRecognition(cloud is UnifiedOcrSession ? cloud.mode.name : 'offline', notes, {
+            for (var i = 0; i < sourcePages.length; i++)
+              if (aiImages.containsKey(sourcePages[i])) i + 1: aiImages[sourcePages[i]]!,
+          });
     } finally {
       final directory = work;
       if (directory != null && await directory.exists()) {

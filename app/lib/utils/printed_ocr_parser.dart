@@ -55,6 +55,13 @@ class OcrPagePreview {
       value.trim().replaceAll(RegExp(r'\s+'), ' ');
 }
 
+/// Bounded selected image held only during review, never a database column.
+class OcrPageImage {
+  const OcrPageImage(this.bytes, this.mimeType);
+  final Uint8List bytes;
+  final String mimeType;
+}
+
 class OcrDraft {
   final List<OcrCandidate> candidates;
   final String rawText;
@@ -66,6 +73,9 @@ class OcrDraft {
   /// Original 1-based PDF pages for an explicitly selected subset. Candidate
   /// and preview page indexes remain local to this draft for compatibility.
   final List<int> sourcePageNumbers;
+  final String recognitionMode;
+  final List<String> engineNotes;
+  final Map<int, OcrPageImage> aiImages;
   const OcrDraft(
     this.candidates,
     this.rawText, {
@@ -75,6 +85,9 @@ class OcrDraft {
     this.repeatedPhotoDocuments = const {},
     this.previews = const {},
     this.sourcePageNumbers = const [],
+    this.recognitionMode = 'offline',
+    this.engineNotes = const [],
+    this.aiImages = const {},
   });
 
   OcrDraft withSourceDocuments(
@@ -97,6 +110,7 @@ class OcrDraft {
       repeatedPhotoDocuments: Set.unmodifiable(repeated),
       previews: Map.unmodifiable(previews),
       sourcePageNumbers: sourcePageNumbers,
+      recognitionMode: recognitionMode, engineNotes: engineNotes, aiImages: aiImages,
     );
   }
 
@@ -108,8 +122,15 @@ class OcrDraft {
     return OcrDraft(candidates, rawText, pageCount: pageCount,
       sourceDocuments: sourceDocuments, unresolvedPersonRows: unresolvedPersonRows,
       repeatedPhotoDocuments: repeatedPhotoDocuments, previews: previews,
-      sourcePageNumbers: List.unmodifiable(pages));
+      sourcePageNumbers: List.unmodifiable(pages),
+      recognitionMode: recognitionMode, engineNotes: engineNotes, aiImages: aiImages);
   }
+
+  OcrDraft withRecognition(String mode, List<String> notes, Map<int, OcrPageImage> images) =>
+      OcrDraft(candidates, rawText, pageCount: pageCount, sourceDocuments: sourceDocuments,
+        unresolvedPersonRows: unresolvedPersonRows, repeatedPhotoDocuments: repeatedPhotoDocuments,
+        previews: previews, sourcePageNumbers: sourcePageNumbers,
+        recognitionMode: mode, engineNotes: List.unmodifiable(notes), aiImages: Map.unmodifiable(images));
 
   bool get hasRecognizedText => rawText
       .replaceAll(

@@ -19,11 +19,15 @@ import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
 import '../services/cloud_vision_ocr.dart';
 import '../services/local_ocr.dart';
+import '../services/unified_ocr.dart';
+import '../services/ocr_ai_evidence.dart';
 import '../services/pairvi_ai_dispatch.dart';
 import 'ocr_session_access.dart';
 import 'cloud_ocr_settings_screen.dart';
 import '../utils/pdf_ocr_document.dart';
 import 'pairvi_ai_screen.dart';
+import 'case_text_entry_dialog.dart';
+import '../services/case_text_entry.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_context.dart';
 import '../services/cnr_case_import.dart';
@@ -886,6 +890,32 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
+  Future<void> _runTextEntry() async {
+    if (!mounted || _scanning || _saving || _draftRestoreError || _recoveringCameraData ||
+        (widget.existingCase != null && _loadedWitnessIds == null)) return;
+    setState(() => _scanning = true);
+    try {
+      final result = await showDialog<CaseTextResult>(context: context,
+        builder: (_) => const CaseTextEntryDialog());
+      if (!mounted || result == null || !result.canFill) return;
+      final original = result.proposal;
+      // Existing remarks are not overwritten; append explicit new lines.
+      final old = _remarksCtrl.text.trim();
+      final fields = [
+        for (final v in original.fields)
+          if (v.key == 'remarks' && old.isNotEmpty)
+            PairviAiValue(v.key, [...old.split('\n'),
+              ...v.value.split('\n').where((line) => !old.split('\n').contains(line))].join('\n'),
+              v.evidence,0)
+          else v,
+      ];
+      await _applyPairviAi(PairviAiSelection(original, PairviAiCase(fields,original.people),
+        cloud:false), fromText:true, recognitionWarnings:result.warnings);
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
   Future<void> _runPairviAi() async {
     if (!mounted || _scanning || _saving || _draftRestoreError ||
         (widget.existingCase != null && _loadedWitnessIds == null)) return;
@@ -897,12 +927,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
-  Future<bool> _openPairviAiReview({String initialInstruction = ''}) async {
+  Future<bool> _openPairviAiReview({String initialInstruction = '',
+    List<PairviAiAttachment> attachments = const [],
+    UnifiedOcrMode? ocrMode, OcrAiEvidence? ocrEvidence,
+  }) async {
     if (!mounted || _saving) return false;
     final result = await Navigator.of(context).push<PairviAiScreenResult>(
       MaterialPageRoute(builder: (_) => PairviAiScreen(
         caseOnly: true,
         initialInstruction: initialInstruction,
+        initialAttachments: attachments,
+        initialOcrMode: ocrMode,
+        initialOcrEvidence: ocrEvidence,
+        sendInitialInstruction: ocrEvidence != null,
         preferAiReview: initialInstruction.isNotEmpty,
         aiContext: PairviAiContext(
           form: PairviAiForm.caseDraft,
@@ -1103,7 +1140,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
-  Future<void> _applyPairviAi(PairviAiSelection selection) async {
+  Future<void> _applyPairviAi(PairviAiSelection selection, {bool fromText = false,
+    List<String> recognitionWarnings = const []}) async {
     if (!mounted || _saving) return;
     final existing = widget.existingCase;
     const identity = ['case_no','crime_no','year','cnr','thana'];
@@ -1134,8 +1172,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       final pno = person.value('pno');
       return details.combined(LegalAliasParser.withPno(person.name.value, pno.isEmpty ? null : pno));
     }
+    final existingNames = <String>{
+      for (final a in _accusedDrafts)
+        if (a.nameCtrl.text.trim().isNotEmpty) 'accused|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(a.nameCtrl.text)))}',
+      for (final w in _witnessDrafts)
+        if (w.nameCtrl.text.trim().isNotEmpty) 'witness|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(w.nameCtrl.text)))}',
+    };
     final people = selection.selected.people.where((person) =>
         (person.kind == 'accused' || person.kind == 'witness') &&
+        (!fromText || existingNames.add('${person.kind}|${_ocrNameKey(person.name.value)}')) &&
         identities.add('${person.kind}|${_ocrNameKey(personIdentity(person))}')).toList();
     if (fields.isEmpty && people.isEmpty) {
       if (selection.selected.fields.isNotEmpty || selection.selected.people.isNotEmpty) {
@@ -1144,17 +1189,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       return;
     }
     final approved = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('AI बदलाव की अंतिम पुष्टि'),
+      title: Text(fromText ? 'टेक्स्ट से मिली जानकारी जाँचें' : 'AI बदलाव की अंतिम पुष्टि'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('केवल चुनी हुई जानकारी फॉर्म में आएगी। यह अभी डेटाबेस में सुरक्षित नहीं होगी। पुराने और नए मान मिलाएँ।'),
+          for (final warning in recognitionWarnings) Text(warning),
           if (existing != null) const Text('खुले मुकदमे से दस्तावेज का संबंध स्वयं सत्यापित करें।'),
           for (final v in fields) ListTile(dense: true,
             title: Text(PairviAiRegistry.fields[v.key] ?? v.key),
             subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}')),
           for (final person in people) Text('${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}'),
           if (fields.length != selection.selected.fields.length || people.length != selection.selected.people.length)
-            const Text('संरक्षित फ़ील्ड / समान पूरी पहचान / अमान्य मान छोड़े गए हैं।'),
+            Text(fromText ? 'संरक्षित फ़ील्ड, समान नाम या अमान्य मान छोड़े गए हैं। समान नाम वाले अलग व्यक्ति को स्वयं जाँचकर जोड़ें।' : 'संरक्षित फ़ील्ड / समान पूरी पहचान / अमान्य मान छोड़े गए हैं।'),
         ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
@@ -1180,6 +1226,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           case 'pending_since_date': _pendingSinceDate = DateTime.parse(v.value); break;
         }
       }
+      // Replace only the initial unused person placeholders for this local
+      // paste route; preserve every nonempty or saved person.
+      if (fromText && people.any((p) => p.kind == 'witness')) {
+        final empty = _witnessDrafts.where((w) => w.id == null && w.nameCtrl.text.trim().isEmpty && w.phoneCtrl.text.trim().isEmpty).toList();
+        for (final w in empty) {
+          _witnessDrafts.remove(w);
+          _retireControllers([w.nameCtrl,w.roleCtrl,w.phoneCtrl]);
+        }
+      }
+      if (fromText && people.any((p) => p.kind == 'accused') && widget.existingCase == null) {
+        final empty = _accusedDrafts.where((a) => a.nameCtrl.text.trim().isEmpty).toList();
+        for (final a in empty) { _accusedDrafts.remove(a); _retireControllers([a.nameCtrl]); }
+      }
       for (final p in people) {
         final details = PersonDetails.fromMap({for (final v in p.details) v.key: v.value});
         if (p.kind == 'accused') {
@@ -1190,8 +1249,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         }
       }
     });
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-      content: Text('AI जानकारी फॉर्म में है। मूल स्रोत से जाँचकर सुरक्षित करें।')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(fromText ? 'टेक्स्ट की जानकारी फॉर्म में है। जाँचकर सुरक्षित करें।' : 'AI जानकारी फॉर्म में है। मूल स्रोत से जाँचकर सुरक्षित करें।')));
   }
 
   void _reportOcrProgress(int completed, int total) {
@@ -1247,6 +1306,20 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       final result = await scan();
       if (!mounted || result == null || _cancelOcr) return;
       if (_ocrProgress != null) setState(() => _ocrProgress = null);
+      final mode = UnifiedOcrMode.parse(result.recognitionMode);
+      if (mode.usesCloud &&
+          (mode.allEngines || UnifiedOcrSession.needsFurtherReview(result))) {
+        final evidence = OcrAiEvidence.fromDraft(result, form: PairviAiForm.caseDraft);
+        final images = OcrAiEvidence.images(result);
+        // Preserve original page mapping. Oversized or multi-page text-only
+        // scans retain the existing review and explicit AI options.
+        if (images.isNotEmpty || (result.pageCount == 1 && evidence.hasText)) {
+          if (await _openPairviAiReview(
+            initialInstruction: 'चुने दस्तावेज़ की जानकारी मूल से मिलाकर केस के कॉलम में प्रस्तावित करें।',
+            attachments: images, ocrMode: mode, ocrEvidence: evidence)) return;
+          if (!mounted || _cancelOcr) return;
+        }
+      }
       final selected = <int>{};
       var rawTextCopied = false;
       final candidates = result.candidates.toList();
@@ -1379,6 +1452,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             if (itemIndex == 0) return Column(children: [
           const Text('स्पष्ट खाली फ़ील्ड और नए व्यक्ति पहले से चुने हैं। मूल दस्तावेज़ से मिलाएँ। पहले से भरी जानकारी स्वतः नहीं बदलेगी। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
+          for (final note in result.engineNotes.take(40)) Text(note),
           if (candidates.isEmpty) ...[
             const SizedBox(height: 8),
             Text(!result.hasRecognizedText
@@ -2132,6 +2206,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
           FilledButton.icon(
+            key: const ValueKey('case.text.fill'),
+            onPressed: _scanning || _saving || _recoveringCameraData || _draftRestoreError ? null : _runTextEntry,
+            icon: const Icon(Icons.content_paste), label: const Text('टेक्स्ट से भरें'),
+          ),
+          FilledButton.icon(
             key: const ValueKey('case.ai.fill'),
             onPressed: _scanning || _saving ? null : _runPairviAi,
             icon: const Icon(Icons.auto_awesome), label: const Text('AI से भरें'),
@@ -2151,20 +2230,20 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           ),
         ]),
         const Padding(padding: EdgeInsets.only(top: 8),
-          child: Text('AI या फोटो से मिली जानकारी पहले जाँचें, फिर सुरक्षित करें।')),
+          child: Text('टेक्स्ट, AI या फोटो से मिली जानकारी पहले जाँचें, फिर सुरक्षित करें।')),
         if (_showOcrTools) ...[
           const Divider(height: 24),
           Text('दस्तावेज़ पहचान', style: Theme.of(context).textTheme.titleSmall),
           Wrap(spacing: 8, children: [
             ChoiceChip(key: const ValueKey('case-ocr-local-engine'),
-              label: const Text('ऑफलाइन OCR'), selected: !_useCloudOcr,
+              label: const Text('साझा OCR'), selected: !_useCloudOcr,
               onSelected: _scanning || _saving ? null : (_) => setState(() => _useCloudOcr = false)),
             ChoiceChip(key: const ValueKey('case-ocr-cloud-engine'),
               label: const Text('Cloud Vision'), selected: _useCloudOcr,
               onSelected: _scanning || _saving ? null : (_) => setState(() => _useCloudOcr = true)),
           ]),
           Text(_useCloudOcr ? 'Cloud पहचान अलग अनुमति से होगी।' :
-            'पहले फोन पर पहचान। PDF का पढ़ने योग्य पाठ मॉडल के बिना भी पढ़ सकते हैं।'),
+            'स्कैन सेटिंग में चुना OCR मोड लागू होगा। PDF का मूल पाठ पहले पढ़ सकते हैं।'),
           AppChoiceGroup<OcrDocumentHint>(
             id: 'case.ocr.document_hint', label: 'किस तरह का पन्ना है?', value: _ocrDocumentHint,
             options: const [

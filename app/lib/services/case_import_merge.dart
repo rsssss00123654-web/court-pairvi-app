@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import '../models/case_model.dart';
+import '../utils/dak_court_match.dart';
 import '../utils/case_identity.dart';
 import '../utils/constants.dart';
 import '../utils/legal_alias_parser.dart';
@@ -12,59 +15,205 @@ class CaseImportMerge {
         RegExp(r'[०-९]'), (m) => '${m[0]!.codeUnitAt(0) - 0x0966}');
     return RegExp(r'^\d+$').hasMatch(v) ? v.replaceFirst(RegExp(r'^0+(?=\d)'), '') : v;
   }
-  static bool sameFir(CaseModel a, CaseModel b) =>
-      a.year > 0 && a.year == b.year && a.thana.trim().isNotEmpty &&
-      CaseIdentity.normalize(a.thana) == CaseIdentity.normalize(b.thana) &&
-      a.crimeNo.trim().isNotEmpty && _number(a.crimeNo) == _number(b.crimeNo) &&
-      !CaseIdentity.districtConflict(a.remarks,b.remarks);
+  static int _fullYear(String value) {
+    final n = int.tryParse(value) ?? 0;
+    if (value.length == 2) return n < 50 ? 2000 + n : 1900 + n;
+    return n >= 1900 && n <= 2100 ? n : 0;
+  }
+
+  // Legacy records may store the year in the FIR field.
+  static ({String number, int year, bool conflict}) _fir(CaseModel c) {
+    final match = RegExp(r'^(\d+)(?:/(\d{2}|\d{4}))?$')
+        .firstMatch(_number(c.crimeNo));
+    if (match == null) return (number: '', year: 0, conflict: false);
+    final suffix = match[2];
+    final suffixYear = suffix == null ? 0 : _fullYear(suffix);
+    final year = c.year >= 1900 && c.year <= 2100 ? c.year : 0;
+    final conflict = (suffix != null && suffixYear == 0) ||
+        (year != 0 && suffixYear != 0 && year != suffixYear);
+    return (number: _number(match[1]!),
+      year: conflict ? 0 : (year != 0 ? year : suffixYear),
+      conflict: conflict);
+  }
+
+  static String _station(String value) => CaseIdentity.normalize(
+      value.trim().replaceFirst(RegExp(
+        r'^(?:थाना|पुलिस\s+स्टेशन|police\s+station|p\.?\s*s\.?)\s*[:：-]?\s+',
+        caseSensitive: false), ''));
+
+  static String _cnr(CaseModel c) {
+    final key = CaseIdentity.normalize(c.cnrNo);
+    return RegExp(r'^[a-z0-9]{16}$').hasMatch(key) ? key : '';
+  }
+
+  static String _court(String value) {
+    final raw = CaseIdentity.normalize(value);
+    if (blank(value) || raw.startsWith('अन्य') || raw == 'other') return '';
+    return DakCourtMatch.key(value);
+  }
+
+  static String _docket(String value) {
+    if (blank(value)) return '';
+    final raw = _number(value);
+    final match = RegExp(r'^(\d+)/(\d{2}|\d{4})$').firstMatch(raw);
+    if (match == null) return RegExp(r'\d').hasMatch(raw) ? raw : '';
+    final year = _fullYear(match[2]!);
+    return year == 0 ? raw : _number(match[1]!) + '/' + year.toString();
+  }
+
+  static bool _sameStation(CaseModel a, CaseModel b) =>
+      !blank(a.thana) && !blank(b.thana) &&
+      _station(a.thana).isNotEmpty && _station(a.thana) == _station(b.thana);
+  static bool _sameCnr(CaseModel a, CaseModel b) =>
+      _cnr(a).isNotEmpty && _cnr(a) == _cnr(b);
+
+  static bool _differentDistrict(CaseModel a, CaseModel b) {
+    final x = CaseIdentity.districts(a.remarks);
+    final y = CaseIdentity.districts(b.remarks);
+    return x.length == 1 && y.length == 1 && x.single != y.single;
+  }
+
+  static bool sameCourtDocket(CaseModel a, CaseModel b) =>
+      !_differentDistrict(a,b) && _court(a.courtName).isNotEmpty &&
+      _court(a.courtName) == _court(b.courtName) &&
+      _docket(a.mukadmaNo).isNotEmpty &&
+      _docket(a.mukadmaNo) == _docket(b.mukadmaNo);
+
+  static bool sameFir(CaseModel a, CaseModel b) {
+    final x = _fir(a), y = _fir(b);
+    return !x.conflict && !y.conflict && x.year != 0 && x.year == y.year &&
+        x.number.isNotEmpty && x.number == y.number && _sameStation(a,b) &&
+        !CaseIdentity.districtConflict(a.remarks,b.remarks);
+  }
+
   static bool distinct(CaseModel a, CaseModel b) {
-    final cnrA = CaseIdentity.normalize(a.cnrNo);
-    final cnrB = CaseIdentity.normalize(b.cnrNo);
-    if (cnrA.isNotEmpty && cnrB.isNotEmpty) return cnrA != cnrB;
-    if(CaseIdentity.districtConflict(a.remarks,b.remarks))return true;
-    final noA = CaseIdentity.normalize(a.mukadmaNo);
-    final noB = CaseIdentity.normalize(b.mukadmaNo);
-    final courtA = CaseIdentity.normalize(a.courtName);
-    final courtB = CaseIdentity.normalize(b.courtName);
-    // Court transfers and differently formatted case numbers need review.
-    return noA.isNotEmpty && noB.isNotEmpty && noA != noB &&
-        courtA.isNotEmpty && courtA == courtB;
+    if (_sameCnr(a,b) || sameCourtDocket(a,b)) return false;
+    final x = _cnr(a), y = _cnr(b);
+    return (x.isNotEmpty && y.isNotEmpty && x != y) ||
+        _differentDistrict(a,b);
   }
+
   static bool exact(CaseModel a, CaseModel b) {
-    final cnrA = CaseIdentity.normalize(a.cnrNo);
-    final cnrB = CaseIdentity.normalize(b.cnrNo);
-    if (cnrA.isNotEmpty && cnrB.isNotEmpty) return cnrA == cnrB;
-    return sameFir(a,b) && a.mukadmaNo.trim().isNotEmpty &&
-        CaseIdentity.normalize(a.mukadmaNo) == CaseIdentity.normalize(b.mukadmaNo) &&
-        a.courtName.trim().isNotEmpty &&
-        CaseIdentity.normalize(a.courtName) == CaseIdentity.normalize(b.courtName);
+    final x = _cnr(a), y = _cnr(b);
+    if (x.isNotEmpty && y.isNotEmpty) return x == y;
+    return sameFir(a,b) && sameCourtDocket(a,b);
   }
-  // A missing source district cannot prove that two local case identities
-  // are the same. Keep the match visible for explicit review.
-  static bool safeAutomaticMatch(CaseModel a,CaseModel b) {
-    if(!exact(a,b)||identityConflict(a,b))return false;
-    if(!blank(a.cnrNo)&&CaseIdentity.normalize(a.cnrNo)==CaseIdentity.normalize(b.cnrNo))return true;
-    final x=CaseIdentity.districts(a.remarks),y=CaseIdentity.districts(b.remarks);
-    return x.length==y.length&&x.containsAll(y);
+
+  static bool safeAutomaticMatch(CaseModel a, CaseModel b) {
+    if (!exact(a,b) || identityConflict(a,b)) return false;
+    if (_sameCnr(a,b)) return true;
+    final x = CaseIdentity.districts(a.remarks), y = CaseIdentity.districts(b.remarks);
+    return x.length == y.length && x.containsAll(y);
+  }
+
+  // A collision blocks insertion. It is not permission to merge.
+  static bool potentialDuplicate(CaseModel a, CaseModel b) {
+    if (_sameCnr(a,b) || sameCourtDocket(a,b)) return true;
+    if (distinct(a,b)) return false;
+    final x = _fir(a), y = _fir(b);
+    if (x.number.isEmpty || x.number != y.number) return false;
+    if (x.year != 0 && y.year != 0) return x.year == y.year;
+    return _sameStation(a,b) || blank(a.thana) || blank(b.thana);
   }
 
   static List<CaseModel> candidates(CaseModel item, Iterable<CaseModel> cases) =>
       cases.where((c) => c.deletedAtUtc == null &&
-          (exact(item,c) || (sameFir(item,c) && !distinct(item,c)))).toList();
+          potentialDuplicate(item,c)).toList();
 
   static bool validIdentity(CaseModel item) =>
       RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(item.cnrNo.trim()) ||
       (!blank(item.thana) && RegExp(r'^\d+$').hasMatch(item.crimeNo) &&
       item.year >= 1900 && item.year <= 2100);
 
-  static bool identityConflict(CaseModel a,CaseModel b) =>
-      (!blank(a.thana)&&!blank(b.thana)&&CaseIdentity.normalize(a.thana)!=CaseIdentity.normalize(b.thana)) ||
-      (!blank(a.crimeNo)&&!blank(b.crimeNo)&&_number(a.crimeNo)!=_number(b.crimeNo)) ||
-      (a.year>0&&b.year>0&&a.year!=b.year) ||
-      CaseIdentity.districtConflict(a.remarks,b.remarks) ||
-      (!blank(a.cnrNo)&&!blank(b.cnrNo)&&CaseIdentity.normalize(a.cnrNo)!=CaseIdentity.normalize(b.cnrNo)) ||
-      (!blank(a.mukadmaNo)&&!blank(b.mukadmaNo)&&CaseIdentity.normalize(a.mukadmaNo)!=CaseIdentity.normalize(b.mukadmaNo)) ||
-      (!blank(a.courtName)&&!blank(b.courtName)&&CaseIdentity.normalize(a.courtName)!=CaseIdentity.normalize(b.courtName));
+  static bool identityConflict(CaseModel a, CaseModel b) {
+    final x = _fir(a), y = _fir(b);
+    final numberA = x.number.isEmpty ? _number(a.crimeNo) : x.number;
+    final numberB = y.number.isEmpty ? _number(b.crimeNo) : y.number;
+    final courtA = _court(a.courtName), courtB = _court(b.courtName);
+    final docketA = _docket(a.mukadmaNo), docketB = _docket(b.mukadmaNo);
+    return x.conflict || y.conflict ||
+        (!blank(a.thana) && !blank(b.thana) && !_sameStation(a,b)) ||
+        (!blank(a.crimeNo) && !blank(b.crimeNo) && numberA != numberB) ||
+        (x.year != 0 && y.year != 0 && x.year != y.year) ||
+        (a.year > 0 && b.year > 0 && a.year != b.year) ||
+        CaseIdentity.districtConflict(a.remarks,b.remarks) ||
+        (!blank(a.cnrNo) && !blank(b.cnrNo) &&
+          CaseIdentity.normalize(a.cnrNo) != CaseIdentity.normalize(b.cnrNo)) ||
+        (docketA.isNotEmpty && docketB.isNotEmpty && docketA != docketB) ||
+        (courtA.isNotEmpty && courtB.isNotEmpty && courtA != courtB);
+  }
+
+  static bool canChooseExisting(CaseModel item, CaseModel candidate,
+      List<CaseModel> matches) =>
+      candidate.id != null && candidate.archivedAtUtc == null &&
+      candidate.deletedAtUtc == null &&
+      matches.any((c) => c.id == candidate.id) &&
+      !identityConflict(item,candidate) &&
+      (!matches.any((c) => exact(item,c)) || exact(item,candidate));
+
+  // A separate case requires actual evidence, not merely different script
+  // or a blank court number. The operator must explicitly review it.
+  static bool _reviewablySeparate(CaseModel a, CaseModel b) {
+    if (_sameCnr(a,b) || sameCourtDocket(a,b) || exact(a,b)) return false;
+    if (distinct(a,b)) return true;
+    final x = _fir(a), y = _fir(b);
+    if (x.conflict || y.conflict || x.year == 0 || y.year == 0) return false;
+    final sa = _station(a.thana), sb = _station(b.thana);
+    final hindi = RegExp(r'[\u0900-\u097f]');
+    if (!blank(a.thana) && !blank(b.thana) && sa.isNotEmpty && sb.isNotEmpty &&
+        sa != sb && hindi.hasMatch(sa) == hindi.hasMatch(sb)) return true;
+    final da = _docket(a.mukadmaNo), db = _docket(b.mukadmaNo);
+    final numbered = RegExp(r'^\d+/\d{4}$');
+    return _court(a.courtName).isNotEmpty &&
+        _court(a.courtName) == _court(b.courtName) &&
+        numbered.hasMatch(da) && numbered.hasMatch(db) && da != db;
+  }
+
+  static List<Object?> _identitySnapshot(CaseModel c) => [
+    c.id, c.thana, c.crimeNo, c.year, c.cnrNo, c.mukadmaNo, c.courtName,
+    CaseIdentity.districts(c.remarks).toList()..sort(),
+    c.archivedAtUtc, c.deletedAtUtc,
+  ];
+
+  /// Transient approval tied to every candidate and the exact source identity.
+  static String? separateApproval(CaseModel item, List<CaseModel> matches) {
+    if (!validSourceIdentity(item) || matches.isEmpty ||
+        !matches.every((c) => c.id != null && _reviewablySeparate(item,c))) {
+      return null;
+    }
+    final sorted = [...matches]..sort((a,b) => a.id!.compareTo(b.id!));
+    return jsonEncode([_identitySnapshot(item),
+      for (final c in sorted) _identitySnapshot(c)]);
+  }
+
+  /// Shared by preview and the write transaction. An issue forbids insertion.
+  static ({CaseModel? existing, String? issue}) resolve(
+      CaseModel item, List<CaseModel> matches, {
+      int? targetId, String? approvedSeparate, bool sameTableNewCase = false,
+  }) {
+    if (targetId != null) {
+      final chosen = matches.where((c) => c.id == targetId).toList();
+      if (chosen.length == 1 && canChooseExisting(item,chosen.single,matches)) {
+        return (existing: chosen.single, issue: null);
+      }
+      return (existing: null, issue: 'चुना हुआ मुकदमा अब मेल नहीं खाता या आर्काइव है; दोबारा समीक्षा करें।');
+    }
+    if (matches.isEmpty) return (existing: null, issue: null);
+    if (matches.length == 1) {
+      final old = matches.single;
+      if (old.id != null && old.archivedAtUtc == null &&
+          (safeAutomaticMatch(item,old) ||
+           (sameTableNewCase && sameBatchCase(item,old)))) {
+        return (existing: old, issue: null);
+      }
+    }
+    final approval = separateApproval(item,matches);
+    if (approval != null && approvedSeparate == approval) {
+      return (existing: null, issue: null);
+    }
+    return (existing: null,
+      issue: 'संभावित समान मुकदमा — नया रिकॉर्ड रोका गया। सही पुराना मुकदमा चुनें या पहचान सुधारें।');
+  }
 
   /// Within a single table only, identical incomplete FIR identities may
   /// represent several people. Never use this weak match across imports.

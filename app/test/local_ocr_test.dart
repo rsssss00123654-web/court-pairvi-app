@@ -15,21 +15,44 @@ void main() {
 
   tearDown(() => messenger.setMockMethodCallHandler(LocalOcrService.channel, null));
 
-  test('model preparation and status are separate from recognition', () async {
+  test('bundled status and actual self-test never request a download', () async {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(LocalOcrService.channel, (call) async {
       calls.add(call);
-      if (call.method == 'status' || call.method == 'download') return false;
-      throw PlatformException(code: 'MODEL_NOT_READY');
+      if (call.method == 'status') return true;
+      if (call.method == 'selfTest') {
+        return {'text':'अपराध संख्या १२५/२०२६\nCJM-18',
+          'width':1100,'height':270,'boxes':[]};
+      }
+      throw PlatformException(code: 'RECOGNITION_FAILED');
     });
-    expect(await LocalOcrService.status(), isFalse);
-    expect(await LocalOcrService.requestDownload(), isFalse);
-    expect(calls.map((c) => c.method), ['status', 'download']);
+    expect(await LocalOcrService.status(), isTrue);
+    expect((await LocalOcrService.selfTest()).passed, isTrue);
+    expect(calls.map((c) => c.method), ['status', 'selfTest']);
     expect(calls.every((c) => c.arguments == null), isTrue);
     await expectLater(LocalOcrService.recognize(Uint8List.fromList([1])),
       throwsA(isA<LocalOcrException>()));
-    expect(calls.last.method, 'recognize');
-    expect(calls.where((c) => c.method == 'download').length, 1);
+    expect(calls.map((c) => c.method), ['status', 'selfTest', 'recognize']);
+  });
+
+  test('self-test does not report success for a wrong FIR or missing Hindi', () async {
+    for (final sample in ['अपराध संख्या 126/2026\nCJM-18', '125/2026\nCJM-18', '']) {
+      messenger.setMockMethodCallHandler(LocalOcrService.channel, (call) async {
+        expect(call.method, 'selfTest');
+        return {'text':sample,'width':1100,'height':270,'boxes':[]};
+      });
+      final result = await LocalOcrService.selfTest();
+      expect(result.passed, isFalse);
+      expect(result.recognized, sample);
+    }
+  });
+
+  test('unavailable native OCR is not reported as ready', () async {
+    messenger.setMockMethodCallHandler(LocalOcrService.channel, (call) async {
+      throw PlatformException(code: 'UNAVAILABLE');
+    });
+    expect(await LocalOcrService.isReady(), isFalse);
+    await expectLater(LocalOcrService.selfTest(), throwsA(isA<LocalOcrException>()));
   });
 
   test('invalid or unbounded platform responses are rejected', () {

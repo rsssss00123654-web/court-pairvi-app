@@ -1,0 +1,58 @@
+import 'package:flutter/material.dart';
+import '../services/case_text_entry.dart';
+
+/// The paste box never uses a network service or writes to the database.
+class CaseTextEntryDialog extends StatefulWidget {
+  const CaseTextEntryDialog({super.key});
+  @override
+  State<CaseTextEntryDialog> createState() => _CaseTextEntryDialogState();
+}
+class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
+  final _text = TextEditingController();
+  String _notice = '';
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+  void _read() {
+    final result = CaseTextEntry.parse(_text.text);
+    if (!result.canFill) {
+      setState(() => _notice = result.warnings.isEmpty
+        ? 'स्पष्ट जानकारी नहीं मिली। कॉलम के नाम सहित पाठ लिखें।'
+        : result.warnings.join('\n'));
+      return;
+    }
+    Navigator.pop(context,result);
+  }
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('टेक्स्ट से मुकदमा भरें'),
+    content: SizedBox(width: 520, child: SingleChildScrollView(
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('टेबल या पैराग्राफ पेस्ट करें। एक ही मुकदमे की जानकारी दें। पहचान फोन पर होगी।'),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('case-text-input'), controller: _text,
+            minLines: 6, maxLines: 10, maxLength: CaseTextEntry.maxChars,
+            keyboardType: TextInputType.multiline, textInputAction: TextInputAction.newline,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(), labelText: 'मुकदमे का पूरा विवरण',
+              hintText: 'न्यायालय…, मुकदमा संख्या…, अपराध संख्या…, धारा…, थाना…, साक्षी…, तारीख पेशी…',
+              alignLabelWithHint: true),
+            onChanged: (_) { if (_notice.isNotEmpty) setState(() => _notice = ''); },
+          ),
+          if (_notice.isNotEmpty) Text(_notice,
+            key: const ValueKey('case-text-error'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ],
+      ),
+    )),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('रद्द')),
+      FilledButton(key: const ValueKey('case-text-parse'), onPressed: _read,
+        child: const Text('जानकारी पहचानें')),
+    ],
+  );
+}

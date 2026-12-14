@@ -14,6 +14,7 @@ class DakOcrResult {
     required Map<String, String> evidence,
     required Iterable<String> warnings,
     Iterable<String> conflictedFields = const [],
+    this.readings = const [],
     this.sourceDocument,
     this.requiresDocumentSplit = false,
   }) : categories = List.unmodifiable(categories),
@@ -23,6 +24,7 @@ class DakOcrResult {
        warnings = List.unmodifiable(warnings);
 
   final String rawText;
+  final List<String> readings;
   final int page;
   final String? sourceDocument;
   final DakCategory? category;
@@ -805,6 +807,7 @@ class DakOcrParser {
     }
     return DakOcrResult(
       rawText: texts.first,
+      readings: List.unmodifiable(texts),
       page: page,
       sourceDocument: sourceDocument,
       category: chosen,

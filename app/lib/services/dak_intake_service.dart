@@ -205,7 +205,8 @@ class DakIntakeService {
     final byPage = {for (final page in parsed) page.page: page};
     return [
       for (final local in localPages)
-        _localPdfPage(byPage[local], name, originalPages[local - 1], local, photo: photo),
+        _localPdfPage(byPage[local], name, originalPages[local - 1], local, photo: photo,
+          engineNotes: draft.engineNotes),
     ];
   }
 
@@ -215,7 +216,7 @@ class DakIntakeService {
       learning: learning, photo: true).single;
 
   static DakIntakeCandidate _localPdfPage(DakOcrResult? page,
-      String name, int original, int local, {required bool photo}) {
+      String name, int original, int local, {required bool photo, List<String> engineNotes = const []}) {
     final text = page?.rawText ?? '';
     return DakIntakeCandidate(
       category: page?.category ?? DakCategory.other,
@@ -224,6 +225,7 @@ class DakIntakeService {
       evidence: page?.evidence ?? const {},
       warnings: [
         ...?page?.warnings,
+        ...engineNotes.take(40),
         if (text.trim().isEmpty)
           'स्पष्ट स्थानीय पाठ नहीं मिला। मूल देखकर स्वयं भरें या OCR/AI फिर चुनें।',
         if (!photo) 'मूल पृष्ठ $original अलग ड्राफ्ट है। एक ही पत्र के पृष्ठ समीक्षा के बाद जोड़ें।',
@@ -339,7 +341,7 @@ class DakIntakeService {
               )
               .firstOrNull ??
           DakCategory.other;
-      final warnings = <String>[];
+      final warnings = <String>[...plan.recognitionWarnings.take(40)];
       if (category == DakCategory.other) {
         warnings.add('श्रेणी अन्य डाक है; मूल जानकारी देखकर बदल सकते हैं।');
       }
@@ -459,7 +461,8 @@ class DakIntakeService {
           originalText: '',
           sourcePages: [source],
           requiresSource: true,
-          warnings: const [
+          warnings: [
+            ...plan.recognitionWarnings.take(40),
             'इस पृष्ठ की जानकारी नहीं पहचानी गई। फिर पढ़ें या स्वयं भरें।',
           ],
         ),
