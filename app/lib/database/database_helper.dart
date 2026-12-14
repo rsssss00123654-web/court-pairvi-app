@@ -3118,6 +3118,45 @@ class DatabaseHelper {
     });
   }
 
+  /// All-or-nothing soft deletion; retain every case ID and child record.
+  Future<int> bulkDeleteCases({
+    required List<CaseModel> expectedCases,
+    required String reason,
+  }) async {
+    final cleanReason = reason.trim();
+    final expected = List<CaseModel>.unmodifiable(expectedCases);
+    if (cleanReason.isEmpty || cleanReason.length > 1000 ||
+        expected.isEmpty || expected.length > CaseRegisterTools.maxBulk ||
+        expected.any((item) => !CaseRegisterTools.canBulkDelete(item)) ||
+        expected.map((item) => item.id).toSet().length != expected.length) {
+      throw ArgumentError('चयनित मुकदमे या हटाने का कारण अमान्य है।');
+    }
+    final db = await database;
+    return db.transaction((txn) async {
+      for (final item in expected) {
+        final rows = await txn.query(tableCases,
+          where: 'id = ?', whereArgs: [item.id], limit: 1);
+        if (rows.length != 1 ||
+            !CaseRegisterTools.matchesBulkDeleteSnapshot(
+              item, CaseModel.fromMap(Map<String, dynamic>.from(rows.single)))) {
+          throw StateError('चयनित मुकदमा बदल गया है। सूची ताज़ा करके फिर चुनें।');
+        }
+      }
+      final removedAt = DateTime.now().toUtc().toIso8601String();
+      for (final item in expected) {
+        final changed = await txn.update(tableCases, {'deleted_at_utc': removedAt},
+          where: 'id = ? AND archived_at_utc IS NULL AND deleted_at_utc IS NULL',
+          whereArgs: [item.id]);
+        if (changed != 1) throw StateError('समूह हटाना पूरा नहीं हुआ।');
+        await AuditTrailService.append(txn, eventType: 'case.deleted', entityType: 'case',
+          entityId: '${item.id}', details: {
+            'reason': cleanReason, 'source': 'bulk_delete', 'batch_size': expected.length,
+          });
+      }
+      return expected.length;
+    });
+  }
+
   Future<int> addPairviTask({
     required String title,
     required String priority,

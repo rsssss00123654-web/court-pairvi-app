@@ -37,6 +37,17 @@ class CaseRegisterTools {
   ];
 
   static const maxBulk = 200;
+
+  static bool canBulkDelete(CaseModel item) =>
+      (item.id ?? 0) > 0 && item.archivedAtUtc == null && item.deletedAtUtc == null;
+
+  /// Reject a stale snapshot, including changes to the case identity,
+  /// hearing date, status or other saved case fields.
+  static bool matchesBulkDeleteSnapshot(CaseModel expected, CaseModel current) {
+    if (!canBulkDelete(expected) || !canBulkDelete(current)) return false;
+    final a = expected.toMap(), b = current.toMap();
+    return a.length == b.length && a.entries.every((e) => b.containsKey(e.key) && b[e.key] == e.value);
+  }
   static String fieldValue(CaseModel item, String field) {
     switch (field) {
       case 'file_category': return item.fileCategory;

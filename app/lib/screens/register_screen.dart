@@ -12,6 +12,7 @@ import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import 'case_detail_screen.dart';
 import 'case_form_screen.dart';
+import 'bulk_case_delete_screen.dart';
 import '../ui/app_choices.dart';
 import '../ui/app_fields.dart';
 import '../ui/register_table.dart';
@@ -711,6 +712,45 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  Future<void> _bulkDelete() async {
+    if (_bulkBusy || _loading || _caseLoadError ||
+        _draftsMode || _archivedMode || _recycleBinMode) return;
+    final candidates = _visibleCases.where(CaseRegisterTools.canBulkDelete).toList(growable: false);
+    if (candidates.isEmpty) return;
+    setState(() => _bulkBusy = true);
+    try {
+      final selected = await Navigator.of(context).push<List<CaseModel>>(
+        MaterialPageRoute(builder: (_) => BulkCaseDeleteScreen(cases: candidates)));
+      if (!mounted || selected == null || selected.isEmpty) return;
+      final reason = await _askReason(
+        title: '${selected.length} मुकदमे रीसायकल बिन में भेजें?',
+        label: 'हटाने का कारण *',
+        confirmLabel: 'रीसायकल बिन में भेजें',
+        explanation: 'सिर्फ चुने मुकदमे रजिस्टर से हटेंगे। साक्षी, कार्यवाही और दस्तावेज सुरक्षित रहेंगे। हटाए हुए से वापस ला सकेंगे।',
+      );
+      if (!mounted || reason == null) return;
+      final changed = await DatabaseHelper.instance.bulkDeleteCases(
+        expectedCases: selected, reason: reason);
+      if (!mounted) return;
+      widget.onDataChanged();
+      await _loadData();
+      await _loadDraftCount();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('$changed मुकदमे रीसायकल बिन में भेजे गए।'),
+          action: SnackBarAction(label: 'हटाए हुए देखें', onPressed: _showRecycleBin),
+        ));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('समूह हटाना पूरा नहीं हुआ। सूची ताज़ा करके फिर चुनें।')));
+      }
+    } finally {
+      if (mounted) setState(() => _bulkBusy = false);
+    }
+  }
+
   Future<void> _bulkEdit() async {
     if (_bulkBusy ||
         _loading ||
@@ -1110,6 +1150,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         icon: const Icon(Icons.checklist),
                         label: const Text('कई मुकदमे बदलें'),
                       ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('register-bulk-delete'),
+                        onPressed: _loading || _caseLoadError || _bulkBusy ||
+                            !_visibleCases.any(CaseRegisterTools.canBulkDelete)
+                            ? null : _bulkDelete,
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('कई मुकदमे हटाएँ'),
+                      ),
                     ],
                   ),
                 ],
@@ -1224,6 +1272,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<String?> _askReason({
     required String title,
     required String label,
+    String confirmLabel = 'जारी रखें',
+    String? explanation,
   }) async {
     final controller = TextEditingController();
     String? error;
@@ -1233,7 +1283,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         builder: (ctx, update) => AlertDialog(
           title: Text(title),
           content: SingleChildScrollView(
-            child: TextField(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (explanation != null) ...[Text(explanation), const SizedBox(height: 12)],
+              TextField(
               key: const ValueKey('register-change-reason'),
               controller: controller,
               autofocus: true,
@@ -1248,6 +1300,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 if (error != null) update(() => error = null);
               },
             ),
+            ]),
           ),
           actions: [
             TextButton(
@@ -1264,7 +1317,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 }
                 Navigator.pop(ctx, value);
               },
-              child: const Text('जारी रखें'),
+              child: Text(confirmLabel),
             ),
           ],
         ),

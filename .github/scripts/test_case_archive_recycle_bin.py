@@ -115,6 +115,46 @@ assert conn.execute("SELECT COUNT(*) FROM cases WHERE id=1").fetchone()[0] == 0
 assert conn.execute("SELECT COUNT(*) FROM audit_events WHERE entity_id='1'").fetchone()[0] == 2
 conn.close()
 
+# Bulk soft-delete uses the reviewed snapshots and one transaction.
+# Exercise its actual shipped update guard and rollback of earlier writes.
+bulk = db_code.split("Future<int> bulkDeleteCases(", 1)[1].split("Future<int> addPairviTask(", 1)[0]
+assert "db.transaction((txn) async" in bulk
+assert "matchesBulkDeleteSnapshot" in bulk and "CaseRegisterTools.maxBulk" in bulk
+assert bulk.index("matchesBulkDeleteSnapshot") < bulk.index("txn.update(tableCases")
+assert "eventType: 'case.deleted'" in bulk and "if (changed != 1) throw" in bulk
+assert "txn.delete(" not in bulk and "_queueAttachmentFileDeletions" not in bulk
+assert "expectedCases: selected, reason: reason" in register
+guard = re.search(r"where: '([^']*archived_at_utc IS NULL AND deleted_at_utc IS NULL)'", bulk).group(1)
+with sqlite3.connect(":memory:") as batch_db:
+    batch_db.executescript("""
+        CREATE TABLE cases(id INTEGER PRIMARY KEY, archived_at_utc TEXT, deleted_at_utc TEXT);
+        CREATE TABLE witnesses(id INTEGER PRIMARY KEY, case_id INTEGER);
+        CREATE TABLE audit_events(entity_id INTEGER, event_type TEXT);
+        INSERT INTO cases VALUES(1,NULL,NULL),(2,NULL,NULL),(3,'archived',NULL),(4,NULL,NULL);
+        INSERT INTO witnesses VALUES(7,1),(8,2);
+    """)
+    def move_batch(ids):
+        with batch_db:
+            for case_id in ids:
+                changed = batch_db.execute("UPDATE cases SET deleted_at_utc=? WHERE " + guard,
+                                           ("2026-12-09T12:00:00Z",case_id)).rowcount
+                if changed != 1:
+                    raise RuntimeError("stale selection")
+                batch_db.execute("INSERT INTO audit_events VALUES(?, 'case.deleted')",(case_id,))
+    try:
+        move_batch([1,3])
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("archived case must reject the whole batch")
+    assert batch_db.execute("SELECT deleted_at_utc FROM cases WHERE id=1").fetchone()[0] is None
+    assert batch_db.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0] == 0
+    move_batch([1,2])
+    assert batch_db.execute("SELECT id FROM cases WHERE deleted_at_utc IS NOT NULL ORDER BY id").fetchall() == [(1,),(2,)]
+    assert batch_db.execute("SELECT COUNT(*) FROM witnesses").fetchone()[0] == 2
+    assert batch_db.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0] == 2
+    assert batch_db.execute("SELECT deleted_at_utc FROM cases WHERE id=4").fetchone()[0] is None
+
 print("C05 archive/recycle-bin regression checks passed.")
 
 # Witness lifecycle: archive-only restore/purge, scoped to its original case.

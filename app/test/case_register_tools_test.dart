@@ -18,4 +18,21 @@ void main() {
     expect(CaseRegisterTools.fieldValue(c, 'suchna_tag'), '');
     expect(() => CaseRegisterTools.fieldValue(c, 'court_name'), throwsArgumentError);
   });
+
+  test('bulk deletion accepts only unchanged active snapshots', () {
+    final item = CaseModel.fromMap({'id':1,'crime_no':'52','year':2025,
+      'mukadma_no':'7/2026','parties':'Synthetic','next_date':'2027-02-01'});
+    expect(CaseRegisterTools.canBulkDelete(item),isTrue);
+    expect(CaseRegisterTools.matchesBulkDeleteSnapshot(item,CaseModel.fromMap(item.toMap())),isTrue);
+    expect(CaseRegisterTools.matchesBulkDeleteSnapshot(item,item.copyWith(nextDate:'2027-02-02')),isFalse);
+    expect(CaseRegisterTools.matchesBulkDeleteSnapshot(item,item.copyWith(id:2)),isFalse);
+    final archived = CaseModel.fromMap({...item.toMap(),'archived_at_utc':'2026-12-01'});
+    final deleted = CaseModel.fromMap({...item.toMap(),'deleted_at_utc':'2026-12-01'});
+    expect(CaseRegisterTools.canBulkDelete(archived),isFalse);
+    expect(CaseRegisterTools.canBulkDelete(deleted),isFalse);
+    expect(CaseRegisterTools.canBulkDelete(CaseModel.fromMap({'id':0})),isFalse);
+    expect(CaseRegisterTools.matchesBulkDeleteSnapshot(item,archived),isFalse);
+    expect(CaseRegisterTools.matchesBulkDeleteSnapshot(item,deleted),isFalse);
+  });
+
 }
