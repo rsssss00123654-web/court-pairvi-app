@@ -26,9 +26,13 @@ enum UnifiedOcrMode {
   static UnifiedOcrMode parse(String? value) =>
       values.where((mode) => mode.name == value).firstOrNull ?? offline;
   // Preserve the user's selected combined list and all provider credentials.
-  PairviAiPolicy aiPolicy(PairviAiPolicy saved) => allEngines
-      ? saved.copyWith(mode: PairviAiMode.combined, parallel: this == parallel)
-      : saved;
+  PairviAiPolicy aiPolicy(PairviAiPolicy saved) => switch (this) {
+    offline => saved, // no remote calls in offline mode
+    smart => saved.copyWith(mode: PairviAiMode.fallback, parallel: false,
+      order: saved.order.where(saved.combined.contains).toList()),
+    combined || parallel => saved.copyWith(
+      mode: PairviAiMode.combined, parallel: this == parallel),
+  };
 }
 
 class UnifiedOcrSettings {

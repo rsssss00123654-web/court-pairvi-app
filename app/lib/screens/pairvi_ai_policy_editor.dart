@@ -130,7 +130,7 @@ class _PairviPolicyEditorState extends State<PairviPolicyEditor> {
         const Text('टेक्स्ट-केवल Custom AI दस्तावेज़ के निकाले गए पाठ की अतिरिक्त समीक्षा कर सकते हैं। यह स्वतंत्र OCR प्रमाण नहीं है।'),
         const Text('सहमति प्रमाण नहीं है। विवादित फ़ील्ड स्वतः नहीं चुने जाएँगे। अलग पहचान वाले रिकॉर्ड नहीं मिलेंगे।'),
       ],
-      if (widget.ocrProvidersOnly) const Text('ये मॉडल Combined और Parallel OCR में चलेंगे। API Key और सामान्य AI मोड नहीं बदलेंगे।'),
+      if (widget.ocrProvidersOnly) const Text('ये मॉडल Smart Auto, Combined और Parallel OCR में उपलब्ध रहेंगे। API Key और सामान्य AI मोड नहीं बदलेंगे।'),
       const SizedBox(height: 12),
       const Text('हर cloud प्रयास दैनिक सीमा में गिना जाएगा। केवल पहचान-रहित सामग्री भेजें। उपलब्धता और शुल्क खाते पर निर्भर हैं।'),
       if (_error.isNotEmpty) Text(_error),

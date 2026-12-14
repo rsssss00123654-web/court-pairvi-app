@@ -124,6 +124,9 @@ void main() {
     expect(policy.parallel, isTrue);
     expect(policy.providers, saved.combined);
     expect(UnifiedOcrMode.combined.aiPolicy(saved).parallel, isFalse);
+    final smart = UnifiedOcrMode.smart.aiPolicy(saved);
+    expect(smart.mode, PairviAiMode.fallback);
+    expect(smart.providers, [PairviAiProvider.gemini, PairviAiProvider.chatgpt]);
   });
 
   test('OCR/AI disagree on a case identity even when AI omits the year', () {
@@ -152,4 +155,63 @@ void main() {
     expect(guarded.cases, hasLength(1));
     expect(guarded.cases.single.fields.single.page, 2);
   });
+
+  test('text-only review maps unique source quotes to the original page', () {
+    final draft = PrintedOcrParser.parseAlternatives([
+      ['थाना: प्रथम'], ['थाना: द्वितीय'],
+    ]);
+    final evidence = OcrAiEvidence.fromDraft(draft, form: PairviAiForm.caseDraft);
+    const review = PairviAiPlan(PairviAiAction.caseDraft, cases: [
+      PairviAiCase([PairviAiValue('thana','द्वितीय','थाना: द्वितीय',0)], []),
+    ]);
+    final mapped = evidence.mapTextReview(review, withAttachments: true);
+    expect(mapped.cases.single.fields.single.page, 2);
+  });
+
+  test('text reviewer cannot attach an identical quote to an arbitrary page', () {
+    final evidence = OcrAiEvidence.fromDraft(PrintedOcrParser.parseAlternatives([
+      ['थाना: उदाहरण'], ['थाना: उदाहरण'],
+    ]), form: PairviAiForm.caseDraft);
+    const review = PairviAiPlan(PairviAiAction.caseDraft, cases: [
+      PairviAiCase([PairviAiValue('thana','उदाहरण','थाना: उदाहरण',0)], []),
+    ]);
+    final mapped = evidence.mapTextReview(review, withAttachments: true);
+    expect(mapped.cases, isEmpty);
+    expect(mapped.recognitionWarnings, isNotEmpty);
+  });
+
+  test('OCR fields survive an empty AI proposal', () {
+    final evidence = OcrAiEvidence.fromDraft(PrintedOcrParser.parseAlternatives([
+      ['थाना: उदाहरण\nअग्रिम तिथि: 11/12/2026'],
+    ]), form: PairviAiForm.caseDraft);
+    final result = evidence.constrain(
+      const PairviAiPlan(PairviAiAction.caseDraft), withAttachments: true);
+    expect(result.cases.single.value('thana'), 'उदाहरण');
+    expect(result.cases.single.value('next_date'), '2026-12-11');
+  });
+
+  test('compatible same-page case keeps a local date omitted by AI', () {
+    final evidence = OcrAiEvidence.fromDraft(PrintedOcrParser.parseAlternatives([
+      ['CNR: UPAB012345672026\nअग्रिम तिथि: 11/12/2026'],
+    ]), form: PairviAiForm.caseDraft);
+    const review = PairviAiPlan(PairviAiAction.caseDraft, cases: [
+      PairviAiCase([PairviAiValue('cnr','UPAB012345672026','CNR: UPAB012345672026',1)], []),
+    ]);
+    final result = evidence.constrain(review, withAttachments: true);
+    expect(result.cases.single.value('next_date'), '2026-12-11');
+  });
+
+  test('text reviewer cannot join quotes across separate letters', () {
+    final evidence = OcrAiEvidence.fromDraft(PrintedOcrParser.parseAlternatives([
+      ['थाना: प्रथम'], ['अग्रिम तिथि: 12/12/2026'],
+    ]), form: PairviAiForm.caseDraft);
+    const review = PairviAiPlan(PairviAiAction.caseDraft, cases: [
+      PairviAiCase([
+        PairviAiValue('thana','प्रथम','थाना: प्रथम',0),
+        PairviAiValue('next_date','2026-12-12','अग्रिम तिथि: 12/12/2026',0),
+      ], []),
+    ]);
+    expect(evidence.mapTextReview(review, withAttachments: true).cases, isEmpty);
+  });
+
 }

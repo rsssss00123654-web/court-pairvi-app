@@ -1027,6 +1027,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         final configured = <PairviAiProvider, String>{};
         for (final provider in policy.providers) {
           if (!current()) return;
+          if (evidence != null && request.attachments.isEmpty) {
+            if (textInput == null) continue;
+            ocrTextProviders.add(provider);
+          }
           if (provider.isCustom) {
             final config = await PairviFallbackSettings.readCustom(
               provider.alternative!,

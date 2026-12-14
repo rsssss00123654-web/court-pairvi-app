@@ -358,6 +358,12 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
       } else {
         draft = await textOnly();
       }
+      // An embedded-text fallback must not silently discard the chosen
+      // online mode. The retained original is still eligible for AI review.
+      if (mode.usesCloud && draft.recognitionMode == 'offline') {
+        draft = draft.withRecognition(mode.name,
+          ['स्थानीय स्कैन अधूरा; PDF का उपलब्ध पाठ सुरक्षित है।'], const {});
+      }
       if (!mounted) return 0;
       var candidates = DakIntakeService.fromLocalPdf(draft, name: source.name,
         originalPages: source.originalPages, learning: await DakLearning.load(store: widget.learningStore));

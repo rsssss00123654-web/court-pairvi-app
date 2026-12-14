@@ -179,9 +179,21 @@ class OcrAiEvidence {
             .putIfAbsent(entry.key, () => {}).addAll(entry.value);
       }
     }
+    final personVariants = <int, Map<String, Set<String>>>{};
     for (final result in [plan, ...providerPlans]) {
       for (final item in result.cases) {
         for (final v in item.fields) { add(v); }
+        for (final person in item.people) {
+          final page = person.name.page > 0 ? person.name.page :
+            (!withAttachments && _pages.length == 1 ? _pages.single.number : -1);
+          if (page < 1) continue;
+          final role = person.kind + '|' + PairviAiCase.compact(person.name.value);
+          final fields = personVariants.putIfAbsent(page, () => {});
+          for (final v in person.details) {
+            fields.putIfAbsent(role + '|' + v.key, () => {})
+                .add(PairviAiCase.compact(v.value));
+          }
+        }
       }
     }
     _PageEvidence? source(int page) => page > 0
@@ -262,7 +274,11 @@ class OcrAiEvidence {
       for (final person in item.people) {
         final p = source(person.name.page);
         final possible = p?.personNames[person.kind] ?? const <String>{};
-        if (p?.peopleConflict == true || (possible.isNotEmpty &&
+        final n = person.name.page > 0 ? person.name.page : p?.number;
+        final role = person.kind + '|' + PairviAiCase.compact(person.name.value) + '|';
+        final detailsConflict = personVariants[n]?.entries.any((e) =>
+            e.key.startsWith(role) && e.value.length > 1) ?? false;
+        if (p?.peopleConflict == true || detailsConflict || (possible.isNotEmpty &&
             !possible.contains(PairviAiCase.compact(person.name.value)))) {
           extra.add('OCR/AI में व्यक्ति की पहचान अलग है। मूल देखकर स्वयं भरें।');
         } else {
