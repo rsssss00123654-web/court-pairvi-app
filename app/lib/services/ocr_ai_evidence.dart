@@ -81,6 +81,9 @@ class OcrAiEvidence {
           rethrow;
         } catch (_) {
           weak = true;
+          for (var p = 1; p <= doc.pages; p++) {
+            pages.add(_PageEvidence(offset + p, const [], form, eventKind));
+          }
           notes.add('दस्तावेज़ ' + (i + 1).toString() + ': OCR पूरा नहीं हुआ। मूल सुरक्षित है।');
         } finally {
           if (await file.exists()) await file.delete();
@@ -129,6 +132,29 @@ class OcrAiEvidence {
     ]);
   }
 
+  /// A text-only AI reviews OCR, not the original image. Reattach a whole
+  /// record only if every quote uniquely identifies the same source page.
+  PairviAiPlan mapTextReview(PairviAiPlan review, {required bool withAttachments}) {
+    if (review.action != PairviAiAction.caseDraft) {
+      return const PairviAiPlan(PairviAiAction.caseDraft);
+    }
+    final mapped = <PairviAiCase>[];
+    final notices = <String>[...review.recognitionWarnings];
+    for (final item in review.cases) {
+      final values = [...item.fields, for (final p in item.people) ...[p.name, ...p.details]];
+      if (values.isEmpty || values.any((v) => v.page != 0 || v.evidence.trim().isEmpty)) continue;
+      final matches = _pages.where((p) => values.every((v) => p.texts.any(
+        (t) => PairviAiCase.compact(t).contains(PairviAiCase.compact(v.evidence))))).toList();
+      if (matches.length != 1) {
+        notices.add('टेक्स्ट समीक्षा: मूल पृष्ठ स्पष्ट नहीं; प्रस्ताव छोड़ा गया।');
+        continue;
+      }
+      mapped.add(_mapPage(item, withAttachments ? matches.single.number : 0));
+    }
+    return PairviAiPlan(PairviAiAction.caseDraft, cases: mapped,
+      recognitionWarnings: notices.take(40).toList());
+  }
+
   /// Same-page disagreements are withheld, never resolved by vote count.
   PairviAiPlan constrain(PairviAiPlan plan, {
     required bool withAttachments, List<PairviAiPlan> providerPlans = const [],
@@ -161,8 +187,49 @@ class OcrAiEvidence {
     _PageEvidence? source(int page) => page > 0
         ? _pages.where((p) => p.number == page).firstOrNull
         : (!withAttachments && _pages.length == 1 ? _pages.single : null);
+    // Keep omitted local scalars on a unique compatible source record.
+    // Never combine several records on one page or mix person identities.
+    final working = [...plan.cases];
+    int? pageOf(PairviAiCase item) {
+      final pages = {
+        ...item.fields.map((v) => v.page),
+        for (final p in item.people) ...[p.name.page, ...p.details.map((v) => v.page)],
+      };
+      if (pages.length != 1) return null;
+      final page = pages.single;
+      return page > 0 ? page : (!withAttachments && _pages.length == 1 ? _pages.single.number : null);
+    }
+    for (final p in _pages) {
+      final local = p.proposal;
+      if (local == null) continue;
+      final indexes = [for (var i = 0; i < working.length; i++)
+        if (pageOf(working[i]) == p.number) i];
+      if (working.isEmpty || (indexes.isEmpty && !working.any((item) => pageOf(item) == null))) {
+        working.add(_mapPage(local, withAttachments ? p.number : 0));
+      } else if (indexes.length == 1) {
+        final i = indexes.single;
+        final item = working[i];
+        bool same(String key) => local.value(key).isNotEmpty && item.value(key).isNotEmpty &&
+          PairviAiCase.compact(local.value(key)) == PairviAiCase.compact(item.value(key));
+        final compatible = switch (form) {
+          PairviAiForm.caseDraft => same('cnr') || (same('case_no') && same('court')) ||
+            (same('crime_no') && same('year') && same('thana')),
+          PairviAiForm.dak => same('dak_category') && (same('case_no') || same('crime_no') ||
+            same('recipient_name') || same('applicant_name') || same('accused_name')),
+          _ => false,
+        };
+        if (compatible) {
+          final keys = item.fields.map((v) => v.key).toSet();
+          working[i] = PairviAiCase([...item.fields,
+            for (final field in local.fields)
+              if (!keys.contains(field.key)) PairviAiValue(field.key, field.value, field.evidence,
+                withAttachments ? p.number : 0),
+          ], item.people);
+        }
+      }
+    }
     final cases = <PairviAiCase>[];
-    for (final item in plan.cases) {
+    for (final item in working) {
       final fields = <PairviAiValue>[];
       final sourcePages = item.fields.map((v) => v.page).toSet()
         ..addAll(item.people.map((p) => p.name.page));
@@ -182,7 +249,9 @@ class OcrAiEvidence {
         final conflict = (p?.conflicts.contains(v.key) ?? false) ||
           (variants[n]?[v.key]?.length ?? 0) > 1;
         if (conflict) {
-          extra.add('OCR/AI अंतर: ' + PairviAiRegistry.label(v.key) + ' — मूल देखकर स्वयं भरें।');
+          final alternatives = variants[n]?[v.key]?.take(4).join(' / ') ?? '';
+          extra.add('OCR/AI अंतर: ' + PairviAiRegistry.label(v.key) +
+            (alternatives.isEmpty ? '' : ' (' + alternatives + ')') + ' — मूल देखकर स्वयं भरें।');
           if (v.key == 'dak_category' || (form != PairviAiForm.dak &&
               PairviAiRegistry.identityFields.contains(v.key))) unsafeIdentity = true;
         } else {

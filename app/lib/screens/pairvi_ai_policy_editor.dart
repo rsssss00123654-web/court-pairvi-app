@@ -6,9 +6,10 @@ import '../services/pairvi_ai_fusion.dart';
 /// Shared policy editor: used for saved defaults and one-request overrides.
 class PairviPolicyEditor extends StatefulWidget {
   const PairviPolicyEditor({super.key, required this.initial, required this.persist,
-    this.store});
+    this.store, this.ocrProvidersOnly = false});
   final PairviAiPolicy initial;
   final bool persist;
+  final bool ocrProvidersOnly;
   final PairviAiSettingsStore? store;
   @override
   State<PairviPolicyEditor> createState() => _PairviPolicyEditorState();
@@ -64,9 +65,10 @@ class _PairviPolicyEditorState extends State<PairviPolicyEditor> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.persist ? 'AI कार्यप्रणाली' : 'इस अनुरोध का AI मोड')),
+    appBar: AppBar(title: Text(widget.ocrProvidersOnly ? 'OCR के AI मॉडल' : widget.persist ? 'AI कार्यप्रणाली' : 'इस अनुरोध का AI मोड')),
     body: ListView(padding: const EdgeInsets.all(12), children: [
       const Text('सामान्य स्थानीय काम फोन पर ही रहेंगे। चुना मोड केवल cloud AI के लिए है।'),
+      if (!widget.ocrProvidersOnly) ...[
       _modeTile('single', 'Single AI · एक AI',
         'केवल एक चुनी हुई AI सेवा।'),
       _modeTile('fallback', 'Automatic Fallback',
@@ -96,7 +98,8 @@ class _PairviPolicyEditorState extends State<PairviPolicyEditor> {
                 icon: const Icon(Icons.arrow_downward)),
             ]),
           ),
-      if (_policy.mode == PairviAiMode.combined) ...[
+      ],
+      if (widget.ocrProvidersOnly || _policy.mode == PairviAiMode.combined) ...[
         Text('संयुक्त AI चुनें (${_policy.combined.length})',
           style: Theme.of(context).textTheme.titleMedium),
         for (final p in PairviAiProvider.values)
@@ -117,7 +120,7 @@ class _PairviPolicyEditorState extends State<PairviPolicyEditor> {
             },
             title: Text(p.label),
           ),
-        SwitchListTile(
+        if (!widget.ocrProvidersOnly) SwitchListTile(
           key: const ValueKey('ai-deep-verify'),
           value: _policy.deepVerify,
           onChanged: _busy ? null : (v) => setState(() => _policy = _policy.copyWith(deepVerify: v)),
@@ -127,12 +130,13 @@ class _PairviPolicyEditorState extends State<PairviPolicyEditor> {
         const Text('टेक्स्ट-केवल Custom AI दस्तावेज़ के निकाले गए पाठ की अतिरिक्त समीक्षा कर सकते हैं। यह स्वतंत्र OCR प्रमाण नहीं है।'),
         const Text('सहमति प्रमाण नहीं है। विवादित फ़ील्ड स्वतः नहीं चुने जाएँगे। अलग पहचान वाले रिकॉर्ड नहीं मिलेंगे।'),
       ],
+      if (widget.ocrProvidersOnly) const Text('ये मॉडल Combined और Parallel OCR में चलेंगे। API Key और सामान्य AI मोड नहीं बदलेंगे।'),
       const SizedBox(height: 12),
       const Text('हर cloud प्रयास दैनिक सीमा में गिना जाएगा। केवल पहचान-रहित सामग्री भेजें। उपलब्धता और शुल्क खाते पर निर्भर हैं।'),
       if (_error.isNotEmpty) Text(_error),
       const SizedBox(height: 12),
       FilledButton(key: const ValueKey('ai-mode-save'), onPressed: _busy ? null : _save,
-        child: Text(widget.persist ? 'डिफॉल्ट सुरक्षित करें' : 'इस अनुरोध के लिए चुनें')),
+        child: Text(widget.ocrProvidersOnly ? 'मॉडल सुरक्षित करें' : widget.persist ? 'डिफॉल्ट सुरक्षित करें' : 'इस अनुरोध के लिए चुनें')),
     ]),
   );
 }

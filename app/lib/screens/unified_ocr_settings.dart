@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../services/unified_ocr.dart';
 import 'pairvi_ai_settings_screen.dart';
+import 'pairvi_ai_policy_editor.dart';
+import '../services/pairvi_ai_fusion.dart';
 
 class UnifiedOcrSettingsCard extends StatefulWidget {
   const UnifiedOcrSettingsCard({super.key});
@@ -34,6 +36,22 @@ class _UnifiedOcrSettingsCardState extends State<UnifiedOcrSettingsCard> {
     }
   }
 
+  Future<void> _chooseModels() async {
+    if (_busy) return;
+    setState(() { _busy = true; _message = ''; });
+    try {
+      final policy = await PairviAiPolicySettings.read().timeout(const Duration(seconds: 3));
+      if (!mounted) return;
+      final selected = await Navigator.of(context).push<PairviAiPolicy>(MaterialPageRoute(
+        builder: (_) => PairviPolicyEditor(initial: policy, persist: true, ocrProvidersOnly: true)));
+      if (mounted && selected != null) setState(() => _message = 'चुने OCR AI मॉडल सुरक्षित।');
+    } catch (_) {
+      if (mounted) setState(() => _message = 'AI मॉडल सेटिंग नहीं खुली। फिर कोशिश करें।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Card(child: Padding(
     padding: const EdgeInsets.all(12),
@@ -53,9 +71,11 @@ class _UnifiedOcrSettingsCardState extends State<UnifiedOcrSettingsCard> {
         ),
       if (_busy) const LinearProgressIndicator(),
       if (_message.isNotEmpty) Text(_message),
+      TextButton.icon(onPressed: _busy ? null : _chooseModels,
+        icon: const Icon(Icons.tune), label: const Text('OCR के AI मॉडल चुनें')),
       TextButton.icon(onPressed: _busy ? null : () => Navigator.of(context).push<void>(
         MaterialPageRoute(builder: (_) => const PairviAiSettingsScreen())),
-        icon: const Icon(Icons.tune), label: const Text('कौन से AI मॉडल इस्तेमाल हों?')),
+        icon: const Icon(Icons.key), label: const Text('API Key / AI सेटिंग्स')),
       const Text('ऑनलाइन भेजने से पहले अनुमति ली जाएगी। असहमति वाले मान मूल से जाँचें।'),
     ]),
   ));
