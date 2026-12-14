@@ -1,0 +1,5 @@
+# Spreadsheet duplicate hardening
+
+Preview and the write transaction use the same collision resolver. Equal FIR numbers/year with different or missing station spellings, normalized court docket collisions and incomplete legacy identities require review instead of silently creating another active case. A unique complete compatible match reuses its original ID; otherwise the operator must choose a compatible existing record or correct the identity. Unresolved rows are drafts or skipped. Distinct valid CNRs or explicit different FIR districts distinguish records unless stronger contradictory evidence exists. Real separate stations or numbered proceedings require explicit snapshot-bound approval; cross-script spelling or blank docket alone cannot approve insertion. Earlier rows in the same transaction are rechecked. No schema, dependency, column, manual case-entry layout or recycle-bin policy changes. Previously duplicated records are not automatically merged or deleted.
+
+Run full CI and test repeated CSV/XLSX imports on device before release.

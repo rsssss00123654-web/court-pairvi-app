@@ -11,7 +11,7 @@ import 'case_import_document.dart';
 import 'cnr_case_import.dart';
 
 class CaseImportRow {
-  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false});
+  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false, this.approvedSeparate});
   final String location;
   final CaseModel item;
   final List<String> notes;
@@ -23,7 +23,9 @@ class CaseImportRow {
   /// In-memory table scope, never an app or database column.
   final String sourceTable;
   final bool retainUnresolved;
-  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false, bool? retain}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable, retainUnresolved: retain ?? retainUnresolved);
+  /// In-memory distinction approval, not a persisted column.
+  final String? approvedSeparate;
+  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false, bool? retain, String? separate}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable, retainUnresolved: retain ?? retainUnresolved, approvedSeparate: separate);
 }
 
 /// A reviewed mapping for one sheet. Indexes are zero-based. A null field

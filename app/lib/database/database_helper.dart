@@ -2419,30 +2419,19 @@ class DatabaseHelper {
           continue;
         }
         final candidates = CaseImportMerge.candidates(item, existing);
-        final exact = candidates.where((c) => CaseImportMerge.exact(item,c)).toList();
-        CaseModel? old;
-        if (row.targetCaseId != null) {
-          final selected = candidates.where((c) => c.id == row.targetCaseId).toList();
-          if (selected.length != 1 || CaseImportMerge.identityConflict(item,selected.single) || (exact.isNotEmpty && !exact.any((c) => c.id == row.targetCaseId))) {
-            issues.add('${row.location}: चुना हुआ मुकदमा अब मेल नहीं खाता; दोबारा समीक्षा करें।');
-            if(row.retainUnresolved)await preserveDraft(row);
-            continue;
-          }
-          old = selected.single;
-        } else if (exact.length == 1 && candidates.length == 1 && CaseImportMerge.safeAutomaticMatch(item,exact.single)) {
-          old = exact.single;
-        } else if (candidates.length==1 && row.sourceTable.isNotEmpty &&
-            batchTables[candidates.single.id]==row.sourceTable &&
-            CaseImportMerge.sameBatchCase(item,candidates.single)) {
-          old=candidates.single;
-        } else if (candidates.isNotEmpty) {
-          issues.add('${row.location}: संभावित समान मुकदमा है; पहले सही मुकदमा चुनें।');
-            if(row.retainUnresolved)await preserveDraft(row);
+        final decision = CaseImportMerge.resolve(item, candidates,
+          targetId: row.targetCaseId, approvedSeparate: row.approvedSeparate,
+          sameTableNewCase: candidates.length == 1 && row.sourceTable.isNotEmpty &&
+              batchTables[candidates.single.id] == row.sourceTable);
+        if (decision.issue != null) {
+          issues.add('${row.location}: ${decision.issue}');
+          if (row.retainUnresolved) await preserveDraft(row);
           continue;
         }
+        final old = decision.existing;
         if (old?.archivedAtUtc != null) {
           issues.add('${row.location}: आर्काइव मुकदमा सुरक्षित रखा गया।');
-            if(row.retainUnresolved)await preserveDraft(row);
+          if(row.retainUnresolved)await preserveDraft(row);
           continue;
         }
         final int caseId;
@@ -2476,7 +2465,8 @@ class DatabaseHelper {
           // A manually selected incomplete match cannot overwrite identity.
           if (patch.isNotEmpty) {
             final merged = CaseModel.fromMap({...old.toMap(), ...patch});
-            if ((await _findDuplicateCases(txn, merged)).isNotEmpty) {
+            if (existing.any((c) => c.id != caseId && CaseImportMerge.exact(merged,c)) ||
+                (await _findDuplicateCases(txn, merged)).isNotEmpty) {
               issues.add('${row.location}: पहचान बदलने से दूसरा मुकदमा मिल रहा है।');
             if(row.retainUnresolved)await preserveDraft(row);
               continue;
