@@ -489,6 +489,19 @@ class DakOcrParser {
       final label = DakLearning.labelKey(match.group(2)!);
       final key = _labelKey(label, learned);
       if (key == null) continue;
+      // The new inline matcher can start in the middle of a qualified label
+      // ("पिछली पेशी:", "previous hearing date:"). Do not lose the preceding
+      // qualifier and turn an old/cancelled date into a current hearing.
+      // A new clause after punctuation or a newline is independent.
+      if (key == 'next_date' &&
+          !RegExp(r'[\r\n,;।]').hasMatch(match.group(1) ?? '')) {
+        final boundary = text.lastIndexOf(RegExp(r'[\r\n,;।]'), match.start);
+        final prefix = text.substring(boundary + 1, match.start);
+        if (RegExp(
+          r'(?:पिछल[ीेा]|पूर्व|गत|बीती|निरस्त|रद्द|\b(?:previous|last|cancelled|canceled)\b)(?:\s+(?:सुनवाई\s+की|hearing))?\s*$',
+          caseSensitive: false,
+        ).hasMatch(prefix)) continue;
+      }
       var end = i + 1 < matches.length ? matches[i + 1].start : text.length;
       // A following free-standing line is prose, never part of the scalar
       // field. Explicit labels may contain spaces, but values cannot consume

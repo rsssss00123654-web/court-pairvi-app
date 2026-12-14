@@ -572,11 +572,13 @@ void main() {
           onDataChanged: () {},
         ),
       );
+      // The compact form now places the court first and the person fields
+      // together. Follow visual order in the lazy ListView.
       for (final key in [
+        'court_name',
         'crime_no',
         'sections',
         'applicant_name',
-        'court_name',
         'next_date',
       ]) {
         final field = find.byKey(ValueKey('dak-field-$key'));

@@ -78,12 +78,11 @@ void main() {
     () {
       expect(
         DakCategory.application1734.fieldKeys,
-        containsAll(['father_name', 'next_date']),
+        containsAll(['court_name', 'father_name', 'next_date']),
       );
-      expect(
-        DakCategory.application1734.fieldKeys,
-        isNot(contains('court_name')),
-      );
+      for (final field in ['crime_no', 'case_no', 'sections']) {
+        expect(DakCategory.application1734.fieldKeys, isNot(contains(field)));
+      }
       expect(
         DakCategory.witnessSummons.fieldKeys,
         containsAll(['parties', 'father_name']),

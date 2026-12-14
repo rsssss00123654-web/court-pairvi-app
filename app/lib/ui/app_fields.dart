@@ -110,6 +110,7 @@ class AppFieldRegistry {
     AppFieldSpec('surety_name', 'जमानतदार का नाम', AppFieldType.text),
     AppFieldSpec('vehicle_no', 'वाहन संख्या', AppFieldType.text),
     AppFieldSpec('subject', 'विषय', AppFieldType.text),
+    AppFieldSpec('document_details', 'पत्र का अन्य विवरण', AppFieldType.text),
   ];
 
   static AppFieldSpec? byId(String id) {
