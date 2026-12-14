@@ -115,13 +115,19 @@ class GdTextBuilder {
       case DakCategory.vehicleRelease:
         // The category alone cannot establish whether this is an application
         // or a court order. Exact document wording belongs in informationText.
-        parts.add('वाहन रिलीज़');
+        final vehicleType = DakRecord.musannaSubjectType(value('subject'));
+        parts.add(DakRecord.vehicleTypes.contains(vehicleType) ? vehicleType! : 'वाहन रिलीज़');
         courtAndCase(caseNumber: true);
         add('वाहन संख्या', 'vehicle_no');
         add('आवेदक', 'applicant_name');
       case DakCategory.other:
-        parts.add('अन्य डाक');
-        add('विषय', 'subject');
+        final otherType = DakRecord.musannaSubjectType(value('subject'));
+        if (otherType != null) {
+          parts.add(otherType);
+        } else {
+          parts.add('अन्य डाक');
+          add('विषय', 'subject');
+        }
         add('न्यायालय', 'court_name');
         add('प्राप्तकर्ता', 'recipient_name');
     }

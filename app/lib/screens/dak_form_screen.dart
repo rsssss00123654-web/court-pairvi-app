@@ -1461,9 +1461,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
     final original = widget.record;
     final values = {
       if (_category == DakCategory.application1734 &&
-          original?.category == DakCategory.application1734)
+          original != null && original.category == DakCategory.application1734)
         for (final key in DakRecord.retired1734Fields)
-          if (original!.fields.containsKey(key)) key: original.fields[key]!,
+          if (original.fields.containsKey(key)) key: original.fields[key]!,
       for (final key in _category.fieldKeys)
         if (_fields[key]!.text.trim().isNotEmpty)
           key: _fields[key]!.text.trim(),
@@ -1787,6 +1787,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   'अपराध संख्या और धारा दस्तावेज़ में न हों तो खाली छोड़ें।',
                 ),
               const SizedBox(height: 12),
+              if (_category == DakCategory.vehicleRelease || _category == DakCategory.other)
+                _letterTypeChoices(),
               for (final key in _commonFieldOrder) _smartField(key),
               _personFields(),
               if (_category.fieldKeys.contains('next_date')) _smartField('next_date'),
@@ -2098,6 +2100,28 @@ class _DakFormScreenState extends State<DakFormScreen> {
     );
   }
 
+  Widget _letterTypeChoices() {
+    final choices = _category == DakCategory.vehicleRelease
+        ? DakRecord.vehicleTypes : DakRecord.musannaOtherTypes;
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _fields['subject']!,
+      builder: (context, value, _) => Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          for (final type in choices)
+            ChoiceChip(
+              label: Text(type),
+              selected: DakRecord.musannaSubjectType(value.text) == type,
+              onSelected: _busy ? null : (selected) {
+                if (selected) _fields['subject']!.text = type;
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   List<String> get _commonFieldOrder => [
     for (final key in const ['subject','court_name','case_no','crime_no','sections'])
       if (_category.fieldKeys.contains(key)) key,
@@ -2116,7 +2140,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
                           controller: _fields[key],
                           enabled: !_busy,
                           decoration: InputDecoration(
-                            labelText: DakRecord.fieldLabels[key],
+                            labelText: key == 'subject' &&
+                                (_category == DakCategory.vehicleRelease ||
+                                  _category == DakCategory.other)
+                                ? 'पत्र का वास्तविक प्रकार / विषय'
+                                : DakRecord.fieldLabels[key],
                             suffixIcon: key == 'court_name'
                               ? IconButton(tooltip: 'पहले से दर्ज न्यायालय',
                                   onPressed: _busy ? null : _suggestCourt,

@@ -86,6 +86,31 @@ void main() {
     expect(result.fields['next_date'], '2026-12-25');
   });
 
+  test('remaining Musanna headings are recognized in the shared offline parser', () {
+    final expected = {
+      'वाहन रिलीज़ आदेश': DakRecord.vehicleOrderType,
+      'प्रार्थना पत्र वास्ते रिलीज किए जाने वाहन': DakRecord.vehicleApplicationType,
+      'बादहू रिलीज किये जाने वाहन': DakRecord.vehicleUnspecifiedType,
+      'अवमुक्त किए जाने वाहन': DakRecord.vehicleUnspecifiedType,
+      'मोबाइल रिलीज़ प्रार्थना पत्र': DakRecord.mobileApplicationType,
+      'पर्चा फैसला': DakRecord.decisionType,
+      'प्रगति आख्या': DakRecord.progressType,
+    };
+    for (final entry in expected.entries) {
+      final text = '${entry.key}, न्यायालय CJM-18';
+      final result = DakOcrParser.parse(text);
+      final type = entry.value;
+      expect(result.fields['subject'], type, reason: entry.key);
+      expect(result.fields['court_name'], 'CJM-18');
+      expect(result.category, DakRecord.vehicleTypes.contains(type)
+          ? DakCategory.vehicleRelease : DakCategory.other);
+      final record = DakRecord(receivedDate: '2026-12-14',
+        category: result.category!, fields: result.fields);
+      expect(record.mainCategoryLabel, 'मुसन्ना');
+      expect(GdTextBuilder.fromFields(record), contains(type));
+    }
+  });
+
   test('legacy IDs stay intact and known Other subjects group under Musanna', () {
     for (final subject in [
       'वाहन रिलीज़ प्रार्थना पत्र',

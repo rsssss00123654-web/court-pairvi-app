@@ -256,6 +256,8 @@ class DakIntakeService {
     // Keep category-inapplicable facts as source context, without inserting
     // them into a different legal role or a forbidden database column.
     for (final item in DakOcrParser.labelledValues(text)) {
+      if (category == DakCategory.application1734 &&
+          DakRecord.retired1734Fields.contains(item.key)) continue;
       if (fields.containsKey(item.key) ||
           parsed.conflictedFields.contains(item.key) ||
           unmappedConflicts.contains(item.key))
@@ -356,6 +358,8 @@ class DakIntakeService {
           quotes.add(value.evidence.trim());
         }
         if (value.key == 'dak_category' ||
+            category == DakCategory.application1734 &&
+                DakRecord.retired1734Fields.contains(value.key) ||
             !DakRecord.fieldLabels.containsKey(value.key))
           continue;
         final normalized = PairviAiRegistry.normalize(
@@ -417,6 +421,13 @@ class DakIntakeService {
           warnings.add(
             'लिखे हुए पाठ में इस डाक का हिस्सा स्पष्ट नहीं है; मूल पाठ से जाँचें।',
           );
+        }
+      }
+      if (category == DakCategory.vehicleRelease && !fields.containsKey('subject')) {
+        final type = DakRecord.musannaSubjectType(raw);
+        if (DakRecord.vehicleTypes.contains(type)) {
+          fields['subject'] = type!;
+          evidence['subject'] = _heading(raw);
         }
       }
       if (category == DakCategory.other && !fields.containsKey('subject')) {

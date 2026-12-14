@@ -90,6 +90,7 @@ enum DakCategory {
       'next_date',
     ],
     vehicleRelease => const [
+      'subject',
       'court_name',
       'case_no',
       'crime_no',
@@ -214,9 +215,68 @@ class DakRecord {
 
   /// Display grouping only. Existing category IDs, links, backups and SQL
   /// constraints remain unchanged; the actual document type is not lost.
-  static bool isMusannaSubject(String text) => RegExp(
-    r'^(?:पर्चा\s*फैसला|प्रगति\s*आख्या|(?:प्रार्थना\s*पत्र\s*(?:वास्ते\s*)?)?(?:वाहन|मोबाइल(?:\s*फोन)?)\s*(?:रिलीज़?|अवमुक्त|रिहाई)|(?:प्रार्थना\s*पत्र\s*(?:वास्ते\s*)?|बादहू\s*)?(?:रिलीज़?|अवमुक्त)\s*(?:कि[एये]+\s*)?(?:जाने\s*)?(?:वाहन|मोबाइल(?:\s*फोन)?))',
-  ).hasMatch(text.trim());
+  static const vehicleOrderType = 'वाहन रिलीज़ आदेश';
+  static const vehicleApplicationType = 'वाहन रिलीज़ प्रार्थना पत्र';
+  static const vehicleUnspecifiedType = 'वाहन रिलीज़ / अवमुक्ति';
+  static const mobileApplicationType = 'मोबाइल रिलीज़ प्रार्थना पत्र';
+  static const decisionType = 'पर्चा फैसला';
+  static const progressType = 'प्रगति आख्या';
+
+  static const musannaOtherTypes = [
+    mobileApplicationType, decisionType, progressType,
+  ];
+  static const vehicleTypes = [
+    vehicleOrderType, vehicleApplicationType, vehicleUnspecifiedType,
+  ];
+
+  /// Recognise only explicit headings, not a mention in a party's address
+  /// or a narrative. Generic release wording never invents an order.
+  static String? musannaSubjectType(String text) {
+    final heading = text.trim()
+        .replaceFirst(RegExp(r'^[0-9०-९]+[.)]\s*'), '')
+        .replaceFirst(RegExp(r'^(?:पत्र का प्रकार|विषय|subject)\s*[:：]\s*',
+            caseSensitive: false), '')
+        .split(RegExp(r'[\r\n,;।]')).first.trim();
+    if (vehicleTypes.contains(heading) || musannaOtherTypes.contains(heading)) {
+      return heading;
+    }
+    bool starts(String pattern) => RegExp(
+      '^(?:$pattern)(?=$|[\\s:：–-])',
+      caseSensitive: false,
+    ).hasMatch(heading);
+    if (starts(r'पर्चा\s*फैसला|फैसला\s*सूचना')) return decisionType;
+    if (starts(r'प्रगति\s*आख्या|प्रगति\s*रिपोर्ट')) return progressType;
+    const release = r'(?:रिलीज़?|अवमुक्त(?:ि)?|रिहाई)';
+    const vehicle = r'वाहन';
+    const mobile = r'मोबाइल(?:\s*फोन)?';
+    const application = r'(?:प्रार्थना\s*पत्र|आवेदन)';
+    const order = r'आदेश';
+    const releaseVerb = r'(?:\s*कि[एये]+\s*|\s*)?(?:जाने\s*)?';
+    if (starts(r'वाहन\s*' + release + r'\s*(?:का\s*)?' + order) ||
+        starts(order + r'\s*(?:वास्ते\s*)?' + release + releaseVerb + vehicle)) {
+      return vehicleOrderType;
+    }
+    if (starts(vehicle + r'\s*' + release + r'\s*' + application) ||
+        starts(application + r'\s*(?:वास्ते\s*)?' + release + releaseVerb + vehicle) ||
+        starts(application + r'\s*(?:वास्ते\s*)?' + vehicle + r'\s*' + release)) {
+      return vehicleApplicationType;
+    }
+    if (starts(mobile + r'\s*' + release) ||
+        starts(application + r'\s*(?:वास्ते\s*)?' + release + releaseVerb + mobile) ||
+        starts(release + releaseVerb + mobile)) {
+      return mobileApplicationType;
+    }
+    if (starts(r'(?:बादहू\s*)?' + release + releaseVerb + vehicle) ||
+        starts(vehicle + r'\s*' + release)) {
+      return vehicleUnspecifiedType;
+    }
+    return null;
+  }
+
+  static bool isMusannaSubject(String text) => musannaSubjectType(text) != null;
+
+  static bool isVehicleMusannaSubject(String text) =>
+      vehicleTypes.contains(musannaSubjectType(text));
 
   String get mainCategoryLabel => switch (category) {
     DakCategory.surrenderApplication ||
@@ -229,7 +289,10 @@ class DakRecord {
   };
 
   String get letterTypeLabel =>
-      category == DakCategory.other && value('subject').trim().isNotEmpty
+      (category == DakCategory.other ||
+          category == DakCategory.vehicleRelease &&
+              isVehicleMusannaSubject(value('subject'))) &&
+          value('subject').trim().isNotEmpty
       ? value('subject').trim()
       : category.label;
 

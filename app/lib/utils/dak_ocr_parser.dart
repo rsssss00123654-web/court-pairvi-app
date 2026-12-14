@@ -114,6 +114,7 @@ class DakOcrParser {
       // an ADR address) can separate two letters on the same physical page.
       final standalone =
           DakCategory.values.any((category) => value == category.label) ||
+          DakRecord.isMusannaSubject(value) ||
           RegExp(
             r'^(?:आत्मसमर्पण\s*सूचना|सूचना\s*आत्मसमर्पण|प्रार्थना\s*पत्र\s*आत्मसमर्पण|आत्मसमर्पण\s*आवेदन|साक्षी\s*सम्?मन|सम्?मन\s*साक्षी|मीडिएशन\s*सेन्टर|मध्यस्थता\s*(?:केन्द्र|केंद्र)\s*(?:नोटिस)?|वाहन\s*रिलीज\s*आदेश|जमानत(?:दार)?\s*सत्यापन|अग्रिम\s*जमानत|surrender\s+(?:notice|application)|witness\s+summons|vehicle\s+release\s+order)$',
             caseSensitive: false,
@@ -177,6 +178,14 @@ class DakOcrParser {
       r'(?:वाहन\s*(?:रिलीज़?|रिहाई|अवमुक्ति)\s*(?:का\s*)?आदेश|vehicle\s+release\s+order)',
     )) {
       result.add(DakCategory.vehicleRelease);
+    }
+    for (final line in heading.split('\n')) {
+      final type = DakRecord.musannaSubjectType(line);
+      if (DakRecord.vehicleTypes.contains(type)) {
+        result.add(DakCategory.vehicleRelease);
+      } else if (DakRecord.musannaOtherTypes.contains(type)) {
+        result.add(DakCategory.other);
+      }
     }
     // Explicit form labels/IDs can also come from operator-entered text.
     for (final category in DakCategory.values) {
@@ -502,7 +511,7 @@ class DakOcrParser {
         .replaceAll('\r', '\n')
         .replaceAllMapped(
           RegExp(
-            r'।[ \t]+(?=(?:प्रार्थना\s*पत्र\s*आत्मसमर्पण|आत्मसमर्पण\s*(?:सूचना|आवेदन)|सूचना\s*आत्मसमर्पण|साक्षी\s*(?:समन|सम्मन)|मध्यस्थता\s*(?:केन्द्र|केंद्र)|जमानत(?:दार)?\s*सत्यापन|अग्रिम\s*जमानत|वाहन\s*रिलीज|उच्च\s*न्यायालय|धारा\s*173\s*\(\s*4\s*\)))',
+            r'।[ \t]+(?=(?:प्रार्थना\s*पत्र\s*आत्मसमर्पण|आत्मसमर्पण\s*(?:सूचना|आवेदन)|सूचना\s*आत्मसमर्पण|साक्षी\s*(?:समन|सम्मन)|मध्यस्थता\s*(?:केन्द्र|केंद्र)|जमानत(?:दार)?\s*सत्यापन|अग्रिम\s*जमानत|वाहन\s*रिलीज|प्रार्थना\s*पत्र\s*वास्ते\s*(?:आत्मसमर्पण|रिलीज़?|अवमुक्त)|बादहू\s*रिलीज़?|अवमुक्त\s*कि[एये]+\s*जाने\s*वाहन|मोबाइल\s*(?:फोन\s*)?रिलीज़?|पर्चा\s*फैसला|प्रगति\s*आख्या|उच्च\s*न्यायालय|(?:धारा\s*)?173\s*\(\s*4\s*\)))',
           ),
           (_) => '।\n',
         )
@@ -652,13 +661,37 @@ class DakOcrParser {
     // separated sections, names and addresses stay intact. Evidence remains
     // a verbatim slice of the source rather than a rewritten synthetic line.
     final labelled = labelledValues(table.scalarText, learned: learned);
+    // The heading is direct evidence for the existing subject field. When
+    // multiple distinct headings occur, leave all fields for manual review.
+    if (allowed.contains('subject')) {
+      final headings = <String, String>{};
+      for (final line in text.split(RegExp(r'[\r\n]+')).take(14)) {
+        final type = DakRecord.musannaSubjectType(line);
+        if (type == null) continue;
+        if (chosen == DakCategory.vehicleRelease && DakRecord.vehicleTypes.contains(type) ||
+            chosen == DakCategory.other && DakRecord.musannaOtherTypes.contains(type)) {
+          headings[type] = line.trim();
+        }
+      }
+      if (headings.length == 1) {
+        values['subject'] = headings;
+      } else if (headings.length > 1) {
+        warnings.add('पत्र के अलग-अलग प्रकार मिले; मूल पत्र अलग करके जाँचें।');
+        allowed.clear();
+      }
+    }
     for (final item in [...labelled, ...table.facts]) {
       final key = item.key;
       if (!allowed.contains(key) || _procedural1734(chosen, key, item.value)) continue;
+      if (key == 'subject' && chosen == DakCategory.vehicleRelease &&
+          !DakRecord.isVehicleMusannaSubject(item.value)) continue;
       if ((item.label == 'प्रार्थी का पता' || item.label == 'आवेदक का पता') &&
           chosen != DakCategory.application1734)
         continue;
-      final parsedValue = _normalize(key, item.value);
+      final parsedValue = key == 'subject' &&
+          (chosen == DakCategory.vehicleRelease || chosen == DakCategory.other)
+          ? DakRecord.musannaSubjectType(item.value) ?? _normalize(key, item.value)
+          : _normalize(key, item.value);
       final value = parsedValue != null && key == 'court_name' && chosen != null
         ? learning.courtValue(chosen, parsedValue) : parsedValue;
       if (value == null ||

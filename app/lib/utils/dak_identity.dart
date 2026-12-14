@@ -49,6 +49,9 @@ class DakIdentity {
         (a.caseId != null && b.caseId != null && a.caseId != b.caseId) ||
         conflict(text(station(a.sourceText)), text(station(b.sourceText))) ||
         conflict(a.effectiveDueDate, b.effectiveDueDate)) return false;
+    final aType = DakRecord.musannaSubjectType(a.value('subject'));
+    final bType = DakRecord.musannaSubjectType(b.value('subject'));
+    if (aType != null && bType != null && aType != bType) return false;
     const roles = ['recipient_name','applicant_name','accused_name','surety_name',
       'opponent_name','father_name','address','opponent_address','parties'];
     const identifiers = ['crime_no','case_no','appeal_no','vehicle_no','court_name'];
