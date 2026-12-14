@@ -259,9 +259,10 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
               children: [
                 if (_busy) const LinearProgressIndicator(),
                 Text(
-                  record.category.label,
+                  record.letterTypeLabel,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
+                Text('श्रेणी: ${record.mainCategoryLabel}'),
                 const SizedBox(height: 8),
                 Text('स्थिति: ${record.status.label}'),
                 Text(

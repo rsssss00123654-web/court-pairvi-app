@@ -189,9 +189,18 @@ class DakRecordTile extends StatelessWidget {
             Text('${record.serialNumber} • ${record.title}',
               style: theme.textTheme.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 4),
-            Text(record.category.label, style: theme.textTheme.bodyMedium),
+            Text('श्रेणी: ${record.mainCategoryLabel}', style: theme.textTheme.bodyMedium),
+            Text(record.letterTypeLabel, style: theme.textTheme.bodyMedium),
             if (secondary.isNotEmpty)
-              Text(secondary.join(' • '), maxLines: 3, overflow: TextOverflow.ellipsis),
+              Text(secondary.join(' • ')),
+            if (record.personDetails.isNotEmpty)
+              Text('नाम एवं पता:\n${record.personDetails}'),
+            for (final key in record.category.fieldKeys)
+              if (!const ['court_name', 'crime_no', 'case_no', 'next_date', 'subject'].contains(key) &&
+                  !DakRecord.personFieldKeys.contains(key) && record.value(key).trim().isNotEmpty)
+                Text('${DakRecord.fieldLabels[key]}: ${record.value(key)}'),
+            if (record.notes.trim().isNotEmpty)
+              Text('अन्य विवरण: ${record.notes}'),
             Text('प्राप्त ${AppConstants.formatDisplayDate(record.receivedDate)}'),
             if (record.effectiveDueDate.isNotEmpty)
               Text('${record.value('next_date').isEmpty ? 'नियत तिथि' : 'पेशी'} ${AppConstants.formatDisplayDate(record.effectiveDueDate)}'),

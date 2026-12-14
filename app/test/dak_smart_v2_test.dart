@@ -1,0 +1,89 @@
+import 'package:flutter_test/flutter_test.dart';
+import '../lib/models/dak_record.dart';
+import '../lib/services/dak_export_service.dart';
+import '../lib/services/dak_intake_service.dart';
+import '../lib/utils/dak_ocr_parser.dart';
+import '../lib/utils/gd_text_builder.dart';
+
+void main() {
+  test('173(4) typed fields survive the category allowlist and persistence', () {
+    final result = DakIntakeService.fromText(
+      '173(4) BNSS प्रार्थना पत्र, कोर्ट CJM-18, मुकदमा नंबर 5/2026, '
+      'मुअसं 25/2025, धारा 323,504 IPC, प्रार्थी सुरेश, पेशी 25/12/2026',
+    ).single;
+    expect(result.category, DakCategory.application1734);
+    expect(result.fields['court_name'], 'CJM-18');
+    expect(result.fields['case_no'], '5/2026');
+    expect(result.fields['crime_no'], '25/2025');
+    expect(result.fields['sections'], '323,504 IPC');
+    expect(result.fields['applicant_name'], 'सुरेश');
+    expect(result.fields['next_date'], '2026-12-25');
+    final record = DakRecord(
+      receivedDate: '2026-12-14',
+      category: result.category,
+      fields: result.fields,
+    );
+    final restored = DakRecord.fromMap(record.toMap());
+    expect(restored.fields, record.fields);
+    expect(restored.mainCategoryLabel, 'मुसन्ना');
+    expect(DakExportService.value(restored, 'main_category'), 'मुसन्ना');
+    expect(DakExportService.value(restored, 'person_details'), contains('सुरेश'));
+    expect(GdTextBuilder.fromFields(restored), contains('CJM-18'));
+  });
+
+  test('procedural 173(4) heading never fills substantive sections', () {
+    final result = DakOcrParser.parse(
+      'धारा 173(4) BNSS प्रार्थना पत्र\nन्यायालय CJM-18\nप्रार्थी राम',
+    );
+    expect(result.category, DakCategory.application1734);
+    expect(result.fields['sections'], isNull);
+  });
+
+  test('numbered opponents retain each address without overwriting applicant', () {
+    final result = DakIntakeService.fromText(
+      '173(4) BNSS प्रार्थना पत्र\nप्रार्थी: सुरेश कुमार, निवासी शाहपुर\n\n'
+      'विपक्षीगण:\n1. राधेलाल, निवासी जैदपुर\n2. सागर, निवासी ग्राम ब\n'
+      'तारीख पेशी: 25/12/2026',
+    ).single;
+    expect(result.fields['applicant_name'], 'सुरेश कुमार');
+    expect(result.fields['address'], 'शाहपुर');
+    expect(result.fields['opponent_name'],
+        '1. राधेलाल, निवासी जैदपुर\n2. सागर, निवासी ग्राम ब');
+    expect(result.fields['next_date'], '2026-12-25');
+  });
+
+  test('vehicle order can retain all explicit common fields', () {
+    final result = DakOcrParser.parse(
+      'वाहन रिलीज़ आदेश, वाहन संख्या UP41 AA 1234, आवेदक राम, '
+      'अपराध संख्या 45/2026, न्यायालय CJM-18, धारा 323 IPC, पेशी 25/12/2026',
+    );
+    expect(result.category, DakCategory.vehicleRelease);
+    expect(result.fields['vehicle_no'], 'UP41 AA 1234');
+    expect(result.fields['court_name'], 'CJM-18');
+    expect(result.fields['crime_no'], '45/2026');
+    expect(result.fields['next_date'], '2026-12-25');
+  });
+
+  test('legacy IDs stay intact and known Other subjects group under Musanna', () {
+    for (final subject in [
+      'वाहन रिलीज़ प्रार्थना पत्र',
+      'प्रार्थना पत्र वास्ते रिलीज किए जाने वाहन',
+      'बादहू रिलीज किये जाने वाहन',
+      'अवमुक्त किए जाने वाहन',
+      'मोबाइल रिलीज़ प्रार्थना पत्र',
+      'पर्चा फैसला',
+      'प्रगति आख्या',
+    ]) {
+      final record = DakRecord(
+        receivedDate: '2026-12-14',
+        category: DakCategory.other,
+        fields: {'subject': subject},
+      );
+      expect(record.mainCategoryLabel, 'मुसन्ना', reason: subject);
+      expect(record.letterTypeLabel, subject);
+      expect(DakRecord.fromMap(record.toMap()).category, DakCategory.other);
+    }
+    expect(const DakRecord(receivedDate: '2026-12-14',
+      fields: {'subject': 'अज्ञात पत्र'}).mainCategoryLabel, 'अन्य डाक');
+  });
+}

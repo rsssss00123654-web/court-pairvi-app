@@ -87,6 +87,7 @@ class GdTextBuilder {
         add('आवेदक', 'applicant_name');
       case DakCategory.application1734:
         parts.add('धारा 173(4) प्रार्थना पत्र');
+        courtAndCase(caseNumber: true);
         final name = value('applicant_name');
         final father = value('father_name');
         final address = value('address');
@@ -115,6 +116,7 @@ class GdTextBuilder {
         // The category alone cannot establish whether this is an application
         // or a court order. Exact document wording belongs in informationText.
         parts.add('वाहन रिलीज़');
+        courtAndCase(caseNumber: true);
         add('वाहन संख्या', 'vehicle_no');
         add('आवेदक', 'applicant_name');
       case DakCategory.other:

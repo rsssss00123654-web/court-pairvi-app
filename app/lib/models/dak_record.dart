@@ -81,6 +81,10 @@ enum DakCategory {
       'next_date',
     ],
     application1734 => const [
+      'court_name',
+      'case_no',
+      'crime_no',
+      'sections',
       'applicant_name',
       'father_name',
       'address',
@@ -88,7 +92,15 @@ enum DakCategory {
       'opponent_address',
       'next_date',
     ],
-    vehicleRelease => const ['vehicle_no', 'applicant_name'],
+    vehicleRelease => const [
+      'court_name',
+      'case_no',
+      'crime_no',
+      'sections',
+      'vehicle_no',
+      'applicant_name',
+      'next_date',
+    ],
     other => const ['subject', 'court_name', 'recipient_name', 'next_date'],
   };
 
@@ -194,6 +206,42 @@ class DakRecord {
   }
 
   String value(String key) => fields[key] ?? '';
+
+  /// Display grouping only. Existing category IDs, links, backups and SQL
+  /// constraints remain unchanged; the actual document type is not lost.
+  static bool isMusannaSubject(String text) => RegExp(
+    r'^(?:पर्चा\s*फैसला|प्रगति\s*आख्या|(?:प्रार्थना\s*पत्र\s*(?:वास्ते\s*)?)?(?:वाहन|मोबाइल(?:\s*फोन)?)\s*(?:रिलीज़?|अवमुक्त|रिहाई)|(?:प्रार्थना\s*पत्र\s*(?:वास्ते\s*)?|बादहू\s*)?(?:रिलीज़?|अवमुक्त)\s*(?:कि[एये]+\s*)?(?:जाने\s*)?(?:वाहन|मोबाइल(?:\s*फोन)?))',
+  ).hasMatch(text.trim());
+
+  String get mainCategoryLabel => switch (category) {
+    DakCategory.surrenderApplication ||
+    DakCategory.surrenderNotice ||
+    DakCategory.anticipatoryBail ||
+    DakCategory.application1734 ||
+    DakCategory.vehicleRelease => 'मुसन्ना',
+    DakCategory.other when isMusannaSubject(value('subject')) => 'मुसन्ना',
+    _ => category.label,
+  };
+
+  String get letterTypeLabel =>
+      category == DakCategory.other && value('subject').trim().isNotEmpty
+      ? value('subject').trim()
+      : category.label;
+
+  static const personFieldKeys = <String>[
+    'parties', 'applicant_name', 'accused_name', 'recipient_name',
+    'surety_name', 'father_name', 'address', 'opponent_name',
+    'opponent_address',
+  ];
+
+  /// Read-only projection used by register cards and tables. Separate roles
+  /// remain available to GD, OCR review, case linking and backup.
+  String get personDetails => [
+    for (final key in personFieldKeys)
+      if (value(key).trim().isNotEmpty)
+        '${category == DakCategory.application1734 && key == 'applicant_name' ? 'प्रार्थी' : fieldLabels[key]}: ${value(key)}',
+  ].join('\n');
+
   String get effectiveDueDate => dueDate.isEmpty ? value('next_date') : dueDate;
 
   DakRecord copyWith({

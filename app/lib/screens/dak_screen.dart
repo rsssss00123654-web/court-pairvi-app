@@ -130,7 +130,10 @@ class _DakScreenState extends State<DakScreen> {
   static const _viewKey = 'dak_register_view_v2';
   static const _viewColumns = <String, String>{
     'serial_number': 'डाक क्रमांक',
-    'category': 'श्रेणी',
+    'category': 'पुरानी श्रेणी / पत्र प्रकार',
+    'main_category': 'मुख्य श्रेणी',
+    'letter_type': 'पत्र का प्रकार',
+    'person_details': 'नाम एवं पता',
     'status': 'स्थिति',
     'received_date': 'प्राप्ति तिथि',
     'due_date': 'पेशी / नियत तिथि',
@@ -139,8 +142,8 @@ class _DakScreenState extends State<DakScreen> {
     'notes': 'टिप्पणी',
   };
   static const _defaultColumns = [
-    'serial_number', 'category', 'court_name', 'crime_no',
-    'recipient_name', 'applicant_name', 'due_date', 'status',
+    'serial_number', 'main_category', 'letter_type', 'court_name', 'case_no',
+    'crime_no', 'sections', 'person_details', 'due_date', 'notes', 'status',
   ];
   RegisterTableSettings _view = const RegisterTableSettings(columns: _defaultColumns);
   int _viewRevision = 0;
