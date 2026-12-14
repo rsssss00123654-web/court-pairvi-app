@@ -26,6 +26,8 @@ import 'ocr_session_access.dart';
 import 'cloud_ocr_settings_screen.dart';
 import '../utils/pdf_ocr_document.dart';
 import 'pairvi_ai_screen.dart';
+import 'case_text_entry_dialog.dart';
+import '../services/case_text_entry.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_context.dart';
 import '../services/cnr_case_import.dart';
@@ -888,6 +890,32 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
+  Future<void> _runTextEntry() async {
+    if (!mounted || _scanning || _saving || _draftRestoreError || _recoveringCameraData ||
+        (widget.existingCase != null && _loadedWitnessIds == null)) return;
+    setState(() => _scanning = true);
+    try {
+      final result = await showDialog<CaseTextResult>(context: context,
+        builder: (_) => const CaseTextEntryDialog());
+      if (!mounted || result == null || !result.canFill) return;
+      final original = result.proposal;
+      // Existing remarks are not overwritten; append explicit new lines.
+      final old = _remarksCtrl.text.trim();
+      final fields = [
+        for (final v in original.fields)
+          if (v.key == 'remarks' && old.isNotEmpty)
+            PairviAiValue(v.key, [...old.split('\n'),
+              ...v.value.split('\n').where((line) => !old.split('\n').contains(line))].join('\n'),
+              v.evidence,0)
+          else v,
+      ];
+      await _applyPairviAi(PairviAiSelection(original, PairviAiCase(fields,original.people),
+        cloud:false), fromText:true, recognitionWarnings:result.warnings);
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
   Future<void> _runPairviAi() async {
     if (!mounted || _scanning || _saving || _draftRestoreError ||
         (widget.existingCase != null && _loadedWitnessIds == null)) return;
@@ -1112,7 +1140,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
-  Future<void> _applyPairviAi(PairviAiSelection selection) async {
+  Future<void> _applyPairviAi(PairviAiSelection selection, {bool fromText = false,
+    List<String> recognitionWarnings = const []}) async {
     if (!mounted || _saving) return;
     final existing = widget.existingCase;
     const identity = ['case_no','crime_no','year','cnr','thana'];
@@ -1153,10 +1182,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       return;
     }
     final approved = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('AI बदलाव की अंतिम पुष्टि'),
+      title: Text(fromText ? 'टेक्स्ट से मिली जानकारी जाँचें' : 'AI बदलाव की अंतिम पुष्टि'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('केवल चुनी हुई जानकारी फॉर्म में आएगी। यह अभी डेटाबेस में सुरक्षित नहीं होगी। पुराने और नए मान मिलाएँ।'),
+          for (final warning in recognitionWarnings) Text(warning),
           if (existing != null) const Text('खुले मुकदमे से दस्तावेज का संबंध स्वयं सत्यापित करें।'),
           for (final v in fields) ListTile(dense: true,
             title: Text(PairviAiRegistry.fields[v.key] ?? v.key),
@@ -1189,6 +1219,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           case 'pending_since_date': _pendingSinceDate = DateTime.parse(v.value); break;
         }
       }
+      // Replace only the initial unused person placeholders for this local
+      // paste route; preserve every nonempty or saved person.
+      if (fromText && people.any((p) => p.kind == 'witness')) {
+        final empty = _witnessDrafts.where((w) => w.id == null && w.nameCtrl.text.trim().isEmpty && w.phoneCtrl.text.trim().isEmpty).toList();
+        for (final w in empty) {
+          _witnessDrafts.remove(w);
+          _retireControllers([w.nameCtrl,w.roleCtrl,w.phoneCtrl]);
+        }
+      }
+      if (fromText && people.any((p) => p.kind == 'accused') && widget.existingCase == null) {
+        final empty = _accusedDrafts.where((a) => a.nameCtrl.text.trim().isEmpty).toList();
+        for (final a in empty) { _accusedDrafts.remove(a); _retireControllers([a.nameCtrl]); }
+      }
       for (final p in people) {
         final details = PersonDetails.fromMap({for (final v in p.details) v.key: v.value});
         if (p.kind == 'accused') {
@@ -1199,8 +1242,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         }
       }
     });
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-      content: Text('AI जानकारी फॉर्म में है। मूल स्रोत से जाँचकर सुरक्षित करें।')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(fromText ? 'टेक्स्ट की जानकारी फॉर्म में है। जाँचकर सुरक्षित करें।' : 'AI जानकारी फॉर्म में है। मूल स्रोत से जाँचकर सुरक्षित करें।')));
   }
 
   void _reportOcrProgress(int completed, int total) {
@@ -2156,6 +2199,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
           FilledButton.icon(
+            key: const ValueKey('case.text.fill'),
+            onPressed: _scanning || _saving || _recoveringCameraData || _draftRestoreError ? null : _runTextEntry,
+            icon: const Icon(Icons.content_paste), label: const Text('टेक्स्ट से भरें'),
+          ),
+          FilledButton.icon(
             key: const ValueKey('case.ai.fill'),
             onPressed: _scanning || _saving ? null : _runPairviAi,
             icon: const Icon(Icons.auto_awesome), label: const Text('AI से भरें'),
@@ -2175,7 +2223,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           ),
         ]),
         const Padding(padding: EdgeInsets.only(top: 8),
-          child: Text('AI या फोटो से मिली जानकारी पहले जाँचें, फिर सुरक्षित करें।')),
+          child: Text('टेक्स्ट, AI या फोटो से मिली जानकारी पहले जाँचें, फिर सुरक्षित करें।')),
         if (_showOcrTools) ...[
           const Divider(height: 24),
           Text('दस्तावेज़ पहचान', style: Theme.of(context).textTheme.titleSmall),
