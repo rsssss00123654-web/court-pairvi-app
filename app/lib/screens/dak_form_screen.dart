@@ -2292,9 +2292,16 @@ class _DakFormScreenState extends State<DakFormScreen> {
                                   key == 'recipient_name' || key == 'document_details'
                               ? 6
                               : 2,
-                          validator: (value) => (value?.length ?? 0) > 2000
-                              ? 'जानकारी बहुत लंबी है।'
-                              : null,
+                          validator: (value) {
+                            final text = value?.trim() ?? '';
+                            if (text.length > 2000) return 'जानकारी बहुत लंबी है।';
+                            if (text.isEmpty || text == widget.record?.value(key)) return null;
+                            if (const {'crime_no','case_no','sections','court_name'}.contains(key) &&
+                                DakOcrParser.normalizeField(key, text) == null) {
+                              return 'इस कॉलम में सही संख्या / धारा / न्यायालय लिखें।';
+                            }
+                            return null;
+                          },
                         ),
                 );
 

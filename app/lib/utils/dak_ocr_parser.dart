@@ -438,9 +438,43 @@ class DakOcrParser {
   /// List order is the order in the letter. Conflicts remain visible to parse.
   static List<DakLabelledValue> labelledValues(String text, {
     Map<String, String> learned = const {},
+    bool typed = false,
   }) {
     final pattern = learned.isEmpty ? _labelPattern : _buildLabelPattern(learned);
-    final matches = pattern.allMatches(text).toList();
+    final found = <RegExpMatch>[...pattern.allMatches(text)];
+    // A colon is explicit even when an operator omitted the comma between
+    // fields. Retain verbatim offsets and prefer the longer matched label.
+    final aliases = <String>{
+      ..._aliases.keys, ...DakRecord.fieldLabels.keys,
+      ...DakRecord.fieldLabels.values, ...learned.keys,
+    }.toList()..sort((a, b) => b.length.compareTo(a.length));
+    final inline = RegExp(
+      '([ \\\\t]+)(${aliases.map((label) => RegExp.escape(label).replaceAll(' ', r'[ \\t]+')).join('|')})[ \\\\t]*[:：][ \\\\t]*',
+      caseSensitive: false,
+    );
+    found.addAll(inline.allMatches(text));
+    if (typed) {
+      // A whitespace-only boundary is safe for well-known scalar labels
+      // immediately followed by a number/date or an explicit court code.
+      final scalar = RegExp(
+        r'([ \t]+)(अपराध संख्या|मु\.अ\.सं\.|मुअसं|मुकदमा संख्या|मुकदमा नंबर|वाद संख्या|केस नंबर|crime no\.?|case no\.?|धारा|तारीख पेशी|अग्रिम तिथि|पेशी)(?=[ \t]+[0-9०-९])[ \t]+',
+        caseSensitive: false,
+      );
+      final court = RegExp(
+        r'([ \t]+)(न्यायालय का नाम|न्यायालय|कोर्ट|court name|court)(?=[ \t]+(?:CJM|ACJM|ADJ|ASJ|JM|DJ|ADR|सीजेएम|एसीजेएम|एडीजे)(?:[ \t0-9०-९-]|$))[ \t]+',
+        caseSensitive: false,
+      );
+      found.addAll(scalar.allMatches(text));
+      found.addAll(court.allMatches(text));
+    }
+    found.sort((a, b) {
+      final order = a.start.compareTo(b.start);
+      return order != 0 ? order : b.end.compareTo(a.end);
+    });
+    final matches = <RegExpMatch>[];
+    for (final match in found) {
+      if (matches.isEmpty || match.start >= matches.last.end) matches.add(match);
+    }
     final result = <DakLabelledValue>[];
     var consumedThrough = -1;
     for (var i = 0; i < matches.length; i++) {
@@ -567,8 +601,11 @@ class DakOcrParser {
           !startsWithSummons && !startsWith1734 &&
           _labelPattern.firstMatch(unnumbered)?.start == 0;
       final knownHeading = !isField && categoriesIn(unnumbered).isNotEmpty;
+      final numberedOpponent = !knownHeading &&
+          RegExp(r'^[0-9०-९]+[.)]\s*\S').hasMatch(value) &&
+          current.any((line) => RegExp(r'^\s*विपक्षीगण\s*[:：]').hasMatch(line));
       if (current.isNotEmpty &&
-          ((paragraphBreak && !isField) ||
+          ((paragraphBreak && !isField && !numberedOpponent) ||
               (knownHeading && hasFacts(current)))) {
         finish();
       }
@@ -603,13 +640,27 @@ class DakOcrParser {
       );
       return date != null && DakRecord.validDate(date) ? date : null;
     }
-    if (key == 'crime_no' || key == 'case_no' || key == 'appeal_no') {
+    if (key == 'crime_no' || key == 'case_no') {
       final number = PrintedOcrParser.digits(value)
           .replaceAll(RegExp(r'\s+'), '');
-      return RegExp(r'^\d{1,12}(?:/\d{2,4})?$').hasMatch(number)
-          ? number
-          : null;
+      final match = RegExp(r'^(\d{1,12})(?:/(\d{2,4}))?$').firstMatch(number);
+      if (match == null || (int.tryParse(match.group(1)!) ?? 0) <= 0) return null;
+      final year = match.group(2);
+      if (year != null && year.length == 4 &&
+          ((int.tryParse(year) ?? 0) < 1900 || (int.tryParse(year) ?? 0) > 2100)) {
+        return null;
+      }
+      return number;
     }
+    final digits = PrintedOcrParser.digits(value);
+    if (key == 'sections' &&
+        (!RegExp(r'\d').hasMatch(digits) ||
+          RegExp(r'(?:^|[\s,;])(?:आवेदक|प्रार्थी|अभियुक्त|निवासी|पता|साक्षी|विपक्षी|न्यायालय|तारीख\s*पेशी)(?:[\s:：,]|$)').hasMatch(value) ||
+          RegExp(r'^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$').hasMatch(digits))) {
+      return null;
+    }
+    if (key == 'court_name' &&
+        RegExp(r'^[\d\s/.-]+$').hasMatch(digits)) return null;
     return value;
   }
 
@@ -627,6 +678,7 @@ class DakOcrParser {
     String? sourceDocument,
     bool fallbackToOther = false,
     DakLearning learning = DakLearning.empty,
+    bool typed = false,
   }) {
     if (text.length > PrintedOcrParser.maxTextChars ||
         page < 0 ||
@@ -681,7 +733,7 @@ class DakOcrParser {
     // only a separator when followed by another registered label, so comma-
     // separated sections, names and addresses stay intact. Evidence remains
     // a verbatim slice of the source rather than a rewritten synthetic line.
-    final labelled = labelledValues(table.scalarText, learned: learned);
+    final labelled = labelledValues(table.scalarText, learned: learned, typed: typed);
     // The heading is direct evidence for the existing subject field. When
     // multiple distinct headings occur, leave all fields for manual review.
     if (allowed.contains('subject')) {
@@ -749,7 +801,7 @@ class DakOcrParser {
           !allowed.contains(key) ||
           _procedural1734(chosen, key, candidate.value) ||
           (values[key]?.values.contains(candidate.rawLine.trim()) ?? false) ||
-          labelledValues(candidate.rawLine, learned: learned).length > 1)
+          labelledValues(candidate.rawLine, learned: learned, typed: typed).length > 1)
         continue;
       final parsedValue = _normalize(key, candidate.value);
       final value = parsedValue != null && key == 'court_name' && chosen != null

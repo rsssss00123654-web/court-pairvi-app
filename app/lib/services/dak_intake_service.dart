@@ -247,7 +247,7 @@ class DakIntakeService {
   }
 
   static DakIntakeCandidate _fromTextLetter(String text, DakLearning learning) {
-    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true, learning: learning);
+    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true, learning: learning, typed: true);
     final category = parsed.category ?? DakCategory.other;
     final fields = Map<String, String>.of(parsed.fields);
     final evidence = Map<String, String>.of(parsed.evidence);
@@ -255,7 +255,7 @@ class DakIntakeService {
     final unmappedConflicts = <String>{};
     // Keep category-inapplicable facts as source context, without inserting
     // them into a different legal role or a forbidden database column.
-    for (final item in DakOcrParser.labelledValues(text)) {
+    for (final item in DakOcrParser.labelledValues(text, typed: true)) {
       if (category == DakCategory.application1734 &&
           DakRecord.retired1734Fields.contains(item.key)) continue;
       if (fields.containsKey(item.key) ||
@@ -444,8 +444,24 @@ class DakIntakeService {
         if (!active.contains(key)) unmapped[key] = fields.remove(key)!;
       }
       if (raw.trim().isNotEmpty) {
-        final local = DakOcrParser.parse(raw, category: category, fallbackToOther: true);
+        final independentTypedSource = pages.isEmpty && attachments.isEmpty &&
+            (uniquelyMatchedTypedLetter || typedLetters.length == 1);
+        final local = DakOcrParser.parse(raw, category: category, fallbackToOther: true,
+          typed: independentTypedSource);
         if (!local.requiresDocumentSplit) {
+          if (independentTypedSource) {
+            for (final key in fields.keys.toList()) {
+              if (key == 'subject') continue;
+              final localValue = local.fields[key];
+              if (local.conflictedFields.contains(key) ||
+                  localValue != null &&
+                      PairviAiCase.compact(localValue) != PairviAiCase.compact(fields[key]!)) {
+                fields.remove(key);
+                evidence.remove(key);
+                warnings.add('${DakRecord.fieldLabels[key]} में स्थानीय पाठ और AI का अंतर है; मूल से स्वयं भरें।');
+              }
+            }
+          }
           for (final entry in local.fields.entries) {
             if (!active.contains(entry.key) || fields.containsKey(entry.key) ||
                 fieldValues.containsKey(entry.key) || local.conflictedFields.contains(entry.key)) continue;

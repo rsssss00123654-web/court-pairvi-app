@@ -6,6 +6,27 @@ import '../lib/utils/dak_ocr_parser.dart';
 import '../lib/utils/gd_text_builder.dart';
 
 void main() {
+  test('typed scalar fields can be separated by spaces and explicit colons', () {
+    final result = DakIntakeService.fromText(
+      'साक्षी सम्मन न्यायालय CJM-18 अपराध संख्या 47/2015 धारा 323 IPC साक्षी का नाम: परीक्षण तारीख पेशी 25/12/2026',
+    ).single;
+    expect(result.fields['court_name'], 'CJM-18');
+    expect(result.fields['crime_no'], '47/2015');
+    expect(result.fields['sections'], '323 IPC');
+    expect(result.fields['recipient_name'], 'परीक्षण');
+    expect(result.fields['next_date'], '2026-12-25');
+  });
+
+  test('obviously swapped scalar values are not accepted', () {
+    expect(DakOcrParser.normalizeField('crime_no', 'राम सिंह'), isNull);
+    expect(DakOcrParser.normalizeField('case_no', '0/2026'), isNull);
+    expect(DakOcrParser.normalizeField('court_name', '25/2026'), isNull);
+    expect(DakOcrParser.normalizeField('sections', 'राम सिंह'), isNull);
+    expect(DakOcrParser.normalizeField('sections', '323 IPC आवेदक राम'), isNull);
+    expect(DakOcrParser.normalizeField('sections', '323, 504 IPC'), '323, 504 IPC');
+  });
+
+
   test('173(4) excludes crime number, case number and offence sections', () {
     final result = DakIntakeService.fromText(
       '173(4) BNSS प्रार्थना पत्र, कोर्ट CJM-18, मुकदमा नंबर 5/2026, '
