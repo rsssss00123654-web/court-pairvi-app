@@ -34,10 +34,14 @@ class CloudVisionSettings {
 }
 
 class CloudVisionResult {
-  const CloudVisionResult(this.rawText, this.layout, this.width, this.height);
+  const CloudVisionResult(this.rawText, this.layout, this.width, this.height, {
+    this.alternativeTexts = const [], this.engineNotes = const [],
+  });
   final String rawText;
   final OcrPageLayout layout;
   final double width, height;
+  final List<String> alternativeTexts;
+  final List<String> engineNotes;
 }
 
 /// Common bounded recognition result; the existing layout/parser works with

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/cloud_vision_ocr.dart';
 import 'local_ocr_setup.dart';
+import 'unified_ocr_settings.dart';
 
 class CloudOcrSettingsScreen extends StatefulWidget {
   const CloudOcrSettingsScreen({super.key});
@@ -89,6 +90,8 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        const UnifiedOcrSettingsCard(),
+        const SizedBox(height: 12),
         const LocalOcrSetup(),
         const SizedBox(height: 12),
         const Text(
