@@ -4,6 +4,8 @@ import '../models/person_details.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_context.dart';
 import '../services/pairvi_ai_form_policy.dart';
+import '../services/unified_ocr.dart';
+import '../services/ocr_ai_evidence.dart';
 import '../utils/legal_alias_parser.dart';
 import 'pairvi_ai_screen.dart';
 
@@ -22,6 +24,9 @@ Future<PairviAiSelection?> requestPairviFormDraft(
   List<PairviAiAttachment> initialAttachments = const [],
   String initialInstruction = '',
   bool preferAiReview = false,
+  UnifiedOcrMode? ocrMode,
+  OcrAiEvidence? ocrEvidence,
+  bool sendInitialInstruction = false,
 }) async {
   final attachments = List<PairviAiAttachment>.unmodifiable(initialAttachments);
   final editable = PairviAiRegistry.editableFields(form)
@@ -33,6 +38,9 @@ Future<PairviAiSelection?> requestPairviFormDraft(
         initialAttachments: attachments,
         initialInstruction: initialInstruction,
         preferAiReview: preferAiReview,
+        initialOcrMode: ocrMode,
+        initialOcrEvidence: ocrEvidence,
+        sendInitialInstruction: sendInitialInstruction,
         form: form,
         allowedFields: editable,
         personKind: form == PairviAiForm.witness ? 'witness' : null,

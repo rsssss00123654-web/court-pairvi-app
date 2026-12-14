@@ -33,15 +33,21 @@ enum UnifiedOcrMode {
 
 class UnifiedOcrSettings {
   static const key = 'unified_ocr_mode_v1';
-  static Future<UnifiedOcrMode> read({PairviAiSettingsStore? store}) async {
+  static Future<UnifiedOcrMode?> readSelected({PairviAiSettingsStore? store,
+      SecureValueStore? preferenceStore}) async {
     try {
-      final raw = await (store == null ? SecureSettings.read(key) : store.read(key))
+      final raw = await (store != null ? store.read(key) :
+        (preferenceStore ?? SecureSettings.valueStore).read(key))
           .timeout(const Duration(seconds: 2));
-      return UnifiedOcrMode.parse(raw);
+      return raw == null ? null : UnifiedOcrMode.parse(raw);
     } catch (_) {
       return UnifiedOcrMode.offline;
     }
   }
+  static Future<UnifiedOcrMode> read({PairviAiSettingsStore? store,
+      SecureValueStore? preferenceStore}) async =>
+      await readSelected(store: store, preferenceStore: preferenceStore)
+        ?? UnifiedOcrMode.offline;
   static Future<void> save(UnifiedOcrMode mode, {PairviAiSettingsStore? store}) =>
       store == null ? SecureSettings.write(key, mode.name) : store.write(key, mode.name);
 }

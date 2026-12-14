@@ -341,7 +341,7 @@ class DakIntakeService {
               )
               .firstOrNull ??
           DakCategory.other;
-      final warnings = <String>[];
+      final warnings = <String>[...plan.recognitionWarnings.take(40)];
       if (category == DakCategory.other) {
         warnings.add('श्रेणी अन्य डाक है; मूल जानकारी देखकर बदल सकते हैं।');
       }
@@ -461,7 +461,8 @@ class DakIntakeService {
           originalText: '',
           sourcePages: [source],
           requiresSource: true,
-          warnings: const [
+          warnings: [
+            ...plan.recognitionWarnings.take(40),
             'इस पृष्ठ की जानकारी नहीं पहचानी गई। फिर पढ़ें या स्वयं भरें।',
           ],
         ),

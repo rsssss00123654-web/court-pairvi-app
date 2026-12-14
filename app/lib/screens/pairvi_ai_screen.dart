@@ -16,6 +16,10 @@ import '../services/pairvi_ai_fallback.dart';
 import '../services/pairvi_ai_fusion.dart';
 import 'pairvi_ai_policy_editor.dart';
 import '../services/pairvi_ai_dispatch.dart';
+import '../services/unified_ocr.dart';
+import '../services/ocr_ai_evidence.dart';
+import '../utils/printed_ocr_parser.dart';
+import 'ocr_session_access.dart';
 import '../services/pairvi_ai_context.dart';
 import '../ui/app_actions.dart';
 import '../utils/pdf_ocr_document.dart';
@@ -64,6 +68,8 @@ class _AiRequest {
     required List<PairviAiHistoryTurn> history,
     this.localPlan,
     this.policy,
+    this.ocrMode,
+    this.ocrEvidence,
   }) : attachments = List.unmodifiable(attachments),
        history = List.unmodifiable(history);
   final String instruction;
@@ -73,6 +79,8 @@ class _AiRequest {
   final List<PairviAiHistoryTurn> history;
   final PairviAiPlan? localPlan;
   final PairviAiPolicy? policy;
+  final UnifiedOcrMode? ocrMode;
+  final OcrAiEvidence? ocrEvidence;
 }
 
 class _AiTurn {
@@ -85,6 +93,9 @@ class _AiTurn {
   String providerLabel = 'Gemini';
   final opened = <int>{};
   PairviAiPolicy? executionPolicy;
+  OcrAiEvidence? evidence;
+  bool? usedCloud;
+  bool get cloud => usedCloud ?? request.cloud;
   PairviFusionResult? fusion;
   List<PairviProviderResult> sourceResults = const [];
   List<String> providerNotes = const [];
@@ -113,6 +124,8 @@ class PairviAiScreen extends StatefulWidget {
     this.initialSourceAction,
     this.sendInitialInstruction = false,
     this.preferAiReview = false,
+    this.initialOcrMode,
+    this.initialOcrEvidence,
   });
   final bool caseOnly;
   final Future<bool> Function(PairviAiSelection selection)? onOpenCase;
@@ -135,6 +148,8 @@ class PairviAiScreen extends StatefulWidget {
   final String? initialSourceAction;
   final bool sendInitialInstruction;
   final bool preferAiReview;
+  final UnifiedOcrMode? initialOcrMode;
+  final OcrAiEvidence? initialOcrEvidence;
 
   @override
   State<PairviAiScreen> createState() => _PairviAiScreenState();
@@ -682,6 +697,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(policy.mode.label),
+                  if (request.ocrEvidence?.hasText == true)
+                    const Text('चुने दस्तावेज़ का OCR पाठ भी भेजा जाएगा।'),
                   if (policy.mode == PairviAiMode.combined)
                     Text(
                       policy.parallel
@@ -785,6 +802,12 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       hasHistory: history.isNotEmpty, needsReasoning: needsReasoning,
       explicitAi: _explicitAiReview || _nextPolicy != null,
     );
+    final ocrMode = !navigation && !blankDraft &&
+        (_documents.isNotEmpty || (_turns.isEmpty && widget.initialOcrEvidence != null))
+      ? (_turns.isEmpty ? widget.initialOcrMode : null) ??
+        await UnifiedOcrSettings.readSelected(store: widget.settingsStore)
+      : null;
+    if (!mounted || _disabled) return;
     final request = _AiRequest(
       instruction: instruction,
       cloud: cloud,
@@ -793,6 +816,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       history: history,
       localPlan: cloud ? null : local,
       policy: _nextPolicy,
+      ocrMode: ocrMode,
+      ocrEvidence: _turns.isEmpty ? widget.initialOcrEvidence : null,
     );
     final turn = _AiTurn(_nextId++, request);
     setState(() {
@@ -828,11 +853,41 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     bool current() =>
         mounted && generation == _requestGeneration && !token.isCancelled;
     try {
-      final request = turn.request;
+      var request = turn.request;
       await widget.onDakRequest?.call(request.instruction, request.attachments);
       if (!current()) return;
       PairviAiPlan? plan;
+      final ocrMode = request.ocrMode;
+      var evidence = turn.evidence ?? request.ocrEvidence;
+      if (ocrMode != null && request.cloud && cachedDakPlan == null) {
+        if (evidence == null && request.attachments.isNotEmpty) {
+          final session = await OcrSessionAccess.authorize(context, useCloud: false,
+            cancelled: () => !current(), mode: ocrMode,
+            allowEmbeddedText: true, collectAiImages: false,
+            sourceDescription: 'चुने फोटो / PDF पृष्ठ');
+          if (!current()) return;
+          evidence = await OcrAiEvidence.readAttachments(request.attachments, session,
+            form: widget.form, eventKind: widget.eventKind, active: current);
+        }
+        if (!current()) return;
+        turn.evidence = evidence;
+        if (evidence != null) {
+          final online = ocrMode.usesCloud &&
+              (ocrMode.allEngines || evidence.needsAi);
+          final augmented = evidence.instruction(request.instruction,
+              withAttachments: request.attachments.isNotEmpty);
+          final send = online && (augmented != null || request.attachments.isNotEmpty);
+          request = _AiRequest(instruction: augmented ?? request.instruction,
+            cloud: send, segment: request.segment, attachments: request.attachments,
+            history: send ? request.history : const [],
+            localPlan: evidence.localPlan(withAttachments: request.attachments.isNotEmpty),
+            policy: request.policy, ocrMode: ocrMode, ocrEvidence: evidence);
+          turn.usedCloud = false;
+          turn.providerNotes = evidence.warnings.take(40).toList();
+        }
+      }
       if (request.cloud && cachedDakPlan == null) {
+        try {
         // Validate the bounded payload before prompting or reserving usage.
         PairviAiClient.requestBody(
           request.instruction,
@@ -842,14 +897,13 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           form: widget.form,
           eventKind: widget.eventKind,
         );
-        final policy =
-            turn.executionPolicy ??
-            request.policy ??
+        final savedPolicy = turn.executionPolicy ?? request.policy ??
             await PairviAiPolicySettings.read(store: widget.settingsStore);
+        final policy = ocrMode?.aiPolicy(savedPolicy) ?? savedPolicy;
         if (!current()) return;
         turn.executionPolicy = policy;
         final results = <PairviProviderResult>[];
-        final notes = <String>[];
+        final notes = <String>[...?evidence?.warnings];
         PairviAiException? failure;
         final combined = policy.mode == PairviAiMode.combined;
         final customConfigs = <PairviAiProvider, PairviCustomAiConfig>{};
@@ -1002,6 +1056,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           textReviewers,
           chatGptSelection,
         )) {
+          if (evidence != null) throw const PairviAiException('ऑनलाइन AI की अनुमति नहीं मिली।');
           if (current())
             setState(() {
               turn.status = _TurnStatus.stopped;
@@ -1010,6 +1065,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           return;
         }
         if (!current()) return;
+        turn.usedCloud = true;
         if (combined && policy.parallel) {
           setState(() => turn.providerLabel = 'Parallel Combined AI');
           final outcomes = await PairviAiParallel.run(
@@ -1189,6 +1245,17 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           throw failure ??
               const PairviAiException('कोई चुना AI उपलब्ध नहीं हुआ।');
         }
+        if (evidence != null) {
+          plan = evidence.constrain(plan, withAttachments: request.attachments.isNotEmpty,
+            providerPlans: results.map((r) => r.plan).toList());
+          turn.providerNotes = [...notes, ...plan.recognitionWarnings].toSet().take(80).toList();
+        }
+        } on PairviAiException catch (e) {
+          if (evidence == null || e.code == PairviAiErrorCode.cancelled || !current()) rethrow;
+          plan = evidence.localPlan(withAttachments: request.attachments.isNotEmpty);
+          turn.usedCloud = false;
+          turn.providerNotes = [...evidence.warnings, e.message, 'स्थानीय प्रस्ताव उपलब्ध है।'];
+        }
       } else {
         plan = cachedDakPlan ?? request.localPlan;
       }
@@ -1201,7 +1268,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           plan = const PairviAiPlan(PairviAiAction.caseDraft);
         }
         turn.plan = plan;
-        await widget.onDakPlan!(plan, request.instruction, request.attachments);
+        await widget.onDakPlan!(plan, turn.request.instruction, request.attachments);
         if (!current()) return;
         Navigator.pop(
           context,
@@ -1223,6 +1290,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   : '${plan.cases.length} प्रस्ताव मिले। सही जानकारी पर टिक लगाकर फॉर्म में भरें।'
             : 'प्रस्तावित कार्य की पुष्टि करें।';
       });
+    } on OcrScanCancelled {
+      if (current()) setState(() { turn.status = _TurnStatus.stopped; turn.message = 'OCR रोक दिया गया।'; });
     } on PairviAiException catch (e) {
       if (current())
         setState(() {
@@ -1474,7 +1543,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               onPressed:
                   (selectedFields.isNotEmpty ||
                       selectedPeople.isNotEmpty ||
-                      (empty && !turn.request.cloud && !widget.caseOnly))
+                      (empty && !turn.cloud && !widget.caseOnly))
                   ? () => Navigator.pop(
                       ctx,
                       PairviAiSelection(
@@ -1483,7 +1552,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                           [for (final i in selectedFields) fields[i]],
                           [for (final i in selectedPeople) people[i]],
                         ),
-                        cloud: turn.request.cloud,
+                        cloud: turn.cloud,
                         sourceLabels: Map.unmodifiable({
                           for (final i in selectedFields)
                             if (fields[i].page > 0)
@@ -1712,7 +1781,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  turn.request.cloud ? turn.providerLabel : 'फोन पर',
+                  turn.cloud ? turn.providerLabel : 'फोन पर',
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
               ),
