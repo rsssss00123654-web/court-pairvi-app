@@ -283,7 +283,7 @@ void main() {
   );
 
   testWidgets(
-    'editing a category without a hearing field retains its common deadline',
+    'legacy vehicle deadline remains distinct after optional hearing field is added',
     (tester) async {
       DakRecord? saved;
       const original = DakRecord(
@@ -305,10 +305,13 @@ void main() {
         ),
         (_) {},
       );
-      final date = find.byKey(const ValueKey('dak-field-next_date'));
-      await _reveal(tester, date);
+      final hearing = find.byKey(const ValueKey('dak-field-next_date'));
+      await _reveal(tester, hearing);
+      expect(tester.widget<TextFormField>(hearing).controller!.text, isEmpty);
+      final deadline = find.byKey(const ValueKey('dak-field-deadline'));
+      await _reveal(tester, deadline);
       expect(
-        tester.widget<TextFormField>(date).controller!.text,
+        tester.widget<TextFormField>(deadline).controller!.text,
         original.dueDate,
       );
       final save = find.byKey(const ValueKey('dak-save'));
