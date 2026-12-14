@@ -19,6 +19,8 @@ import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
 import '../services/cloud_vision_ocr.dart';
 import '../services/local_ocr.dart';
+import '../services/unified_ocr.dart';
+import '../services/ocr_ai_evidence.dart';
 import '../services/pairvi_ai_dispatch.dart';
 import 'ocr_session_access.dart';
 import 'cloud_ocr_settings_screen.dart';
@@ -897,12 +899,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
   }
 
-  Future<bool> _openPairviAiReview({String initialInstruction = ''}) async {
+  Future<bool> _openPairviAiReview({String initialInstruction = '',
+    List<PairviAiAttachment> attachments = const [],
+    UnifiedOcrMode? ocrMode, OcrAiEvidence? ocrEvidence,
+  }) async {
     if (!mounted || _saving) return false;
     final result = await Navigator.of(context).push<PairviAiScreenResult>(
       MaterialPageRoute(builder: (_) => PairviAiScreen(
         caseOnly: true,
         initialInstruction: initialInstruction,
+        initialAttachments: attachments,
+        initialOcrMode: ocrMode,
+        initialOcrEvidence: ocrEvidence,
+        sendInitialInstruction: ocrEvidence != null,
         preferAiReview: initialInstruction.isNotEmpty,
         aiContext: PairviAiContext(
           form: PairviAiForm.caseDraft,
@@ -1247,6 +1256,20 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       final result = await scan();
       if (!mounted || result == null || _cancelOcr) return;
       if (_ocrProgress != null) setState(() => _ocrProgress = null);
+      final mode = UnifiedOcrMode.parse(result.recognitionMode);
+      if (mode.usesCloud &&
+          (mode.allEngines || UnifiedOcrSession.needsFurtherReview(result))) {
+        final evidence = OcrAiEvidence.fromDraft(result, form: PairviAiForm.caseDraft);
+        final images = OcrAiEvidence.images(result);
+        // Preserve original page mapping. Oversized or multi-page text-only
+        // scans retain the existing review and explicit AI options.
+        if (images.isNotEmpty || (result.pageCount == 1 && evidence.hasText)) {
+          if (await _openPairviAiReview(
+            initialInstruction: 'चुने दस्तावेज़ की जानकारी मूल से मिलाकर केस के कॉलम में प्रस्तावित करें।',
+            attachments: images, ocrMode: mode, ocrEvidence: evidence)) return;
+          if (!mounted || _cancelOcr) return;
+        }
+      }
       final selected = <int>{};
       var rawTextCopied = false;
       final candidates = result.candidates.toList();
@@ -1379,6 +1402,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             if (itemIndex == 0) return Column(children: [
           const Text('स्पष्ट खाली फ़ील्ड और नए व्यक्ति पहले से चुने हैं। मूल दस्तावेज़ से मिलाएँ। पहले से भरी जानकारी स्वतः नहीं बदलेगी। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
+          for (final note in result.engineNotes.take(40)) Text(note),
           if (candidates.isEmpty) ...[
             const SizedBox(height: 8),
             Text(!result.hasRecognizedText
@@ -2157,14 +2181,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           Text('दस्तावेज़ पहचान', style: Theme.of(context).textTheme.titleSmall),
           Wrap(spacing: 8, children: [
             ChoiceChip(key: const ValueKey('case-ocr-local-engine'),
-              label: const Text('ऑफलाइन OCR'), selected: !_useCloudOcr,
+              label: const Text('साझा OCR'), selected: !_useCloudOcr,
               onSelected: _scanning || _saving ? null : (_) => setState(() => _useCloudOcr = false)),
             ChoiceChip(key: const ValueKey('case-ocr-cloud-engine'),
               label: const Text('Cloud Vision'), selected: _useCloudOcr,
               onSelected: _scanning || _saving ? null : (_) => setState(() => _useCloudOcr = true)),
           ]),
           Text(_useCloudOcr ? 'Cloud पहचान अलग अनुमति से होगी।' :
-            'पहले फोन पर पहचान। PDF का पढ़ने योग्य पाठ मॉडल के बिना भी पढ़ सकते हैं।'),
+            'स्कैन सेटिंग में चुना OCR मोड लागू होगा। PDF का मूल पाठ पहले पढ़ सकते हैं।'),
           AppChoiceGroup<OcrDocumentHint>(
             id: 'case.ocr.document_hint', label: 'किस तरह का पन्ना है?', value: _ocrDocumentHint,
             options: const [

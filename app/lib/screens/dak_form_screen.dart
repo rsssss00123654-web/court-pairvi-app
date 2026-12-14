@@ -15,6 +15,8 @@ import '../models/dak_record.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/cloud_vision_ocr.dart';
 import '../services/local_ocr.dart';
+import '../services/unified_ocr.dart';
+import '../services/ocr_ai_evidence.dart';
 import '../services/pairvi_ai_dispatch.dart';
 import 'ocr_session_access.dart';
 import '../services/dak_reminder_service.dart';
@@ -838,8 +840,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
           : null;
       if (!mounted || (type == 'pdf' && selectedPages == null) || _cancelOcr)
         return;
+      final mode = await UnifiedOcrSettings.read(preferenceStore: widget.learningStore);
+      if (!mounted || _cancelOcr) return;
       final session = await OcrSessionAccess.authorize(
-        context, useCloud: useCloud,
+        context, useCloud: useCloud, mode: mode,
         cancelled: () => !mounted || _cancelOcr,
         allowEmbeddedText: type == 'pdf',
         sourceDescription: type == 'pdf'
@@ -857,7 +861,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         },
       );
       if (!mounted || _cancelOcr) return;
-      if (!draft.hasRecognizedText) {
+      if (!draft.hasRecognizedText && !UnifiedOcrMode.parse(draft.recognitionMode).usesCloud) {
         dakMessage(context, 'स्पष्ट पाठ नहीं मिला। मूल सुरक्षित है। फोटो क्रॉप/सीधी करके फिर पढ़ें, स्वयं भरें या अलग से Cloud OCR/AI चुनें।');
         return;
       }
@@ -1000,6 +1004,20 @@ class _DakFormScreenState extends State<DakFormScreen> {
       );
     }
     if (!mounted || page == null) return;
+    final mode = UnifiedOcrMode.parse(draft.recognitionMode);
+    final aiPageIndex = draft.sourcePageNumbers.isEmpty
+      ? page.page : draft.sourcePageNumbers.indexOf(page.page) + 1;
+    if (mode.usesCloud &&
+        (mode.allEngines || UnifiedOcrSession.needsFurtherReview(draft))) {
+      final evidence = OcrAiEvidence.fromDraft(draft, form: PairviAiForm.dak, page: aiPageIndex);
+      final images = OcrAiEvidence.images(draft, page: aiPageIndex);
+      if (images.isNotEmpty || evidence.hasText) {
+        if (await _requestAiDraft(images,
+          initialInstruction: 'चुने पृष्ठ की डाक की श्रेणी और स्पष्ट जानकारी मूल से जाँचें।',
+          ocrMode: mode, ocrEvidence: evidence)) return;
+        if (!mounted || _cancelOcr) return;
+      }
+    }
     var selectedCategory = page.category;
     if (selectedCategory == null) {
       selectedCategory = await _chooseCategory(page.categories);
@@ -1019,7 +1037,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       sourceText: page.rawText,
       preview: draft.previews[pageIndex],
       evidence: page.evidence,
-      warnings: page.warnings,
+      warnings: [...page.warnings, ...draft.engineNotes.take(40)],
       sourceLabels: {
         for (final key in page.fields.keys) key: 'मूल पृष्ठ ${page.page}',
       },
@@ -1265,6 +1283,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   Future<bool> _requestAiDraft(
     List<PairviAiAttachment> initialAttachments, {
     String initialInstruction = '',
+    UnifiedOcrMode? ocrMode, OcrAiEvidence? ocrEvidence,
   }) async {
     if (initialInstruction.isEmpty && widget.record?.id == null && !widget.draftReview) {
       await _openIntake(attachments: initialAttachments);
@@ -1276,6 +1295,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
       initialAttachments: initialAttachments,
       initialInstruction: initialInstruction,
       preferAiReview: initialInstruction.isNotEmpty,
+      ocrMode: ocrMode, ocrEvidence: ocrEvidence,
+      sendInitialInstruction: ocrEvidence != null,
       currentValues: {
         for (final key in _category.fieldKeys) key: _fields[key]!.text,
         'dak_category': _category.name,
@@ -1603,7 +1624,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                           source.filePath, source.name, source.fileType,
                           fixedPages: source.fileType == 'pdf' ? source.localPagesFor(
                             widget.originalSourcePages[source.id] ?? const []) : null),
-                          child: const Text('ऑफलाइन OCR')),
+                          child: const Text('साझा OCR')),
                       if (source.fileType != 'pdf' || source.localPagesFor(
                         widget.originalSourcePages[source.id] ?? const []).isNotEmpty)
                         TextButton(onPressed: _busy ? null : () => _scan(
@@ -2096,7 +2117,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           children: [
             TextButton(
               onPressed: _busy ? null : () => _scan(path, name, type),
-              child: const Text('ऑफलाइन OCR से पढ़ें'),
+              child: const Text('साझा OCR से पढ़ें'),
             ),
             TextButton(
               onPressed: _busy ? null : () => _scan(path, name, type, useCloud: true),

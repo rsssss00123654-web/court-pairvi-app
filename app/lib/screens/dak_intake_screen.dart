@@ -6,6 +6,8 @@ import 'package:pdfrx/pdfrx.dart';
 import '../utils/pdf_ocr_document.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/local_ocr.dart';
+import '../services/unified_ocr.dart';
+import '../services/ocr_ai_evidence.dart';
 import '../utils/ocr_helper.dart';
 
 import 'package:flutter/material.dart';
@@ -25,6 +27,7 @@ import 'dak_widgets.dart';
 import 'dak_detail_screen.dart';
 import 'cloud_ocr_settings_screen.dart';
 import 'pairvi_ai_screen.dart';
+import 'ocr_session_access.dart';
 
 /// Review queue, independent of the AI conversation route. Going back from a
 /// record/editor never disposes the other proposals or their source files.
@@ -210,7 +213,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
     if (!mounted) return;
     await _reload(batchId);
     if (mounted) setState(() => _message =
-      '$added मूल फोटो के स्थानीय ड्राफ्ट तैयार।'
+      '$added मूल फोटो के OCR ड्राफ्ट तैयार।'
       '${failed == 0 ? '' : ' $failed फोटो नहीं जुड़ीं। JPG/PNG और 7 MB सीमा जाँचें; बड़ी फोटो मुख्य डाक फॉर्म में जोड़ें।'}');
   });
 
@@ -218,19 +221,25 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
     if (source.fileType == 'pdf') return 0;
     final batch = await _store.get(source.batchId);
     if (!mounted || batch.drafts.any((d) => d.sourcePages.containsKey(source.id))) return 0;
-    var candidate = DakIntakeService.fromLocalPhoto(source.name);
-    if (await LocalOcrService.isReady() && mounted) {
+    var candidates = [DakIntakeService.fromLocalPhoto(source.name)];
+    final mode = await UnifiedOcrSettings.read(preferenceStore: widget.learningStore);
+    if (!mounted) return 0;
+    if ((mode.usesCloud || await LocalOcrService.isReady()) && mounted) {
       try {
         final preview = await AttachmentVaultService.instance.createPreview(
           vaultPath: source.filePath, originalFileName: source.name);
         try {
-          final draft = await OcrHelper.scanFile(preview.file,
-            cloud: LocalOcrSession(isCancelled: () => !mounted));
+          final session = await OcrSessionAccess.authorize(context, useCloud: false,
+            cancelled: () => !mounted, allowEmbeddedText: true, mode: mode,
+            collectAiImages: false, sourceDescription: source.name);
+          final draft = await OcrHelper.scanFile(preview.file, cloud: session);
           if (!mounted) return 0;
           if (draft.hasRecognizedText) {
-            candidate = DakIntakeService.fromLocalPhotoScan(draft, source.name,
-              learning: await DakLearning.load(store: widget.learningStore));
+            candidates = [DakIntakeService.fromLocalPhotoScan(draft, source.name,
+              learning: await DakLearning.load(store: widget.learningStore))];
           }
+          if (mounted) candidates = await _reviewUnifiedSource(source, draft, candidates,
+            selectedOriginalPages: source.originalPages);
         } finally { await preview.dispose(); }
       } on OcrScanCancelled {
         return 0;
@@ -239,8 +248,8 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
       }
     }
     if (!mounted) return 0;
-    await _store.addCandidates(source.batchId, [candidate], requestSources: [source]);
-    return 1;
+    await _store.addCandidates(source.batchId, candidates, requestSources: [source]);
+    return candidates.length;
   }
 
   Future<void> _retryLocalSource(DakIntakeSource source) => _guard(() async {
@@ -300,7 +309,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
     if (!mounted) return;
     await _reload(batchId);
     if (mounted) setState(() => _message =
-      'स्थानीय PDF से $added पृष्ठों के ड्राफ्ट तैयार।'
+      'PDF से $added पृष्ठों के OCR ड्राफ्ट तैयार।'
       '${failed == 0 ? '' : ' $failed PDF पूरी नहीं पढ़ी गईं। 7 MB/20 पृष्ठ सीमा या फ़ाइल जाँचें; जुड़ी PDF फिर पढ़ सकते हैं।'}');
   });
 
@@ -325,10 +334,15 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           if (!mounted) throw const OcrScanCancelled();
         });
       OcrDraft draft;
-      if (await LocalOcrService.isReady() && mounted) {
+      final mode = await UnifiedOcrSettings.read(preferenceStore: widget.learningStore);
+      if (!mounted) return 0;
+      if ((mode.usesCloud || await LocalOcrService.isReady()) && mounted) {
         try {
+          final session = await OcrSessionAccess.authorize(context, useCloud: false,
+            cancelled: () => !mounted, allowEmbeddedText: true, mode: mode,
+            collectAiImages: false, sourceDescription: 'PDF के चुने पृष्ठ');
           draft = await OcrHelper.scanFile(preview.file,
-            cloud: LocalOcrSession(isCancelled: () => !mounted),
+            cloud: session,
             selectedPages: remaining, preferEmbeddedText: true,
             keepUnreadableLocalPages: true,
             onProgress: (_, __) {
@@ -345,12 +359,49 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         draft = await textOnly();
       }
       if (!mounted) return 0;
-      final candidates = DakIntakeService.fromLocalPdf(draft, name: source.name,
+      var candidates = DakIntakeService.fromLocalPdf(draft, name: source.name,
         originalPages: source.originalPages, learning: await DakLearning.load(store: widget.learningStore));
+      if (!mounted) return 0;
+      candidates = await _reviewUnifiedSource(source, draft, candidates,
+        selectedOriginalPages: [for (final local in remaining) source.originalPages[local - 1]]);
       if (!mounted) return 0;
       await _store.addCandidates(source.batchId, candidates, requestSources: [source]);
       return candidates.length;
     } finally { await preview.dispose(); }
+  }
+
+  /// Original is retained before recognition; the returned plan is still
+  /// an unreviewed draft, not a saved Dak.
+  Future<List<DakIntakeCandidate>> _reviewUnifiedSource(
+      DakIntakeSource source, OcrDraft draft, List<DakIntakeCandidate> local, {
+      required List<int> selectedOriginalPages,
+  }) async {
+    final mode = UnifiedOcrMode.parse(draft.recognitionMode);
+    if (!mounted || !mode.usesCloud ||
+        (!mode.allEngines && !UnifiedOcrSession.needsFurtherReview(draft))) return local;
+    try {
+      final files = await _store.loadSources([source],
+        sourcePages: {source.id: selectedOriginalPages});
+      if (!mounted) return local;
+      if (files.length != 1 || files.single.pages != draft.pageCount) return local;
+      final evidence = OcrAiEvidence.fromDraft(draft, form: PairviAiForm.dak);
+      List<DakIntakeCandidate>? proposals;
+      await Navigator.of(context).push<PairviAiScreenResult>(MaterialPageRoute(
+        builder: (_) => PairviAiScreen(
+          caseOnly: true, form: PairviAiForm.dak,
+          allowedFields: {...DakRecord.fieldLabels.keys, 'dak_category'},
+          initialInstruction: 'चुने पृष्ठों से अलग-अलग डाक की जानकारी निकालें और मूल से मिलाएँ।',
+          initialAttachments: files, initialOcrMode: mode, initialOcrEvidence: evidence,
+          sendInitialInstruction: true, preferAiReview: true,
+          onDakPlan: (plan, instruction, attachments) async {
+            proposals = DakIntakeService.fromPlan(plan, attachments: attachments);
+          },
+        ),
+      ));
+      return proposals ?? local;
+    } catch (_) {
+      return local;
+    }
   }
 
   Future<void> _readText() => _guard(() async {
