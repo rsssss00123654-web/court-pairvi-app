@@ -1102,7 +1102,8 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                         _selected.remove(draft.id);
                     }),
             ),
-          for (final entry in draft.record.fields.entries)
+          for (final entry in draft.record.fields.entries.where(
+              (entry) => draft.record.category.fieldKeys.contains(entry.key)))
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(

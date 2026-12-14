@@ -87,7 +87,7 @@ class GdTextBuilder {
         add('आवेदक', 'applicant_name');
       case DakCategory.application1734:
         parts.add('धारा 173(4) प्रार्थना पत्र');
-        courtAndCase(caseNumber: true);
+        add('न्यायालय', 'court_name');
         final name = value('applicant_name');
         final father = value('father_name');
         final address = value('address');

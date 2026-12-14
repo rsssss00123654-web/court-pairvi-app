@@ -1458,12 +1458,16 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   DakRecord _draftRecord() {
+    final original = widget.record;
     final values = {
+      if (_category == DakCategory.application1734 &&
+          original?.category == DakCategory.application1734)
+        for (final key in DakRecord.retired1734Fields)
+          if (original!.fields.containsKey(key)) key: original.fields[key]!,
       for (final key in _category.fieldKeys)
         if (_fields[key]!.text.trim().isNotEmpty)
           key: _fields[key]!.text.trim(),
     };
-    final original = widget.record;
     return DakRecord(
       id: original?.id,
       serialNumber: original?.serialNumber ?? '',

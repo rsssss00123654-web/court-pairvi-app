@@ -6,16 +6,18 @@ import '../lib/utils/dak_ocr_parser.dart';
 import '../lib/utils/gd_text_builder.dart';
 
 void main() {
-  test('173(4) typed fields survive the category allowlist and persistence', () {
+  test('173(4) excludes crime number, case number and offence sections', () {
     final result = DakIntakeService.fromText(
       '173(4) BNSS प्रार्थना पत्र, कोर्ट CJM-18, मुकदमा नंबर 5/2026, '
       'मुअसं 25/2025, धारा 323,504 IPC, प्रार्थी सुरेश, पेशी 25/12/2026',
     ).single;
     expect(result.category, DakCategory.application1734);
     expect(result.fields['court_name'], 'CJM-18');
-    expect(result.fields['case_no'], '5/2026');
-    expect(result.fields['crime_no'], '25/2025');
-    expect(result.fields['sections'], '323,504 IPC');
+    for (final key in DakRecord.retired1734Fields) {
+      expect(DakCategory.application1734.fieldKeys, isNot(contains(key)));
+      expect(result.fields.containsKey(key), isFalse);
+      expect(result.originalText, isNotEmpty);
+    }
     expect(result.fields['applicant_name'], 'सुरेश');
     expect(result.fields['next_date'], '2026-12-25');
     final record = DakRecord(
@@ -29,6 +31,26 @@ void main() {
     expect(DakExportService.value(restored, 'main_category'), 'मुसन्ना');
     expect(DakExportService.value(restored, 'person_details'), contains('सुरेश'));
     expect(GdTextBuilder.fromFields(restored), contains('CJM-18'));
+  });
+
+  test('legacy 173(4) values survive backup but stay out of active projections', () {
+    final old = DakRecord(
+      receivedDate: '2026-12-14',
+      category: DakCategory.application1734,
+      fields: const {
+        'crime_no': '12/2026',
+        'case_no': '14/2026',
+        'sections': '323 IPC',
+        'applicant_name': 'परीक्षण',
+      },
+    );
+    final restored = DakRecord.fromMap(old.toMap());
+    expect(restored.fields, old.fields);
+    for (final key in DakRecord.retired1734Fields) {
+      expect(restored.value(key), isEmpty);
+      expect(DakExportService.value(restored, key), isEmpty);
+    }
+    expect(GdTextBuilder.fromFields(restored), isNot(contains('323 IPC')));
   });
 
   test('procedural 173(4) heading never fills substantive sections', () {

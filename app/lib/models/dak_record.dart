@@ -82,9 +82,6 @@ enum DakCategory {
     ],
     application1734 => const [
       'court_name',
-      'case_no',
-      'crime_no',
-      'sections',
       'applicant_name',
       'father_name',
       'address',
@@ -199,13 +196,21 @@ class DakRecord {
       'case_no',
       'crime_no',
     ]) {
-      final value = fields[key]?.trim() ?? '';
+      final value = this.value(key).trim();
       if (value.isNotEmpty) return value;
     }
     return category.label;
   }
 
-  String value(String key) => fields[key] ?? '';
+  /// Previous development builds briefly allowed these keys on 173(4).
+  /// Preserve their stored values for backup compatibility, but never display,
+  /// suggest or extract them as current form fields.
+  static const retired1734Fields = {'case_no', 'crime_no', 'sections'};
+
+  String value(String key) =>
+      category == DakCategory.application1734 && retired1734Fields.contains(key)
+          ? ''
+          : fields[key] ?? '';
 
   /// Display grouping only. Existing category IDs, links, backups and SQL
   /// constraints remain unchanged; the actual document type is not lost.
@@ -308,7 +313,8 @@ class DakRecord {
         informationText.length > maxInformationLength ||
         sourceText.length > maxSourceTextLength ||
         serialNumber.length > 80 ||
-        fields.keys.any((key) => !category.fieldKeys.contains(key)) ||
+        fields.keys.any((key) => !category.fieldKeys.contains(key) &&
+            !(category == DakCategory.application1734 && retired1734Fields.contains(key))) ||
         fields.values.any((value) => value.length > 2000)) {
       throw const FormatException(
         'डाक फॉर्म की जानकारी अमान्य या बहुत लंबी है।',

@@ -99,6 +99,24 @@ Future<void> _waitForReview(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('173(4) form omits crime, case and section inputs', (tester) async {
+    await _pumpPhone(tester, DakFormScreen(
+      learningStore: TestDakLearningStore(),
+      record: const DakRecord(
+        receivedDate: '2026-12-12',
+        category: DakCategory.application1734,
+      ),
+      onDataChanged: () {},
+    ));
+    await _reveal(tester, find.byKey(const ValueKey('dak-field-court_name')));
+    await _reveal(tester, find.byKey(const ValueKey('dak-person-edit')));
+    for (final key in DakRecord.retired1734Fields) {
+      expect(find.byKey(ValueKey('dak-field-$key')), findsNothing);
+    }
+    await _reveal(tester, find.byKey(const ValueKey('dak-field-next_date')));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'cleared hearing date stays cleared after a category change or ordinary edit',
     (tester) async {
