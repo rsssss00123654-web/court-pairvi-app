@@ -380,7 +380,7 @@ class DakIntakeService {
           );
           continue;
         }
-        (category.fieldKeys.contains(entry.key)
+        (category.storageFieldKeys.contains(entry.key)
                 ? fields
                 : unmapped)[entry.key] =
             entry.value.single;
@@ -435,6 +435,23 @@ class DakIntakeService {
         if (heading.isNotEmpty) {
           fields['subject'] = heading;
           evidence['subject'] = heading;
+        }
+      }
+      // Reuse local evidence and subtype-specific allowlist. Do not replace
+      // a conflicting AI or locally extracted value with a guessed value.
+      final active = category.fieldsForSubject(fields['subject'] ?? '');
+      for (final key in fields.keys.toList()) {
+        if (!active.contains(key)) unmapped[key] = fields.remove(key)!;
+      }
+      if (raw.trim().isNotEmpty) {
+        final local = DakOcrParser.parse(raw, category: category, fallbackToOther: true);
+        if (!local.requiresDocumentSplit) {
+          for (final entry in local.fields.entries) {
+            if (!active.contains(entry.key) || fields.containsKey(entry.key) ||
+                fieldValues.containsKey(entry.key) || local.conflictedFields.contains(entry.key)) continue;
+            fields[entry.key] = entry.value;
+            evidence[entry.key] = local.evidence[entry.key] ?? '';
+          }
         }
       }
       candidates.add(
@@ -534,7 +551,7 @@ class DakIntakeService {
     }
     final fields = <String, String>{}, unmapped = <String, String>{};
     for (final entry in combined.entries) {
-      (category.fieldKeys.contains(entry.key) ? fields : unmapped)[entry.key] =
+      (category.fieldsForSubject(combined['subject'] ?? '').contains(entry.key) ? fields : unmapped)[entry.key] =
           entry.value;
     }
     return DakIntakeCandidate(

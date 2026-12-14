@@ -21,7 +21,7 @@ class GdTextBuilder {
   /// category-only sentence remains useful when source details are absent.
   static String fromFields(DakRecord record) {
     String value(String key) {
-      if (!record.category.fieldKeys.contains(key)) return '';
+      if (!record.activeFieldKeys.contains(key)) return '';
       final raw = record.value(key);
       if (raw.length > 2000) {
         throw const FormatException(
@@ -120,6 +120,7 @@ class GdTextBuilder {
         courtAndCase(caseNumber: true);
         add('वाहन संख्या', 'vehicle_no');
         add('आवेदक', 'applicant_name');
+        add('विवरण', 'document_details');
       case DakCategory.other:
         final otherType = DakRecord.musannaSubjectType(value('subject'));
         if (otherType != null) {
@@ -128,14 +129,19 @@ class GdTextBuilder {
           parts.add('अन्य डाक');
           add('विषय', 'subject');
         }
-        add('न्यायालय', 'court_name');
+        courtAndCase(caseNumber: true);
+        add('आवेदक', 'applicant_name');
+        add('पता', 'address');
+        add('पक्षकार', 'parties');
+        add('अभियुक्त', 'accused_name');
         add('प्राप्तकर्ता', 'recipient_name');
+        add('विवरण', 'document_details');
     }
 
     // A generic work deadline is not a hearing date, including legacy records
     // whose category acquired an optional hearing-date field later.
     final date = value('next_date');
-    if (record.category.fieldKeys.contains('next_date') &&
+    if (record.activeFieldKeys.contains('next_date') &&
         DakRecord.validDate(date)) {
       parts.add(
         'तारीख पेशी ${date.substring(8, 10)}-${date.substring(5, 7)}-${date.substring(0, 4)}',

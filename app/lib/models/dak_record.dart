@@ -97,9 +97,37 @@ enum DakCategory {
       'sections',
       'vehicle_no',
       'applicant_name',
+      'document_details',
       'next_date',
     ],
     other => const ['subject', 'court_name', 'recipient_name', 'next_date'],
+  };
+
+  /// Same legacy category ID; expose only the logical keys relevant to an
+  /// explicitly recognised Musanna subject. Generic Other keeps its old form.
+  List<String> fieldsForSubject(String subject) {
+    if (this != other) return fieldKeys;
+    final type = DakRecord.musannaSubjectType(subject);
+    return switch (type) {
+      DakRecord.mobileApplicationType => const [
+        'subject', 'court_name', 'case_no', 'crime_no', 'sections',
+        'applicant_name', 'address', 'recipient_name', 'document_details', 'next_date',
+      ],
+      DakRecord.decisionType || DakRecord.progressType => const [
+        'subject', 'court_name', 'case_no', 'crime_no', 'sections',
+        'parties', 'accused_name', 'recipient_name', 'document_details', 'next_date',
+      ],
+      _ => fieldKeys,
+    };
+  }
+
+  /// Storage/AI registry may recognise more keys than a single display form.
+  /// Keep already stored data when a user changes a subject, but do not
+  /// extract or display inactive roles as new facts.
+  Set<String> get storageFieldKeys => {
+    ...fieldKeys,
+    if (this == other)
+      for (final type in DakRecord.musannaOtherTypes) ...fieldsForSubject(type),
   };
 
   Map<String, String> get defaultFields =>
@@ -160,6 +188,7 @@ class DakRecord {
     'surety_name': 'जमानतदार का नाम',
     'vehicle_no': 'वाहन संख्या',
     'subject': 'विषय',
+    'document_details': 'पत्र का अन्य विवरण',
   };
   static const maxInformationLength = 20000;
   static const maxSourceTextLength = 200000;
@@ -208,8 +237,12 @@ class DakRecord {
   /// suggest or extract them as current form fields.
   static const retired1734Fields = {'case_no', 'crime_no', 'sections'};
 
+  List<String> get activeFieldKeys =>
+      category.fieldsForSubject(fields['subject'] ?? '');
+
   String value(String key) =>
-      category == DakCategory.application1734 && retired1734Fields.contains(key)
+      (category == DakCategory.application1734 && retired1734Fields.contains(key)) ||
+          (category == DakCategory.other && !activeFieldKeys.contains(key))
           ? ''
           : fields[key] ?? '';
 
@@ -294,7 +327,8 @@ class DakRecord {
               isVehicleMusannaSubject(value('subject'))) &&
           value('subject').trim().isNotEmpty
       ? value('subject').trim()
-      : category.label;
+      : category == DakCategory.vehicleRelease
+        ? vehicleUnspecifiedType : category.label;
 
   static const personFieldKeys = <String>[
     'parties', 'applicant_name', 'accused_name', 'recipient_name',
@@ -376,7 +410,7 @@ class DakRecord {
         informationText.length > maxInformationLength ||
         sourceText.length > maxSourceTextLength ||
         serialNumber.length > 80 ||
-        fields.keys.any((key) => !category.fieldKeys.contains(key) &&
+        fields.keys.any((key) => !category.storageFieldKeys.contains(key) &&
             !(category == DakCategory.application1734 && retired1734Fields.contains(key))) ||
         fields.values.any((value) => value.length > 2000)) {
       throw const FormatException(

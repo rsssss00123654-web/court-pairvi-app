@@ -394,7 +394,7 @@ class DakIntakeRepository implements DakIntakeStore {
         }
         final normalizedFields = <String, String>{};
         for (final entry in candidate.fields.entries) {
-          if (!candidate.category.fieldKeys.contains(entry.key) ||
+          if (!candidate.category.fieldsForSubject(candidate.fields['subject'] ?? '').contains(entry.key) ||
               entry.value.length > 2000)
             continue;
           if (entry.key == 'next_date' && !DakRecord.validDate(entry.value))

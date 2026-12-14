@@ -93,7 +93,8 @@ class _DakSmartPreviewState extends State<DakSmartPreview> {
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   initiallyExpanded: _items.length == 1,
-                  title: Text(item.category.label),
+                  title: Text(DakRecord(receivedDate: '', category: item.category,
+                      fields: item.fields).letterTypeLabel),
                   subtitle: Text('${item.fields.length} कॉलम भरे'),
                   children: [
                     for (final entry in item.fields.entries)

@@ -319,6 +319,26 @@ class DakOcrParser {
     'vehicle number': 'vehicle_no',
     'विषय': 'subject',
     'subject': 'subject',
+    'पत्र का अन्य विवरण': 'document_details',
+    'वाहन विवरण': 'document_details',
+    'वाहन का विवरण': 'document_details',
+    'वस्तु विवरण': 'document_details',
+    'मोबाइल विवरण': 'document_details',
+    'मोबाइल का विवरण': 'document_details',
+    'मोबाइल संख्या': 'document_details',
+    'मोबाइल नंबर': 'document_details',
+    'imei': 'document_details',
+    'आदेश तिथि': 'document_details',
+    'आदेश दिनांक': 'document_details',
+    'फैसला तिथि': 'document_details',
+    'फैसला दिनांक': 'document_details',
+    'निर्णय दिनांक': 'document_details',
+    'निस्तारण': 'document_details',
+    'परिणाम': 'document_details',
+    'निर्णय': 'document_details',
+    'प्रगति विवरण': 'document_details',
+    'आख्या विवरण': 'document_details',
+    'अनुपालन विवरण': 'document_details',
   };
 
   static final _labelPattern = _buildLabelPattern(const {});
@@ -564,7 +584,7 @@ class DakOcrParser {
 
   static String? _normalize(String key, String raw) {
     final value = raw.trim();
-    final maxLength = const {'address','opponent_address','recipient_name','opponent_name'}.contains(key) ? 2000 : 500;
+    final maxLength = const {'address','opponent_address','recipient_name','opponent_name','document_details'}.contains(key) ? 2000 : 500;
     if (value.isEmpty ||
         value.length > maxLength ||
         const {
@@ -583,7 +603,7 @@ class DakOcrParser {
       );
       return date != null && DakRecord.validDate(date) ? date : null;
     }
-    if (key == 'crime_no' || key == 'case_no') {
+    if (key == 'crime_no' || key == 'case_no' || key == 'appeal_no') {
       final number = PrintedOcrParser.digits(value)
           .replaceAll(RegExp(r'\s+'), '');
       return RegExp(r'^\d{1,12}(?:/\d{2,4})?$').hasMatch(number)
@@ -655,6 +675,7 @@ class DakOcrParser {
     final allowed = requiresDocumentSplit
         ? <String>{}
         : chosen?.fieldKeys.toSet() ?? <String>{};
+    final detailFacts = <String, Map<String, String>>{};
     // Read explicit labels both in a column and in prose such as
     // "अपराध संख्या 25/2025, धारा 323,504 IPC, आवेदक राम". A comma is
     // only a separator when followed by another registered label, so comma-
@@ -675,6 +696,7 @@ class DakOcrParser {
       }
       if (headings.length == 1) {
         values['subject'] = headings;
+        allowed.addAll(chosen!.fieldsForSubject(headings.keys.single));
       } else if (headings.length > 1) {
         warnings.add('पत्र के अलग-अलग प्रकार मिले; मूल पत्र अलग करके जाँचें।');
         allowed.clear();
@@ -686,8 +708,17 @@ class DakOcrParser {
       if (key == 'subject' && chosen == DakCategory.vehicleRelease &&
           !DakRecord.isVehicleMusannaSubject(item.value)) continue;
       if ((item.label == 'प्रार्थी का पता' || item.label == 'आवेदक का पता') &&
-          chosen != DakCategory.application1734)
+          chosen != DakCategory.application1734 &&
+          !(chosen == DakCategory.other &&
+              values['subject']?.keys.singleOrNull == DakRecord.mobileApplicationType))
         continue;
+      if (key == 'document_details') {
+        final fact = _normalize(key, item.value);
+        if (fact != null) {
+          detailFacts.putIfAbsent(item.label, () => {})[fact] = item.evidence;
+        }
+        continue;
+      }
       final parsedValue = key == 'subject' &&
           (chosen == DakCategory.vehicleRelease || chosen == DakCategory.other)
           ? DakRecord.musannaSubjectType(item.value) ?? _normalize(key, item.value)
@@ -727,6 +758,23 @@ class DakOcrParser {
           (key != 'next_date' ||
               hasHearingDateRole(candidate.rawLine, expectedDate: value)))
         values.putIfAbsent(key, () => {})[value] = candidate.rawLine.trim();
+    }
+    if (detailFacts.isNotEmpty && allowed.contains('document_details')) {
+      final facts = <String>[], quotes = <String>[];
+      for (final entry in detailFacts.entries) {
+        if (entry.value.length != 1) {
+          warnings.add('${entry.key} के अलग-अलग मान मिले; मूल से जाँचें।');
+          continue;
+        }
+        facts.add('${entry.key}: ${entry.value.keys.single}');
+        quotes.add(entry.value.values.single);
+      }
+      final value = facts.join('\n');
+      if (value.isNotEmpty && value.length <= 2000) {
+        values['document_details'] = {value: quotes.join('\n')};
+      } else if (value.length > 2000) {
+        warnings.add('पत्र का विवरण लंबा है। मूल पाठ सुरक्षित है; स्वयं चुनें।');
+      }
     }
     final fields = <String, String>{};
     final evidence = <String, String>{};

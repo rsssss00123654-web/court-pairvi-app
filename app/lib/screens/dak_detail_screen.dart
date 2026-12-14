@@ -328,7 +328,7 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
                     label: const Text('इस सूचना से GD ड्राफ्ट'),
                   ),
                 ),
-                for (final key in record.category.fieldKeys)
+                for (final key in record.activeFieldKeys)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(DakRecord.fieldLabels[key]!),

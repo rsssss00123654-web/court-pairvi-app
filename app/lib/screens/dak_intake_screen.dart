@@ -1103,7 +1103,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                     }),
             ),
           for (final entry in draft.record.fields.entries.where(
-              (entry) => draft.record.category.fieldKeys.contains(entry.key)))
+              (entry) => draft.record.activeFieldKeys.contains(entry.key)))
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(

@@ -26,7 +26,7 @@ class _DakPersonEditorState extends State<DakPersonEditor> {
   }
   void _apply() {
     try {
-      Navigator.pop(context, DakPersonEdit.parse(widget.category, _text.text));
+      Navigator.pop(context, DakPersonEdit.parse(widget.category, _text.text, subject: widget.fields['subject'] ?? ''));
     } on FormatException catch (error) {
       setState(() => _error = error.message);
     }

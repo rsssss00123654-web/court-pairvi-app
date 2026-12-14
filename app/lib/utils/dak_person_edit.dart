@@ -3,9 +3,9 @@ import '../models/dak_record.dart';
 /// A labelled editor of existing role fields, not a new database column.
 /// Omitted roles keep their old values; empty labelled roles clear explicitly.
 class DakPersonEdit {
-  static List<String> keys(DakCategory category) => [
+  static List<String> keys(DakCategory category, {String subject = ''}) => [
     for (final key in DakRecord.personFieldKeys)
-      if (category.fieldKeys.contains(key)) key,
+      if (category.fieldsForSubject(subject).contains(key)) key,
   ];
 
   static String label(DakCategory category, String key) =>
@@ -14,15 +14,15 @@ class DakPersonEdit {
           : DakRecord.fieldLabels[key]!;
 
   static String format(DakCategory category, Map<String, String> fields) => [
-    for (final key in keys(category))
+    for (final key in keys(category, subject: fields['subject'] ?? ''))
       '${label(category, key)}: ${fields[key] ?? ''}',
   ].join('\n');
 
-  static Map<String, String> parse(DakCategory category, String text) {
+  static Map<String, String> parse(DakCategory category, String text, {String subject = ''}) {
     if (text.length > 24000) {
       throw const FormatException('नाम एवं पता बहुत लंबा है।');
     }
-    final labels = {for (final key in keys(category)) label(category, key): key};
+    final labels = {for (final key in keys(category, subject: subject)) label(category, key): key};
     final result = <String, String>{};
     String? current;
     for (final line in text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')) {

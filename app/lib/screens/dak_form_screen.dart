@@ -128,6 +128,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
   bool _committed = false, _choosingText = false, _leaving = false;
   String _progress = '';
   int _categoryRevision = 0;
+  String? _subjectType;
+  List<String> get _activeFields => _category.fieldsForSubject(_fields['subject']!.text);
 
   @override
   void initState() {
@@ -146,12 +148,17 @@ class _DakFormScreenState extends State<DakFormScreen> {
     _deadline.text = record != null && record.value('next_date').isEmpty
         ? record.effectiveDueDate
         : '';
+    _subjectType = DakRecord.musannaSubjectType(_fields['subject']!.text);
+    _fields['subject']!.addListener(() {
+      final next = DakRecord.musannaSubjectType(_fields['subject']!.text);
+      if (mounted && next != _subjectType) setState(() => _subjectType = next);
+    });
     _deadline.addListener(_changed);
     for (final controller in _fields.values) {
       controller.addListener(_changed);
     }
     _fields['next_date']!.addListener(() {
-      if (_category.fieldKeys.contains('next_date') &&
+      if (_activeFields.contains('next_date') &&
           _fields['next_date']!.text.isNotEmpty) {
         _deadline.clear();
       }
@@ -288,10 +295,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   Future<void> _categoryChanged(DakCategory value) async {
     if (value == _category) return;
-    final removed = _category.fieldKeys.where(
+    final removed = _activeFields.where(
       (key) =>
           key != 'next_date' &&
-          !value.fieldKeys.contains(key) &&
+          !value.fieldsForSubject(_fields['subject']!.text).contains(key) &&
           _fields[key]!.text.trim().isNotEmpty,
     );
     if (removed.isNotEmpty &&
@@ -306,7 +313,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       return;
     }
     if (!mounted) return;
-    if (_category.fieldKeys.contains('next_date') &&
+    if (_activeFields.contains('next_date') &&
         !value.fieldKeys.contains('next_date')) {
       final date = _fields['next_date']!.text;
       if (date.isNotEmpty) {
@@ -394,7 +401,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _suggestCourt() async {
-    if (_busy || !_category.fieldKeys.contains('court_name')) return;
+    if (_busy || !_activeFields.contains('court_name')) return;
     try {
       final courts = await DakRepository.instance.courtSuggestions();
       if (!mounted) return;
@@ -414,7 +421,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           ],
         ),
       );
-      if (!mounted || chosen == null || !_category.fieldKeys.contains('court_name')) return;
+      if (!mounted || chosen == null || !_activeFields.contains('court_name')) return;
       final old = _fields['court_name']!.text;
       if (old.trim().isNotEmpty && old.trim() != chosen &&
           DakLearning.validCourtPair(old, chosen)) {
@@ -432,7 +439,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           }
         }
       }
-      if (mounted && _category.fieldKeys.contains('court_name')) _fields['court_name']!.text = chosen;
+      if (mounted && _activeFields.contains('court_name')) _fields['court_name']!.text = chosen;
     } catch (_) {
       if (mounted) dakMessage(context, 'न्यायालय के सुझाव नहीं मिले। स्वयं लिख सकते हैं।');
     }
@@ -442,7 +449,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   /// Never copy unrelated persons or alter the main case.
   Future<void> _suggestLinkedField(String key) async {
     final id = _caseId;
-    if (_busy || id == null || !_category.fieldKeys.contains(key)) return;
+    if (_busy || id == null || !_activeFields.contains(key)) return;
     final category = _category;
     try {
       final db = DatabaseHelper.instance;
@@ -1183,9 +1190,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
     String sourceText = '',
     OcrPagePreview? preview,
   }) async {
+    final subject = values['subject'] ?? (_category == category ? _fields['subject']!.text : '');
     final proposed = {
       for (final entry in values.entries)
-        if (category.fieldKeys.contains(entry.key)) entry.key: entry.value,
+        if (category.fieldsForSubject(subject).contains(entry.key)) entry.key: entry.value,
     };
     // Accepting a hearing date clears the common deadline. Show both kinds
     // of existing dates and require an explicit choice before replacing one.
@@ -1220,7 +1228,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     'केवल सही जानकारी चुनें। यह अभी फॉर्म में भरेगी; सुरक्षित करने से पहले बदल सकते हैं।',
                   ),
                   if (sourceText.isNotEmpty || preview != null)
-                    DakSourceSelection(category: category, text: sourceText,
+                    DakSourceSelection(category: category, subject: subject, text: sourceText,
                       learningStore: widget.learningStore,
                       preview: preview, onAssign: (key, value) async {
                         update(() { proposed[key] = value; selected.add(key); });
@@ -1301,7 +1309,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       ocrMode: ocrMode, ocrEvidence: ocrEvidence,
       sendInitialInstruction: ocrEvidence != null,
       currentValues: {
-        for (final key in _category.fieldKeys) key: _fields[key]!.text,
+        for (final key in _activeFields) key: _fields[key]!.text,
         'dak_category': _category.name,
       },
       allowedFields: {...DakRecord.fieldLabels.keys, 'dak_category'},
@@ -1464,7 +1472,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
           original != null && original.category == DakCategory.application1734)
         for (final key in DakRecord.retired1734Fields)
           if (original.fields.containsKey(key)) key: original.fields[key]!,
-      for (final key in _category.fieldKeys)
+      if (_category == DakCategory.other &&
+          (original?.category == DakCategory.other || original == null))
+        for (final key in _category.storageFieldKeys)
+          if (!_activeFields.contains(key) && _fields[key]!.text.trim().isNotEmpty)
+            key: _fields[key]!.text.trim(),
+      for (final key in _activeFields)
         if (_fields[key]!.text.trim().isNotEmpty)
           key: _fields[key]!.text.trim(),
     };
@@ -1476,7 +1489,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       status: _status,
       fields: values,
       dueDate:
-          _category.fieldKeys.contains('next_date') &&
+          _activeFields.contains('next_date') &&
               _fields['next_date']!.text.trim().isNotEmpty
           ? _fields['next_date']!.text.trim()
           : _deadline.text.trim(),
@@ -1653,16 +1666,16 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   MaterialPageRoute(builder: (_) => const CloudOcrSettingsScreen())),
                   icon: const Icon(Icons.settings_outlined), label: const Text('OCR मॉडल / सेटिंग')),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
-                DakSourceSelection(category: _category, text: widget.originalSourceText,
+                DakSourceSelection(category: _category, subject: _fields['subject']!.text, text: widget.originalSourceText,
                    learningStore: widget.learningStore,
                   onAssign: (key, value) async {
-                    if (_busy || !_category.fieldKeys.contains(key)) return false;
+                    if (_busy || !_activeFields.contains(key)) return false;
                     final old = key == 'next_date' && _fields[key]!.text.isEmpty
                         ? _deadline.text : _fields[key]!.text;
                     if (old.isNotEmpty && old != value &&
                         !await confirmDakAction(context, title: 'पुराना मान बदलें?',
                           message: 'पहले: $old\nनया: $value', action: 'बदलें')) return false;
-                    if (!mounted || !_category.fieldKeys.contains(key)) return false;
+                    if (!mounted || !_activeFields.contains(key)) return false;
                     _fields[key]!.text = value;
                     return true;
                   }),
@@ -1791,8 +1804,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
                 _letterTypeChoices(),
               for (final key in _commonFieldOrder) _smartField(key),
               _personFields(),
-              if (_category.fieldKeys.contains('next_date')) _smartField('next_date'),
-              if (!_category.fieldKeys.contains('next_date'))
+              if (_activeFields.contains('next_date')) _smartField('next_date'),
+              if (!_activeFields.contains('next_date'))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _dateField(
@@ -1801,7 +1814,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     fieldKey: 'next_date',
                   ),
                 ),
-              if (_category.fieldKeys.contains('next_date') &&
+              if (_activeFields.contains('next_date') &&
                   _fields['next_date']!.text.isEmpty &&
                   _deadline.text.isNotEmpty) ...[
                 _dateField('deadline', label: 'पहले सुरक्षित काम की नियत तिथि'),
@@ -2042,7 +2055,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
       context: context,
       builder: (_) => DakPersonEditor(
         category: category,
-        fields: {for (final key in DakPersonEdit.keys(category)) key: _fields[key]!.text},
+        fields: {
+          'subject': _fields['subject']!.text,
+          for (final key in DakPersonEdit.keys(category, subject: _fields['subject']!.text))
+            key: _fields[key]!.text,
+        },
       ),
     );
     if (!mounted || _busy || result == null || category != _category) return;
@@ -2053,7 +2070,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Widget _personFields() {
-    final keys = DakPersonEdit.keys(_category);
+    final keys = DakPersonEdit.keys(_category, subject: _fields['subject']!.text);
     if (keys.isEmpty) return const SizedBox.shrink();
     if (keys.length == 1) {
       return Column(
@@ -2077,7 +2094,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
                 final value = DakRecord(
                   receivedDate: _receivedDate,
                   category: _category,
-                  fields: {for (final key in keys) key: _fields[key]!.text},
+                  fields: {
+                    'subject': _fields['subject']!.text,
+                    for (final key in keys) key: _fields[key]!.text,
+                  },
                 ).personDetails;
                 return Text(value.isEmpty ? 'नाम एवं पता अभी दर्ज नहीं है।' : value);
               },
@@ -2124,8 +2144,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   List<String> get _commonFieldOrder => [
     for (final key in const ['subject','court_name','case_no','crime_no','sections'])
-      if (_category.fieldKeys.contains(key)) key,
-    for (final key in _category.fieldKeys)
+      if (_activeFields.contains(key)) key,
+    for (final key in _activeFields)
       if (!DakRecord.personFieldKeys.contains(key) &&
           !const ['subject','court_name','case_no','crime_no','sections','next_date'].contains(key))
         key,
@@ -2158,19 +2178,19 @@ class _DakFormScreenState extends State<DakFormScreen> {
                           maxLength:
                               key.contains('address') ||
                                   key == 'opponent_name' ||
-                                  key == 'recipient_name'
+                                  key == 'recipient_name' || key == 'document_details'
                               ? 2000
                               : 500,
                           minLines:
                               key.contains('address') ||
                                   key == 'opponent_name' ||
-                                  key == 'recipient_name'
+                                  key == 'recipient_name' || key == 'document_details'
                               ? 2
                               : 1,
                           maxLines:
                               key.contains('address') ||
                                   key == 'opponent_name' ||
-                                  key == 'recipient_name'
+                                  key == 'recipient_name' || key == 'document_details'
                               ? 6
                               : 2,
                           validator: (value) => (value?.length ?? 0) > 2000

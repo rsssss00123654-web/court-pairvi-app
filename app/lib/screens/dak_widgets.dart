@@ -195,7 +195,7 @@ class DakRecordTile extends StatelessWidget {
               Text(secondary.join(' • ')),
             if (record.personDetails.isNotEmpty)
               Text('नाम एवं पता:\n${record.personDetails}'),
-            for (final key in record.category.fieldKeys)
+            for (final key in record.activeFieldKeys)
               if (!const ['court_name', 'crime_no', 'case_no', 'next_date', 'subject'].contains(key) &&
                   !DakRecord.personFieldKeys.contains(key) && record.value(key).trim().isNotEmpty)
                 Text('${DakRecord.fieldLabels[key]}: ${record.value(key)}'),
