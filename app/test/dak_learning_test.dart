@@ -16,6 +16,20 @@ class _UnavailableLearningStore implements SecureValueStore {
 }
 
 void main() {
+  test('generic role labels may be remembered but actual names may not', () {
+    final learning = DakLearning.empty.add(
+      DakCategory.application1734, 'प्रतिवादीगण के नाम', 'opponent_name');
+    expect(DakLearning.decode(learning.encode()).forCategory(DakCategory.application1734),
+      {'प्रतिवादीगण के नाम': 'opponent_name'});
+    expect(() => learning.add(DakCategory.application1734,
+      'प्रतिवादीगण के नाम', 'applicant_name'), throwsFormatException);
+    expect(() => learning.add(DakCategory.application1734,
+      'परीक्षण व्यक्ति का नाम', 'opponent_name'), throwsFormatException);
+    expect(() => learning.add(DakCategory.application1734,
+      'अपराध क्रमांक', 'crime_no'), throwsFormatException);
+  });
+
+
   test('saved confirmed rules are loaded via the injected storage boundary', () async {
     final store = TestDakLearningStore();
     final original = DakLearning.empty.add(

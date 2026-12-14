@@ -24,8 +24,12 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
     _load();
   }
   Future<void> _load() async {
-    final value = await DakLearning.load();
-    if (mounted) setState(() { _rules = value; _busy = false; });
+    try {
+      final value = await DakLearning.load(requireAvailable: true);
+      if (mounted) setState(() { _rules = value; _busy = false; });
+    } catch (_) {
+      if (mounted) dakMessage(context, 'सीखे नियम नहीं पढ़े जा सके। वापस जाकर पुनः खोलें।');
+    }
   }
   @override
   void dispose() { _label.dispose(); super.dispose(); }
@@ -58,7 +62,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
   });
   @override
   Widget build(BuildContext context) {
-    final fields = _category.fieldKeys.where(DakLearning.allowedFields.contains).toList();
+    final fields = _category.storageFieldKeys.where(DakLearning.allowedFields.contains).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('OCR के सीखे लेबल')),
       body: ListView(padding: const EdgeInsets.all(16), children: [

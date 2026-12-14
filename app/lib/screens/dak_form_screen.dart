@@ -31,7 +31,8 @@ import '../utils/dak_court_match.dart';
 import '../utils/dak_identity.dart';
 import '../models/dak_intake.dart';
 import 'dak_learning_screen.dart';
-import '../utils/gd_text_builder.dart';
+import '../utils/gd_sentence_templates.dart';
+import 'gd_sentence_template_editor.dart';
 import '../utils/notification_helper.dart';
 import '../utils/ocr_helper.dart';
 import '../utils/pdf_ocr_document.dart';
@@ -1585,7 +1586,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
     if (_busy || _committed || _choosingText) return;
     setState(() => _busy = true);
     try {
-      final text = GdTextBuilder.fromFields(_draftRecord());
+      final text = await GdSentenceTemplates.prepare(_draftRecord(), store: widget.learningStore);
+      if (!mounted) return;
       if (text.isEmpty) {
         dakMessage(context, 'सूचना तैयार करने के लिए डाक की जानकारी भरें।');
         return;
@@ -1923,6 +1925,18 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   icon: const Icon(Icons.article_outlined),
                   label: const Text('फ़ील्ड से तैयार करें'),
                 ),
+              ),
+              TextButton.icon(
+                key: const ValueKey('dak-gd-template'),
+                onPressed: _busy ? null : () async {
+                  final saved = await showDialog<bool>(context: context,
+                    builder: (_) => GdSentenceTemplateEditor(record: _draftRecord(),
+                      store: widget.learningStore));
+                  if (mounted && saved == true)
+                    dakMessage(context, 'इस पत्र प्रकार का वाक्य सुरक्षित हुआ। फ़ील्ड से तैयार करें चुनें।');
+                },
+                icon: const Icon(Icons.edit_note),
+                label: const Text('इस पत्र का GD वाक्य बदलें'),
               ),
               const Text(
                 'फ़ील्ड या श्रेणी बदलने से लिखी हुई सूचना अपने आप नहीं बदलेगी। तैयार पाठ को मूल पत्र से मिलाकर संपादित कर सकते हैं।',

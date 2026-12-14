@@ -1,0 +1,31 @@
+import 'package:flutter_test/flutter_test.dart';
+import '../lib/models/dak_record.dart';
+import '../lib/utils/gd_sentence_templates.dart';
+import 'support/dak_learning_store.dart';
+
+void main() {
+  const record = DakRecord(receivedDate: '2026-12-14',
+    category: DakCategory.application1734,
+    fields: {'applicant_name': 'परीक्षण', 'next_date': '2026-12-25'});
+  test('templates omit missing fields and preserve true date only', () {
+    final text = GdSentenceTemplates.render(record,
+      '{letter_type}\nन्यायालय {court_name}\nप्रार्थी {applicant_name}\nपेशी {next_date}');
+    expect(text, contains('परीक्षण'));
+    expect(text, contains('25-12-2026'));
+    expect(text, isNot(contains('न्यायालय')));
+    expect(() => GdSentenceTemplates.render(record, 'अपराध {crime_no}'), throwsFormatException);
+  });
+
+  test('saved templates stay scoped to exact letter type and reset safely', () async {
+    final store = TestDakLearningStore();
+    const text = '{letter_type}\n{applicant_name}';
+    await GdSentenceTemplates.save(record, text, store: store);
+    expect(await GdSentenceTemplates.load(record, store: store), text);
+    expect(await GdSentenceTemplates.prepare(record, store: store), contains('परीक्षण'));
+    const vehicle = DakRecord(receivedDate: '2026-12-14',
+      category: DakCategory.vehicleRelease, fields: {'subject': DakRecord.vehicleApplicationType});
+    expect(await GdSentenceTemplates.load(vehicle, store: store), isNull);
+    await GdSentenceTemplates.save(record, null, store: store);
+    expect(await GdSentenceTemplates.load(record, store: store), isNull);
+  });
+}
