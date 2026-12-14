@@ -330,6 +330,12 @@ class DakRepository {
     return rows.map((row) => row['name'] as String).toList();
   }
 
+  Future<List<String>> priorRoleSuggestions(DakRecord record, String key) async {
+    if (record.caseId == null) return const [];
+    final records = await list(category: record.category, caseId: record.caseId, limit: 100);
+    return DakIdentity.priorRoleValues(record, key, records);
+  }
+
   Future<DakRecord?> get(int id) async {
     final db = await DatabaseHelper.instance.database;
     final rows = await db.query(

@@ -455,7 +455,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       final db = DatabaseHelper.instance;
       final item = await db.getCaseById(id);
       if (!mounted || _caseId != id || _category != category) return;
-      if (item == null || item.archivedAtUtc != null) {
+      if (item == null || item.archivedAtUtc != null || item.deletedAtUtc != null) {
         dakMessage(context, 'जुड़ा सक्रिय मुकदमा उपलब्ध नहीं है।');
         return;
       }
@@ -494,9 +494,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
             }
           }
           break;
-        default: return;
+        default: break;
       }
-      if (!mounted || _caseId != id || _category != category) return;
+      if (DakRecord.personFieldKeys.contains(key)) {
+        values.addAll(await DakRepository.instance.priorRoleSuggestions(_draftRecord(), key));
+      }
+      if (!mounted || _caseId != id || _category != category ||
+          !_activeFields.contains(key)) return;
       final options = values.where((v) => v.trim().isNotEmpty && v.length <= 2000).toList();
       if (options.isEmpty) {
         dakMessage(context,'जुड़े मुकदमे में इस जानकारी का स्पष्ट सुझाव नहीं है। मूल से स्वयं भरें।');
@@ -516,16 +520,90 @@ class _DakFormScreenState extends State<DakFormScreen> {
       if (old.isNotEmpty && old != selected &&
           !await confirmDakAction(context,title:'मौजूदा मान बदलें?',
             message:'पहले: $old\nसुझाव: $selected',action:'बदलें')) return;
-      if (mounted && _caseId == id && _category == category) _fields[key]!.text = selected;
+      if (mounted && _caseId == id && _category == category &&
+          _activeFields.contains(key)) _fields[key]!.text = selected;
     } catch (_) {
       if(mounted) dakMessage(context,'मुकदमे के सुझाव नहीं मिले। डाक स्वयं भर सकते हैं।');
     }
   }
 
   bool _canSuggestLinked(String key) => _caseId != null &&
+    _activeFields.contains(key) &&
     (const {'case_no','crime_no','sections','parties','accused_name'}.contains(key) ||
-      _category == DakCategory.witnessSummons &&
-      const {'recipient_name','father_name','address'}.contains(key));
+      DakRecord.personFieldKeys.contains(key));
+
+  Future<void> _fillFromCase() async {
+    if (_busy || _committed || _category == DakCategory.application1734) return;
+    final current = _draftRecord();
+    setState(() => _busy = true);
+    try {
+      final db = DatabaseHelper.instance;
+      CaseModel? item;
+      if (current.caseId != null) {
+        item = await db.getCaseById(current.caseId!);
+      } else {
+        if (current.value('crime_no').isEmpty && current.value('case_no').isEmpty) {
+          dakMessage(context, 'पहले मुकदमा/अपराध संख्या भरें या मुकदमा लिंक करें।');
+          return;
+        }
+        item = DakIdentity.uniqueCase(current,
+          await db.getFilteredCases(smartSearch: true));
+      }
+      if (!mounted) return;
+      if (item == null || item.id == null ||
+          item.archivedAtUtc != null || item.deletedAtUtc != null) {
+        dakMessage(context, 'एक स्पष्ट सक्रिय मुकदमा नहीं मिला। मुकदमा चुनकर लिंक करें।');
+        return;
+      }
+      final matched = item;
+      final values = DakIdentity.linkedFill(current.copyWith(caseId: matched.id), matched);
+      if (values.isEmpty) {
+        dakMessage(context, 'सुरक्षित रूप से भरने योग्य खाली कॉलम नहीं मिले। मूल जानकारी जाँचें।');
+        return;
+      }
+      final selected = await showDialog<Set<String>>(context: context,
+        builder: (ctx) {
+          final chosen = values.keys.toSet();
+          return StatefulBuilder(builder: (ctx, update) => AlertDialog(
+            scrollable: true,
+            title: const Text('पुराने मुकदमे से खाली कॉलम भरें'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('${matched.mukadmaNo} • ${matched.courtName} • थाना ${matched.thana}'),
+              const Text('केवल चुने हुए खाली कॉलम भरेंगे; नई पेशी और नाम नहीं बदलेंगे।'),
+              for (final entry in values.entries)
+                CheckboxListTile(contentPadding: EdgeInsets.zero,
+                  value: chosen.contains(entry.key),
+                  title: Text(DakRecord.fieldLabels[entry.key]!),
+                  subtitle: Text(entry.value),
+                  onChanged: (yes) => update(() {
+                    if (yes == true) { chosen.add(entry.key); }
+                    else { chosen.remove(entry.key); }
+                  })),
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+              FilledButton(onPressed: chosen.isEmpty ? null : () => Navigator.pop(ctx, chosen),
+                child: const Text('लिंक करें और भरें')),
+            ],
+          ));
+        });
+      if (!mounted || selected == null || _category != current.category ||
+          _caseId != current.caseId) return;
+      setState(() {
+        _caseId = matched.id;
+        _caseLabel = '${matched.mukadmaNo} • ${matched.parties}';
+        _dirty = true;
+      });
+      for (final key in selected) {
+        if (_activeFields.contains(key) && _fields[key]!.text.trim().isEmpty)
+          _fields[key]!.text = values[key]!;
+      }
+    } catch (_) {
+      if (mounted) dakMessage(context, 'मुकदमे का मिलान पूरा नहीं हुआ। स्वयं भर सकते हैं।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _pickCase() async {
     final result = await Navigator.of(context).push<CaseModel>(
@@ -1889,6 +1967,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     icon: const Icon(Icons.link),
                     label: const Text('मुकदमा लिंक करें'),
                   ),
+                  if (_category != DakCategory.application1734)
+                    OutlinedButton.icon(
+                      key: const ValueKey('dak-fill-linked-case'),
+                      onPressed: _busy ? null : _fillFromCase,
+                      icon: const Icon(Icons.auto_awesome_outlined),
+                      label: const Text('मुकदमे से खाली कॉलम भरें'),
+                    ),
                   if (_caseId != null)
                     TextButton(
                       onPressed: _busy

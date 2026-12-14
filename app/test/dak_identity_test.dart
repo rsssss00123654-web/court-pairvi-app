@@ -15,6 +15,36 @@ CaseModel item({String station='जैदपुर', int year=2026, String court
     sections:'',parties:'',courtName:court,caseStage:'',nextDate:'',fileCategory:'');
 
 void main() {
+  test('unique matching never chooses between two plausible cases', () {
+    final a = item();
+    expect(DakIdentity.uniqueCase(letter(), [a]), a);
+    expect(DakIdentity.uniqueCase(letter(), [a, item()]), isNull);
+  });
+
+  test('bulk fill preserves dates and never assigns a person role or 173(4) fields', () {
+    final dak = letter().copyWith(caseId: 1);
+    final fill = DakIdentity.linkedFill(dak, item());
+    expect(fill['case_no'], '12/2026');
+    expect(fill.containsKey('crime_no'), isFalse);
+    expect(fill.containsKey('next_date'), isFalse);
+    expect(fill.containsKey('recipient_name'), isFalse);
+    expect(DakIdentity.linkedFill(dak, item(station: 'कोतवाली')), isEmpty);
+    expect(DakIdentity.linkedFill(
+      const DakRecord(receivedDate: '2026-12-13', category: DakCategory.application1734,
+        caseId: 1), item()), isEmpty);
+  });
+
+  test('prior witness address is only offered for same case and named person', () {
+    final current = letter().copyWith(caseId: 1);
+    final prior = current.copyWith(fields: {...current.fields, 'address': 'ग्राम अ'});
+    final other = letter(witness: 'मोहन').copyWith(caseId: 1,
+      fields: {...letter(witness: 'मोहन').fields, 'address': 'ग्राम ब'});
+    final wrongCase = prior.copyWith(caseId: 2);
+    expect(DakIdentity.priorRoleValues(current, 'address', [prior, other, wrongCase]),
+      ['ग्राम अ']);
+    expect(DakIdentity.priorRoleValues(letter(), 'address', [prior]), isEmpty);
+  });
+
   test('candidate case must have reliable corroboration and no conflict', () {
     expect(DakIdentity.caseScore(letter(), item()), greaterThan(0));
     expect(DakIdentity.caseScore(letter(), item(station:'कोतवाली')), 0);
