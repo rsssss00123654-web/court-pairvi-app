@@ -39,7 +39,7 @@ class _UnifiedOcrSettingsCardState extends State<UnifiedOcrSettingsCard> {
     padding: const EdgeInsets.all(12),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('दस्तावेज़ कैसे पढ़ें?', style: Theme.of(context).textTheme.titleMedium),
-      const Text('यह चयन केस, डाक और साझा AI फोटो/PDF पहचान में लागू है।'),
+      const Text('एक विकल्प चुनें। पहली बार मोड सुरक्षित करने के बाद केस, डाक और साझा AI फोटो/PDF पहचान में यही लागू होगा।'),
       for (final mode in UnifiedOcrMode.values)
         ListTile(
           key: ValueKey('unified-ocr-' + mode.name),

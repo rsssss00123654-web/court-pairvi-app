@@ -164,7 +164,18 @@ class OcrAiEvidence {
     final cases = <PairviAiCase>[];
     for (final item in plan.cases) {
       final fields = <PairviAiValue>[];
-      var unsafeIdentity = false;
+      final sourcePages = item.fields.map((v) => v.page).toSet()
+        ..addAll(item.people.map((p) => p.name.page));
+      final relevant = [
+        for (final number in sourcePages)
+          if (number > 0) number
+          else if (!withAttachments && _pages.length == 1) _pages.single.number,
+      ];
+      bool identityKey(String key) => key == 'dak_category' ||
+          (form != PairviAiForm.dak && PairviAiRegistry.identityFields.contains(key));
+      var unsafeIdentity = relevant.any((number) =>
+        (_pages.where((p) => p.number == number).firstOrNull?.conflicts.any(identityKey) ?? false) ||
+        (variants[number]?.entries.any((e) => identityKey(e.key) && e.value.length > 1) ?? false));
       for (final v in item.fields) {
         final p = source(v.page);
         final n = v.page > 0 ? v.page : p?.number;

@@ -94,6 +94,8 @@ class _AiTurn {
   final opened = <int>{};
   PairviAiPolicy? executionPolicy;
   OcrAiEvidence? evidence;
+  bool modeLoaded = false;
+  UnifiedOcrMode? selectedOcrMode;
   bool? usedCloud;
   bool get cloud => usedCloud ?? request.cloud;
   PairviFusionResult? fusion;
@@ -802,12 +804,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       hasHistory: history.isNotEmpty, needsReasoning: needsReasoning,
       explicitAi: _explicitAiReview || _nextPolicy != null,
     );
-    final ocrMode = !navigation && !blankDraft &&
-        (_documents.isNotEmpty || (_turns.isEmpty && widget.initialOcrEvidence != null))
-      ? (_turns.isEmpty ? widget.initialOcrMode : null) ??
-        await UnifiedOcrSettings.readSelected(store: widget.settingsStore)
-      : null;
-    if (!mounted || _disabled) return;
+    final sameInitialSources = _turns.isEmpty &&
+        _documents.length == widget.initialAttachments.length &&
+        List.generate(_documents.length, (i) => identical(_documents[i], widget.initialAttachments[i]))
+            .every((same) => same);
     final request = _AiRequest(
       instruction: instruction,
       cloud: cloud,
@@ -816,8 +816,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       history: history,
       localPlan: cloud ? null : local,
       policy: _nextPolicy,
-      ocrMode: ocrMode,
-      ocrEvidence: _turns.isEmpty ? widget.initialOcrEvidence : null,
+      ocrMode: sameInitialSources ? widget.initialOcrMode : null,
+      ocrEvidence: sameInitialSources ? widget.initialOcrEvidence : null,
     );
     final turn = _AiTurn(_nextId++, request);
     setState(() {
@@ -848,6 +848,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       turn.fusion = null;
       turn.sourceResults = const [];
       turn.providerNotes = const [];
+      turn.usedCloud = null;
       turn.recheck = null;
     });
     bool current() =>
@@ -857,7 +858,14 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       await widget.onDakRequest?.call(request.instruction, request.attachments);
       if (!current()) return;
       PairviAiPlan? plan;
-      final ocrMode = request.ocrMode;
+      if (!turn.modeLoaded && request.cloud &&
+          (request.attachments.isNotEmpty || request.ocrEvidence != null)) {
+        turn.selectedOcrMode = request.ocrMode ??
+            await UnifiedOcrSettings.readSelected(store: widget.settingsStore);
+        turn.modeLoaded = true;
+      }
+      if (!current()) return;
+      final ocrMode = turn.selectedOcrMode;
       var evidence = turn.evidence ?? request.ocrEvidence;
       if (ocrMode != null && request.cloud && cachedDakPlan == null) {
         if (evidence == null && request.attachments.isNotEmpty) {
@@ -1773,7 +1781,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           Row(
             children: [
               Icon(
-                turn.request.cloud
+                turn.cloud
                     ? Icons.auto_awesome_outlined
                     : Icons.phone_android,
                 size: 18,
