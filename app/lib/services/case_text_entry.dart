@@ -94,6 +94,7 @@ class CaseTextEntry {
     final remarkLines = <String>{};
     _PersonText? person;
     bool personScope = false;
+    bool personTable = false;
 
     void add(String key, String raw, String source) {
       if (_missing(raw)) return;
@@ -138,7 +139,7 @@ class CaseTextEntry {
       }
     }
 
-    void newCaseScope() { person = null; personScope = false; }
+    void newCaseScope() { person = null; personScope = false; personTable = false; }
 
     void consume(String key, String raw, String source) {
       final value = _clean(raw);
@@ -239,8 +240,8 @@ class CaseTextEntry {
     for (final original in input.split(RegExp(r'\r?\n'))) {
       final line = _clean(original);
       if (line.isEmpty) continue;
-      if (RegExp(r'^(?:साक्षी|गवाह)\s*(?:का|के)?\s*विवरण\s*[:：]?$').hasMatch(line)) {
-        person = null; personScope = true; continue;
+      if (RegExp(r'^(?:साक्षी|गवाह|अभियुक्त)\s*(?:का|के)?\s*विवरण\s*[:：]?$').hasMatch(line)) {
+        person = null; personScope = true; personTable = true; continue;
       }
       if (line.contains('|')) {
         final cells = line.split('|').map(_clean).toList();
@@ -249,7 +250,14 @@ class CaseTextEntry {
         if (cells.length == 2) {
           final label = cells.first.toLowerCase().replaceFirst(RegExp(r'[:：]$'),'').trim();
           final key = _aliases[label];
-          if (key != null) consume(key,cells.last,original);
+          if (key != null) {
+            final scoped = personTable || key == 'witness';
+            consume(key,cells.last,original);
+            if (key == 'accused' || key == 'witness') {
+              personTable = scoped;
+              personScope = scoped;
+            }
+          }
         }
         continue;
       }

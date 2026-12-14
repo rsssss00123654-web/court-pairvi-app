@@ -71,6 +71,37 @@ String value(WidgetTester tester, String id) =>
     tester.widget<TextFormField>(field(id)).controller!.text;
 
 void main() {
+
+  testWidgets('pasted text changes the form only after review', (tester) async {
+    await pumpForm(tester, CaseFormScreen(readAccess: access()), scale: 1.0);
+    final box = find.byKey(const ValueKey('case-text-input'));
+    const sample = 'मुकदमा संख्या: 812/2020\nअपराध संख्या: 52/2019\nधारा: 323 IPC\n'
+      'थाना: उदाहरण प्रथम\nसाक्षी का नाम: नमूना गवाह\nपिता का नाम: नमूना पिता';
+    await tap(tester, field('text.fill'));
+    await tester.enterText(box,sample);
+    await tester.tap(find.byKey(const ValueKey('case-text-parse')));
+    await tester.pumpAndSettle();
+    expect(find.text('टेक्स्ट से मिली जानकारी जाँचें'), findsOneWidget);
+    await tester.tap(find.text('रद्द'));
+    await tester.pumpAndSettle();
+    expect(value(tester,'case_no'),'');
+    await tap(tester, field('text.fill'));
+    await tester.enterText(box,sample);
+    await tester.tap(find.byKey(const ValueKey('case-text-parse')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('फॉर्म में भरें'));
+    await tester.pumpAndSettle();
+    expect(value(tester,'case_no'),'812/2020');
+    expect(value(tester,'crime_no'),'52');
+    expect(value(tester,'year'),'2019');
+    expect(value(tester,'thana'),'उदाहरण प्रथम');
+    await tap(tester,section(people));
+    expect(tester.widget<TextField>(field('witness.0.name')).controller!.text,contains('नमूना गवाह'));
+    expect(tester.widget<TextField>(field('witness.0.name')).controller!.text,contains('नमूना पिता'));
+    expect(tester.widget<TextField>(field('witness.0.phone')).controller!.text,isEmpty);
+    expect(field('witness.1.name'),findsNothing);
+  });
+
   testWidgets('CNR registration date fills the existing cognizance field only after review', (tester) async {
     const cnr = 'UPXX010012342026';
     final imported = CnrCaseImport.parse('''

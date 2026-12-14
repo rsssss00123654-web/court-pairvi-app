@@ -1172,8 +1172,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       final pno = person.value('pno');
       return details.combined(LegalAliasParser.withPno(person.name.value, pno.isEmpty ? null : pno));
     }
+    final existingNames = <String>{
+      for (final a in _accusedDrafts)
+        if (a.nameCtrl.text.trim().isNotEmpty) 'accused|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(a.nameCtrl.text)))}',
+      for (final w in _witnessDrafts)
+        if (w.nameCtrl.text.trim().isNotEmpty) 'witness|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(w.nameCtrl.text)))}',
+    };
     final people = selection.selected.people.where((person) =>
         (person.kind == 'accused' || person.kind == 'witness') &&
+        (!fromText || existingNames.add('${person.kind}|${_ocrNameKey(person.name.value)}')) &&
         identities.add('${person.kind}|${_ocrNameKey(personIdentity(person))}')).toList();
     if (fields.isEmpty && people.isEmpty) {
       if (selection.selected.fields.isNotEmpty || selection.selected.people.isNotEmpty) {
@@ -1193,7 +1200,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}')),
           for (final person in people) Text('${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}'),
           if (fields.length != selection.selected.fields.length || people.length != selection.selected.people.length)
-            const Text('संरक्षित फ़ील्ड / समान पूरी पहचान / अमान्य मान छोड़े गए हैं।'),
+            Text(fromText ? 'संरक्षित फ़ील्ड, समान नाम या अमान्य मान छोड़े गए हैं। समान नाम वाले अलग व्यक्ति को स्वयं जाँचकर जोड़ें।' : 'संरक्षित फ़ील्ड / समान पूरी पहचान / अमान्य मान छोड़े गए हैं।'),
         ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
