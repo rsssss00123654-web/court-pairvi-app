@@ -62,7 +62,7 @@ class DakOcrParser {
         lineEnd < 0 ? text.length : lineEnd,
       );
       if (!RegExp(
-        r'पिछल|पूर्व\s*पेशी|निरस्त|रद्द|नहीं|\b(?:previous|last|cancelled|canceled|not)\b',
+        r'पिछल|(?:पूर्व|गत|बीती)\s*(?:(?:तारीख|दिनांक)\s*)?पेशी|निरस्त|रद्द|नहीं|\b(?:previous|last|cancelled|canceled|not)\b',
         caseSensitive: false,
       ).hasMatch(line))
         return true;
