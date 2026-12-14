@@ -402,7 +402,10 @@ class DakOcrParser {
       final keys=labels.map((label) => _labelKey(label,learned)).toList();
       final known=keys.whereType<String>().toList();
       if (known.length<2) { remaining.add(line); continue; }
-      final invalidHeader = known.toSet().length!=known.length ||
+      final scalarKeys = known.where((key) => key != 'document_details').toList();
+      final normalizedLabels = labels.map(DakLearning.labelKey).toList();
+      final invalidHeader = scalarKeys.toSet().length != scalarKeys.length ||
+          normalizedLabels.toSet().length != normalizedLabels.length ||
           List.generate(labels.length,(j)=>j).any((j)=>keys[j]==null &&
             !ignored.contains(DakLearning.labelKey(labels[j])));
       if (invalidHeader) ambiguous=true;
@@ -448,8 +451,11 @@ class DakOcrParser {
       ..._aliases.keys, ...DakRecord.fieldLabels.keys,
       ...DakRecord.fieldLabels.values, ...learned.keys,
     }.toList()..sort((a, b) => b.length.compareTo(a.length));
+    final inlineLabels = aliases
+        .map((label) => RegExp.escape(label).replaceAll(' ', r'[ \t]+'))
+        .join('|');
     final inline = RegExp(
-      '([ \\\\t]+)(${aliases.map((label) => RegExp.escape(label).replaceAll(' ', r'[ \\t]+')).join('|')})[ \\\\t]*[:：][ \\\\t]*',
+      r'([ \t]+)(' + inlineLabels + r')[ \t]*[:：][ \t]*',
       caseSensitive: false,
     );
     found.addAll(inline.allMatches(text));
@@ -696,7 +702,7 @@ class DakOcrParser {
     final learned = chosen == null ? const <String,String>{} : learning.forCategory(chosen);
     final table = _explicitTable(text, learned);
     final multipleHeadings = _hasMultipleHeadings(text);
-    final requiresDocumentSplit = multipleHeadings || table.ambiguous;
+    var requiresDocumentSplit = multipleHeadings || table.ambiguous;
     final warnings = <String>[];
     if (table.ambiguous) warnings.add('तालिका में कई पंक्तियाँ या अस्पष्ट कॉलम हैं। एक डाक की पंक्ति चुनकर अलग समीक्षा करें।');
     if (multipleHeadings) {
@@ -742,8 +748,17 @@ class DakOcrParser {
         final type = DakRecord.musannaSubjectType(line);
         if (type == null) continue;
         if (chosen == DakCategory.vehicleRelease && DakRecord.vehicleTypes.contains(type) ||
-            chosen == DakCategory.other && DakRecord.musannaOtherTypes.contains(type)) {
+            chosen == DakCategory.other && DakRecord.isMusannaSubject(type)) {
           headings[type] = line.trim();
+        }
+      }
+      for (final item in [...labelled, ...table.facts]) {
+        if (item.key != 'subject') continue;
+        final type = DakRecord.musannaSubjectType(item.value);
+        if (type != null &&
+            (chosen == DakCategory.vehicleRelease && DakRecord.vehicleTypes.contains(type) ||
+             chosen == DakCategory.other && DakRecord.isMusannaSubject(type))) {
+          headings[type] = item.evidence;
         }
       }
       if (headings.length == 1) {
@@ -751,6 +766,7 @@ class DakOcrParser {
         allowed.addAll(chosen!.fieldsForSubject(headings.keys.single));
       } else if (headings.length > 1) {
         warnings.add('पत्र के अलग-अलग प्रकार मिले; मूल पत्र अलग करके जाँचें।');
+        requiresDocumentSplit = true;
         allowed.clear();
       }
     }
@@ -840,6 +856,14 @@ class DakOcrParser {
         warnings.add(
           '${DakRecord.fieldLabels[entry.key]} के कई मान मिले; यह फ़ील्ड खाली रखी गई।',
         );
+      }
+    }
+    if (chosen == DakCategory.other && conflictedFields.contains('subject')) {
+      for (final key in fields.keys.toList()) {
+        if (!chosen!.fieldKeys.contains(key)) {
+          fields.remove(key);
+          evidence.remove(key);
+        }
       }
     }
     return DakOcrResult(
@@ -982,6 +1006,25 @@ class DakOcrParser {
             '${DakRecord.fieldLabels[entry.key]} के OCR पाठ अलग हैं; फ़ील्ड खाली रखी गई।',
           );
         }
+      }
+    }
+    if (chosen == DakCategory.other || chosen == DakCategory.vehicleRelease) {
+      final types = {
+        for (final result in parsed)
+          if (DakRecord.musannaSubjectType(result.fields['subject'] ?? '') != null)
+            DakRecord.musannaSubjectType(result.fields['subject'] ?? '')!,
+      };
+      if (types.length > 1 || conflictedFields.contains('subject')) {
+        for (final key in fields.keys.toList()) {
+          fields.remove(key);
+          evidence.remove(key);
+          conflictedFields.add(key);
+        }
+        warnings.add('OCR पाठ में पत्र प्रकार अलग हैं; एक मूल पत्र चुनकर स्वयं जाँचें।');
+      } else if (chosen == DakCategory.other) {
+        final active = chosen!.fieldsForSubject(fields['subject'] ?? '');
+        fields.removeWhere((key, _) => !active.contains(key));
+        evidence.removeWhere((key, _) => !active.contains(key));
       }
     }
     return DakOcrResult(

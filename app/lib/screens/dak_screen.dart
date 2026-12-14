@@ -144,7 +144,7 @@ class _DakScreenState extends State<DakScreen> {
   };
   static const _defaultColumns = [
     'serial_number', 'main_category', 'letter_type', 'court_name', 'case_no',
-    'crime_no', 'sections', 'person_details', 'due_date', 'notes', 'status',
+    'crime_no', 'sections', 'person_details', 'due_date', 'document_details', 'notes', 'status',
   ];
   RegisterTableSettings _view = const RegisterTableSettings(columns: _defaultColumns);
   int _viewRevision = 0;

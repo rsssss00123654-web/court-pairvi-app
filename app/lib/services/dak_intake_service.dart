@@ -249,6 +249,14 @@ class DakIntakeService {
   static DakIntakeCandidate _fromTextLetter(String text, DakLearning learning) {
     final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true, learning: learning, typed: true);
     final category = parsed.category ?? DakCategory.other;
+    if (parsed.requiresDocumentSplit) {
+      return DakIntakeCandidate(
+        category: category,
+        fields: const {},
+        originalText: text,
+        warnings: parsed.warnings,
+      );
+    }
     final fields = Map<String, String>.of(parsed.fields);
     final evidence = Map<String, String>.of(parsed.evidence);
     final unmapped = <String, String>{};
@@ -270,7 +278,8 @@ class DakIntakeService {
         unmappedConflicts.add(item.key);
       }
     }
-    if (category == DakCategory.other && !fields.containsKey('subject')) {
+    if (category == DakCategory.other && !fields.containsKey('subject') &&
+        !parsed.conflictedFields.contains('subject')) {
       final heading = _heading(text);
       if (heading.isNotEmpty) {
         fields['subject'] = heading;
@@ -443,13 +452,11 @@ class DakIntakeService {
       for (final key in fields.keys.toList()) {
         if (!active.contains(key)) unmapped[key] = fields.remove(key)!;
       }
-      if (raw.trim().isNotEmpty) {
-        final independentTypedSource = pages.isEmpty && attachments.isEmpty &&
-            (uniquelyMatchedTypedLetter || typedLetters.length == 1);
-        final local = DakOcrParser.parse(raw, category: category, fallbackToOther: true,
-          typed: independentTypedSource);
+      final independentTypedSource = pages.isEmpty && attachments.isEmpty &&
+          (uniquelyMatchedTypedLetter || typedLetters.length == 1);
+      if (raw.trim().isNotEmpty && independentTypedSource) {
+        final local = DakOcrParser.parse(raw, category: category, fallbackToOther: true, typed: true);
         if (!local.requiresDocumentSplit) {
-          if (independentTypedSource) {
             for (final key in fields.keys.toList()) {
               if (key == 'subject') continue;
               final localValue = local.fields[key];
@@ -461,7 +468,6 @@ class DakIntakeService {
                 warnings.add('${DakRecord.fieldLabels[key]} में स्थानीय पाठ और AI का अंतर है; मूल से स्वयं भरें।');
               }
             }
-          }
           for (final entry in local.fields.entries) {
             if (!active.contains(entry.key) || fields.containsKey(entry.key) ||
                 fieldValues.containsKey(entry.key) || local.conflictedFields.contains(entry.key)) continue;
@@ -535,6 +541,17 @@ class DakIntakeService {
       );
     }
     final category = categories.firstOrNull ?? DakCategory.other;
+    final types = {
+      for (final item in candidates)
+        if (DakRecord.musannaSubjectType(item.fields['subject'] ?? '') != null)
+          DakRecord.musannaSubjectType(item.fields['subject'] ?? '')!,
+    };
+    if (types.length > 1 ||
+        types.isNotEmpty && category != DakCategory.other &&
+            (category != DakCategory.vehicleRelease ||
+              !DakRecord.vehicleTypes.contains(types.single))) {
+      throw const FormatException('चुने हिस्सों के पत्र प्रकार अलग हैं। अलग डाक रखें।');
+    }
     final combined = <String, String>{};
     final evidence = <String, String>{};
     final sources = <String, DakIntakeSourcePage>{};
@@ -542,6 +559,8 @@ class DakIntakeService {
     final text = <String>[];
     for (final item in candidates) {
       for (final entry in {...item.unmappedFields, ...item.fields}.entries) {
+        if (category == DakCategory.application1734 &&
+            DakRecord.retired1734Fields.contains(entry.key)) continue;
         final current = combined[entry.key];
         if (current != null &&
             PairviAiCase.compact(current) !=
@@ -567,6 +586,8 @@ class DakIntakeService {
     }
     final fields = <String, String>{}, unmapped = <String, String>{};
     for (final entry in combined.entries) {
+      if (category == DakCategory.application1734 &&
+          DakRecord.retired1734Fields.contains(entry.key)) continue;
       (category.fieldsForSubject(combined['subject'] ?? '').contains(entry.key) ? fields : unmapped)[entry.key] =
           entry.value;
     }
@@ -629,9 +650,24 @@ class DakIntakeService {
         'चुने ड्राफ्ट अलग मुकदमों से जुड़े हैं। पहले सही केस लिंक चुनें।',
       );
     }
+    final mergedFields = Map<String, String>.of(candidate.fields);
+    final active = candidate.category.fieldsForSubject(candidate.fields['subject'] ?? '');
+    for (final record in records.where((item) => item.category == candidate.category)) {
+      for (final entry in record.fields.entries) {
+        final legacy = candidate.category == DakCategory.application1734 &&
+            DakRecord.retired1734Fields.contains(entry.key);
+        final hidden = candidate.category == DakCategory.other &&
+            candidate.category.storageFieldKeys.contains(entry.key) && !active.contains(entry.key);
+        if (!legacy && !hidden) continue;
+        if (mergedFields.containsKey(entry.key) && mergedFields[entry.key] != entry.value) {
+          throw FormatException('पुराने सुरक्षित ${DakRecord.fieldLabels[entry.key]} के मान अलग हैं। अलग ड्राफ्ट रखें।');
+        }
+        mergedFields[entry.key] = entry.value;
+      }
+    }
     final merged = records.first.copyWith(
       category: candidate.category,
-      fields: candidate.fields,
+      fields: mergedFields,
       dueDate: dueDates.firstOrNull ?? '',
       caseId: caseIds.firstOrNull,
       sourceText: candidate.originalText,

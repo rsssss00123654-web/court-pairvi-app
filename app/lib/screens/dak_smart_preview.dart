@@ -18,7 +18,8 @@ class DakSmartPreview extends StatefulWidget {
 class _DakSmartPreviewState extends State<DakSmartPreview> {
   Timer? _timer;
   List<DakIntakeCandidate> _items = const [];
-  String _error = '', _lastText = '';
+  String _error = '';
+  String? _lastText;
   bool _pending = false;
   int _revision = 0;
 
@@ -35,7 +36,7 @@ class _DakSmartPreviewState extends State<DakSmartPreview> {
         oldWidget.learningStore != widget.learningStore) {
       oldWidget.controller.removeListener(_changed);
       widget.controller.addListener(_changed);
-      _lastText = '';
+      _lastText = null;
       _changed();
     }
   }
@@ -76,7 +77,7 @@ class _DakSmartPreviewState extends State<DakSmartPreview> {
   }
   @override
   Widget build(BuildContext context) {
-    if (_lastText.trim().isEmpty) return const SizedBox.shrink();
+    if ((_lastText ?? '').trim().isEmpty) return const SizedBox.shrink();
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),

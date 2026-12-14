@@ -109,6 +109,8 @@ enum DakCategory {
     if (this != other) return fieldKeys;
     final type = DakRecord.musannaSubjectType(subject);
     return switch (type) {
+      DakRecord.vehicleOrderType || DakRecord.vehicleApplicationType ||
+      DakRecord.vehicleUnspecifiedType => DakCategory.vehicleRelease.fieldKeys,
       DakRecord.mobileApplicationType => const [
         'subject', 'court_name', 'case_no', 'crime_no', 'sections',
         'applicant_name', 'address', 'recipient_name', 'document_details', 'next_date',
@@ -127,7 +129,8 @@ enum DakCategory {
   Set<String> get storageFieldKeys => {
     ...fieldKeys,
     if (this == other)
-      for (final type in DakRecord.musannaOtherTypes) ...fieldsForSubject(type),
+      for (final type in [...DakRecord.musannaOtherTypes, ...DakRecord.vehicleTypes])
+        ...fieldsForSubject(type),
   };
 
   Map<String, String> get defaultFields =>

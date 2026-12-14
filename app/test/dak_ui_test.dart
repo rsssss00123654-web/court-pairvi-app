@@ -99,6 +99,27 @@ Future<void> _waitForReview(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('editing generic Other preserves previously stored hidden values', (tester) async {
+    DakRecord? saved;
+    await _openForm(tester, DakFormScreen(
+      learningStore: TestDakLearningStore(),
+      record: const DakRecord(
+        id: 9, receivedDate: '2026-12-12', category: DakCategory.other,
+        fields: {'subject': 'सामान्य पत्र', 'applicant_name': 'पुराना परीक्षण'},
+      ),
+      persistence: _persistence((record) async { saved = record; return 9; }),
+      onDataChanged: () {},
+    ), (_) {});
+    final save = find.byKey(const ValueKey('dak-save'));
+    await _reveal(tester, save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saved!.fields['applicant_name'], 'पुराना परीक्षण');
+    expect(saved!.value('applicant_name'), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+
   testWidgets('173(4) form omits crime, case and section inputs', (tester) async {
     await _pumpPhone(tester, DakFormScreen(
       learningStore: TestDakLearningStore(),

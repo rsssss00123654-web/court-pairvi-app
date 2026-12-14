@@ -6,6 +6,35 @@ import '../lib/utils/dak_ocr_parser.dart';
 import '../lib/utils/gd_text_builder.dart';
 
 void main() {
+  test('legacy vehicle Musanna records in Other retain their relevant fields', () {
+    const record = DakRecord(receivedDate: '2026-12-14',
+      category: DakCategory.other, fields: {
+        'subject': 'प्रार्थना पत्र वास्ते रिलीज किए जाने वाहन',
+        'applicant_name': 'परीक्षण',
+        'vehicle_no': 'UP41 AA 1234',
+      });
+    final restored = DakRecord.fromMap(record.toMap());
+    expect(restored.value('vehicle_no'), 'UP41 AA 1234');
+    expect(restored.personDetails, contains('परीक्षण'));
+  });
+
+  test('different Musanna subjects cannot merge into one draft', () {
+    final order = DakIntakeService.fromText('वाहन रिलीज़ आदेश, आवेदक परीक्षण').single;
+    final application = DakIntakeService.fromText(
+      'वाहन रिलीज़ प्रार्थना पत्र, आवेदक परीक्षण').single;
+    expect(() => DakIntakeService.merge([order, application]), throwsFormatException);
+  });
+
+  test('explicit subject label establishes subtype before extraction', () {
+    final result = DakOcrParser.parse(
+      'विषय: मोबाइल रिलीज़ प्रार्थना पत्र\nआवेदक: परीक्षण\nमोबाइल विवरण: नमूना फोन',
+    );
+    expect(result.category, DakCategory.other);
+    expect(result.fields['applicant_name'], 'परीक्षण');
+    expect(result.fields['document_details'], contains('नमूना फोन'));
+  });
+
+
   test('typed scalar fields can be separated by spaces and explicit colons', () {
     final result = DakIntakeService.fromText(
       'साक्षी सम्मन न्यायालय CJM-18 अपराध संख्या 47/2015 धारा 323 IPC साक्षी का नाम: परीक्षण तारीख पेशी 25/12/2026',

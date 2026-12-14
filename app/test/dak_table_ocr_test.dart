@@ -2,6 +2,17 @@ import 'package:flutter_test/flutter_test.dart';
 import '../lib/models/dak_record.dart';
 import '../lib/utils/dak_ocr_parser.dart';
 void main() {
+  test('different document-detail columns are read independently from one row', () {
+    final result = DakOcrParser.parse(
+      'पर्चा फैसला\nन्यायालय | फैसला तिथि | परिणाम\nCJM-18 | 12/12/2026 | निस्तारित',
+    );
+    expect(result.requiresDocumentSplit, isFalse);
+    expect(result.fields['document_details'], contains('12/12/2026'));
+    expect(result.fields['document_details'], contains('निस्तारित'));
+    expect(result.fields['next_date'], isNull);
+  });
+
+
   test('one explicit dak table row is read without inventing evidence', () {
     const header='न्यायालय | अपराध संख्या | साक्षी का नाम | तारीख पेशी';
     const row='CJM-18 | 125/2026 | राम सिंह | 25/12/2026';

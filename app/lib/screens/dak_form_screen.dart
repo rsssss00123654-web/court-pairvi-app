@@ -128,6 +128,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   bool _busy = false, _dirty = false, _allowPop = false, _cancelOcr = false;
   bool _committed = false, _choosingText = false, _leaving = false;
   String _progress = '';
+  String _sourceText = '';
   int _categoryRevision = 0;
   String? _subjectType;
   List<String> get _activeFields => _category.fieldsForSubject(_fields['subject']!.text);
@@ -142,9 +143,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
     _caseId = record == null ? widget.initialCaseId : record.caseId;
     _caseLabel = _caseId == null ? '' : 'जुड़ा केस #$_caseId';
     _reminder = record?.reminderAtUtc;
+    _sourceText = record?.sourceText ?? '';
     for (final key in _fields.keys) {
-      _fields[key]!.text =
-          record?.value(key) ?? _category.defaultFields[key] ?? '';
+      _fields[key]!.text = record != null && record.category == DakCategory.other &&
+          record.category.storageFieldKeys.contains(key)
+        ? record.fields[key] ?? ''
+        : record?.value(key) ?? _category.defaultFields[key] ?? '';
     }
     _deadline.text = record != null && record.value('next_date').isEmpty
         ? record.effectiveDueDate
@@ -296,12 +300,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   Future<void> _categoryChanged(DakCategory value) async {
     if (value == _category) return;
-    final removed = _activeFields.where(
+    final removed = _category.storageFieldKeys.where(
       (key) =>
           key != 'next_date' &&
-          !value.fieldsForSubject(_fields['subject']!.text).contains(key) &&
+          (key == 'subject' || !value.fieldKeys.contains(key)) &&
           _fields[key]!.text.trim().isNotEmpty,
-    );
+    ).toList();
     if (removed.isNotEmpty &&
         !await confirmDakAction(
           context,
@@ -321,6 +325,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
         _fields['next_date']!.clear();
         _deadline.text = date;
       }
+    }
+    // A type change is explicit. Do not revive a previous category's
+    // hidden subject or person fields when switching back.
+    for (final key in removed) {
+      _fields[key]!.clear();
     }
     setState(() {
       _category = value;
@@ -1362,11 +1371,27 @@ class _DakFormScreenState extends State<DakFormScreen> {
     // A reviewed page can establish only its category when its text is
     // unreadable. Applying Other must not depend on an extracted field.
     if (selected.isEmpty && category == _category) return;
+    final incoming = sourceText.trim();
+    final nextSource = incoming.isEmpty || _sourceText.contains(incoming)
+        ? _sourceText
+        : _sourceText.isEmpty ? sourceText : '$_sourceText\n\n$sourceText';
+    if (nextSource.length > DakRecord.maxSourceTextLength) {
+      dakMessage(context, 'मूल पाठ की सीमा पूरी है। अलग डाक बनाकर नया पत्र सुरक्षित करें।');
+      return;
+    }
     await _categoryChanged(category);
     if (!mounted || _category != category) return;
-    for (final key in selected) {
-      _fields[key]!.text = proposed[key]!;
+    // The subject defines the allowed fields. Apply it first if approved;
+    // unchecked or incompatible subtype fields never enter the draft.
+    if (selected.contains('subject') && _activeFields.contains('subject')) {
+      _fields['subject']!.text = proposed['subject']!;
     }
+    for (final key in selected) {
+      if (key != 'subject' && _activeFields.contains(key)) {
+        _fields[key]!.text = proposed[key]!;
+      }
+    }
+    _sourceText = nextSource;
     setState(() => _dirty = true);
   }
 
@@ -1575,7 +1600,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       caseId: _caseId,
       notes: _notes.text.trim(),
       informationText: _information.text,
-      sourceText: original?.sourceText ?? '',
+      sourceText: _sourceText,
       reminderAtUtc: _status.isOpen ? _reminder : null,
       createdAt: original?.createdAt ?? '',
       updatedAt: original?.updatedAt ?? '',
@@ -2163,7 +2188,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     );
     if (!mounted || _busy || result == null || category != _category) return;
     for (final entry in result.entries) {
-      _fields[entry.key]!.text = entry.value;
+      if (_activeFields.contains(entry.key)) _fields[entry.key]!.text = entry.value;
     }
     setState(() => _dirty = true);
   }
