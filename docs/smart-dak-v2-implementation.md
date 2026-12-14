@@ -27,4 +27,15 @@ flutter test
 
 Then test real phone entry, OCR and a mixed batch of actual letters, edits and reopening, GD/PDF/CSV/XLSX, and restoring a backup. Check that 173(4) never shows the removed inputs and that a decision date does not become a hearing date.
 
+### Pre-PR audit fixes
+
+- Preserve hidden legacy field values during form edits and reviewed merges.
+- Retain original accepted OCR source text and refuse oversized source imports rather than silently dropping text.
+- Apply confirmed subject before subtype-specific fields, reject mixed-subject merges and ambiguous OCR output.
+- Allow distinct order-date/result columns in explicit single-row document-detail tables.
+- Use independent typed source, not provider-generated evidence alone, for local AI cross-checks.
+- Align AI scalar normalization with the offline parser; reject ambiguous multi-person address suggestions.
+- Keep serialized field and template size limits consistent with restore; fall back to built-in GD wording for invalid custom output.
+- Add focused regression fixtures for old JSON, subject recognition, merged letters, table details and preserved hidden fields.
+
 Static source inspection and Git branch verification are not a successful build. No Flutter/Dart SDK or direct Git network access was available in the editing environment; Flutter tests, CI and Android acceptance remain unverified. This branch is not merged into main.

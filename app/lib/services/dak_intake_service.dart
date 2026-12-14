@@ -456,8 +456,14 @@ class DakIntakeService {
           (uniquelyMatchedTypedLetter || typedLetters.length == 1);
       if (raw.trim().isNotEmpty && independentTypedSource) {
         final local = DakOcrParser.parse(raw, category: category, fallbackToOther: true, typed: true);
-        if (!local.requiresDocumentSplit) {
-            for (final key in fields.keys.toList()) {
+        if (local.requiresDocumentSplit) {
+          // Do not retain AI-combined facts from an independently ambiguous letter.
+          fields.clear();
+          evidence.clear();
+          unmapped.clear();
+          warnings.add('मूल पाठ में कई पत्र या अस्पष्ट तालिका हैं; अलग करके जाँचें।');
+        } else {
+          for (final key in fields.keys.toList()) {
               if (key == 'subject') continue;
               final localValue = local.fields[key];
               if (local.conflictedFields.contains(key) ||
@@ -467,7 +473,7 @@ class DakIntakeService {
                 evidence.remove(key);
                 warnings.add('${DakRecord.fieldLabels[key]} में स्थानीय पाठ और AI का अंतर है; मूल से स्वयं भरें।');
               }
-            }
+          }
           for (final entry in local.fields.entries) {
             if (!active.contains(entry.key) || fields.containsKey(entry.key) ||
                 fieldValues.containsKey(entry.key) || local.conflictedFields.contains(entry.key)) continue;

@@ -6,6 +6,23 @@ import '../lib/utils/dak_ocr_parser.dart';
 import '../lib/utils/gd_text_builder.dart';
 
 void main() {
+  test('record cannot save a field JSON payload rejected by its own restore', () {
+    final controls = List.filled(2000, '\u0001').join();
+    final record = DakRecord(
+      receivedDate: '2026-12-14',
+      category: DakCategory.other,
+      fields: {
+        'subject': 'प्रगति आख्या',
+        'parties': controls,
+        'accused_name': controls,
+        'recipient_name': controls,
+        'document_details': controls,
+      },
+    );
+    expect(() => record.validate(), throwsFormatException);
+  });
+
+
   test('legacy vehicle Musanna records in Other retain their relevant fields', () {
     const record = DakRecord(receivedDate: '2026-12-14',
       category: DakCategory.other, fields: {

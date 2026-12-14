@@ -195,6 +195,7 @@ class DakRecord {
   };
   static const maxInformationLength = 20000;
   static const maxSourceTextLength = 200000;
+  static const maxEncodedFieldsLength = 40000;
 
   final int? id;
   final String serialNumber;
@@ -413,6 +414,7 @@ class DakRecord {
         informationText.length > maxInformationLength ||
         sourceText.length > maxSourceTextLength ||
         serialNumber.length > 80 ||
+        jsonEncode(fields).length > maxEncodedFieldsLength ||
         fields.keys.any((key) => !category.storageFieldKeys.contains(key) &&
             !(category == DakCategory.application1734 && retired1734Fields.contains(key))) ||
         fields.values.any((value) => value.length > 2000)) {
@@ -445,7 +447,7 @@ class DakRecord {
 
   factory DakRecord.fromMap(Map<String, Object?> map) {
     final encoded = map['fields_json'];
-    if (encoded is! String || encoded.length > 40000) {
+    if (encoded is! String || encoded.length > maxEncodedFieldsLength) {
       throw const FormatException('डाक फॉर्म का डेटा अमान्य है।');
     }
     final rawFields = jsonDecode(encoded);

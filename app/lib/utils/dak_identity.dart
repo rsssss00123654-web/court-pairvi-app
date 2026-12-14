@@ -133,7 +133,8 @@ class DakIdentity {
       if (owner == null) return const [];
     }
     if (owner != null && (current.value(owner).trim().isEmpty ||
-        current.value(owner).contains('\n'))) return const [];
+        RegExp(r'[\r\n,;।]|(?:\s)(?:और|एवं|तथा|and)(?:\s)',
+          caseSensitive: false).hasMatch(current.value(owner)))) return const [];
     final seen = <String>{};
     final result = <String>[];
     for (final item in records) {

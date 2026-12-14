@@ -209,6 +209,10 @@ class PairviAiRegistry {
       }
       return null;
     }
+    if (form == PairviAiForm.dak &&
+        const {'case_no', 'crime_no', 'sections', 'court_name'}.contains(key)) {
+      return DakOcrParser.normalizeField(key, v);
+    }
     final d = PrintedOcrParser.digits(v);
     if (key == 'case_no' || key == 'crime_no') {
       final id = d.replaceAll(RegExp(r'\s+'), '');
@@ -1875,7 +1879,7 @@ class PairviLocalCommands {
       if (letters.length > 20) return null;
       final cases = <PairviAiCase>[];
       for (final letter in letters) {
-        final parsed = DakOcrParser.parse(letter, page: 0);
+        final parsed = DakOcrParser.parse(letter, page: 0, typed: true);
         if (parsed.needsCategoryReview || parsed.requiresDocumentSplit) return null;
         final fields = <PairviAiValue>[
           PairviAiValue(

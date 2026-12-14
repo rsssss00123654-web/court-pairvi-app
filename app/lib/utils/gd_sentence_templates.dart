@@ -10,6 +10,7 @@ import 'secure_settings.dart';
 class GdSentenceTemplates {
   static const storageKey = 'dak_gd_sentence_templates_v1';
   static const maxTemplateLength = 2000;
+  static const _maxEncodedLength = 100000;
   static final _slot = RegExp(r'\{([a-z_]+)\}');
 
   static String key(DakRecord record) {
@@ -73,7 +74,7 @@ class GdSentenceTemplates {
   static Future<Map<String, String>> _read(SecureValueStore store) async {
     final raw = await store.read(storageKey).timeout(const Duration(seconds: 2));
     if (raw == null) return {};
-    if (raw.length > 60000) throw const FormatException('टेम्पलेट संग्रह अमान्य है।');
+    if (raw.length > _maxEncodedLength) throw const FormatException('टेम्पलेट संग्रह अमान्य है।');
     final decoded = jsonDecode(raw);
     if (decoded is! Map || decoded.length > 30 ||
         decoded.entries.any((e) => e.key is! String || e.value is! String ||
@@ -104,7 +105,11 @@ class GdSentenceTemplates {
       all[key(record)] = template;
     }
     if (all.length > 30) throw const FormatException('अधिकतम 30 पत्र टेम्पलेट रखें।');
-    await target.write(storageKey, jsonEncode(all)).timeout(const Duration(seconds: 2));
+    final encoded = jsonEncode(all);
+    if (encoded.length > _maxEncodedLength) {
+      throw const FormatException('टेम्पलेट संग्रह बहुत लंबा है। कुछ पुराने टेम्पलेट हटाएँ।');
+    }
+    await target.write(storageKey, encoded).timeout(const Duration(seconds: 2));
   }
 
   /// Batch preview reads protected preferences once. Existing approved
@@ -146,8 +151,12 @@ class GdSentenceTemplates {
   static Future<String> prepare(DakRecord record, {SecureValueStore? store}) async {
     final template = await load(record, store: store);
     if (template != null) {
-      final text = render(record, template);
-      if (text.isNotEmpty) return text;
+      try {
+        final text = render(record, template);
+        if (text.isNotEmpty) return text;
+      } on FormatException {
+        // Invalid or oversized custom output must not block normal reporting.
+      }
     }
     return GdTextBuilder.fromFields(record);
   }
