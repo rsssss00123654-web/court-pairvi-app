@@ -18,7 +18,7 @@ class OcrSessionAccess {
     if (!useCloud) {
       if (!allowEmbeddedText && !await LocalOcrService.isReady()) {
         if (inactive()) throw const OcrScanCancelled();
-        throw const LocalOcrException('पहले स्कैन सेटिंग्स में ऑफलाइन हिन्दी मॉडल तैयार करें। या अलग से Cloud OCR / AI चुनें।');
+        throw const LocalOcrException('ऑफलाइन OCR शुरू नहीं हुआ। स्कैन सेटिंग में स्थानीय परीक्षण करें या अलग से Cloud OCR / AI चुनें।');
       }
       if (inactive()) throw const OcrScanCancelled();
       return LocalOcrSession(isCancelled: inactive);

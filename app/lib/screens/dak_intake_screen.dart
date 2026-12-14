@@ -898,7 +898,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text(
-                'फोटो और PDF पहले सुरक्षित होते हैं। मॉडल तैयार होने पर फोन पर पहचान होगी; AI केवल अलग से चुनने पर चलेगा। जाँची हुई डाक ही रजिस्टर में जाएगी।',
+                'फोटो और PDF पहले सुरक्षित होते हैं। ऐप का ऑफलाइन मॉडल फोन पर पहचान करता है; AI केवल अलग से चुनने पर चलेगा। जाँची हुई डाक ही रजिस्टर में जाएगी।',
               ),
             ),
             for (final source in _batch!.sources)

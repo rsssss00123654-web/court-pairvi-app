@@ -12,8 +12,8 @@ class LocalOcrException implements Exception {
   final String message;
 }
 
-/// Android Play services downloads the recognition model separately. Only a
-/// prepared model can process images; this service has no Cloud OCR fallback.
+/// The Devanagari/Latin model is bundled into the Android APK.
+/// No separate download or automatic cloud fallback is performed.
 class LocalOcrService {
   static const channel = MethodChannel('com.pairvi.register/local_ocr');
   static const maxImageBytes = 20 * 1024 * 1024;
@@ -30,12 +30,14 @@ class LocalOcrService {
       throw const LocalOcrException('स्थानीय OCR का समय पूरा हुआ। फिर प्रयास करें।');
     } on PlatformException catch (e) {
       throw LocalOcrException(switch (e.code) {
-        'MODEL_NOT_READY' => 'पहले OCR सेटिंग में हिन्दी मॉडल तैयार करें।',
-        'DOWNLOAD_FAILED' => 'मॉडल डाउनलोड नहीं हुआ। इंटरनेट और Google Play Services जाँचें।',
+        'UNAVAILABLE' => 'ऐप का ऑफलाइन OCR शुरू नहीं हुआ। ऐप फिर खोलें या सही अपडेट जाँचें।',
+        'LOW_MEMORY' => 'फोन में पर्याप्त मेमोरी नहीं है। अन्य ऐप बंद करें या छोटा पृष्ठ चुनें।',
+        'SELF_TEST_FAILED' => 'स्थानीय OCR का नमूना परीक्षण पूरा नहीं हुआ। फिर जाँचें।',
+        'RECOGNITION_FAILED' => 'स्थानीय पहचान विफल रही। साफ फोटो या छोटा हिस्सा चुनें।',
         'BUSY' => 'पहचान पहले से चल रही है। फिर प्रयास करें।',
         'INVALID_IMAGE' => 'फोटो की गुणवत्ता या आकार जाँचें। जरूरत हो तो क्रॉप करें।',
         'TEXT_LIMIT' => 'पृष्ठ का पाठ बहुत बड़ा है। छोटा हिस्सा चुनें।',
-        _ => 'स्थानीय OCR पूरा नहीं हुआ। मॉडल, फोटो या Google Play Services जाँचें।',
+        _ => 'स्थानीय OCR पूरा नहीं हुआ। ऐप फिर खोलें या फोटो जाँचें।',
       });
     }
   }
@@ -53,9 +55,19 @@ class LocalOcrService {
     on LocalOcrException { return false; }
   }
 
-  /// Returns true only when Play services reports that the model is installed;
-  /// false means the request was accepted, not that the download finished.
-  static Future<bool> requestDownload() => _flag('download');
+  /// Real on-device recognition of a synthetic mixed-script sample.
+  /// Status alone does not establish recognition quality.
+  static Future<({String recognized, bool passed})> selfTest() async {
+    final result = decode(await _invoke('selfTest'));
+    final text = result.rawText;
+    final normalized = text.toUpperCase()
+      .replaceAllMapped(RegExp(r'[०-९]'),
+        (match) => (match[0]!.codeUnitAt(0) - 0x0966).toString())
+      .replaceAll(RegExp(r'\s+'), '');
+    return (recognized: text,
+      passed: normalized.contains('अपराधसंख्या') &&
+        normalized.contains('125/2026') && normalized.contains('CJM-18'));
+  }
 
   static Future<CloudVisionResult> recognize(Uint8List bytes) async {
     if (bytes.isEmpty || bytes.length > maxImageBytes) {
