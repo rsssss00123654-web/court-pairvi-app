@@ -107,6 +107,40 @@ class GdSentenceTemplates {
     await target.write(storageKey, jsonEncode(all)).timeout(const Duration(seconds: 2));
   }
 
+  /// Batch preview reads protected preferences once. Existing approved
+  /// information is authoritative, including its original whitespace.
+  static Future<Map<int, String>> prepareSources(Iterable<DakRecord> records,
+      {SecureValueStore? store}) async {
+    final items = records.where((record) => record.id != null).toList();
+    Map<String, String> all = const {};
+    if (items.any((record) => record.informationText.trim().isEmpty)) {
+      try {
+        all = await _read(store ?? SecureSettings.valueStore);
+      } catch (_) {
+        // Unavailable optional preferences cannot block the source picker.
+      }
+    }
+    final result = <int, String>{};
+    for (final record in items) {
+      if (record.informationText.trim().isNotEmpty) {
+        result[record.id!] = GdTextBuilder.information(record);
+        continue;
+      }
+      final template = all[key(record)];
+      String? prepared;
+      if (template != null) {
+        try {
+          final text = render(record, template);
+          if (text.isNotEmpty) prepared = text;
+        } on FormatException {
+          // An old template may contain a field removed in a newer version.
+        }
+      }
+      result[record.id!] = prepared ?? GdTextBuilder.fromFields(record);
+    }
+    return result;
+  }
+
   /// Explicit generation always uses the saved template if one is valid.
   /// Already reviewed information is never rewritten in the background.
   static Future<String> prepare(DakRecord record, {SecureValueStore? store}) async {

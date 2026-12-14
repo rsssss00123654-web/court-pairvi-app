@@ -16,6 +16,17 @@ void main() {
     expect(() => GdSentenceTemplates.render(record, 'अपराध {crime_no}'), throwsFormatException);
   });
 
+  test('combined GD sources use templates only when approved information is absent', () async {
+    final store = TestDakLearningStore();
+    await GdSentenceTemplates.save(record, 'प्रार्थी {applicant_name}', store: store);
+    final batch = await GdSentenceTemplates.prepareSources([
+      record.copyWith(id: 1),
+      record.copyWith(id: 2, informationText: '  पहले जाँचा पाठ।  '),
+    ], store: store);
+    expect(batch[1], 'प्रार्थी परीक्षण।');
+    expect(batch[2], '  पहले जाँचा पाठ।  ');
+  });
+
   test('saved templates stay scoped to exact letter type and reset safely', () async {
     final store = TestDakLearningStore();
     const text = '{letter_type}\n{applicant_name}';

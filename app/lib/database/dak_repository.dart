@@ -393,7 +393,7 @@ class DakRepository {
     final direction = newestFirst ? 'DESC' : 'ASC';
     final matchOrder = variants.length > 1
         ? 'CASE WHEN instr($normalizedSql, ?) > 0 THEN 0 ELSE 1 END, ' : '';
-    final pageLimit = limit.clamp(1, 500);
+    final pageLimit = limit.clamp(1, 500).toInt();
     final start = offset < 0 ? 0 : offset;
     Future<List<Map<String, Object?>>> readPage(int skip, int count) => db.query(
       tableRecords,

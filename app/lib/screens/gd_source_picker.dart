@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/gd_report.dart';
 import '../utils/constants.dart';
 import '../utils/gd_text_builder.dart';
+import '../utils/gd_sentence_templates.dart';
 import 'dak_widgets.dart';
 import 'gd_ui.dart';
 
@@ -42,6 +43,7 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
   static const _pageSize = 40;
   final _search = TextEditingController();
   final _picked = <int, GdReportItem>{};
+  final _generatedText = <int, String>{};
   List<GdSourceCandidate> _rows = [];
   late String _from, _to;
   GdSourceFilter _filter = GdSourceFilter.pending;
@@ -73,6 +75,7 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
     final request = ++_request;
     if (!append) {
       _rows = [];
+      _generatedText.clear();
       _more = false;
     }
     setState(() {
@@ -89,8 +92,10 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
         limit: _pageSize,
         offset: append ? _rows.length : 0,
       );
+      final generated = await GdSentenceTemplates.prepareSources(rows.map((row) => row.record));
       if (!mounted || request != _request) return;
       setState(() {
+        _generatedText.addAll(generated);
         _rows = append ? [..._rows, ...rows] : rows;
         _more = rows.length == _pageSize;
         _busy = false;
@@ -134,7 +139,7 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
       );
       return;
     }
-    final information = GdTextBuilder.information(row.record);
+    final information = _generatedText[id] ?? GdTextBuilder.information(row.record);
     if (information.trim().isEmpty) {
       dakMessage(context, 'इस डाक में पहले सूचना या विवरण लिखें।');
       return;
@@ -302,7 +307,7 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
                     '${row.record.serialNumber} • ${row.record.title}',
                   ),
                   subtitle: Text(
-                    '${row.record.category.label}\nप्राप्त: ${AppConstants.formatDisplayDate(row.record.receivedDate)}',
+                    '${row.record.mainCategoryLabel} • ${row.record.letterTypeLabel}\nप्राप्त: ${AppConstants.formatDisplayDate(row.record.receivedDate)}',
                   ),
                 ),
                 Padding(
@@ -330,6 +335,7 @@ class _GdSourcePickerState extends State<GdSourcePicker> {
                             alignment: Alignment.centerLeft,
                             child: SelectableText(
                               _picked[row.record.id]?.informationText ??
+                                  _generatedText[row.record.id] ??
                                   GdTextBuilder.information(row.record),
                             ),
                           ),

@@ -229,7 +229,7 @@ class DakRecord {
       final text = value(key).trim();
       if (text.isNotEmpty) return text;
     }
-    return category.label;
+    return letterTypeLabel;
   }
 
   /// Previous development builds briefly allowed these keys on 173(4).
