@@ -99,6 +99,45 @@ Future<void> _waitForReview(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('editing generic Other preserves previously stored hidden values', (tester) async {
+    DakRecord? saved;
+    await _openForm(tester, DakFormScreen(
+      learningStore: TestDakLearningStore(),
+      record: const DakRecord(
+        id: 9, receivedDate: '2026-12-12', category: DakCategory.other,
+        fields: {'subject': 'सामान्य पत्र', 'applicant_name': 'पुराना परीक्षण'},
+      ),
+      persistence: _persistence((record) async { saved = record; return 9; }),
+      onDataChanged: () {},
+    ), (_) {});
+    final save = find.byKey(const ValueKey('dak-save'));
+    await _reveal(tester, save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saved!.fields['applicant_name'], 'पुराना परीक्षण');
+    expect(saved!.value('applicant_name'), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+
+  testWidgets('173(4) form omits crime, case and section inputs', (tester) async {
+    await _pumpPhone(tester, DakFormScreen(
+      learningStore: TestDakLearningStore(),
+      record: const DakRecord(
+        receivedDate: '2026-12-12',
+        category: DakCategory.application1734,
+      ),
+      onDataChanged: () {},
+    ));
+    await _reveal(tester, find.byKey(const ValueKey('dak-field-court_name')));
+    await _reveal(tester, find.byKey(const ValueKey('dak-person-edit')));
+    for (final key in DakRecord.retired1734Fields) {
+      expect(find.byKey(ValueKey('dak-field-$key')), findsNothing);
+    }
+    await _reveal(tester, find.byKey(const ValueKey('dak-field-next_date')));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'cleared hearing date stays cleared after a category change or ordinary edit',
     (tester) async {
@@ -179,6 +218,10 @@ void main() {
         ),
         (_) {},
       );
+      final roles = find.byKey(const ValueKey('dak-person-fields-application1734'));
+      await _reveal(tester, roles);
+      await tester.tap(find.descendant(of: roles, matching: find.text('भूमिका अनुसार अलग संपादन')));
+      await tester.pumpAndSettle();
       final name = find.byKey(const ValueKey('dak-field-applicant_name'));
       await _reveal(tester, name);
       await tester.enterText(name, 'बदला हुआ उदाहरण नाम');
@@ -283,7 +326,7 @@ void main() {
   );
 
   testWidgets(
-    'editing a category without a hearing field retains its common deadline',
+    'legacy vehicle deadline remains distinct after optional hearing field is added',
     (tester) async {
       DakRecord? saved;
       const original = DakRecord(
@@ -305,10 +348,13 @@ void main() {
         ),
         (_) {},
       );
-      final date = find.byKey(const ValueKey('dak-field-next_date'));
-      await _reveal(tester, date);
+      final hearing = find.byKey(const ValueKey('dak-field-next_date'));
+      await _reveal(tester, hearing);
+      expect(tester.widget<TextFormField>(hearing).controller!.text, isEmpty);
+      final deadline = find.byKey(const ValueKey('dak-field-deadline'));
+      await _reveal(tester, deadline);
       expect(
-        tester.widget<TextFormField>(date).controller!.text,
+        tester.widget<TextFormField>(deadline).controller!.text,
         original.dueDate,
       );
       final save = find.byKey(const ValueKey('dak-save'));
@@ -526,11 +572,13 @@ void main() {
           onDataChanged: () {},
         ),
       );
+      // The compact form now places the court first and the person fields
+      // together. Follow visual order in the lazy ListView.
       for (final key in [
+        'court_name',
         'crime_no',
         'sections',
         'applicant_name',
-        'court_name',
         'next_date',
       ]) {
         final field = find.byKey(ValueKey('dak-field-$key'));

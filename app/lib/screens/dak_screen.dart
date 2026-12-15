@@ -39,6 +39,7 @@ class _DakScreenState extends State<DakScreen> {
   DakSummary? _summary;
   List<DakRecord> _records = [];
   DakCategory? _category;
+  bool _musannaOnly = false;
   DakStatus? _status;
   String? _from, _to, _due;
   bool _busy = true, _failed = false, _more = false, _exporting = false;
@@ -73,7 +74,7 @@ class _DakScreenState extends State<DakScreen> {
 
   void _showReconciliation(bool? entered) {
     _search.clear();
-    _category = null; _status = null; _openOnly = false;
+    _category = null; _musannaOnly = false; _status = null; _openOnly = false;
     _from = _to = _reconciliationDay; _due = null;
     _gdEntered = entered;
     _load();
@@ -85,7 +86,7 @@ class _DakScreenState extends State<DakScreen> {
         final today = AppConstants.todayYmd();
         final relativeToday = _from == today && _to == today;
         await SecureSettings.write(_filterKey, jsonEncode({
-          'category': _category?.name, 'status': _status?.name,
+          'category': _category?.name, 'musanna': _musannaOnly, 'status': _status?.name,
           'open': _openOnly, 'today': relativeToday,
           'from': relativeToday ? null : _from,
           'to': relativeToday ? null : _to,
@@ -114,7 +115,7 @@ class _DakScreenState extends State<DakScreen> {
         final today = AppConstants.todayYmd();
         _search.clear();
         setState(() {
-          _category = category; _status = status; _openOnly = data['open'] == true;
+          _category = category; _musannaOnly = category == null && data['musanna'] == true; _status = status; _openOnly = data['open'] == true;
           _from = data['today'] == true ? today : date('from');
           _to = data['today'] == true ? today : date('to');
           _due = data['dueToday'] == true ? today : date('due');
@@ -130,7 +131,10 @@ class _DakScreenState extends State<DakScreen> {
   static const _viewKey = 'dak_register_view_v2';
   static const _viewColumns = <String, String>{
     'serial_number': 'डाक क्रमांक',
-    'category': 'श्रेणी',
+    'category': 'पुरानी श्रेणी / पत्र प्रकार',
+    'main_category': 'मुख्य श्रेणी',
+    'letter_type': 'पत्र का प्रकार',
+    'person_details': 'नाम एवं पता',
     'status': 'स्थिति',
     'received_date': 'प्राप्ति तिथि',
     'due_date': 'पेशी / नियत तिथि',
@@ -139,8 +143,8 @@ class _DakScreenState extends State<DakScreen> {
     'notes': 'टिप्पणी',
   };
   static const _defaultColumns = [
-    'serial_number', 'category', 'court_name', 'crime_no',
-    'recipient_name', 'applicant_name', 'due_date', 'status',
+    'serial_number', 'main_category', 'letter_type', 'court_name', 'case_no',
+    'crime_no', 'sections', 'person_details', 'due_date', 'document_details', 'notes', 'status',
   ];
   RegisterTableSettings _view = const RegisterTableSettings(columns: _defaultColumns);
   int _viewRevision = 0;
@@ -269,6 +273,7 @@ class _DakScreenState extends State<DakScreen> {
     final today = AppConstants.todayYmd();
     _search.clear();
     _category = null;
+    _musannaOnly = false;
     _status = status;
     _openOnly = openOnly;
     _gdEntered = null;
@@ -297,6 +302,7 @@ class _DakScreenState extends State<DakScreen> {
         _repository.list(
           query: _search.text,
           category: _category,
+          musannaOnly: _musannaOnly,
           status: _status,
           openOnly: _openOnly,
           gdEntered: _gdEntered,
@@ -393,6 +399,7 @@ class _DakScreenState extends State<DakScreen> {
     if (_exporting || _busy) return;
     final query = _search.text;
     final category = _category;
+    final musannaOnly = _musannaOnly;
     final status = _status;
     final openOnly = _openOnly;
     final gdEntered = _gdEntered;
@@ -409,6 +416,7 @@ class _DakScreenState extends State<DakScreen> {
         final page = await _repository.list(
           query: query,
           category: category,
+          musannaOnly: musannaOnly,
           status: status,
           openOnly: openOnly,
           gdEntered: gdEntered,
@@ -454,6 +462,7 @@ class _DakScreenState extends State<DakScreen> {
   Widget build(BuildContext context) {
     final summary = _summary;
     final applied = <String>[
+      if (_musannaOnly) 'मुसन्ना',
       if (_category != null) _category!.label,
       if (_openOnly) 'लंबित / प्राप्त',
       if (_gdEntered != null) _gdEntered! ? 'GD में दर्ज' : 'GD में दर्ज होना बाकी',
@@ -599,11 +608,22 @@ class _DakScreenState extends State<DakScreen> {
                     : applied.join(' • '),
               ),
               children: [
+                FilterChip(
+                  label: const Text('मुसन्ना — सभी पत्र प्रकार'),
+                  selected: _musannaOnly,
+                  onSelected: (selected) {
+                    setState(() {
+                      _musannaOnly = selected;
+                      if (selected) _category = null;
+                    });
+                    _load();
+                  },
+                ),
                 DropdownButtonFormField<DakCategory?>(
                   key: ValueKey(_category),
                   value: _category,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'श्रेणी'),
+                  decoration: const InputDecoration(labelText: 'पत्र प्रकार'),
                   items: [
                     const DropdownMenuItem(
                       value: null,
@@ -620,7 +640,7 @@ class _DakScreenState extends State<DakScreen> {
                       ),
                   ],
                   onChanged: (value) {
-                    setState(() => _category = value);
+                    setState(() { _category = value; _musannaOnly = false; });
                     _load();
                   },
                 ),

@@ -330,6 +330,12 @@ class DakRepository {
     return rows.map((row) => row['name'] as String).toList();
   }
 
+  Future<List<String>> priorRoleSuggestions(DakRecord record, String key) async {
+    if (record.caseId == null) return const [];
+    final records = await list(category: record.category, caseId: record.caseId, limit: 100);
+    return DakIdentity.priorRoleValues(record, key, records);
+  }
+
   Future<DakRecord?> get(int id) async {
     final db = await DatabaseHelper.instance.database;
     final rows = await db.query(
@@ -344,6 +350,7 @@ class DakRepository {
   Future<List<DakRecord>> list({
     String query = '',
     DakCategory? category,
+    bool musannaOnly = false,
     DakStatus? status,
     bool openOnly = false,
     bool? gdEntered,
@@ -373,6 +380,9 @@ class DakRepository {
       where.add(gdEntered ? enteredGdExists : 'NOT ($enteredGdExists)');
     }
     if (category != null) add('category = ?', category.name);
+    if (musannaOnly) {
+      where.add("category IN ('surrenderApplication','surrenderNotice','anticipatoryBail','application1734','vehicleRelease','other')");
+    }
     if (openOnly) where.add("status IN ('received','pending')");
     if (status != null) add('status = ?', status.name);
     if (receivedFrom != null) add('received_date >= ?', receivedFrom);
@@ -383,15 +393,39 @@ class DakRepository {
     final direction = newestFirst ? 'DESC' : 'ASC';
     final matchOrder = variants.length > 1
         ? 'CASE WHEN instr($normalizedSql, ?) > 0 THEN 0 ELSE 1 END, ' : '';
-    final rows = await db.query(
+    final pageLimit = limit.clamp(1, 500).toInt();
+    final start = offset < 0 ? 0 : offset;
+    Future<List<Map<String, Object?>>> readPage(int skip, int count) => db.query(
       tableRecords,
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: [...args, if (variants.length > 1) variants.first],
       orderBy: '${matchOrder}received_date $direction, id $direction',
-      limit: limit.clamp(1, 500),
-      offset: offset < 0 ? 0 : offset,
+      limit: count,
+      offset: skip,
     );
-    return rows.map(DakRecord.fromMap).toList();
+    if (!musannaOnly) {
+      final rows = await readPage(start, pageLimit);
+      return rows.map(DakRecord.fromMap).toList();
+    }
+    // Match legacy Other subjects with exactly the display grouping rule,
+    // before offset and limit. No SQL schema change or JSON1 dependency.
+    final result = <DakRecord>[];
+    var scanned = 0;
+    var matched = 0;
+    const batchSize = 200;
+    while (result.length < pageLimit) {
+      final rows = await readPage(scanned, batchSize);
+      for (final row in rows) {
+        final record = DakRecord.fromMap(row);
+        if (record.mainCategoryLabel != 'मुसन्ना') continue;
+        if (matched++ < start) continue;
+        result.add(record);
+        if (result.length == pageLimit) break;
+      }
+      if (rows.length < batchSize) break;
+      scanned += rows.length;
+    }
+    return result;
   }
 
   Future<List<DakRecord>> dueInMonth(int year, int month) async {

@@ -376,6 +376,24 @@ void main() {
       expect(local.fields['next_date'], '2026-12-05');
     });
 
+    test('inline typing never strips previous hearing qualifiers', () {
+      for (final typed in [false, true]) {
+        for (final old in [
+          'पिछली पेशी: 02/12/2026',
+          'पूर्व तारीख पेशी: 02/12/2026',
+          'previous hearing date: 02/12/2026',
+        ]) {
+          final onlyOld = DakOcrParser.parse(
+            'आत्मसमर्पण सूचना\n$old', typed: typed);
+          expect(onlyOld.fields['next_date'], isNull, reason: old);
+          final mixed = DakOcrParser.parse(
+            'आत्मसमर्पण सूचना\n$old\nतारीख पेशी: 05/12/2026',
+            typed: typed);
+          expect(mixed.fields['next_date'], '2026-12-05', reason: old);
+        }
+      }
+    });
+
     test('request is draft-only and excludes case identities and mutation metadata', () {
       final body = PairviAiClient.requestBody(
         'डाक पढ़ें',

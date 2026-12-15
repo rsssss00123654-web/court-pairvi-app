@@ -7,6 +7,7 @@ import '../models/gd_report.dart';
 import '../services/dak_reminder_service.dart';
 import '../utils/constants.dart';
 import '../utils/gd_text_builder.dart';
+import '../utils/gd_sentence_templates.dart';
 import 'case_detail_screen.dart';
 import 'dak_form_screen.dart';
 import 'dak_widgets.dart';
@@ -197,7 +198,10 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
     setState(() => _busy = true);
     try {
       final record = _record!;
-      final text = GdTextBuilder.information(record);
+      final text = record.informationText.trim().isEmpty
+          ? await GdSentenceTemplates.prepare(record)
+          : GdTextBuilder.information(record);
+      if (!mounted) return;
       await Navigator.of(context).push<bool>(
         MaterialPageRoute(
           builder: (_) => GdEditorScreen(
@@ -259,9 +263,10 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
               children: [
                 if (_busy) const LinearProgressIndicator(),
                 Text(
-                  record.category.label,
+                  record.letterTypeLabel,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
+                Text('श्रेणी: ${record.mainCategoryLabel}'),
                 const SizedBox(height: 8),
                 Text('स्थिति: ${record.status.label}'),
                 Text(
@@ -327,7 +332,7 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
                     label: const Text('इस सूचना से GD ड्राफ्ट'),
                   ),
                 ),
-                for (final key in record.category.fieldKeys)
+                for (final key in record.activeFieldKeys)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(DakRecord.fieldLabels[key]!),

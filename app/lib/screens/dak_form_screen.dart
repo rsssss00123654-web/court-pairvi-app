@@ -31,7 +31,8 @@ import '../utils/dak_court_match.dart';
 import '../utils/dak_identity.dart';
 import '../models/dak_intake.dart';
 import 'dak_learning_screen.dart';
-import '../utils/gd_text_builder.dart';
+import '../utils/gd_sentence_templates.dart';
+import 'gd_sentence_template_editor.dart';
 import '../utils/notification_helper.dart';
 import '../utils/ocr_helper.dart';
 import '../utils/pdf_ocr_document.dart';
@@ -41,6 +42,9 @@ import 'dak_widgets.dart';
 import 'dak_detail_screen.dart';
 import 'dak_source_selection.dart';
 import 'dak_intake_screen.dart';
+import 'dak_person_editor.dart';
+import 'dak_smart_preview.dart';
+import '../utils/dak_person_edit.dart';
 import 'ocr_photo_review.dart';
 import 'pairvi_ai_form.dart';
 
@@ -124,7 +128,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
   bool _busy = false, _dirty = false, _allowPop = false, _cancelOcr = false;
   bool _committed = false, _choosingText = false, _leaving = false;
   String _progress = '';
+  String _sourceText = '';
   int _categoryRevision = 0;
+  String? _subjectType;
+  List<String> get _activeFields => _category.fieldsForSubject(_fields['subject']!.text);
 
   @override
   void initState() {
@@ -136,19 +143,27 @@ class _DakFormScreenState extends State<DakFormScreen> {
     _caseId = record == null ? widget.initialCaseId : record.caseId;
     _caseLabel = _caseId == null ? '' : 'जुड़ा केस #$_caseId';
     _reminder = record?.reminderAtUtc;
+    _sourceText = record?.sourceText ?? '';
     for (final key in _fields.keys) {
-      _fields[key]!.text =
-          record?.value(key) ?? _category.defaultFields[key] ?? '';
+      _fields[key]!.text = record != null && record.category == DakCategory.other &&
+          record.category.storageFieldKeys.contains(key)
+        ? record.fields[key] ?? ''
+        : record?.value(key) ?? _category.defaultFields[key] ?? '';
     }
     _deadline.text = record != null && record.value('next_date').isEmpty
         ? record.effectiveDueDate
         : '';
+    _subjectType = DakRecord.musannaSubjectType(_fields['subject']!.text);
+    _fields['subject']!.addListener(() {
+      final next = DakRecord.musannaSubjectType(_fields['subject']!.text);
+      if (mounted && next != _subjectType) setState(() => _subjectType = next);
+    });
     _deadline.addListener(_changed);
     for (final controller in _fields.values) {
       controller.addListener(_changed);
     }
     _fields['next_date']!.addListener(() {
-      if (_category.fieldKeys.contains('next_date') &&
+      if (_activeFields.contains('next_date') &&
           _fields['next_date']!.text.isNotEmpty) {
         _deadline.clear();
       }
@@ -285,12 +300,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   Future<void> _categoryChanged(DakCategory value) async {
     if (value == _category) return;
-    final removed = _category.fieldKeys.where(
+    final removed = _category.storageFieldKeys.where(
       (key) =>
           key != 'next_date' &&
-          !value.fieldKeys.contains(key) &&
+          (key == 'subject' || !value.fieldKeys.contains(key)) &&
           _fields[key]!.text.trim().isNotEmpty,
-    );
+    ).toList();
     if (removed.isNotEmpty &&
         !await confirmDakAction(
           context,
@@ -303,13 +318,18 @@ class _DakFormScreenState extends State<DakFormScreen> {
       return;
     }
     if (!mounted) return;
-    if (_category.fieldKeys.contains('next_date') &&
+    if (_activeFields.contains('next_date') &&
         !value.fieldKeys.contains('next_date')) {
       final date = _fields['next_date']!.text;
       if (date.isNotEmpty) {
         _fields['next_date']!.clear();
         _deadline.text = date;
       }
+    }
+    // A type change is explicit. Do not revive a previous category's
+    // hidden subject or person fields when switching back.
+    for (final key in removed) {
+      _fields[key]!.clear();
     }
     setState(() {
       _category = value;
@@ -391,7 +411,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   Future<void> _suggestCourt() async {
-    if (_busy || !_category.fieldKeys.contains('court_name')) return;
+    if (_busy || !_activeFields.contains('court_name')) return;
     try {
       final courts = await DakRepository.instance.courtSuggestions();
       if (!mounted) return;
@@ -411,7 +431,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           ],
         ),
       );
-      if (!mounted || chosen == null || !_category.fieldKeys.contains('court_name')) return;
+      if (!mounted || chosen == null || !_activeFields.contains('court_name')) return;
       final old = _fields['court_name']!.text;
       if (old.trim().isNotEmpty && old.trim() != chosen &&
           DakLearning.validCourtPair(old, chosen)) {
@@ -429,7 +449,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           }
         }
       }
-      if (mounted && _category.fieldKeys.contains('court_name')) _fields['court_name']!.text = chosen;
+      if (mounted && _activeFields.contains('court_name')) _fields['court_name']!.text = chosen;
     } catch (_) {
       if (mounted) dakMessage(context, 'न्यायालय के सुझाव नहीं मिले। स्वयं लिख सकते हैं।');
     }
@@ -439,13 +459,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
   /// Never copy unrelated persons or alter the main case.
   Future<void> _suggestLinkedField(String key) async {
     final id = _caseId;
-    if (_busy || id == null || !_category.fieldKeys.contains(key)) return;
+    if (_busy || id == null || !_activeFields.contains(key)) return;
     final category = _category;
     try {
       final db = DatabaseHelper.instance;
       final item = await db.getCaseById(id);
       if (!mounted || _caseId != id || _category != category) return;
-      if (item == null || item.archivedAtUtc != null) {
+      if (item == null || item.archivedAtUtc != null || item.deletedAtUtc != null) {
         dakMessage(context, 'जुड़ा सक्रिय मुकदमा उपलब्ध नहीं है।');
         return;
       }
@@ -484,9 +504,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
             }
           }
           break;
-        default: return;
+        default: break;
       }
-      if (!mounted || _caseId != id || _category != category) return;
+      if (DakRecord.personFieldKeys.contains(key)) {
+        values.addAll(await DakRepository.instance.priorRoleSuggestions(_draftRecord(), key));
+      }
+      if (!mounted || _caseId != id || _category != category ||
+          !_activeFields.contains(key)) return;
       final options = values.where((v) => v.trim().isNotEmpty && v.length <= 2000).toList();
       if (options.isEmpty) {
         dakMessage(context,'जुड़े मुकदमे में इस जानकारी का स्पष्ट सुझाव नहीं है। मूल से स्वयं भरें।');
@@ -506,16 +530,90 @@ class _DakFormScreenState extends State<DakFormScreen> {
       if (old.isNotEmpty && old != selected &&
           !await confirmDakAction(context,title:'मौजूदा मान बदलें?',
             message:'पहले: $old\nसुझाव: $selected',action:'बदलें')) return;
-      if (mounted && _caseId == id && _category == category) _fields[key]!.text = selected;
+      if (mounted && _caseId == id && _category == category &&
+          _activeFields.contains(key)) _fields[key]!.text = selected;
     } catch (_) {
       if(mounted) dakMessage(context,'मुकदमे के सुझाव नहीं मिले। डाक स्वयं भर सकते हैं।');
     }
   }
 
   bool _canSuggestLinked(String key) => _caseId != null &&
+    _activeFields.contains(key) &&
     (const {'case_no','crime_no','sections','parties','accused_name'}.contains(key) ||
-      _category == DakCategory.witnessSummons &&
-      const {'recipient_name','father_name','address'}.contains(key));
+      DakRecord.personFieldKeys.contains(key));
+
+  Future<void> _fillFromCase() async {
+    if (_busy || _committed || _category == DakCategory.application1734) return;
+    final current = _draftRecord();
+    setState(() => _busy = true);
+    try {
+      final db = DatabaseHelper.instance;
+      CaseModel? item;
+      if (current.caseId != null) {
+        item = await db.getCaseById(current.caseId!);
+      } else {
+        if (current.value('crime_no').isEmpty && current.value('case_no').isEmpty) {
+          dakMessage(context, 'पहले मुकदमा/अपराध संख्या भरें या मुकदमा लिंक करें।');
+          return;
+        }
+        item = DakIdentity.uniqueCase(current,
+          await db.getFilteredCases(smartSearch: true));
+      }
+      if (!mounted) return;
+      if (item == null || item.id == null ||
+          item.archivedAtUtc != null || item.deletedAtUtc != null) {
+        dakMessage(context, 'एक स्पष्ट सक्रिय मुकदमा नहीं मिला। मुकदमा चुनकर लिंक करें।');
+        return;
+      }
+      final matched = item;
+      final values = DakIdentity.linkedFill(current.copyWith(caseId: matched.id), matched);
+      if (values.isEmpty) {
+        dakMessage(context, 'सुरक्षित रूप से भरने योग्य खाली कॉलम नहीं मिले। मूल जानकारी जाँचें।');
+        return;
+      }
+      final selected = await showDialog<Set<String>>(context: context,
+        builder: (ctx) {
+          final chosen = values.keys.toSet();
+          return StatefulBuilder(builder: (ctx, update) => AlertDialog(
+            scrollable: true,
+            title: const Text('पुराने मुकदमे से खाली कॉलम भरें'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('${matched.mukadmaNo} • ${matched.courtName} • थाना ${matched.thana}'),
+              const Text('केवल चुने हुए खाली कॉलम भरेंगे; नई पेशी और नाम नहीं बदलेंगे।'),
+              for (final entry in values.entries)
+                CheckboxListTile(contentPadding: EdgeInsets.zero,
+                  value: chosen.contains(entry.key),
+                  title: Text(DakRecord.fieldLabels[entry.key]!),
+                  subtitle: Text(entry.value),
+                  onChanged: (yes) => update(() {
+                    if (yes == true) { chosen.add(entry.key); }
+                    else { chosen.remove(entry.key); }
+                  })),
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+              FilledButton(onPressed: chosen.isEmpty ? null : () => Navigator.pop(ctx, chosen),
+                child: const Text('लिंक करें और भरें')),
+            ],
+          ));
+        });
+      if (!mounted || selected == null || _category != current.category ||
+          _caseId != current.caseId) return;
+      setState(() {
+        _caseId = matched.id;
+        _caseLabel = '${matched.mukadmaNo} • ${matched.parties}';
+        _dirty = true;
+      });
+      for (final key in selected) {
+        if (_activeFields.contains(key) && _fields[key]!.text.trim().isEmpty)
+          _fields[key]!.text = values[key]!;
+      }
+    } catch (_) {
+      if (mounted) dakMessage(context, 'मुकदमे का मिलान पूरा नहीं हुआ। स्वयं भर सकते हैं।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _pickCase() async {
     final result = await Navigator.of(context).push<CaseModel>(
@@ -1180,9 +1278,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
     String sourceText = '',
     OcrPagePreview? preview,
   }) async {
+    final subject = values['subject'] ?? (_category == category ? _fields['subject']!.text : '');
     final proposed = {
       for (final entry in values.entries)
-        if (category.fieldKeys.contains(entry.key)) entry.key: entry.value,
+        if (category.fieldsForSubject(subject).contains(entry.key)) entry.key: entry.value,
     };
     // Accepting a hearing date clears the common deadline. Show both kinds
     // of existing dates and require an explicit choice before replacing one.
@@ -1217,7 +1316,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     'केवल सही जानकारी चुनें। यह अभी फॉर्म में भरेगी; सुरक्षित करने से पहले बदल सकते हैं।',
                   ),
                   if (sourceText.isNotEmpty || preview != null)
-                    DakSourceSelection(category: category, text: sourceText,
+                    DakSourceSelection(category: category, subject: subject, text: sourceText,
                       learningStore: widget.learningStore,
                       preview: preview, onAssign: (key, value) async {
                         update(() { proposed[key] = value; selected.add(key); });
@@ -1272,11 +1371,27 @@ class _DakFormScreenState extends State<DakFormScreen> {
     // A reviewed page can establish only its category when its text is
     // unreadable. Applying Other must not depend on an extracted field.
     if (selected.isEmpty && category == _category) return;
+    final incoming = sourceText.trim();
+    final nextSource = incoming.isEmpty || _sourceText.contains(incoming)
+        ? _sourceText
+        : _sourceText.isEmpty ? sourceText : '$_sourceText\n\n$sourceText';
+    if (nextSource.length > DakRecord.maxSourceTextLength) {
+      dakMessage(context, 'मूल पाठ की सीमा पूरी है। अलग डाक बनाकर नया पत्र सुरक्षित करें।');
+      return;
+    }
     await _categoryChanged(category);
     if (!mounted || _category != category) return;
-    for (final key in selected) {
-      _fields[key]!.text = proposed[key]!;
+    // The subject defines the allowed fields. Apply it first if approved;
+    // unchecked or incompatible subtype fields never enter the draft.
+    if (selected.contains('subject') && _activeFields.contains('subject')) {
+      _fields['subject']!.text = proposed['subject']!;
     }
+    for (final key in selected) {
+      if (key != 'subject' && _activeFields.contains(key)) {
+        _fields[key]!.text = proposed[key]!;
+      }
+    }
+    _sourceText = nextSource;
     setState(() => _dirty = true);
   }
 
@@ -1298,7 +1413,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       ocrMode: ocrMode, ocrEvidence: ocrEvidence,
       sendInitialInstruction: ocrEvidence != null,
       currentValues: {
-        for (final key in _category.fieldKeys) key: _fields[key]!.text,
+        for (final key in _activeFields) key: _fields[key]!.text,
         'dak_category': _category.name,
       },
       allowedFields: {...DakRecord.fieldLabels.keys, 'dak_category'},
@@ -1455,12 +1570,21 @@ class _DakFormScreenState extends State<DakFormScreen> {
   }
 
   DakRecord _draftRecord() {
+    final original = widget.record;
     final values = {
-      for (final key in _category.fieldKeys)
+      if (_category == DakCategory.application1734 &&
+          original != null && original.category == DakCategory.application1734)
+        for (final key in DakRecord.retired1734Fields)
+          if (original.fields.containsKey(key)) key: original.fields[key]!,
+      if (_category == DakCategory.other &&
+          (original?.category == DakCategory.other || original == null))
+        for (final key in _category.storageFieldKeys)
+          if (!_activeFields.contains(key) && _fields[key]!.text.trim().isNotEmpty)
+            key: _fields[key]!.text.trim(),
+      for (final key in _activeFields)
         if (_fields[key]!.text.trim().isNotEmpty)
           key: _fields[key]!.text.trim(),
     };
-    final original = widget.record;
     return DakRecord(
       id: original?.id,
       serialNumber: original?.serialNumber ?? '',
@@ -1469,14 +1593,14 @@ class _DakFormScreenState extends State<DakFormScreen> {
       status: _status,
       fields: values,
       dueDate:
-          _category.fieldKeys.contains('next_date') &&
+          _activeFields.contains('next_date') &&
               _fields['next_date']!.text.trim().isNotEmpty
           ? _fields['next_date']!.text.trim()
           : _deadline.text.trim(),
       caseId: _caseId,
       notes: _notes.text.trim(),
       informationText: _information.text,
-      sourceText: original?.sourceText ?? '',
+      sourceText: _sourceText,
       reminderAtUtc: _status.isOpen ? _reminder : null,
       createdAt: original?.createdAt ?? '',
       updatedAt: original?.updatedAt ?? '',
@@ -1487,7 +1611,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
     if (_busy || _committed || _choosingText) return;
     setState(() => _busy = true);
     try {
-      final text = GdTextBuilder.fromFields(_draftRecord());
+      final text = await GdSentenceTemplates.prepare(_draftRecord(), store: widget.learningStore);
+      if (!mounted) return;
       if (text.isEmpty) {
         dakMessage(context, 'सूचना तैयार करने के लिए डाक की जानकारी भरें।');
         return;
@@ -1646,16 +1771,16 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   MaterialPageRoute(builder: (_) => const CloudOcrSettingsScreen())),
                   icon: const Icon(Icons.settings_outlined), label: const Text('OCR मॉडल / सेटिंग')),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
-                DakSourceSelection(category: _category, text: widget.originalSourceText,
+                DakSourceSelection(category: _category, subject: _fields['subject']!.text, text: widget.originalSourceText,
                    learningStore: widget.learningStore,
                   onAssign: (key, value) async {
-                    if (_busy || !_category.fieldKeys.contains(key)) return false;
+                    if (_busy || !_activeFields.contains(key)) return false;
                     final old = key == 'next_date' && _fields[key]!.text.isEmpty
                         ? _deadline.text : _fields[key]!.text;
                     if (old.isNotEmpty && old != value &&
                         !await confirmDakAction(context, title: 'पुराना मान बदलें?',
                           message: 'पहले: $old\nनया: $value', action: 'बदलें')) return false;
-                    if (!mounted || !_category.fieldKeys.contains(key)) return false;
+                    if (!mounted || !_activeFields.contains(key)) return false;
                     _fields[key]!.text = value;
                     return true;
                   }),
@@ -1691,6 +1816,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                             alignLabelWithHint: true,
                           ),
                         ),
+                        DakSmartPreview(controller: _intakeText, learningStore: widget.learningStore),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
@@ -1731,13 +1857,20 @@ class _DakFormScreenState extends State<DakFormScreen> {
                 'श्रेणी चुनें और पत्र में दी गई जानकारी भरें। बाकी खाने खाली छोड़ सकते हैं।',
               ),
               const SizedBox(height: 12),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _fields['subject']!,
+                builder: (context, value, _) => Text(
+                  'मुख्य श्रेणी: ${DakRecord(receivedDate: _receivedDate, category: _category, fields: {'subject': value.text}).mainCategoryLabel}',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
               DropdownButtonFormField<DakCategory>(
                 key: ValueKey(
                   'dak-category-${_category.name}-$_categoryRevision',
                 ),
                 value: _category,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'डाक श्रेणी'),
+                decoration: const InputDecoration(labelText: 'पत्र का प्रकार'),
                 items: [
                   for (final category in DakCategory.values)
                     DropdownMenuItem(
@@ -1772,51 +1905,12 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   'अपराध संख्या और धारा दस्तावेज़ में न हों तो खाली छोड़ें।',
                 ),
               const SizedBox(height: 12),
-              for (final key in _category.fieldKeys)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: key == 'next_date'
-                      ? _dateField(key)
-                      : TextFormField(
-                          key: ValueKey('dak-field-$key'),
-                          controller: _fields[key],
-                          enabled: !_busy,
-                          decoration: InputDecoration(
-                            labelText: DakRecord.fieldLabels[key],
-                            suffixIcon: key == 'court_name'
-                              ? IconButton(tooltip: 'पहले से दर्ज न्यायालय',
-                                  onPressed: _busy ? null : _suggestCourt,
-                                  icon: const Icon(Icons.list_alt))
-                              : _canSuggestLinked(key)
-                                ? IconButton(tooltip:'जुड़े मुकदमे से सुझाव',
-                                    onPressed: _busy ? null : () => _suggestLinkedField(key),
-                                    icon: const Icon(Icons.list_alt))
-                                : null,
-                          ),
-                          maxLength:
-                              key.contains('address') ||
-                                  key == 'opponent_name' ||
-                                  key == 'recipient_name'
-                              ? 2000
-                              : 500,
-                          minLines:
-                              key.contains('address') ||
-                                  key == 'opponent_name' ||
-                                  key == 'recipient_name'
-                              ? 2
-                              : 1,
-                          maxLines:
-                              key.contains('address') ||
-                                  key == 'opponent_name' ||
-                                  key == 'recipient_name'
-                              ? 6
-                              : 2,
-                          validator: (value) => (value?.length ?? 0) > 2000
-                              ? 'जानकारी बहुत लंबी है।'
-                              : null,
-                        ),
-                ),
-              if (!_category.fieldKeys.contains('next_date'))
+              if (_category == DakCategory.vehicleRelease || _category == DakCategory.other)
+                _letterTypeChoices(),
+              for (final key in _commonFieldOrder) _smartField(key),
+              _personFields(),
+              if (_activeFields.contains('next_date')) _smartField('next_date'),
+              if (!_activeFields.contains('next_date'))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _dateField(
@@ -1825,7 +1919,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     fieldKey: 'next_date',
                   ),
                 ),
-              if (_category.fieldKeys.contains('next_date') &&
+              if (_activeFields.contains('next_date') &&
                   _fields['next_date']!.text.isEmpty &&
                   _deadline.text.isNotEmpty) ...[
                 _dateField('deadline', label: 'पहले सुरक्षित काम की नियत तिथि'),
@@ -1857,6 +1951,18 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   label: const Text('फ़ील्ड से तैयार करें'),
                 ),
               ),
+              TextButton.icon(
+                key: const ValueKey('dak-gd-template'),
+                onPressed: _busy ? null : () async {
+                  final saved = await showDialog<bool>(context: context,
+                    builder: (_) => GdSentenceTemplateEditor(record: _draftRecord(),
+                      store: widget.learningStore));
+                  if (mounted && saved == true)
+                    dakMessage(context, 'इस पत्र प्रकार का वाक्य सुरक्षित हुआ। फ़ील्ड से तैयार करें चुनें।');
+                },
+                icon: const Icon(Icons.edit_note),
+                label: const Text('इस पत्र का GD वाक्य बदलें'),
+              ),
               const Text(
                 'फ़ील्ड या श्रेणी बदलने से लिखी हुई सूचना अपने आप नहीं बदलेगी। तैयार पाठ को मूल पत्र से मिलाकर संपादित कर सकते हैं।',
               ),
@@ -1887,7 +1993,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                 minLines: 2,
                 maxLines: 6,
                 decoration: const InputDecoration(
-                  labelText: 'टिप्पणी / की गई कार्रवाई',
+                  labelText: 'अन्य विवरण / की गई कार्रवाई',
                 ),
               ),
               const Divider(),
@@ -1900,6 +2006,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
                     icon: const Icon(Icons.link),
                     label: const Text('मुकदमा लिंक करें'),
                   ),
+                  if (_category != DakCategory.application1734)
+                    OutlinedButton.icon(
+                      key: const ValueKey('dak-fill-linked-case'),
+                      onPressed: _busy ? null : _fillFromCase,
+                      icon: const Icon(Icons.auto_awesome_outlined),
+                      label: const Text('मुकदमे से खाली कॉलम भरें'),
+                    ),
                   if (_caseId != null)
                     TextButton(
                       onPressed: _busy
@@ -2059,6 +2172,163 @@ class _DakFormScreenState extends State<DakFormScreen> {
       ),
     );
   }
+
+  Future<void> _editPersonDetails() async {
+    final category = _category;
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (_) => DakPersonEditor(
+        category: category,
+        fields: {
+          'subject': _fields['subject']!.text,
+          for (final key in DakPersonEdit.keys(category, subject: _fields['subject']!.text))
+            key: _fields[key]!.text,
+        },
+      ),
+    );
+    if (!mounted || _busy || result == null || category != _category) return;
+    for (final entry in result.entries) {
+      if (_activeFields.contains(entry.key)) _fields[entry.key]!.text = entry.value;
+    }
+    setState(() => _dirty = true);
+  }
+
+  Widget _personFields() {
+    final keys = DakPersonEdit.keys(_category, subject: _fields['subject']!.text);
+    if (keys.isEmpty) return const SizedBox.shrink();
+    if (keys.length == 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('नाम एवं पता', style: TextStyle(fontWeight: FontWeight.w600)),
+          _smartField(keys.single),
+        ],
+      );
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('नाम एवं पता', style: TextStyle(fontWeight: FontWeight.w600)),
+            AnimatedBuilder(
+              animation: Listenable.merge([for (final key in keys) _fields[key]!]),
+              builder: (context, _) {
+                final value = DakRecord(
+                  receivedDate: _receivedDate,
+                  category: _category,
+                  fields: {
+                    'subject': _fields['subject']!.text,
+                    for (final key in keys) key: _fields[key]!.text,
+                  },
+                ).personDetails;
+                return Text(value.isEmpty ? 'नाम एवं पता अभी दर्ज नहीं है।' : value);
+              },
+            ),
+            OutlinedButton.icon(
+              key: const ValueKey('dak-person-edit'),
+              onPressed: _busy ? null : _editPersonDetails,
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('एक साथ नाम-पता बदलें'),
+            ),
+            ExpansionTile(
+              key: ValueKey('dak-person-fields-${_category.name}'),
+              tilePadding: EdgeInsets.zero,
+              title: const Text('भूमिका अनुसार अलग संपादन'),
+              children: [for (final key in keys) _smartField(key)],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _letterTypeChoices() {
+    final choices = _category == DakCategory.vehicleRelease
+        ? DakRecord.vehicleTypes : DakRecord.musannaOtherTypes;
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _fields['subject']!,
+      builder: (context, value, _) => Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          for (final type in choices)
+            ChoiceChip(
+              label: Text(type),
+              selected: DakRecord.musannaSubjectType(value.text) == type,
+              onSelected: _busy ? null : (selected) {
+                if (selected) _fields['subject']!.text = type;
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  List<String> get _commonFieldOrder => [
+    for (final key in const ['subject','court_name','case_no','crime_no','sections'])
+      if (_activeFields.contains(key)) key,
+    for (final key in _activeFields)
+      if (!DakRecord.personFieldKeys.contains(key) &&
+          !const ['subject','court_name','case_no','crime_no','sections','next_date'].contains(key))
+        key,
+  ];
+
+  Widget _smartField(String key) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: key == 'next_date'
+                      ? _dateField(key)
+                      : TextFormField(
+                          key: ValueKey('dak-field-$key'),
+                          controller: _fields[key],
+                          enabled: !_busy,
+                          decoration: InputDecoration(
+                            labelText: key == 'subject' &&
+                                (_category == DakCategory.vehicleRelease ||
+                                  _category == DakCategory.other)
+                                ? 'पत्र का वास्तविक प्रकार / विषय'
+                                : DakRecord.fieldLabels[key],
+                            suffixIcon: key == 'court_name'
+                              ? IconButton(tooltip: 'पहले से दर्ज न्यायालय',
+                                  onPressed: _busy ? null : _suggestCourt,
+                                  icon: const Icon(Icons.list_alt))
+                              : _canSuggestLinked(key)
+                                ? IconButton(tooltip:'जुड़े मुकदमे से सुझाव',
+                                    onPressed: _busy ? null : () => _suggestLinkedField(key),
+                                    icon: const Icon(Icons.list_alt))
+                                : null,
+                          ),
+                          maxLength:
+                              key.contains('address') ||
+                                  key == 'opponent_name' ||
+                                  key == 'recipient_name' || key == 'document_details'
+                              ? 2000
+                              : 500,
+                          minLines:
+                              key.contains('address') ||
+                                  key == 'opponent_name' ||
+                                  key == 'recipient_name' || key == 'document_details'
+                              ? 2
+                              : 1,
+                          maxLines:
+                              key.contains('address') ||
+                                  key == 'opponent_name' ||
+                                  key == 'recipient_name' || key == 'document_details'
+                              ? 6
+                              : 2,
+                          validator: (value) {
+                            final text = value?.trim() ?? '';
+                            if (text.length > 2000) return 'जानकारी बहुत लंबी है।';
+                            if (text.isEmpty || text == widget.record?.value(key)) return null;
+                            if (const {'crime_no','case_no','sections','court_name'}.contains(key) &&
+                                DakOcrParser.normalizeField(key, text) == null) {
+                              return 'इस कॉलम में सही संख्या / धारा / न्यायालय लिखें।';
+                            }
+                            return null;
+                          },
+                        ),
+                );
 
   TextEditingController _dateController(String key) =>
       key == 'deadline' ? _deadline : _fields[key]!;

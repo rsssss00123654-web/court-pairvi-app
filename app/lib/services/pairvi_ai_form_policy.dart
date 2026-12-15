@@ -50,7 +50,7 @@ class PairviAiFormPolicy {
           .firstOrNull;
       if (category != null) {
         allowed.removeWhere(
-          (key) => key != 'dak_category' && !category.fieldKeys.contains(key),
+          (key) => key != 'dak_category' && !category.fieldsForSubject(original.value('subject')).contains(key),
         );
       }
     }

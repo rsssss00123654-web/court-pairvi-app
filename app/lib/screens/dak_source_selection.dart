@@ -9,9 +9,10 @@ import 'dak_widgets.dart';
 /// Original evidence is not rewritten; only an explicitly chosen field changes.
 class DakSourceSelection extends StatefulWidget {
   const DakSourceSelection({super.key, required this.category,
-    required this.text, this.preview, this.learningStore, required this.onAssign});
+    required this.text, this.preview, this.learningStore, this.subject = '', required this.onAssign});
   final DakCategory category;
   final String text;
+  final String subject;
   final OcrPagePreview? preview;
   final SecureValueStore? learningStore;
   final Future<bool> Function(String key, String value) onAssign;
@@ -50,7 +51,7 @@ class _DakSourceSelectionState extends State<DakSourceSelection> {
 
   Future<void> _assign() async {
     final key = _field;
-    if (key == null || !widget.category.fieldKeys.contains(key)) {
+    if (key == null || !widget.category.fieldsForSubject(widget.subject).contains(key)) {
       setState(() => _message = 'पहले कॉलम चुनें।');
       return;
     }
@@ -148,11 +149,11 @@ class _DakSourceSelectionState extends State<DakSourceSelection> {
           decoration: const InputDecoration(labelText: 'चुना पाठ — केवल मान रखें')),
         DropdownButtonFormField<String>(
           key: ValueKey(widget.category),
-          value: widget.category.fieldKeys.contains(_field) ? _field : null,
+          value: widget.category.fieldsForSubject(widget.subject).contains(_field) ? _field : null,
           isExpanded: true,
           decoration: const InputDecoration(labelText: 'किस कॉलम में भरें'),
           items: [
-            for (final key in widget.category.fieldKeys)
+            for (final key in widget.category.fieldsForSubject(widget.subject))
               DropdownMenuItem(value: key, child: Text(DakRecord.fieldLabels[key]!,
                 overflow: TextOverflow.ellipsis)),
           ],

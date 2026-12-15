@@ -49,9 +49,13 @@ class DakIdentity {
         (a.caseId != null && b.caseId != null && a.caseId != b.caseId) ||
         conflict(text(station(a.sourceText)), text(station(b.sourceText))) ||
         conflict(a.effectiveDueDate, b.effectiveDueDate)) return false;
+    final aType = DakRecord.musannaSubjectType(a.value('subject'));
+    final bType = DakRecord.musannaSubjectType(b.value('subject'));
+    if (aType != null && bType != null && aType != bType) return false;
     const roles = ['recipient_name','applicant_name','accused_name','surety_name',
       'opponent_name','father_name','address','opponent_address','parties'];
-    const identifiers = ['crime_no','case_no','appeal_no','vehicle_no','court_name'];
+    const identifiers = ['crime_no','case_no','appeal_no','vehicle_no','court_name',
+      'document_details'];
     for (final key in [...roles, ...identifiers]) {
       if (conflict(_key(a,key), _key(b,key))) return false;
     }
@@ -71,6 +75,84 @@ class DakIdentity {
     }
     return strong && (roles.any(equal) ||
       a.effectiveDueDate.isNotEmpty && a.effectiveDueDate == b.effectiveDueDate);
+  }
+
+  /// A unique corroborated match may be offered for confirmation. Never
+  /// choose the highest score when two or more plausible cases exist.
+  static CaseModel? uniqueCase(DakRecord dak, Iterable<CaseModel> cases) {
+    final matches = cases.where((item) => caseScore(dak, item) > 0).take(2).toList();
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  /// Only blank document fields; dates, status and legal person roles are
+  /// never inherited automatically from a linked case.
+  static Map<String, String> linkedFill(DakRecord dak, CaseModel item) {
+    if (item.id == null || item.archivedAtUtc != null || item.deletedAtUtc != null ||
+        dak.caseId != item.id || dak.category == DakCategory.application1734) {
+      return const {};
+    }
+    final values = {
+      'case_no': item.mukadmaNo,
+      'crime_no': caseCrime(item),
+      'sections': item.sections,
+      'court_name': item.courtName,
+      'parties': item.parties,
+    };
+    // An explicitly linked but inconsistent case is not a source for bulk
+    // fill. Individual suggestions still require explicit review.
+    if (conflict(number(dak.value('case_no')), number(item.mukadmaNo)) ||
+        conflict(number(dak.value('crime_no')), caseCrime(item)) ||
+        conflict(DakCourtMatch.key(dak.value('court_name')), DakCourtMatch.key(item.courtName)) ||
+        conflict(text(station(dak.sourceText)), text(item.thana))) return const {};
+    return {
+      for (final entry in values.entries)
+        if (dak.activeFieldKeys.contains(entry.key) &&
+            dak.value(entry.key).trim().isEmpty &&
+            entry.value.trim().isNotEmpty && entry.value.length <= 500)
+          entry.key: entry.value.trim(),
+    };
+  }
+
+  /// Historical name/address suggestions are restricted to the same explicit
+  /// case link and document type; addresses require a unique matching role.
+  static List<String> priorRoleValues(
+      DakRecord current, String key, Iterable<DakRecord> records) {
+    if (current.caseId == null || !current.activeFieldKeys.contains(key) ||
+        !DakRecord.personFieldKeys.contains(key)) return const [];
+    String? owner;
+    if (key == 'opponent_address') {
+      owner = 'opponent_name';
+    } else if (key == 'address' || key == 'father_name') {
+      owner = switch (current.category) {
+        DakCategory.witnessSummons || DakCategory.mediation => 'recipient_name',
+        DakCategory.application1734 => 'applicant_name',
+        DakCategory.other when DakRecord.musannaSubjectType(current.value('subject')) ==
+            DakRecord.mobileApplicationType => 'applicant_name',
+        _ => null,
+      };
+      if (owner == null) return const [];
+    }
+    if (owner != null && (current.value(owner).trim().isEmpty ||
+        RegExp(r'[\r\n,;।]|(?:\s)(?:और|एवं|तथा|and)(?:\s)',
+          caseSensitive: false).hasMatch(current.value(owner)))) return const [];
+    final seen = <String>{};
+    final result = <String>[];
+    for (final item in records) {
+      if (item.id != null && item.id == current.id ||
+          item.caseId != current.caseId || item.category != current.category ||
+          item.letterTypeLabel != current.letterTypeLabel) continue;
+      if (owner != null && text(item.value(owner)) != text(current.value(owner))) continue;
+      final value = item.value(key).trim();
+      if (value.isEmpty || value.length > 2000 || !seen.add(text(value))) continue;
+      result.add(value);
+      if (result.length == 12) break;
+    }
+    final query = text(current.value(key));
+    if (query.isEmpty) return result;
+    return [
+      ...result.where((value) => text(value).contains(query)),
+      ...result.where((value) => !text(value).contains(query)),
+    ];
   }
 
   static int caseScore(DakRecord dak, CaseModel item) {

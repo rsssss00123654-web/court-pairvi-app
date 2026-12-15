@@ -81,6 +81,7 @@ enum DakCategory {
       'next_date',
     ],
     application1734 => const [
+      'court_name',
       'applicant_name',
       'father_name',
       'address',
@@ -88,8 +89,48 @@ enum DakCategory {
       'opponent_address',
       'next_date',
     ],
-    vehicleRelease => const ['vehicle_no', 'applicant_name'],
+    vehicleRelease => const [
+      'subject',
+      'court_name',
+      'case_no',
+      'crime_no',
+      'sections',
+      'vehicle_no',
+      'applicant_name',
+      'document_details',
+      'next_date',
+    ],
     other => const ['subject', 'court_name', 'recipient_name', 'next_date'],
+  };
+
+  /// Same legacy category ID; expose only the logical keys relevant to an
+  /// explicitly recognised Musanna subject. Generic Other keeps its old form.
+  List<String> fieldsForSubject(String subject) {
+    if (this != other) return fieldKeys;
+    final type = DakRecord.musannaSubjectType(subject);
+    return switch (type) {
+      DakRecord.vehicleOrderType || DakRecord.vehicleApplicationType ||
+      DakRecord.vehicleUnspecifiedType => DakCategory.vehicleRelease.fieldKeys,
+      DakRecord.mobileApplicationType => const [
+        'subject', 'court_name', 'case_no', 'crime_no', 'sections',
+        'applicant_name', 'address', 'recipient_name', 'document_details', 'next_date',
+      ],
+      DakRecord.decisionType || DakRecord.progressType => const [
+        'subject', 'court_name', 'case_no', 'crime_no', 'sections',
+        'parties', 'accused_name', 'recipient_name', 'document_details', 'next_date',
+      ],
+      _ => fieldKeys,
+    };
+  }
+
+  /// Storage/AI registry may recognise more keys than a single display form.
+  /// Keep already stored data when a user changes a subject, but do not
+  /// extract or display inactive roles as new facts.
+  Set<String> get storageFieldKeys => {
+    ...fieldKeys,
+    if (this == other)
+      for (final type in [...DakRecord.musannaOtherTypes, ...DakRecord.vehicleTypes])
+        ...fieldsForSubject(type),
   };
 
   Map<String, String> get defaultFields =>
@@ -150,9 +191,11 @@ class DakRecord {
     'surety_name': 'जमानतदार का नाम',
     'vehicle_no': 'वाहन संख्या',
     'subject': 'विषय',
+    'document_details': 'पत्र का अन्य विवरण',
   };
   static const maxInformationLength = 20000;
   static const maxSourceTextLength = 200000;
+  static const maxEncodedFieldsLength = 40000;
 
   final int? id;
   final String serialNumber;
@@ -187,13 +230,124 @@ class DakRecord {
       'case_no',
       'crime_no',
     ]) {
-      final value = fields[key]?.trim() ?? '';
-      if (value.isNotEmpty) return value;
+      final text = value(key).trim();
+      if (text.isNotEmpty) return text;
     }
-    return category.label;
+    return letterTypeLabel;
   }
 
-  String value(String key) => fields[key] ?? '';
+  /// Previous development builds briefly allowed these keys on 173(4).
+  /// Preserve their stored values for backup compatibility, but never display,
+  /// suggest or extract them as current form fields.
+  static const retired1734Fields = {'case_no', 'crime_no', 'sections'};
+
+  List<String> get activeFieldKeys =>
+      category.fieldsForSubject(fields['subject'] ?? '');
+
+  String value(String key) =>
+      (category == DakCategory.application1734 && retired1734Fields.contains(key)) ||
+          (category == DakCategory.other && !activeFieldKeys.contains(key))
+          ? ''
+          : fields[key] ?? '';
+
+  /// Display grouping only. Existing category IDs, links, backups and SQL
+  /// constraints remain unchanged; the actual document type is not lost.
+  static const vehicleOrderType = 'वाहन रिलीज़ आदेश';
+  static const vehicleApplicationType = 'वाहन रिलीज़ प्रार्थना पत्र';
+  static const vehicleUnspecifiedType = 'वाहन रिलीज़ / अवमुक्ति';
+  static const mobileApplicationType = 'मोबाइल रिलीज़ प्रार्थना पत्र';
+  static const decisionType = 'पर्चा फैसला';
+  static const progressType = 'प्रगति आख्या';
+
+  static const musannaOtherTypes = [
+    mobileApplicationType, decisionType, progressType,
+  ];
+  static const vehicleTypes = [
+    vehicleOrderType, vehicleApplicationType, vehicleUnspecifiedType,
+  ];
+
+  /// Recognise only explicit headings, not a mention in a party's address
+  /// or a narrative. Generic release wording never invents an order.
+  static String? musannaSubjectType(String text) {
+    final heading = text.trim()
+        .replaceFirst(RegExp(r'^[0-9०-९]+[.)]\s*'), '')
+        .replaceFirst(RegExp(r'^(?:पत्र का प्रकार|विषय|subject)\s*[:：]\s*',
+            caseSensitive: false), '')
+        .split(RegExp(r'[\r\n,;।]')).first.trim();
+    if (vehicleTypes.contains(heading) || musannaOtherTypes.contains(heading)) {
+      return heading;
+    }
+    bool starts(String pattern) => RegExp(
+      '^(?:$pattern)(?=\$|[\\s:：–-])',
+      caseSensitive: false,
+    ).hasMatch(heading);
+    if (starts(r'पर्चा\s*फैसला|फैसला\s*सूचना')) return decisionType;
+    if (starts(r'प्रगति\s*आख्या|प्रगति\s*रिपोर्ट')) return progressType;
+    const release = r'(?:रिलीज़?|अवमुक्त(?:ि)?|रिहाई)';
+    const vehicle = r'वाहन';
+    const mobile = r'मोबाइल(?:\s*फोन)?';
+    const application = r'(?:प्रार्थना\s*पत्र|आवेदन)';
+    const order = r'आदेश';
+    const releaseVerb = r'(?:\s*कि[एये]+\s*|\s*)?(?:जाने\s*)?';
+    if (starts(r'वाहन\s*' + release + r'\s*(?:का\s*)?' + order) ||
+        starts(order + r'\s*(?:वास्ते\s*)?' + release + releaseVerb + vehicle)) {
+      return vehicleOrderType;
+    }
+    if (starts(vehicle + r'\s*' + release + r'\s*' + application) ||
+        starts(application + r'\s*(?:वास्ते\s*)?' + release + releaseVerb + vehicle) ||
+        starts(application + r'\s*(?:वास्ते\s*)?' + vehicle + r'\s*' + release)) {
+      return vehicleApplicationType;
+    }
+    if (starts(mobile + r'\s*' + release) ||
+        starts(application + r'\s*(?:वास्ते\s*)?' + release + releaseVerb + mobile) ||
+        starts(release + releaseVerb + mobile)) {
+      return mobileApplicationType;
+    }
+    if (starts(r'(?:बादहू\s*)?' + release + releaseVerb + vehicle) ||
+        starts(vehicle + r'\s*' + release)) {
+      return vehicleUnspecifiedType;
+    }
+    return null;
+  }
+
+  static bool isMusannaSubject(String text) => musannaSubjectType(text) != null;
+
+  static bool isVehicleMusannaSubject(String text) =>
+      vehicleTypes.contains(musannaSubjectType(text));
+
+  String get mainCategoryLabel => switch (category) {
+    DakCategory.surrenderApplication ||
+    DakCategory.surrenderNotice ||
+    DakCategory.anticipatoryBail ||
+    DakCategory.application1734 ||
+    DakCategory.vehicleRelease => 'मुसन्ना',
+    DakCategory.other when isMusannaSubject(value('subject')) => 'मुसन्ना',
+    _ => category.label,
+  };
+
+  String get letterTypeLabel =>
+      (category == DakCategory.other ||
+          category == DakCategory.vehicleRelease &&
+              isVehicleMusannaSubject(value('subject'))) &&
+          value('subject').trim().isNotEmpty
+      ? value('subject').trim()
+      : category == DakCategory.vehicleRelease
+        ? vehicleUnspecifiedType : category.label;
+
+  static const personFieldKeys = <String>[
+    'parties', 'applicant_name', 'accused_name', 'recipient_name',
+    'surety_name', 'father_name', 'address', 'opponent_name',
+    'opponent_address',
+  ];
+
+  /// Read-only projection used by register cards and tables. Separate roles
+  /// remain available to GD, OCR review, case linking and backup.
+  String get personDetails => [
+    for (final key in personFieldKeys)
+      if (value(key).trim().isNotEmpty)
+        '${category == DakCategory.application1734 && key == 'applicant_name' ? 'प्रार्थी' : fieldLabels[key]}: ${value(key)}',
+  ].join('\n');
+
   String get effectiveDueDate => dueDate.isEmpty ? value('next_date') : dueDate;
 
   DakRecord copyWith({
@@ -260,7 +414,9 @@ class DakRecord {
         informationText.length > maxInformationLength ||
         sourceText.length > maxSourceTextLength ||
         serialNumber.length > 80 ||
-        fields.keys.any((key) => !category.fieldKeys.contains(key)) ||
+        jsonEncode(fields).length > maxEncodedFieldsLength ||
+        fields.keys.any((key) => !category.storageFieldKeys.contains(key) &&
+            !(category == DakCategory.application1734 && retired1734Fields.contains(key))) ||
         fields.values.any((value) => value.length > 2000)) {
       throw const FormatException(
         'डाक फॉर्म की जानकारी अमान्य या बहुत लंबी है।',
@@ -291,7 +447,7 @@ class DakRecord {
 
   factory DakRecord.fromMap(Map<String, Object?> map) {
     final encoded = map['fields_json'];
-    if (encoded is! String || encoded.length > 40000) {
+    if (encoded is! String || encoded.length > maxEncodedFieldsLength) {
       throw const FormatException('डाक फॉर्म का डेटा अमान्य है।');
     }
     final rawFields = jsonDecode(encoded);

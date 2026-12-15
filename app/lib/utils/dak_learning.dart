@@ -14,13 +14,42 @@ class DakLearning {
   static const _courtKey = '_confirmed_court_aliases';
   static const allowedFields = {
     'crime_no', 'case_no', 'appeal_no', 'sections', 'court_name',
+    'applicant_name', 'recipient_name', 'opponent_name',
+    'accused_name', 'surety_name', 'father_name', 'address', 'opponent_address',
   };
+
+  // Only generic role headings, not names, addresses or per-case facts.
+  static const _roleLabels = <String, String>{
+    'प्रार्थना करने वाले का नाम': 'applicant_name',
+    'याची का नाम': 'applicant_name',
+    'साक्षीगण के नाम': 'recipient_name',
+    'नोटिस प्राप्तकर्ता का नाम': 'recipient_name',
+    'प्रतिवादीगण के नाम': 'opponent_name',
+    'विपक्षीगण के नाम': 'opponent_name',
+    'प्रतिवादीगण का पता': 'opponent_address',
+    'अभियुक्तगण के नाम': 'accused_name',
+    'प्रतिभू का नाम': 'surety_name',
+    'पिता श्री का नाम': 'father_name',
+    'पूर्ण निवास पता': 'address',
+    'स्थायी निवास का पता': 'address',
+  };
+  static const _scalarFields = {
+    'crime_no', 'case_no', 'appeal_no', 'sections', 'court_name',
+  };
+
+  static bool validRule(String label, String field) {
+    final key = labelKey(label);
+    final role = _roleLabels[key];
+    return role != null ? role == field
+        : _scalarFields.contains(field) && validLabel(key);
+  }
 
   static String labelKey(String value) => value.trim().toLowerCase()
       .replaceAll(RegExp(r'\s+'), ' ');
 
   static bool validLabel(String value) {
     final label = labelKey(value);
+    if (_roleLabels.containsKey(label)) return true;
     return label.length >= 2 && label.length <= 48 &&
       RegExp(r'^[a-z\u0900-\u097f .()_-]+$').hasMatch(label) &&
       !RegExp(r'[१-९]').hasMatch(label) &&
@@ -44,8 +73,8 @@ class DakLearning {
         for (final entry in values.entries) {
           final key = entry.key;
           final field = entry.value;
-          if (key is String && field is String && validLabel(key) &&
-              allowedFields.contains(field) && category.fieldKeys.contains(field) &&
+          if (key is String && field is String && validRule(key, field) &&
+              allowedFields.contains(field) && category.storageFieldKeys.contains(field) &&
               count < 80) {
             aliases[labelKey(key)] = field;
             count++;
@@ -124,8 +153,8 @@ class DakLearning {
 
   DakLearning add(DakCategory category, String label, String field) {
     final key = labelKey(label);
-    if (!validLabel(key) || !allowedFields.contains(field) ||
-        !category.fieldKeys.contains(field)) {
+    if (!validRule(key, field) || !allowedFields.contains(field) ||
+        !category.storageFieldKeys.contains(field)) {
       throw const FormatException('केवल सामान्य कॉलम का लेबल याद रखें, नाम/पता या वास्तविक संख्या नहीं।');
     }
     final existing = forCategory(category)[key];

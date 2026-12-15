@@ -110,16 +110,19 @@ void main() {
       },
     );
 
-    test('an unavailable application category is not recast as an order', () {
+    test('vehicle application and order share storage but keep distinct letter types', () {
       final application = DakIntakeService.fromText(
         'वाहन रिलीज प्रार्थना पत्र, आवेदक नमूना, वाहन संख्या UP00 XX 1234',
       ).single;
-      expect(application.category, DakCategory.other);
-      expect(application.unmappedFields['applicant_name'], 'नमूना');
+      expect(application.category, DakCategory.vehicleRelease);
+      expect(application.fields['applicant_name'], 'नमूना');
+      expect(application.fields['vehicle_no'], 'UP00 XX 1234');
+      expect(application.fields['subject'], DakRecord.vehicleApplicationType);
       final order = DakIntakeService.fromText(
         'वाहन रिलीज़ आदेश, आवेदक नमूना, वाहन संख्या UP00 XX 1234',
       ).single;
       expect(order.category, DakCategory.vehicleRelease);
+      expect(order.fields['subject'], DakRecord.vehicleOrderType);
     });
 
     test('repeated contradictory fields never take the last value', () {
