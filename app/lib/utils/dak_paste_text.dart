@@ -234,6 +234,63 @@ class DakPasteText {
     return value; // exact operator heading; the typed parser decides category
   }
 
+  /// Only isolated explicit clipboard cells can teach a rule. The returned
+  /// values are ephemeral evidence, not persisted learning data.
+  static List<({String label, String value})> explicitPairs(String raw) {
+    final pairs = <({String label, String value})>[];
+    void add(String label, String value) {
+      label = label.trim();
+      value = value.trim();
+      if (label.isEmpty ||
+          value.isEmpty ||
+          _doubtful(value) ||
+          value.contains(RegExp(r'[\r\n]')))
+        return;
+      pairs.add((label: label, value: value));
+    }
+
+    for (final part in FlexiblePasteText.scan(
+      raw,
+      reviewUnknownTabHeaders: true,
+    )) {
+      if (part is PasteLine) {
+        final line = part.text;
+        final tab = line.split('\t');
+        final pipe = line.startsWith('|') && line.endsWith('|')
+            ? line.substring(1, line.length - 1).split('|')
+            : const <String>[];
+        if (tab.length == 2) {
+          add(tab.first, tab.last);
+        } else if (pipe.length == 2) {
+          add(pipe.first, pipe.last);
+        } else {
+          final pair = RegExp(r'^([^:：=\n]{2,48})[:：=]\s*(.+)$')
+              .firstMatch(line);
+          if (pair != null) add(pair[1]!, pair[2]!);
+        }
+        continue;
+      }
+      final table = part as PasteTable;
+      final header = table.headers;
+      if (header.length == 2 &&
+          (_has(_labels, header.first) || _has(_values, header.first)) &&
+          _has(_values, header.last)) {
+        for (final row in table.rows) {
+          if (row.length == 2) add(row.first, row.last);
+        }
+      } else if (table.rows.length == 1 &&
+          table.rows.single.length == header.length) {
+        final row = table.rows.single;
+        for (var i = 0; i < header.length; i++) {
+          add(header[i], row[i]);
+        }
+      }
+    }
+    return List.unmodifiable(pairs);
+  }
+
+  static bool isKnownColumn(String label) => _column(label) != null;
+
   static List<DakPasteLetter> letters(String raw, DakLearning learning) {
     final result = <DakPasteLetter>[];
     final lines = <_Line>[];
@@ -343,6 +400,23 @@ class DakPasteText {
       add('${column.label}: ${value.trim()}', source);
     }
 
+    DakCategory? scope() {
+      final categories = DakOcrParser.categoriesIn(
+        lines.map((line) => line.text).join('\n'),
+        learning: learning,
+      );
+      return categories.isEmpty ? DakCategory.other : categories.singleOrNull;
+    }
+
+    _Column? columnFor(String label, DakCategory? category) {
+      final builtin = _column(label);
+      if (builtin != null || category == null) return builtin;
+      final key = learning.forTypedCategory(
+        category,
+      )[DakLearning.labelKey(label)];
+      return key == null ? null : (key: key, label: label.trim());
+    }
+
     void line(PasteLine part) {
       var value = part.text;
       if (value.trim().isEmpty) {
@@ -352,7 +426,9 @@ class DakPasteText {
       final numbered = value.replaceFirst(RegExp(r'^\s*[0-9०-९]+[.)]\s*'), '');
       final separator = RegExp(r'^([^:：=]{1,70})\s*[:：=]\s*(.*)$')
           .firstMatch(numbered);
-      final column = separator == null ? null : _column(separator[1]!);
+      final column = separator == null
+          ? null
+          : columnFor(separator[1]!, scope());
       if (separator == null &&
           RegExp(
             r'^(?:माननीय\s*)?(?:न्यायालय|कोर्ट)\s+(?:में|से|द्वारा|के\s+समक्ष)(?:\s|$)|'
@@ -419,13 +495,21 @@ class DakPasteText {
       add(value, part.source);
     }
 
-    for (final part in FlexiblePasteText.scan(raw)) {
+    for (final part in FlexiblePasteText.scan(
+      raw,
+      knownLabels: [
+        for (final rules in learning.rules.values) ...rules.keys,
+        for (final rules in learning.typedRules.values) ...rules.keys,
+      ],
+    )) {
       if (part is PasteLine) {
         line(part);
         continue;
       }
       final table = part as PasteTable;
-      final columns = table.headers.map(_column).toList();
+      final columns = table.headers
+          .map((label) => columnFor(label, scope()))
+          .toList();
       final latest = lines.lastWhere(
         (line) => line.text.trim().isNotEmpty,
         orElse: () => (text: '', source: ''),
@@ -471,7 +555,9 @@ class DakPasteText {
           (_has(_labels, first) || _has(_values, first)) &&
           _has(_values, second);
       final headerIsPair =
-          columns.length == 2 && columns.first != null && columns.last == null;
+          columns.length == 2 && columns.first != null && columns.last == null &&
+          !DakCategory.values.any((category) =>
+              learning.forTypedCategory(category).containsKey(DakLearning.labelKey(second)));
       if (genericPairs || headerIsPair) {
         final tableLines = table.source.split('\n');
         for (final header in tableLines.take(
@@ -488,7 +574,7 @@ class DakPasteText {
             skip(source);
             continue;
           }
-          final column = _column(row[0]);
+          final column = columnFor(row[0], scope());
           if (column == null) {
             skip(source);
             continue;
@@ -618,20 +704,48 @@ class DakPasteText {
       for (var i = 0; i < table.rows.length; i++) {
         final row = table.rows[i];
         final source = table.rowSources[i];
+        final categoryColumn = columns.indexWhere(
+          (column) => column?.key == 'category',
+        );
+        final rowCategory = categoryColumn >= 0 && categoryColumn < row.length
+            ? DakOcrParser.categoriesIn(
+                _heading(row[categoryColumn]),
+                learning: learning,
+              ).singleOrNull
+            : null;
+        final rowColumns = [
+          for (var index = 0; index < columns.length; index++)
+            _column(table.headers[index]) ??
+                (rowCategory == null
+                    ? columns[index]
+                    : columnFor(table.headers[index], rowCategory)),
+        ];
+        final explicitColumnKeys = {
+          for (final heading in table.headers)
+            if (_column(heading) case final builtin?) builtin.key,
+        };
+        for (var j = 0; j < rowColumns.length; j++) {
+          if (_column(table.headers[j]) == null &&
+              explicitColumnKeys.contains(rowColumns[j]?.key))
+            rowColumns[j] = null;
+        }
+        final rowMatched = rowColumns.whereType<_Column>().toList();
         final rowQuote = '${table.source.split('\n').first}\n$source';
-        if (row.length != columns.length ||
-            matched.map((c) => c.key).toSet().length != matched.length) {
+        if (row.length != rowColumns.length ||
+            rowMatched.map((c) => c.key).toSet().length != rowMatched.length) {
           skip(rowQuote);
         } else {
-          final hasExplicitCategory = matched.any((c) => c.key == 'category');
+          final hasExplicitCategory = rowMatched.any(
+            (c) => c.key == 'category',
+          );
           if (table.rows.length > 1 &&
               !hasExplicitCategory &&
               titleIsStandalone) {
             add(title.text, title.source);
           }
           final roleIndexes = [
-            for (var c = 0; c < columns.length; c++)
-              if (_roles.contains(columns[c]?.key)) c,
+            for (var c = 0; c < rowColumns.length; c++)
+              if (_roles.contains(rowColumns[c]?.key)) c,
           ];
           String? owner(_Column column) => switch (column.key) {
             'person_accused_address' => 'accused_name',
@@ -643,18 +757,20 @@ class DakPasteText {
                     _key(column.label).startsWith(_key('प्रार्थी')) =>
               'applicant_name',
             _ =>
-              roleIndexes.length == 1 ? columns[roleIndexes.single]!.key : null,
+              roleIndexes.length == 1
+                  ? rowColumns[roleIndexes.single]!.key
+                  : null,
           };
-          for (var j = 0; j < columns.length; j++) {
-            if (columns[j]?.key == 'category')
-              field(columns[j]!, row[j], rowQuote);
+          for (var j = 0; j < rowColumns.length; j++) {
+            if (rowColumns[j]?.key == 'category')
+              field(rowColumns[j]!, row[j], rowQuote);
           }
           final used = <int>{};
           for (final j in roleIndexes) {
-            final role = columns[j]!;
+            final role = rowColumns[j]!;
             field(role, row[j], rowQuote);
-            for (var k = 0; k < columns.length; k++) {
-              final component = columns[k];
+            for (var k = 0; k < rowColumns.length; k++) {
+              final component = rowColumns[k];
               if (component != null &&
                   _dependent.contains(component.key) &&
                   owner(component) == role.key) {
@@ -663,8 +779,8 @@ class DakPasteText {
               }
             }
           }
-          for (var j = 0; j < columns.length; j++) {
-            final column = columns[j];
+          for (var j = 0; j < rowColumns.length; j++) {
+            final column = rowColumns[j];
             if (column == null) {
               if (!_has(_ignore, table.headers[j]) && row[j].trim().isNotEmpty)
                 skip(rowQuote);

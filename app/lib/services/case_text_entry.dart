@@ -5,16 +5,18 @@ import 'pairvi_ai.dart';
 import 'case_parser_learning.dart';
 import '../utils/smart_parser_core.dart';
 import '../utils/flexible_paste_text.dart';
+import '../utils/secure_settings.dart';
 
 /// Offline, single-case text entry. The user may paste a Markdown key/value
 /// table or a comma-separated summons. Person-local labels are scoped to the
 /// current person. No network, inferred identity, or persisted new fields.
 class CaseTextResult {
-  const CaseTextResult(this.proposal, this.warnings, {this.blocked = false, this.sourceText = ''});
+  const CaseTextResult(this.proposal, this.warnings, {this.blocked = false, this.sourceText = '', this.teachable = const []});
   final PairviAiCase proposal;
   final List<String> warnings;
   final bool blocked;
   final String sourceText;
+  final List<({String label, String value})> teachable;
   bool get canFill => !blocked &&
       (proposal.fields.isNotEmpty || proposal.people.isNotEmpty);
 }
@@ -202,6 +204,15 @@ class CaseTextEntry {
         .hasMatch(LegalAliasParser.nameForValidation(value)) &&
     !RegExp(r'(?:सम्मन|समन|निर्देश|निर्धारित तारीख|न्यायालय|उपस्थित|आधार कार्ड|साक्षी का विवरण|पेशी|अज्ञात|अपठनीय)').hasMatch(value);
 
+  /// Keep the parser's entire built-in dictionary immutable, even when a
+  /// caller directly asks to teach a target not offered in the preview.
+  static Future<bool> teach(String label, String value, String key,
+      {SecureValueStore? store}) {
+    if (_knownKey(label) != null || _unsupportedRole.hasMatch(label) ||
+        _roleKind(label) != null) return Future.value(false);
+    return CaseParserLearning.teachPaste(label,value,key,store:store);
+  }
+
   static CaseTextResult parse(String input, {Map<String,String> learned = const {}}) {
     if (input.trim().isEmpty || input.length > maxChars) {
       return const CaseTextResult(PairviAiCase([],[]),
@@ -217,6 +228,25 @@ class CaseTextEntry {
     final remarkLines = <String>{};
     final unsupportedPersonLines = <String>{};
     final unfilledLines = <String>{};
+    final teachable = <String, ({String label, String value})>{};
+    final conflictedLabels = <String>{};
+    void offerLabel(String label, String value) {
+      if (teachable.length >= 12 || _missing(value) || _uncertain(value) ||
+          !CaseParserLearning.safePasteLabel(label,value) ||
+          _knownKey(label) != null || _roleKind(label) != null ||
+          _unsupportedRole.hasMatch(label) ||
+          !CaseParserLearning.pasteFields.keys.any((key) =>
+              CaseParserLearning.validPasteTarget(label,value,key))) return;
+      final id = FlexiblePasteText.labelKey(label);
+      if (conflictedLabels.contains(id)) return;
+      final previous = teachable[id];
+      if (previous != null && previous.value != value) {
+        teachable.remove(id);
+        conflictedLabels.add(id);
+        return;
+      }
+      teachable[id] = (label:label,value:value);
+    }
     _PersonText? person;
     String? personKind;
     bool personScope = false;
@@ -466,7 +496,7 @@ class CaseTextEntry {
     String? fieldKey(String label) {
       final known = _knownKey(label);
       if (known != null) return known;
-      final learnedKey = CaseParserLearning.field(label,learned);
+      final learnedKey = CaseParserLearning.pasteField(label,learned);
       // This form stores dispatch date, not signature/preparation date. An
       // old or fuzzy label cannot turn the latter into the former.
       return learnedKey == 'chargesheet_date' ? 'review_only' : learnedKey;
@@ -504,6 +534,7 @@ class CaseTextEntry {
       } else if (label.isNotEmpty && !_missing(rawValue) &&
           !RegExp(r'^[-: ]+$').hasMatch(label)) {
         (unsupportedPerson ? unsupportedPersonLines : unfilledLines).add('$label: $rawValue');
+        if (!personScope && !unsupportedPerson) offerLabel(label,rawValue);
       }
     }
 
@@ -558,6 +589,7 @@ class CaseTextEntry {
             if (!_missing(row[column]) && !rowIndexes.contains(headerKeys[column]) &&
                 !roleColumns.contains(column) && !unsupportedNames.contains(column)) {
               unfilledLines.add(headers[column] + ': ' + row[column]);
+              if (!hasPersonColumns) offerLabel(headers[column],row[column]);
             }
             continue;
           }
@@ -622,7 +654,7 @@ class CaseTextEntry {
       newCaseScope();
     }
 
-    for (final entry in FlexiblePasteText.scan(input)) {
+    for (final entry in FlexiblePasteText.scan(input, knownLabels: learned.keys)) {
       if (entry is PasteTable) {
         readTable(entry);
         continue;
@@ -646,8 +678,9 @@ class CaseTextEntry {
           if (cells.isNotEmpty && cells.first.isEmpty) cells.removeAt(0);
           if (cells.isNotEmpty && cells.last.isEmpty) cells.removeLast();
         }
-        if (cells.length == 2 && (_knownKey(cells.first) != null ||
-            _unsupportedRole.hasMatch(cells.first) || personTable)) {
+        if (cells.length == 2 && (fieldKey(cells.first) != null ||
+            _unsupportedRole.hasMatch(cells.first) || personTable ||
+            CaseParserLearning.safePasteLabel(cells.first,cells.last))) {
           keyValue(cells.first,cells.last,original);
           continue;
         }
@@ -696,6 +729,20 @@ class CaseTextEntry {
           beginPerson(_roleKind(indexed[1]!)!,indexed[2]!,part);
           continue;
         }
+        final pair = CaseParserLearning.explicit(part,learned);
+        // A colon can delimit a genuinely new, longer heading even when
+        // the heading starts with a shorter, known field name.
+        if (pair != null && !_missing(pair.value) && _knownKey(pair.label) == null &&
+            CaseParserLearning.safePasteLabel(pair.label,pair.value)) {
+          final learnedKey = fieldKey(pair.label);
+          if (learnedKey != null) {
+            consume(learnedKey,pair.value.replaceFirst(_conditionalEnd,''),part);
+          } else {
+            unfilledLines.add(part);
+            if (!personScope && !unsupportedPerson) offerLabel(pair.label,pair.value);
+          }
+          continue;
+        }
         final match = _labelled.firstMatch(part);
         if (match != null) {
           final key = _aliases[match[1]!.toLowerCase()]!;
@@ -705,11 +752,13 @@ class CaseTextEntry {
           consume(key,value,part);
           continue;
         }
-        final pair = CaseParserLearning.explicit(part,learned);
         if (pair != null && !_missing(pair.value)) {
           final key = fieldKey(pair.label);
           if (key != null) consume(key,pair.value,part);
-          else (unsupportedPerson ? unsupportedPersonLines : unfilledLines).add(part);
+          else {
+            (unsupportedPerson ? unsupportedPersonLines : unfilledLines).add(part);
+            if (!personScope && !unsupportedPerson) offerLabel(pair.label,pair.value);
+          }
           continue;
         }
         final listed = i == 0 && (_numbered.hasMatch(visible) ||
@@ -737,6 +786,32 @@ class CaseTextEntry {
       }
     }
     accusedNames.addAll(people.where((p) => p.kind == 'accused' && !p.conflict).map((p) => p.name));
+    var reviewPerson = false;
+    for (final part in FlexiblePasteText.scan(input, reviewUnknownTabHeaders:true)) {
+      if (part is PasteLine) {
+        final line = _clean(part.text);
+        final explicit = CaseParserLearning.explicit(line);
+        final key = explicit == null ? null : _knownKey(explicit.label);
+        if (_roleKind(line) != null || _unsupportedRole.hasMatch(line) ||
+            const {'name','accused','witness'}.contains(key)) {
+          reviewPerson = true;
+        } else if (key != null && CaseParserLearning.pasteFields.containsKey(key) &&
+            key != 'thana') {
+          reviewPerson = false;
+        }
+        continue;
+      }
+      if (reviewPerson) continue;
+      if (part is! PasteTable || !part.source.contains('\t') ||
+          part.headers.any((label) => _roleKind(label) != null ||
+              _unsupportedRole.hasMatch(label) ||
+              const {'name','accused','witness'}.contains(_knownKey(label)))) continue;
+      for (var column = 0; column < part.headers.length; column++) {
+        final label = part.headers[column];
+        if (fieldKey(label) != null) continue;
+        for (final row in part.rows) { offerLabel(label,row[column]); }
+      }
+    }
     if (courtBases.length > 1 || courtNumbers.length > 1) {
       clashes.add('court'); warnings.add('अलग न्यायालय/कोर्ट संख्या मिली; एक मुकदमे का पाठ दें।');
     } else if (courtBases.length == 1) {
@@ -805,7 +880,8 @@ class CaseTextEntry {
         PairviAiPerson(p.kind,PairviAiValue('name',p.name,p.evidence,0),
           List.unmodifiable(p.details.values)),
     ]);
-    return CaseTextResult(proposed,List.unmodifiable(warnings),blocked:blocked,sourceText:input);
+    return CaseTextResult(proposed,List.unmodifiable(warnings),blocked:blocked,sourceText:input,
+        teachable: blocked ? const [] : List.unmodifiable(teachable.values));
   }
 }
 

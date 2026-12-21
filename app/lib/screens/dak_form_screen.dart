@@ -82,6 +82,7 @@ class DakFormScreen extends StatefulWidget {
     this.persistence,
     this.draftReview = false,
     this.originalSourceText = '',
+    this.originalIsTypedPaste = false,
     this.originalSources = const [],
     this.originalSourcePages = const {},
     this.onRetainDraft,
@@ -94,6 +95,7 @@ class DakFormScreen extends StatefulWidget {
   final SecureValueStore? learningStore;
   final bool draftReview;
   final String originalSourceText;
+  final bool originalIsTypedPaste;
   final List<DakIntakeSource> originalSources;
   final Map<int, List<int>> originalSourcePages;
   final Future<void> Function(DakRecord)? onRetainDraft;
@@ -132,6 +134,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
   bool _committed = false, _choosingText = false, _leaving = false;
   String _progress = '';
   String _sourceText = '';
+  String _typedLearningSource = '';
+  Map<String, String> _typedLearningBaseline = const {};
+  Set<String> _typedAssigned = const {};
   int _categoryRevision = 0;
   String? _subjectType;
   List<String> get _activeFields => _category.fieldsForSubject(_fields['subject']!.text);
@@ -1263,6 +1268,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           selected.category,
           selected.fields,
           sourceText: selected.originalText,
+          typedPaste: true,
           evidence: selected.evidence,
           reviewOnly: {
             if (selected.category == DakCategory.other &&
@@ -1339,6 +1345,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     Map<String, String> sourceLabels = const {},
     Set<String> reviewOnly = const {},
     String sourceText = '',
+    bool typedPaste = false,
     OcrPagePreview? preview,
   }) async {
     final subject = values['subject'] ?? (_category == category ? _fields['subject']!.text : '');
@@ -1365,6 +1372,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
         if (!reviewOnly.contains(key) && previous(key).trim().isEmpty &&
             !ownerConflicts(key)) key,
     };
+    final assigned = <String>{};
     final aiInstruction = PairviAiDispatch.ocrReviewInstruction(sourceText);
     String? confirmed;
     do {
@@ -1388,9 +1396,13 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   ),
                   if (sourceText.isNotEmpty || preview != null)
                     DakSourceSelection(category: category, subject: subject, text: sourceText,
-                      learningStore: widget.learningStore,
+                      typedPaste: typedPaste, learningStore: widget.learningStore,
                       preview: preview, onAssign: (key, value) async {
-                        update(() { proposed[key] = value; selected.add(key); });
+                        update(() {
+                          proposed[key] = value;
+                          selected.add(key);
+                          assigned.add(key);
+                        });
                         return true;
                       }),
                   for (final warning in warnings)
@@ -1441,7 +1453,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     if (!mounted || confirmed != 'apply') return;
     // A reviewed page can establish only its category when its text is
     // unreadable. Applying Other must not depend on an extracted field.
-    if (selected.isEmpty && category == _category) return;
+    if (selected.isEmpty && category == _category && !typedPaste) return;
     final incoming = sourceText.trim();
     final nextSource = incoming.isEmpty || _sourceText.contains(incoming)
         ? _sourceText
@@ -1466,6 +1478,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
       }
     }
     _sourceText = nextSource;
+    _typedLearningSource = typedPaste ? sourceText : '';
+    _typedLearningBaseline = typedPaste ? _draftRecord().fields : const {};
+    _typedAssigned = typedPaste ? assigned.intersection(selected) : const {};
     setState(() => _dirty = true);
   }
 
@@ -1735,7 +1750,20 @@ class _DakFormScreenState extends State<DakFormScreen> {
       await _persistence.save(record, List.unmodifiable(_staged));
       _committed = true;
       if (!widget.draftReview) {
-        await DakAutoLearning.afterSave(record, store: widget.learningStore);
+        if (_typedLearningSource.isNotEmpty) {
+          await DakAutoLearning.afterTypedSave(
+            record,
+            source: _typedLearningSource,
+            reviewedKeys: {
+              ..._typedAssigned,
+              for (final key in record.activeFieldKeys)
+                if (record.value(key) != (_typedLearningBaseline[key] ?? '')) key,
+            },
+            store: widget.learningStore,
+          );
+        } else {
+          await DakAutoLearning.afterSave(record, store: widget.learningStore);
+        }
       }
       _staged.clear();
       _recovered.clear();
@@ -1849,7 +1877,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   icon: const Icon(Icons.settings_outlined), label: const Text('OCR मॉडल / सेटिंग')),
               if (widget.draftReview && widget.originalSourceText.isNotEmpty)
                 DakSourceSelection(category: _category, subject: _fields['subject']!.text, text: widget.originalSourceText,
-                   learningStore: widget.learningStore,
+                   typedPaste: widget.originalIsTypedPaste, learningStore: widget.learningStore,
                   onAssign: (key, value) async {
                     if (_busy || !_activeFields.contains(key)) return false;
                     final old = _reviewCurrentField(key);

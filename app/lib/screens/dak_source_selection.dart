@@ -3,15 +3,17 @@ import '../models/dak_record.dart';
 import '../utils/dak_ocr_parser.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/dak_learning.dart';
+import '../utils/dak_paste_text.dart';
 import '../utils/secure_settings.dart';
 
 /// Original evidence is not rewritten; only an explicitly chosen field changes.
 class DakSourceSelection extends StatefulWidget {
   const DakSourceSelection({super.key, required this.category,
-    required this.text, this.preview, this.learningStore, this.subject = '', required this.onAssign});
+    required this.text, this.preview, this.learningStore, this.subject = '', this.typedPaste = false, required this.onAssign});
   final DakCategory category;
   final String text;
   final String subject;
+  final bool typedPaste;
   final OcrPagePreview? preview;
   final SecureValueStore? learningStore;
   final Future<bool> Function(String key, String value) onAssign;
@@ -37,6 +39,14 @@ class _DakSourceSelectionState extends State<DakSourceSelection> {
     if (_busy) return;
     final value = text.trim();
     if (value.isNotEmpty && value.length <= 500) {
+      if (widget.typedPaste) {
+        final pair = DakPasteText.explicitPairs(value).singleOrNull;
+        if (pair != null) {
+          _value.text = pair.value;
+          setState(() => _message = '');
+          return;
+        }
+      }
       final explicit = RegExp(r'^([^:\n：]{2,48})[:：]\s*(.+)$').firstMatch(value);
       final label = explicit?.group(1)?.trim();
       _sourceLabel = label != null && DakLearning.validLabel(label) &&

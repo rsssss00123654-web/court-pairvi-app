@@ -2,6 +2,8 @@ import '../models/dak_record.dart';
 import 'dak_learning.dart';
 import 'dak_ocr_parser.dart';
 import 'dak_person_identity.dart';
+import 'dak_paste_text.dart';
+import 'paste_learning_label.dart';
 import 'secure_settings.dart';
 import 'smart_parser_core.dart';
 
@@ -11,7 +13,7 @@ import 'smart_parser_core.dart';
 class DakAutoLearning {
   static final _pending = Expando<Future<void>>();
 
-  static bool _safeLabel(String raw, String key) {
+  static bool _safeLabel(String raw, String key, {bool typed = false}) {
     if (!DakLearning.validRule(raw, key)) return false;
     const scalars = {'crime_no','case_no','appeal_no','sections','court_name'};
     if (!scalars.contains(key)) {
@@ -20,12 +22,13 @@ class DakAutoLearning {
     }
     final label = SmartParserCore.label(raw);
     if (RegExp(r'[0-9०-९]').hasMatch(label)) return false;
-    const words = {
+    final words = {
       'अपराध','अपराधी','मुकदमा','मुकदमे','वाद','अपील','क्रमांक','क्रमांकः',
       'संख्या','संख्या:' ,'सं','नं','नंबर','नम्बर','क्रम','प्रकरण','केस',
       'धारा','धाराएं','धाराएँ','अन्तर्गत','अंतर्गत','न्यायालय','न्यायलय',
       'कोर्ट','का','की','के','नाम','अधिनियम','एफआईआर','मुअसं','मुअस',
       'crime','fir','case','appeal','no','number','court','section','sections','name',
+      if (typed) ...{'संदर्भ','reference','ref'},
     };
     final tokens = label.split(RegExp(r'[\s.():/_-]+')).where((s) => s.isNotEmpty).toList();
     if (tokens.isEmpty || !tokens.every(words.contains)) return false;
@@ -116,6 +119,56 @@ class DakAutoLearning {
     return next;
   }
 
+  /// Learn only from an edited or explicitly assigned field in a saved
+  /// typed proposal. Existing OCR inference remains on its own path.
+  static DakLearning inferTyped(
+    DakLearning current,
+    DakRecord record, {
+    required String source,
+    required Set<String> reviewedKeys,
+  }) {
+    if (source.isEmpty || source.length > DakRecord.maxSourceTextLength ||
+        reviewedKeys.isEmpty) return current;
+    final category = record.category;
+    final letters = DakPasteText.letters(source, current);
+    if (letters.length != 1) return current;
+    final typed = letters.single.text;
+    final proof = DakOcrParser.parse(typed, learning: current, typed: true, allowPasteRules: true);
+    if (proof.requiresDocumentSplit ||
+        proof.categories.any((candidate) => candidate != category)) return current;
+    final active = category.fieldsForSubject(record.value('subject')).toSet();
+    final pairs = DakPasteText.explicitPairs(source);
+    final labels = <String, List<({String label, String value})>>{};
+    for (final pair in pairs) {
+      if (!PasteLearningLabel.canLearn(pair.label, value: pair.value)) continue;
+      labels.putIfAbsent(DakLearning.labelKey(pair.label), () => []).add(pair);
+    }
+    var next = current;
+    for (final key in reviewedKeys) {
+      final value = record.value(key);
+      if (!active.contains(key) || !DakLearning.allowedFields.contains(key) ||
+          category != DakCategory.other && !category.ocrFieldKeys.contains(key) ||
+          proof.fields.containsKey(key) || proof.conflictedFields.contains(key) ||
+          value.trim().isEmpty) continue;
+      final normalized = DakOcrParser.normalizeField(key, value);
+      final matching = labels.entries.where((entry) => entry.value.any((pair) {
+        final proposed = DakOcrParser.normalizeField(key, pair.value);
+        return proposed != null && (proposed == normalized ||
+            category.personIdentityLabels(record.value('subject')).containsKey(key) &&
+              DakPersonIdentity.isBareNameOf(proposed, value));
+      })).toList();
+      if (matching.length != 1 || matching.single.value.length != 1) continue;
+      final label = matching.single.key;
+      if (DakPasteText.isKnownColumn(label) || !_safeLabel(label, key, typed: true)) continue;
+      final prior = current.forTypedCategory(category)[label];
+      if (prior != null && prior != key) continue;
+      try {
+        next = next.addTyped(category, label, key);
+      } on FormatException { /* bounded and category-local */ }
+    }
+    return next;
+  }
+
   /// Serial read-modify-write. A failed rule write never changes a saved
   /// record or prevents subsequent entry. No remote service is used.
   static Future<void> _update(DakLearning Function(DakLearning) transform,
@@ -141,6 +194,15 @@ class DakAutoLearning {
       (source ?? record.sourceText).trim().isEmpty
           ? Future.value()
           : _update((current) => infer(current, record, source: source), store: store);
+
+  static Future<void> afterTypedSave(DakRecord record, {
+    required String source,
+    required Set<String> reviewedKeys,
+    SecureValueStore? store,
+  }) => source.trim().isEmpty || reviewedKeys.isEmpty
+      ? Future.value()
+      : _update((current) => inferTyped(current, record,
+          source: source, reviewedKeys: reviewedKeys), store: store);
 
   static Future<void> confirmedCourt(DakCategory category, String from, String to,
       {SecureValueStore? store}) =>

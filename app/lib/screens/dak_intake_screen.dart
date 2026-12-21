@@ -617,6 +617,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           draftReview: true,
           learningStore: widget.learningStore,
           originalSourceText: draft.candidate.originalText,
+          originalIsTypedPaste: draft.candidate.isTypedPaste,
           originalSourcePages: draft.sourcePages,
           originalSources: [for (final source in _batch!.sources)
             if (draft.sourcePages.containsKey(source.id)) source],
@@ -775,8 +776,20 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         }
         await _store.commit(draft);
         saved++;
-        await DakAutoLearning.afterSave(draft.record, source: draft.candidate.originalText,
-          store: widget.learningStore);
+        if (draft.candidate.isTypedPaste) {
+          await DakAutoLearning.afterTypedSave(
+            draft.record,
+            source: draft.candidate.originalText,
+            reviewedKeys: {
+              for (final key in draft.record.activeFieldKeys)
+                if (draft.record.value(key) != (draft.candidate.fields[key] ?? '')) key,
+            },
+            store: widget.learningStore,
+          );
+        } else {
+          await DakAutoLearning.afterSave(draft.record,
+            source: draft.candidate.originalText, store: widget.learningStore);
+        }
         _changed = true;
         _selected.remove(draft.id);
       } catch (error) {

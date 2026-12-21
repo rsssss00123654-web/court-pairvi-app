@@ -1214,6 +1214,7 @@ class DakOcrParser {
     bool fallbackToOther = false,
     DakLearning learning = DakLearning.empty,
     bool typed = false,
+    bool allowPasteRules = false,
   }) {
     if (text.length > PrintedOcrParser.maxTextChars ||
         page < 0 ||
@@ -1228,7 +1229,7 @@ class DakOcrParser {
             : fallbackToOther && categories.isEmpty
             ? DakCategory.other
             : null);
-    final learned = chosen == null ? const <String,String>{} : learning.forCategory(chosen);
+    final learned = chosen == null ? const <String,String>{} : allowPasteRules ? learning.forTypedCategory(chosen) : learning.forCategory(chosen);
     final table = _explicitTable(text, learned);
     final multipleHeadings = _hasMultipleHeadings(text, learning);
     var requiresDocumentSplit = multipleHeadings || table.ambiguous;
@@ -1268,7 +1269,17 @@ class DakOcrParser {
     // only a separator when followed by another registered label, so comma-
     // separated sections, names and addresses stay intact. Evidence remains
     // a verbatim slice of the source rather than a rewritten synthetic line.
-    final labelled = labelledValues(table.scalarText, learned: learned, typed: typed);
+    final sourceLabels = labelledValues(table.scalarText, learned: learned, typed: typed);
+    final explicitKeys = {
+      for (final fact in sourceLabels)
+        if (isBuiltInLabel(fact.label)) fact.key,
+    };
+    // A learned label can fill a missing value, not compete with an exact
+    // built-in field in the same typed document.
+    final labelled = typed && learned.isNotEmpty
+        ? sourceLabels.where((fact) => !learned.containsKey(fact.label) ||
+            isBuiltInLabel(fact.label) || !explicitKeys.contains(fact.key)).toList()
+        : sourceLabels;
     // The heading is direct evidence for the existing subject field. When
     // multiple distinct headings occur, leave all fields for manual review.
     if (allowed.contains('subject')) {

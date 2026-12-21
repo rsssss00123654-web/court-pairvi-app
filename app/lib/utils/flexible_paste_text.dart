@@ -64,8 +64,17 @@ abstract final class FlexiblePasteText {
   static String _cellText(String text) =>
       _withoutEmphasis(text.replaceAll(_lineBreakTag, ' ')).trim();
 
-  static List<PastePart> scan(String raw) {
+  /// [knownLabels] may contain explicitly learned, scoped aliases.
+  /// [reviewUnknownTabHeaders] exposes an unfamiliar tab grid for a user
+  /// teaching screen. Do not enable it when autofilling a record.
+  static List<PastePart> scan(
+    String raw, {
+    Iterable<String> knownLabels = const [],
+    bool reviewUnknownTabHeaders = false,
+  }) {
     final lines = raw.split(RegExp(r'\r\n|\n|\r'));
+    final headers = {..._knownHeadings, ...knownLabels.map(labelKey)}
+      ..remove('');
     final result = <PastePart>[];
     var index = 0;
     while (index < lines.length) {
@@ -75,7 +84,7 @@ abstract final class FlexiblePasteText {
         index++;
         continue;
       }
-      final table = _readTable(lines, index);
+      final table = _readTable(lines, index, headers, reviewUnknownTabHeaders);
       if (table != null) {
         result.add(table.$1);
         index = table.$2;
@@ -91,7 +100,12 @@ abstract final class FlexiblePasteText {
     return List.unmodifiable(result);
   }
 
-  static (PasteTable, int)? _readTable(List<String> lines, int start) {
+  static (PasteTable, int)? _readTable(
+    List<String> lines,
+    int start,
+    Set<String> knownHeaders,
+    bool reviewUnknownTabHeaders,
+  ) {
     final first = _visible(lines[start]).replaceFirst(_quoteMarker, '');
     final trimmed = first.trim();
     final delimiter = first.contains('\t')
@@ -121,7 +135,11 @@ abstract final class FlexiblePasteText {
       }
     }
     // A prose line with commas or a pipe is not enough to infer a table.
-    if (!markedMarkdown && !_looksLikeHeader(header)) return null;
+    if (!markedMarkdown &&
+        !(reviewUnknownTabHeaders && delimiter == '\t') &&
+        !_looksLikeHeader(header, knownHeaders)) {
+      return null;
+    }
 
     final rows = <List<String>>[];
     while (index < lines.length) {
@@ -131,7 +149,10 @@ abstract final class FlexiblePasteText {
       );
       if (row == null || row.length != header.length) break;
       if (row.every((cell) => cell.isEmpty)) break;
-      if (row.every(_tableAlignment.hasMatch) || _looksLikeHeader(row)) break;
+      if (row.every(_tableAlignment.hasMatch) ||
+          _looksLikeHeader(row, knownHeaders)) {
+        break;
+      }
       rows.add(row);
       index++;
     }
@@ -149,8 +170,8 @@ abstract final class FlexiblePasteText {
 
   // Header detection is only for clipboard grids without an alignment line.
   // Require multiple recognized headings to avoid splitting ordinary prose.
-  static bool _looksLikeHeader(List<String> row) =>
-      row.where((cell) => _knownHeadings.contains(labelKey(cell))).length >= 2;
+  static bool _looksLikeHeader(List<String> row, Set<String> headers) =>
+      row.where((cell) => headers.contains(labelKey(cell))).length >= 2;
 
   static final _knownHeadings = <String>{
     for (final label in [

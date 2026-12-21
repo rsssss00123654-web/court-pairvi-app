@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import '../utils/secure_settings.dart';
+import '../utils/flexible_paste_text.dart';
+import '../utils/paste_learning_label.dart';
 import '../utils/smart_parser_core.dart';
 import '../utils/printed_ocr_parser.dart';
 import 'pairvi_ai.dart';
@@ -10,6 +12,106 @@ import 'pairvi_ai.dart';
 class CaseParserLearning {
   static const storageKey = 'case_learned_labels_v1';
   static const maxRules = 128;
+  static const pasteStorageKey = 'case_explicit_paste_labels_v1';
+  // Identity of people, contacts, prose, and dispatch/cognizance dates are
+  // deliberately not teachable by an arbitrary heading.
+  static const pasteFields = <String,String>{
+    'case_no':'मुकदमा संख्या','crime_no':'अपराध संख्या','year':'अपराध वर्ष',
+    'sections':'धारा','next_date':'तारीख पेशी','court':'न्यायालय','thana':'मुकदमे का थाना',
+  };
+  static const _labelWords = {
+    'तिथि','दिनांक','तारीख','पेशी','सुनवाई','दिवस','दिन','दिनांकित','नियत',
+    'अगली','अगला','अग्रिम','अदालत','कोर्ट','न्यायालय','थाना','पुलिस','स्टेशन','पंजीकृत',
+    'मुकदमा','मुकदमे','वाद','केस','अपराध','एफआईआर','एफ','आई','आर','धारा','धाराएँ','धाराएं',
+    'अधिनियम','वर्ष','साल','संख्या','क्रमांक','क्रम','सं','नं','नंबर','नम्बर','न०','सं०',
+    'का','की','के','में','निर्धारित','तक','लागू','संबंधित','सुनवाईयोग्य',
+    'date','next','hearing','listing','case','docket','fir','crime','year','section',
+    'sections','number','no','calendar','court','police','station','statute','act',
+    'scheduled','registered','for','of','the','reference','ref','day',
+  };
+  static bool safePasteLabel(String label, String value) =>
+      PasteLearningLabel.canLearn(label,value:value) &&
+      label.toLowerCase().split(RegExp(r'[^\p{L}\p{M}०]+',unicode:true))
+          .where((word) => word.isNotEmpty).every(_labelWords.contains) &&
+      RegExp(r'तिथि|दिनांक|तारीख|दिनांकित|पेशी|सुनवाई|दिवस|मुकदमा|वाद|अपराध|धारा|वर्ष|संख्या|नंबर|क्रमांक|न्यायालय|अदालत|कोर्ट|थाना|पुलिस स्टेशन|'
+        r'\b(?:date|hearing|listing|case|docket|fir|year|section|sections|number|calendar|court|police station)\b',
+        caseSensitive:false).hasMatch(label) &&
+      !RegExp(r'साक्षी|अभियुक्त|गवाह|नाम|जमानतदार|आवेदक|विपक्षी|मोबाइल|फोन|पता|'
+        r'\b(?:witness|name|accused|phone|mobile|address|pno|surety)\b',
+        caseSensitive:false).hasMatch(label);
+
+  static bool validPasteTarget(String label, String sample, String key) {
+    if (!pasteFields.containsKey(key) || !safePasteLabel(label,sample) ||
+        field(label) != null ||
+        FlexiblePasteText.isUncertain(sample) ||
+        RegExp(r'\s+(?:या|or)\s+',caseSensitive:false).hasMatch(sample) ||
+        normalize(key,sample) == null) return false;
+    if (key == 'court') {
+      return RegExp(r'न्यायालय|अदालत|कोर्ट|\bcourt\b',caseSensitive:false).hasMatch(label);
+    }
+    if (key == 'thana') {
+      return RegExp(r'थाना|पुलिस स्टेशन|\bpolice station\b',caseSensitive:false).hasMatch(label);
+    }
+    return true;
+  }
+
+  static Map<String,String> _pasteRules(String? raw) {
+    if (raw == null || raw.length > 16000) return {};
+    try {
+      final entries = jsonDecode(raw);
+      if (entries is! Map) return {};
+      return {
+        for (final e in entries.entries.take(maxRules))
+          if (e.key is String && e.value is String &&
+              safePasteLabel(e.key as String,'0') &&
+              pasteFields.containsKey(e.value))
+            SmartParserCore.label(e.key as String): e.value as String,
+      };
+    } catch (_) { return {}; }
+  }
+
+  static Future<Map<String,String>> readPaste({SecureValueStore? store}) async {
+    final legacy = await read(store:store);
+    try {
+      final value = await (store ?? SecureSettings.valueStore)
+          .read(pasteStorageKey).timeout(const Duration(seconds:1));
+      return {...legacy,..._pasteRules(value)};
+    } catch (_) { return legacy; }
+  }
+
+  /// An explicit user selection, never a guess based on a matching value.
+  /// The sample is only used to check that the chosen target can parse it.
+  static Future<bool> teachPaste(String label, String sample, String key,
+      {SecureValueStore? store}) async {
+    final canonical = SmartParserCore.label(label);
+    if (!validPasteTarget(canonical,sample,key)) return false;
+    final target = store ?? SecureSettings.valueStore;
+    var saved = false;
+    try {
+      await _enqueue(target, () async {
+        final data = _pasteRules(await target.read(pasteStorageKey)
+            .timeout(const Duration(seconds:1)));
+        final matching = data.keys.where((existing) =>
+            FlexiblePasteText.labelKey(existing) == FlexiblePasteText.labelKey(canonical)).toList();
+        if (matching.any((existing) => data[existing] != key)) return;
+        for (final existing in matching) { data.remove(existing); }
+        data[canonical] = key;
+        while (data.length > maxRules) { data.remove(data.keys.first); }
+        await target.write(pasteStorageKey,jsonEncode(data)).timeout(const Duration(seconds:1));
+        saved = true;
+      });
+    } catch (_) { return false; }
+    return saved;
+  }
+
+  static String? pasteField(String raw, Map<String,String> learned) {
+    final wanted = FlexiblePasteText.labelKey(raw);
+    for (final e in learned.entries) {
+      if (pasteFields.containsKey(e.value) && FlexiblePasteText.labelKey(e.key) == wanted &&
+          safePasteLabel(e.key,'0')) return e.value;
+    }
+    return field(raw,learned);
+  }
   static const labels = <String,String>{
     'मुकदमा संख्या':'case_no', 'वाद संख्या':'case_no', 'case number':'case_no',
     'अपराध संख्या':'crime_no', 'crime number':'crime_no', 'fir number':'crime_no',
@@ -84,8 +186,10 @@ class CaseParserLearning {
 
   static Future<void> reset({SecureValueStore? store}) async {
     final target = store ?? SecureSettings.valueStore;
-    await _enqueue(target, () => target.write(storageKey,'{}')
-        .timeout(const Duration(seconds:2)));
+    await _enqueue(target, () async {
+      await target.write(storageKey,'{}').timeout(const Duration(seconds:2));
+      await target.write(pasteStorageKey,'{}').timeout(const Duration(seconds:2));
+    });
   }
 
   static Future<Map<String,String>> read({SecureValueStore? store}) async {

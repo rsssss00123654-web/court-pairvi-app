@@ -104,7 +104,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
           onChanged: _busy ? null : (v) => setState(() => _field = v)),
         FilledButton(onPressed: _busy ? null : _add, child: const Text('लेबल याद रखें')),
         const Divider(),
-        for (final entry in _rules.forCategory(_category).entries)
+        for (final entry in _rules.forTypedCategory(_category).entries)
           ListTile(title: Text(entry.key), subtitle: Text(DakRecord.fieldLabels[entry.value]!),
             trailing: IconButton(tooltip: 'नियम हटाएँ', icon: const Icon(Icons.delete_outline),
               onPressed: _busy ? null : () => _run(() => _replace(_rules.remove(_category, entry.key))))),

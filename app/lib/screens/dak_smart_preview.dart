@@ -108,6 +108,19 @@ class _DakSmartPreviewState extends State<DakSmartPreview> {
                     if (item.fields.isEmpty)
                       const Text('स्पष्ट कॉलम नहीं मिले। समीक्षा में स्वयं भरें।'),
                     for (final warning in item.warnings) Text(warning),
+                    if (item.originalText.isNotEmpty)
+                      ExpansionTile(
+                        title: const Text('मूल पाठ और बाकी जानकारी'),
+                        tilePadding: EdgeInsets.zero,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 180),
+                            child: SingleChildScrollView(
+                              child: SelectableText(item.originalText),
+                            ),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               if (_items.length > 3)

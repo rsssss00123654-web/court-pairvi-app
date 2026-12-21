@@ -69,6 +69,7 @@ class DakIntakeCandidate {
     Iterable<String> conflictedFields = const [],
     this.requiresDocumentSplit = false,
     this.requiresSource = false,
+    this.isTypedPaste = false,
   }) : fields = Map.unmodifiable(fields),
        sourcePages = List.unmodifiable(sourcePages),
        evidence = Map.unmodifiable(evidence),
@@ -89,6 +90,8 @@ class DakIntakeCandidate {
   /// A document-origin proposal cannot be saved after losing its source file.
   /// Typed-only proposals remain independent even in a mixed intake batch.
   final bool requiresSource;
+  // Provenance only; older draft metadata and AI/OCR default to false.
+  final bool isTypedPaste;
 
   DakIntakeCandidate copyWith({
     DakCategory? category,
@@ -112,6 +115,7 @@ class DakIntakeCandidate {
     conflictedFields: conflictedFields ?? this.conflictedFields,
     requiresDocumentSplit: requiresDocumentSplit ?? this.requiresDocumentSplit,
     requiresSource: requiresSource ?? this.requiresSource,
+    isTypedPaste: isTypedPaste,
   );
 
   Map<String, Object> toJson() => {
@@ -125,6 +129,7 @@ class DakIntakeCandidate {
     'conflictedFields': conflictedFields.toList(),
     'requiresDocumentSplit': requiresDocumentSplit,
     'requiresSource': requiresSource,
+    if (isTypedPaste) 'isTypedPaste': true,
   };
 
   factory DakIntakeCandidate.fromJson(Map<String, dynamic> json) {
@@ -153,6 +158,7 @@ class DakIntakeCandidate {
     final pages = json['sourcePages'] ?? [];
     final warnings = json['warnings'] ?? [];
     final requiresSource = json['requiresSource'] ?? false;
+    final isTypedPaste = json['isTypedPaste'] ?? false;
     final conflictedFields = json['conflictedFields'] ?? [];
     final requiresDocumentSplit = json['requiresDocumentSplit'] ?? false;
     if (text is! String ||
@@ -162,6 +168,7 @@ class DakIntakeCandidate {
         pages.any((page) => page is! Map) ||
         warnings is! List ||
         requiresSource is! bool || requiresDocumentSplit is! bool ||
+        isTypedPaste is! bool || (isTypedPaste && (requiresSource || pages.isNotEmpty)) ||
         conflictedFields is! List || conflictedFields.length > 80 ||
         conflictedFields.any((key) => key is! String || !DakRecord.fieldLabels.containsKey(key)) ||
         warnings.length > 100 ||
@@ -184,6 +191,7 @@ class DakIntakeCandidate {
       conflictedFields: List<String>.from(conflictedFields),
       requiresDocumentSplit: requiresDocumentSplit,
       requiresSource: requiresSource,
+      isTypedPaste: isTypedPaste,
     );
   }
 }
@@ -298,13 +306,14 @@ class DakIntakeService {
 
   static DakIntakeCandidate _fromTextLetter(String text, DakLearning learning, {DakPasteLetter? paste}) {
     final original = paste?.originalText ?? text;
-    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true, learning: learning, typed: true);
+    final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true, learning: learning, typed: true, allowPasteRules: paste != null);
     final category = parsed.category ?? DakCategory.other;
     if (parsed.requiresDocumentSplit) {
       return DakIntakeCandidate(
         category: category,
         fields: const {},
         originalText: original,
+        isTypedPaste: paste != null,
         warnings: [...?paste?.warnings, ...parsed.warnings],
         conflictedFields: parsed.conflictedFields,
         requiresDocumentSplit: true,
@@ -359,6 +368,7 @@ class DakIntakeService {
       category: category,
       fields: fields,
       originalText: original,
+      isTypedPaste: paste != null,
       evidence: evidence,
       unmappedFields: unmapped,
       warnings: [...?paste?.warnings, ...parsed.warnings],

@@ -39,3 +39,22 @@ number, FIR number or section columns.
 
 No new database columns are required. Run synthetic tests and then check
 both paste entry points on an Android test device before release.
+
+## Teach the paste parser
+
+A label is different from its value. For example, a document may say
+`अगली सुनवाई का दिन: 24/03/2029`. The reusable rule is that the heading
+means **तारीख पेशी**. The date itself is not part of the rule.
+
+In the Case paste box, use **सिखाएँ** beside an eligible unrecognized
+heading, pick its field, and review the re-read text before filling the
+form. Later documents can use the same heading with different values.
+In Dak, correct the field during review or assign the source value to the
+right field, then save. Eligible corrections can teach a category-specific
+heading, including reused labels from Markdown or Excel. A field already
+filled correctly or left unchanged is not evidence of a correction.
+Learning is local and does not save a Case or a Dak record by itself.
+Standard headings and field safety checks still take priority. Identifiers,
+ambiguous values and person-specific labels cannot be taught as generic
+rules. When the form has no suitable field, keep or review the original
+rather than inventing a value or a new database column.
