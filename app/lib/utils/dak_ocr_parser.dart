@@ -661,8 +661,9 @@ class DakOcrParser {
       final key = _labelKey(label, learned) ?? _fuzzyScalar(label);
       if (key == null) continue;
       // A recognised standalone letter heading is not a person's name.
-      final lineStart = text.lastIndexOf(RegExp(r'[\r\n]'), match.start) + 1;
-      final lineBreak = text.indexOf(RegExp(r'[\r\n]'), match.end);
+      // Inline comma-separated fields are independent of the letter heading.
+      final lineStart = text.lastIndexOf(RegExp(r'[\r\n,;।]'), match.end - 1) + 1;
+      final lineBreak = text.indexOf(RegExp(r'[\r\n,;।]'), match.end);
       final lineText = text.substring(lineStart, lineBreak < 0 ? text.length : lineBreak).trim();
       if (!RegExp(r'[:：]').hasMatch(text.substring(match.start,match.end)) &&
           DakRecord.letterSubjectType(lineText) != null &&
