@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'support/dak_learning_store.dart';
 
 import 'package:court_pairvi_register/models/case_draft.dart';
 import 'package:court_pairvi_register/models/case_model.dart';
@@ -23,6 +24,7 @@ CaseFormReadAccess access({
       pendingAttachments: () async => [],
       lostCamera: () async => LostDataResponse.empty(),
       lookupCnr: lookupCnr,
+      learningStore: TestDakLearningStore(),
     );
 
 Finder field(String id) => find.byKey(ValueKey('case.$id'));

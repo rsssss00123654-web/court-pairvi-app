@@ -12,6 +12,7 @@ import 'backup_manifest.dart';
 import 'backup_stream_crypto.dart';
 import 'full_backup.dart';
 import 'secure_settings.dart';
+import 'portable_preferences.dart';
 import 'dak_learning.dart';
 import '../services/case_parser_learning.dart';
 
@@ -137,6 +138,7 @@ class PortableBackupService {
           'backupRetentionCount': await retentionCount(),
           'caseParserRules': jsonEncode(await CaseParserLearning.read()),
           'dakParserRules': (await DakLearning.load()).encode(),
+          'preferences': await PortablePreferences.capture(),
         },
       );
       final clearLength = await plaintextFile.length();
@@ -306,9 +308,8 @@ class PortableBackupService {
       final portableSettings = opened.payload['portableSettings'];
       if (portableSettings is Map) {
         final retention = portableSettings['backupRetentionCount'];
-        final localRetention = await SecureSettings.read(
-          'backup_retention_count',
-        );
+        String? localRetention;
+        try { localRetention = await SecureSettings.read('backup_retention_count').timeout(const Duration(seconds:1)); } catch (_) { localRetention = 'unavailable'; }
         if (localRetention == null &&
             retention is int &&
             retention >= 1 &&
@@ -328,6 +329,7 @@ class PortableBackupService {
             await DakLearning.decode(dakRules).save();
           }
         } catch (_) { /* database restore already succeeded */ }
+        await PortablePreferences.restore(portableSettings['preferences']);
       }
     } finally {
       await _deleteQuietly(opened.plaintextFile);

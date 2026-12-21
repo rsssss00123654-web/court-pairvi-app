@@ -59,6 +59,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   DiagnosticsService.instance.installGlobalHandlers();
   await AppAppearance.instance.load();
+  unawaited(OperatorSettings.instance.load());
   try {
     await _runStartupRecovery();
   } catch (_) {
@@ -181,7 +182,7 @@ class CourtPairviApp extends StatelessWidget {
       darkTheme: AppTheme.dark,
       themeMode: mode,
       builder: (context, child) =>
-          AppTextPreference(child: AppAccessGuard(child: child ?? const SizedBox.shrink())),
+          AppTextPreference(child: child ?? const SizedBox.shrink()),
       home: const MainShell(),
     ),
   );
@@ -508,7 +509,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     AppActionRegistry.label('settings.open'),
     const SingleChildScrollView(
       padding: EdgeInsets.all(16),
-      child: Column(children: [AppAppearancePicker(), AppAccessControls()]),
+      child: Column(children: [AppAppearancePicker(), OperatorControls()]),
     ),
   );
 

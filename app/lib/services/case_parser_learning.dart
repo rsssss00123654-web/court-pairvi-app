@@ -23,7 +23,7 @@ class CaseParserLearning {
     'cognizance date':'cognizance_date', 'आरोप गठन दिनांक':'charge_date',
     'charge frame date':'charge_date',
   };
-  static Future<void> _writes = Future<void>.value();
+  static final _writes = Expando<Future<void>>();
 
   // Explicit, bounded labels only. Never infer a key from a value.
   static String? field(String raw, [Map<String,String> learned = const {}]) {
@@ -84,9 +84,8 @@ class CaseParserLearning {
 
   static Future<void> reset({SecureValueStore? store}) async {
     final target = store ?? SecureSettings.valueStore;
-    final job = _writes.then((_) => target.write(storageKey,'{}'));
-    _writes = job.catchError((Object _) {});
-    await job.timeout(const Duration(seconds:2));
+    await _enqueue(target, () => target.write(storageKey,'{}')
+        .timeout(const Duration(seconds:2)));
   }
 
   static Future<Map<String,String>> read({SecureValueStore? store}) async {
@@ -128,25 +127,48 @@ class CaseParserLearning {
     if (key == 'crime_no' && source.contains('/')) {
       final parsed = CaseFormParser.crime(source);
       return parsed != null && parsed.year != null &&
-          parsed.serial == normalize(key,saved[key] ?? '') && parsed.year == saved['year'];
+          SmartParserCore.canonicalNumber(parsed.serial) == SmartParserCore.canonicalNumber(saved[key] ?? '') && parsed.year == saved['year'];
+    }
+    if (key == 'case_no' || key == 'crime_no') {
+      return SmartParserCore.canonicalNumber(saved[key] ?? '') == SmartParserCore.canonicalNumber(source);
     }
     return normalize(key,saved[key] ?? '') == source;
   }
 
   static Future<void> remember(Iterable<String> sources, Map<String,String> saved,
       {SecureValueStore? store}) {
-    final additions = infer(sources,saved);
+    return _rememberRules(infer(sources,saved),store:store);
+  }
+
+  static Future<void> rememberBatch(Iterable<({List<String> sources, Map<String,String> saved})> rows,
+      {SecureValueStore? store}) {
+    final additions = <String,String>{};
+    for (final row in rows.take(200)) {
+      additions.addAll(infer(row.sources,row.saved));
+    }
+    return _rememberRules(additions,store:store);
+  }
+
+  static Future<void> _rememberRules(Map<String,String> additions,{SecureValueStore? store}) {
     if (additions.isEmpty) return Future<void>.value();
     final target = store ?? SecureSettings.valueStore;
-    _writes = _writes.then((_) async {
+    return _enqueue(target, () async {
       try {
-        final current = await read(store:target);
+        final raw = await target.read(storageKey).timeout(const Duration(seconds:1));
+        final current = decode(raw);
         current.addAll(additions);
         while (current.length > maxRules) { current.remove(current.keys.first); }
         await target.write(storageKey,jsonEncode(current)).timeout(const Duration(seconds:1));
       } catch (_) { /* A storage failure must not affect a saved case. */ }
     });
-    return _writes;
+  }
+
+  static Future<void> _enqueue(SecureValueStore target, Future<void> Function() work) async {
+    final previous = _writes[target];
+    final job = previous == null ? work() : previous.catchError((Object _) {}).then((_) => work());
+    _writes[target] = job;
+    try { await job; }
+    finally { if (identical(_writes[target], job)) _writes[target] = null; }
   }
 
   /// Fallback candidates are review-only, preserve page and line evidence,

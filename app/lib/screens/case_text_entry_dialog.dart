@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import '../services/case_text_entry.dart';
 import '../services/case_parser_learning.dart';
+import '../utils/secure_settings.dart';
 
 /// The paste box never uses a network service or writes to the database.
 class CaseTextEntryDialog extends StatefulWidget {
-  const CaseTextEntryDialog({super.key});
+  const CaseTextEntryDialog({super.key, this.learningStore});
+  final SecureValueStore? learningStore;
   @override
   State<CaseTextEntryDialog> createState() => _CaseTextEntryDialogState();
 }
@@ -21,7 +23,7 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
     if (_reading) return;
     final source = _text.text;
     setState(() => _reading = true);
-    final learned = await CaseParserLearning.read();
+    final learned = await CaseParserLearning.read(store: widget.learningStore);
     if (!mounted) return;
     setState(() => _reading = false);
     final result = CaseTextEntry.parse(source, learned:learned);
@@ -44,7 +46,7 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
     if (!mounted || approved != true) return;
     setState(()=>_reading=true);
     try {
-      await CaseParserLearning.reset();
+      await CaseParserLearning.reset(store: widget.learningStore);
       if(mounted) setState(()=>_notice='सीखे नियम हट गए।');
     } catch (_) {
       if(mounted) setState(()=>_notice='नियम नहीं हटे। पुनः प्रयास करें।');

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 
 import '../services/audit_trail_service.dart';
+import 'portable_preferences.dart';
 
 /// Metadata returned after a portable backup has been authenticated and its
 /// encrypted payload manifest has been checked, but before any DB mutation.
@@ -135,7 +136,8 @@ class BackupManifest {
     final portableSettings = payload['portableSettings'];
     if (portableSettings != null) {
       if (portableSettings is! Map ||
-          portableSettings.keys.any((key) => !const {'backupRetentionCount','caseParserRules','dakParserRules'}.contains(key)) ||
+          portableSettings.keys.any((key) => !const {'backupRetentionCount','caseParserRules','dakParserRules','preferences'}.contains(key)) ||
+          (portableSettings['preferences'] != null && !PortablePreferences.validMap(portableSettings['preferences'])) ||
           ['caseParserRules','dakParserRules'].any((key) => portableSettings[key] != null &&
               (portableSettings[key] is! String || (portableSettings[key] as String).length > 16000)) ||
           (portableSettings['backupRetentionCount'] != null &&

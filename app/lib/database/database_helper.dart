@@ -1,3 +1,4 @@
+import '../services/case_parser_learning.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart';
@@ -1233,6 +1234,7 @@ class DatabaseHelper {
     required List<AttachmentItem> attachments,
     int? sourceDraftId,
     List<OcrFieldAudit> ocrAudit = const [],
+    Map<String,Object> recognizedSources = const {},
     String? ocrCorrectionReason,
   }) async {
     final reason = ocrCorrectionReason?.trim();
@@ -1332,6 +1334,7 @@ class DatabaseHelper {
         entityId: '$caseId',
         details: {
           'source': 'case_form',
+          if (recognizedSources.isNotEmpty) 'recognized_sources': recognizedSources,
           'accused_count': accused.length,
           'witness_count': witnesses.length,
           'attachment_count': attachments.length,
@@ -2386,7 +2389,8 @@ class DatabaseHelper {
       throw ArgumentError('Unsupported import format');
     }
     final db = await database;
-    return db.transaction((txn) async {
+    final learning = <({List<String> sources, Map<String,String> saved})>[];
+    final result = await db.transaction((txn) async {
       final existing = (await txn.query(tableCases, where: 'deleted_at_utc IS NULL'))
           .map(CaseModel.fromMap).toList();
       var inserted = 0, updated = 0, unchanged = 0, witnesses = 0, accused = 0, drafts = 0;
@@ -2447,7 +2451,7 @@ class DatabaseHelper {
           existing.add(CaseModel.fromMap({...values, 'id': caseId}));
           batchTables[caseId]=row.sourceTable;
           await AuditTrailService.append(txn, eventType: 'case.imported',
-            entityType: 'case', entityId: '$caseId', details: {'source': source});
+            entityType: 'case', entityId: '$caseId', details: {'source': source, 'fields': row.sourceFields.toList()});
           inserted++;
         } else {
           caseId = old.id!;
@@ -2550,6 +2554,17 @@ class DatabaseHelper {
             entityId: person.witness ? '$id' : '$caseId',
             details: {'source': source, 'case_id': caseId, 'operation': 'append'});
         }
+        if (row.sourceEvidence.isNotEmpty && learning.length < 200) {
+          final finalCase = existing.firstWhere((c) => c.id == caseId);
+          learning.add((sources: [row.sourceEvidence.entries.map((e) => '${e.key}: ${e.value}').join('\n')],
+            saved: {
+              'case_no': finalCase.mukadmaNo, 'crime_no': finalCase.crimeNo,
+              'year': finalCase.year.toString(), 'cnr': finalCase.cnrNo,
+              'sections': finalCase.sections, 'next_date': finalCase.nextDate,
+              'chargesheet_date': finalCase.chargesheetDate,
+              'cognizance_date': finalCase.cognizanceDate, 'charge_date': finalCase.chargeFrameDate,
+            }));
+        }
         if (old != null) {
           if (changed) {
             updated++;
@@ -2562,6 +2577,12 @@ class DatabaseHelper {
           unchanged: unchanged, witnesses: witnesses, accused: accused,
           issues: List.unmodifiable(issues), drafts: drafts);
     });
+    // A successfully committed match is the only teacher. Collapse confirmed
+    // generic rules into one bounded write, never persist source cell values.
+    try {
+      await CaseParserLearning.rememberBatch(learning).timeout(const Duration(seconds:3));
+    } catch (_) {}
+    return result;
   }
 
   // Hearing History CRUD
@@ -2973,7 +2994,7 @@ class DatabaseHelper {
     return rows.map(AttachmentItem.fromMap).toList();
   }
 
-  Future<List<CaseModel>> _getLifecycleCases({required String where, String? query, bool ascending = true}) async {
+  Future<List<CaseModel>> _getLifecycleCases({required String where, String? query, bool ascending = true, int? limit, int offset = 0}) async {
     final db = await database;
     final clauses = <String>[where];
     final args = <Object?>[];
@@ -2983,16 +3004,17 @@ class DatabaseHelper {
       args.addAll([like, like, like, like, like, like, like, like]);
     }
     final rows = await db.query(tableCases, where: clauses.join(' AND '),
-      whereArgs: args.isEmpty ? null : args, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC');
+      whereArgs: args.isEmpty ? null : args, orderBy: 'next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+      limit: limit, offset: limit == null ? null : offset);
     return rows.map(CaseModel.fromMap).toList();
   }
 
-  Future<List<CaseModel>> getArchivedCases({String? query, bool ascending = true}) =>
+  Future<List<CaseModel>> getArchivedCases({String? query, bool ascending = true, int? limit, int offset = 0}) =>
       _getLifecycleCases(where: 'archived_at_utc IS NOT NULL AND deleted_at_utc IS NULL',
-        query: query, ascending: ascending);
+        query: query, ascending: ascending, limit: limit, offset: offset);
 
-  Future<List<CaseModel>> getDeletedCases({String? query, bool ascending = true}) =>
-      _getLifecycleCases(where: 'deleted_at_utc IS NOT NULL', query: query, ascending: ascending);
+  Future<List<CaseModel>> getDeletedCases({String? query, bool ascending = true, int? limit, int offset = 0}) =>
+      _getLifecycleCases(where: 'deleted_at_utc IS NOT NULL', query: query, ascending: ascending, limit: limit, offset: offset);
 
   Future<int> getArchivedCaseCount() async {
     final db = await database;

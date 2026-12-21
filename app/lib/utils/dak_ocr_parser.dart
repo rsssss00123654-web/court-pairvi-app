@@ -660,6 +660,14 @@ class DakOcrParser {
       final label = DakLearning.labelKey(match.group(2)!);
       final key = _labelKey(label, learned) ?? _fuzzyScalar(label);
       if (key == null) continue;
+      // A recognised standalone letter heading is not a person's name.
+      final lineStart = text.lastIndexOf(RegExp(r'[\r\n]'), match.start) + 1;
+      final lineBreak = text.indexOf(RegExp(r'[\r\n]'), match.end);
+      final lineText = text.substring(lineStart, lineBreak < 0 ? text.length : lineBreak).trim();
+      if (!RegExp(r'[:：]').hasMatch(text.substring(match.start,match.end)) &&
+          DakRecord.letterSubjectType(lineText) != null &&
+          const {'accused_name','recipient_name','applicant_name'}.contains(key)) continue;
+
       // The new inline matcher can start in the middle of a qualified label
       // ("पिछली पेशी:", "previous hearing date:"). Do not lose the preceding
       // qualifier and turn an old/cancelled date into a current hearing.

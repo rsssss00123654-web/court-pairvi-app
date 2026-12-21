@@ -97,7 +97,7 @@ class AuditTrailService {
         : previousRows.first['digest'] as String;
     final id = previousId + 1;
     final occurredAt = DateTime.now().toUtc().toIso8601String();
-    final operator = AppAccessSettings.instance.operatorLabel;
+    final operator = OperatorSettings.instance.operatorLabel;
     final detailsJson = jsonEncode({...details, if (operator.isNotEmpty) 'operator_label':operator});
     final digest = await calculateDigest(
       key: key,

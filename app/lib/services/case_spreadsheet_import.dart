@@ -13,12 +13,13 @@ import 'cnr_case_import.dart';
 import 'case_parser_learning.dart';
 
 class CaseImportRow {
-  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false, this.approvedSeparate});
+  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false, this.approvedSeparate, this.sourceEvidence = const {}});
   final String location;
   final CaseModel item;
   final List<String> notes;
   final List<ImportedCasePerson> people;
   final Set<String> sourceFields;
+  final Map<String,String> sourceEvidence;
   final int? targetCaseId;
   final Map<String, Object?> approvedPrevious;
   final bool saveAsDraft;
@@ -27,7 +28,7 @@ class CaseImportRow {
   final bool retainUnresolved;
   /// In-memory distinction approval, not a persisted column.
   final String? approvedSeparate;
-  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false, bool? retain, String? separate}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable, retainUnresolved: retain ?? retainUnresolved, approvedSeparate: separate);
+  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false, bool? retain, String? separate}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable, retainUnresolved: retain ?? retainUnresolved, approvedSeparate: separate, sourceEvidence: sourceEvidence);
 }
 
 /// A reviewed mapping for one sheet. Indexes are zero-based. A null field
@@ -515,6 +516,8 @@ class CaseSpreadsheetImport {
         final notes = <String>[];
         final extra = <String>[];
         final origins=<String,String>{};
+        final evidence = <String,String>{};
+        final ambiguousEvidence = <String>{};
         final conflicts=<String>{};
         final districts=<String>{};
         for (var j = 0; j < row.length; j++) {
@@ -534,6 +537,12 @@ class CaseSpreadsheetImport {
             if(!_blank(value))districts.add(value.replaceAll(RegExp(r'\s+'),' '));
           }
           if (key != null) {
+            if (CaseParserLearning.field(label) != null && value.length <= 500) {
+              if (evidence.containsKey(label) && evidence[label] != value) {
+                ambiguousEvidence.add(label);
+                evidence.remove(label);
+              } else if (!ambiguousEvidence.contains(label)) { evidence[label] = value; }
+            }
             if(conflicts.contains(key)){
               extra.add('$label: $value');
             }else if(!data.containsKey(key)||_blank(data[key].toString())){
@@ -822,6 +831,7 @@ class CaseSpreadsheetImport {
             people: List.unmodifiable(people),
             sourceFields: Set.unmodifiable(knownFields),
             sourceTable: '$sheetIndex:$blockIndex',
+            sourceEvidence: Map.unmodifiable(evidence),
           ),
         );
         }

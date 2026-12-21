@@ -133,6 +133,52 @@ class OcrDraft {
         previews: previews, sourcePageNumbers: sourcePageNumbers,
         recognitionMode: mode, engineNotes: List.unmodifiable(notes), aiImages: Map.unmodifiable(images));
 
+  /// Select reviewed source pages without mixing candidates from other cases.
+  /// Cross-page facts are dropped unless both source pages remain selected.
+  OcrDraft selectPages(Set<int> pages) {
+    final picked = pages.toList()..sort();
+    if (picked.isEmpty || picked.any((p) => p < 1 || p > pageCount) ||
+        sourceDocuments.length != pageCount ||
+        (sourcePageNumbers.isNotEmpty && sourcePageNumbers.length != pageCount)) {
+      throw const FormatException('Invalid OCR page selection');
+    }
+    final mapping = {for (var i=0; i<picked.length; i++) picked[i]: i+1};
+    final marker = RegExp(r'^--- पृष्ठ (\d+)(, OCR \d+)? ---[ \t]*$',multiLine:true);
+    final matches = marker.allMatches(rawText).toList();
+    final text = <String>[];
+    if (matches.isEmpty && pageCount == 1) {
+      text.add(rawText);
+    } else {
+      for (var i=0; i<matches.length; i++) {
+        final old = int.parse(matches[i][1]!);
+        final page = mapping[old];
+        if (page == null) continue;
+        final body = rawText.substring(matches[i].end,
+            i+1 < matches.length ? matches[i+1].start : rawText.length).trim();
+        text.add('--- पृष्ठ $page${matches[i][2] ?? ''} ---\n$body');
+      }
+    }
+    return OcrDraft([
+      for (final row in candidates)
+        if (mapping.containsKey(row.page) &&
+            (row.continuedPage == null || mapping.containsKey(row.continuedPage)))
+          OcrCandidate(row.key,row.value,row.rawLine,row.line,
+            phone:row.phone,role:row.role,pno:row.pno,alternative:row.alternative,
+            sourceType:row.sourceType,superseded:row.superseded,identity:row.identity,
+            page:mapping[row.page]!,continuedPage:mapping[row.continuedPage],
+            continuedLine:row.continuedLine),
+    ],text.join('\n'),pageCount:picked.length,
+      sourceDocuments:[for(final p in picked) sourceDocuments[p-1]],
+      sourcePageNumbers:[for(final p in picked) sourcePageNumbers.isEmpty ? p : sourcePageNumbers[p-1]],
+      repeatedPhotoDocuments:repeatedPhotoDocuments,
+      previews:{for(final p in picked) if(previews.containsKey(p)) mapping[p]!:previews[p]!},
+      // A mixed-document scan always returns to local human review first.
+      recognitionMode:'offline',engineNotes:engineNotes,
+      aiImages:{for(final p in picked) if(aiImages.containsKey(p)) mapping[p]!:aiImages[p]!},
+      unresolvedPersonRows:unresolvedPersonRows,
+    );
+  }
+
   bool get hasRecognizedText => rawText
       .replaceAll(
         RegExp(r'^--- पृष्ठ \d+(?:, OCR \d+)? ---$', multiLine: true),

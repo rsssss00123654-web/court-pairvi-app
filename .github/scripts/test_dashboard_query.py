@@ -43,14 +43,14 @@ if predicate_end < 0:
 overdue_predicate = resolve_sql(database_source[predicate_start:predicate_end])
 if "if (hearingReviewOnly" not in database_source or "where.add(CaseRegisterTools.hearingReviewSql());" not in database_source:
     raise SystemExit("Date-preset register query is not wired to shared hearing-review filter")
-if "hearingReviewOnly: const {'today', 'week', 'days15'}.contains(_filter.preset)" not in register_source:
+if "hearingReviewOnly: const {'today', 'week', 'days15'}.contains(filter.preset)" not in register_source:
     raise SystemExit("Register date presets must use the shared hearing-review filter")
 active_scope = "final where = <String>['archived_at_utc IS NULL', 'deleted_at_utc IS NULL'];"
 if active_scope not in database_source:
     raise SystemExit("Register queries must exclude archived and recycle-bin cases")
 
 expected_week_branch = (
-    "else if (_filter.preset == 'week') { "
+    "else if (filter.preset == 'week') { "
     "from = AppConstants.addDaysYmd(1); "
     "to = AppConstants.addDaysYmd(7); }"
 )

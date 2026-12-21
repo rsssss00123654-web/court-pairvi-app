@@ -115,7 +115,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Timer? _searchDebounce;
   int _loadRequest = 0;
   static const _pageSize = 100;
-  int _shownCount = _pageSize;
+  bool _moreRows = false;
+  int _pageOffset = 0;
+  bool _loadingMore = false;
   static const _savedFilterKey = 'case_register_filter_v2';
   Future<void> _savedFilter(String action) async {
     try {
@@ -169,9 +171,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
-  void _exportVisible() {
-    final snapshot = List<CaseModel>.unmodifiable(_visibleCases);
-    if (snapshot.isEmpty || _loading || _caseLoadError) return;
+  Future<void> _exportVisible() async {
+    if (_loading || _caseLoadError) return;
+    final request = _loadRequest;
+    final List<CaseModel> snapshot;
+    try { snapshot = List<CaseModel>.unmodifiable(await _allMatchingCases()); }
+    catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('रिपोर्ट के मुकदमे नहीं मिले। फिर प्रयास करें।')));
+      return;
+    }
+    if (!mounted || request != _loadRequest || snapshot.isEmpty) return;
     Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => OfficerReportScreen(
         initialAllCases: true, loadCases: () async => snapshot,
@@ -257,6 +266,63 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
+  Future<List<CaseModel>> _queryCases({int? limit, int offset = 0}) async {
+    final filter = _filter;
+    final archived = _archivedMode, deleted = _recycleBinMode;
+    final db = DatabaseHelper.instance;
+    final List<CaseModel> results;
+      if (archived) {
+        results = await db.getArchivedCases(
+          query: filter.search,
+          ascending: filter.ascending, limit: limit, offset: offset,
+        );
+      } else if (deleted) {
+        results = await db.getDeletedCases(
+          query: filter.search,
+          ascending: filter.ascending, limit: limit, offset: offset,
+        );
+      } else {
+        String? from = filter.dateFrom, to = filter.dateTo;
+        var overdueOnly = false;
+        if (filter.preset == 'today') {
+          from = AppConstants.todayYmd();
+          to = from;
+        } else if (filter.preset == 'week') {
+          from = AppConstants.addDaysYmd(1);
+          to = AppConstants.addDaysYmd(7);
+        } else if (filter.preset == 'days15') {
+          from = AppConstants.todayYmd();
+          to = AppConstants.addDaysYmd(15);
+        } else if (filter.preset == 'overdue') {
+          overdueOnly = true;
+        }
+        results = await db.getFilteredCases(
+          query: filter.search,
+          dateFrom: from,
+          dateTo: to,
+          overdueOnly: overdueOnly,
+          hearingReviewOnly: const {'today', 'week', 'days15'}.contains(filter.preset),
+          courtName: filter.courtName,
+          thana: filter.thana,
+          caseStage: filter.caseStage,
+          fileCategory: filter.fileCategory,
+          custodyStatus: filter.custodyStatus,
+          disposalStatus: filter.disposalStatus,
+          summonStatus: filter.summonStatus,
+          year: filter.year,
+          smartSearch: true,
+          ascending: filter.ascending, limit: limit, offset: offset,
+        );
+      }
+    return results;
+  }
+
+  Future<List<CaseModel>> _allMatchingCases() async {
+    final missing = _missingOnly && !_archivedMode && !_recycleBinMode;
+    final rows = await _queryCases();
+    return missing ? rows.where((c) => CaseRegisterTools.missingFields(c).isNotEmpty).toList() : rows;
+  }
+
   Future<void> _loadData() async {
     _searchDebounce?.cancel();
     if (_draftsMode) {
@@ -266,68 +332,55 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
     final request = ++_loadRequest;
     setState(() {
-      _shownCount = _pageSize;
+      _pageOffset = 0;
+      _moreRows = false;
+      _loadingMore = false;
       _loading = true;
       _caseLoadError = false;
     });
     try {
-      final db = DatabaseHelper.instance;
-      final List<CaseModel> results;
-      if (_archivedMode) {
-        results = await db.getArchivedCases(
-          query: _filter.search,
-          ascending: _filter.ascending,
-        );
-      } else if (_recycleBinMode) {
-        results = await db.getDeletedCases(
-          query: _filter.search,
-          ascending: _filter.ascending,
-        );
-      } else {
-        String? from = _filter.dateFrom, to = _filter.dateTo;
-        var overdueOnly = false;
-        if (_filter.preset == 'today') {
-          from = AppConstants.todayYmd();
-          to = from;
-        } else if (_filter.preset == 'week') {
-          from = AppConstants.addDaysYmd(1);
-          to = AppConstants.addDaysYmd(7);
-        } else if (_filter.preset == 'days15') {
-          from = AppConstants.todayYmd();
-          to = AppConstants.addDaysYmd(15);
-        } else if (_filter.preset == 'overdue') {
-          overdueOnly = true;
-        }
-        results = await db.getFilteredCases(
-          query: _filter.search,
-          dateFrom: from,
-          dateTo: to,
-          overdueOnly: overdueOnly,
-          hearingReviewOnly: const {'today', 'week', 'days15'}.contains(_filter.preset),
-          courtName: _filter.courtName,
-          thana: _filter.thana,
-          caseStage: _filter.caseStage,
-          fileCategory: _filter.fileCategory,
-          custodyStatus: _filter.custodyStatus,
-          disposalStatus: _filter.disposalStatus,
-          summonStatus: _filter.summonStatus,
-          year: _filter.year,
-          smartSearch: true,
-          ascending: _filter.ascending,
-        );
-      }
-      if (!mounted || request != _loadRequest) return;
-      setState(() {
-        _cases = results;
-        _loading = false;
-      });
+      await _fetchPage(request, append: false);
     } catch (_) {
       if (mounted && request == _loadRequest) {
-        setState(() {
-          _cases = [];
-          _loading = false;
-          _caseLoadError = true;
-        });
+        setState(() { _cases = []; _loading = false; _caseLoadError = true; });
+      }
+    }
+  }
+
+  Future<void> _fetchPage(int request, {required bool append}) async {
+    final missing = _missingOnly && !_archivedMode && !_recycleBinMode;
+    var offset = append ? _pageOffset : 0;
+    final page = <CaseModel>[];
+    var more = true;
+    // Incomplete-case filter is evaluated with the same Dart validator;
+    // fetch bounded SQL pages until the visible page is full.
+    while (more && page.length < _pageSize) {
+      final rows = await _queryCases(limit: _pageSize, offset: offset);
+      if (!mounted || request != _loadRequest) return;
+      offset += rows.length;
+      more = rows.length == _pageSize;
+      page.addAll(missing ? rows.where((c) => CaseRegisterTools.missingFields(c).isNotEmpty) : rows);
+    }
+    if (!mounted || request != _loadRequest) return;
+    final previousIds = append ? _cases.map((c) => c.id).toSet() : <int?>{};
+    setState(() {
+      _cases = [if (append) ..._cases, ...page.where((c) => previousIds.add(c.id))];
+      _pageOffset = offset;
+      _moreRows = more;
+      _loading = false;
+      _loadingMore = false;
+    });
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || !_moreRows) return;
+    final request = _loadRequest;
+    setState(() => _loadingMore = true);
+    try { await _fetchPage(request, append: true); }
+    catch (_) {
+      if (mounted && request == _loadRequest) {
+        setState(() => _loadingMore = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('अगले मुकदमे नहीं मिले। फिर कोशिश करें।')));
       }
     }
   }
@@ -718,10 +771,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<void> _bulkDelete() async {
     if (_bulkBusy || _loading || _caseLoadError ||
         _draftsMode || _archivedMode || _recycleBinMode) return;
-    final candidates = _visibleCases.where(CaseRegisterTools.canBulkDelete).toList(growable: false);
-    if (candidates.isEmpty) return;
     setState(() => _bulkBusy = true);
     try {
+      final request = _loadRequest;
+      final candidates = (await _allMatchingCases()).where(CaseRegisterTools.canBulkDelete).toList(growable: false);
+      if (!mounted || request != _loadRequest || candidates.isEmpty) return;
       final selected = await Navigator.of(context).push<List<CaseModel>>(
         MaterialPageRoute(builder: (_) => BulkCaseDeleteScreen(cases: candidates)));
       if (!mounted || selected == null || selected.isEmpty) return;
@@ -762,10 +816,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _archivedMode ||
         _recycleBinMode)
       return;
-    final candidates = _visibleCases
+    setState(() => _bulkBusy = true);
+    try {
+    final request = _loadRequest;
+    final candidates = (await _allMatchingCases())
         .where((c) => c.id != null)
         .toList(growable: false);
-    if (candidates.isEmpty) return;
+    if (!mounted || request != _loadRequest || candidates.isEmpty) return;
     if (candidates.length > CaseRegisterTools.maxBulk) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -774,8 +831,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       );
       return;
     }
-    setState(() => _bulkBusy = true);
-    try {
+
       final selected = <int>{};
       var field = 'file_category';
       var value = AppConstants.fileCategories.first;
@@ -936,7 +992,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Widget build(BuildContext context) {
     final active = !_draftsMode && !_archivedMode && !_recycleBinMode;
     final total = _draftsMode ? _drafts.length : _visibleCases.length;
-    final count = _draftsMode ? total : total.clamp(0,_shownCount).toInt();
+    final count = total;
     return Column(
       children: [
         Padding(
@@ -1105,7 +1161,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     label: const Text('अधूरी जानकारी'),
                     showCheckmark: true,
                     selected: _missingOnly,
-                    onSelected: (value) => setState(() => _missingOnly = value),
+                    onSelected: (value) { setState(() => _missingOnly = value); _loadData(); },
                   ),
                   Wrap(
                     spacing: 8,
@@ -1235,11 +1291,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       : _card(_visibleCases[index]),
             ),
           ),
-        if (!_draftsMode && !_loading && !_caseLoadError && count < total)
+        if (!_draftsMode && !_loading && !_caseLoadError && _moreRows)
           SliverToBoxAdapter(child: Padding(
             padding: const EdgeInsets.fromLTRB(16,0,16,100),
-            child: OutlinedButton(onPressed:()=>setState(()=>_shownCount += _pageSize),
-              child:Text('और मुकदमे देखें ($count / $total)')),
+            child: OutlinedButton(onPressed: _loadingMore ? null : _loadMore,
+              child:Text(_loadingMore ? 'लोड हो रहा है…' : 'और मुकदमे देखें ($count लोड)')),
           )),
       ],
           ),
