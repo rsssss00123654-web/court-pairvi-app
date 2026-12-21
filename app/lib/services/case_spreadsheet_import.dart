@@ -6,17 +6,21 @@ import 'package:excel_plus/excel_plus.dart' as excel;
 import '../models/case_model.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
+import '../utils/legal_alias_parser.dart';
+import '../utils/smart_parser_core.dart';
 import 'case_import_people.dart';
 import 'case_import_document.dart';
 import 'cnr_case_import.dart';
+import 'case_parser_learning.dart';
 
 class CaseImportRow {
-  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false, this.approvedSeparate});
+  const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false, this.approvedSeparate, this.sourceEvidence = const {}});
   final String location;
   final CaseModel item;
   final List<String> notes;
   final List<ImportedCasePerson> people;
   final Set<String> sourceFields;
+  final Map<String,String> sourceEvidence;
   final int? targetCaseId;
   final Map<String, Object?> approvedPrevious;
   final bool saveAsDraft;
@@ -25,7 +29,7 @@ class CaseImportRow {
   final bool retainUnresolved;
   /// In-memory distinction approval, not a persisted column.
   final String? approvedSeparate;
-  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false, bool? retain, String? separate}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable, retainUnresolved: retain ?? retainUnresolved, approvedSeparate: separate);
+  CaseImportRow withReview(CaseModel value, List<ImportedCasePerson> persons, Set<String> fields, {int? targetId, Map<String, Object?> approved = const {}, bool draft = false, bool? retain, String? separate}) => CaseImportRow(location, value, notes, people: persons, sourceFields: fields, targetCaseId: targetId, approvedPrevious: approved, saveAsDraft: draft, sourceTable: sourceTable, retainUnresolved: retain ?? retainUnresolved, approvedSeparate: separate, sourceEvidence: sourceEvidence);
 }
 
 /// A reviewed mapping for one sheet. Indexes are zero-based. A null field
@@ -55,14 +59,10 @@ class CaseSpreadsheetImport {
   static const maxColumns = 128;
   static const maxCellLength = 32000;
 
-  static String _digits(String value) => value.replaceAllMapped(
-    RegExp(r'[०-९]'),
-    (m) => '${m[0]!.codeUnitAt(0) - 0x0966}',
-  );
+  static String _digits(String value) => SmartParserCore.digits(value);
 
   static String _header(String value) =>
-      _digits(value)
-          .toLowerCase()
+      SmartParserCore.label(_digits(value))
           .replaceAll(RegExp(r'[\s._/():\-–—]+'), '')
           .replaceAll('न्यायलय', 'न्यायालय')
           .replaceAll('परिक्षित', 'परीक्षित')
@@ -121,7 +121,7 @@ class CaseSpreadsheetImport {
       'न्यायालय का नाम',
       'court name', 'कोर्ट', 'मा0 न्यायालय का नाम',
     ],
-    'case_stage': ['मुकदमे की अवस्था', 'स्थिति', 'मुकदमे की वर्तमान स्थिति', 'अभियोग की स्थिति', 'case stage', 'मा0न्या0 में वर्तमान स्थिति', 'मा0न्या0 में स्थिति', 'अभियोग की वर्तमान स्थिति', 'अभियोग की वर्तमान स्थिति (साक्ष्य/313 तहत /हाजिरी )'],
+    'case_stage': ['मुकदमे की अवस्था', 'वर्तमान स्थिति', 'स्थिति', 'मुकदमे की वर्तमान स्थिति', 'अभियोग की स्थिति', 'case stage', 'मा0न्या0 में वर्तमान स्थिति', 'मा0न्या0 में स्थिति', 'अभियोग की वर्तमान स्थिति', 'अभियोग की वर्तमान स्थिति (साक्ष्य/313 तहत /हाजिरी )'],
     'next_date': [
       'नियत अग्रिम तिथि',
       'अग्रिम तिथि',
@@ -173,6 +173,8 @@ class CaseSpreadsheetImport {
     'witness_residence_source': ['साक्षी का पता', 'गवाह का पता', 'witness address'],
     'witness_station_source': ['साक्षी का थाना', 'गवाह का थाना', 'witness residence police station'],
     'witness_district_source': ['साक्षी का जनपद', 'गवाह का जनपद', 'witness district'],
+    'accused_pno_source': ['अभियुक्त का PNO','अभियुक्त का पीएनओ','accused PNO'],
+    'witness_pno_source': ['साक्षी का PNO','गवाह का PNO','साक्षी का पीएनओ','गवाह का पीएनओ','witness PNO'],
     'witness_phone_source': ['साक्षी का मोबाइल नंबर', 'गवाह का मोबाइल नंबर', 'witness phone'],
     'witness_role_source': ['साक्षी का क्रम / भूमिका', 'गवाह का पद', 'साक्षी का पद', 'witness role'],
     'witness_exam_source': ['साक्षी की परीक्षा की स्थिति', 'गवाह की परीक्षा की स्थिति', 'witness exam status'],
@@ -241,6 +243,8 @@ class CaseSpreadsheetImport {
     'witness_residence_source':'साक्षी का पता',
     'witness_station_source':'साक्षी का थाना',
     'witness_district_source':'साक्षी का जनपद',
+    'accused_pno_source':'अभियुक्त का PNO',
+    'witness_pno_source':'साक्षी का PNO',
     'witness_phone_source':'साक्षी का मोबाइल नंबर',
     'witness_role_source':'साक्षी का क्रम / भूमिका',
     'witness_exam_source':'साक्षी की परीक्षा की स्थिति',
@@ -248,7 +252,18 @@ class CaseSpreadsheetImport {
     'witness_testimony_date_source':'गवाह की गवाही तारीख',
   };
 
-  static String? detectColumn(String label) => _keys[_header(label)];
+  static String? detectColumn(String label) {
+    final exact = _keys[_header(label)];
+    if (exact != null) return exact;
+    // Only generic scalar headings are fuzzy matched, never person fields.
+    return switch(CaseParserLearning.field(label)) {
+      'case_no' => 'mukadma_no', 'crime_no' => 'crime_no',
+      'year' => 'year', 'cnr' => 'cnr_no', 'sections' => 'sections',
+      'next_date' => 'next_date', 'chargesheet_date' => 'chargesheet_date',
+      'cognizance_date' => 'cognizance_date', 'charge_date' => 'charge_frame_date',
+      _ => null,
+    };
+  }
 
   static CaseImportPreview remap(CaseImportPreview preview,
       Map<String,CaseImportMapping> mappings) =>
@@ -256,17 +271,7 @@ class CaseSpreadsheetImport {
 
   static String _date(String raw) {
     if (_blank(raw)) return '';
-    var value = _digits(raw.trim());
-    final short = RegExp(r'^(\d{1,2})[./-](\d{1,2})[./-](\d{2})$')
-        .firstMatch(value);
-    if (short != null) {
-      final y = int.parse(short[3]!);
-      value = '${short[1]}-${short[2]}-${y < 50 ? 2000 + y : 1900 + y}';
-    } else {
-      value = value.replaceAll('.', '-');
-    }
-    final date = CnrCaseImport.parseDate(value);
-    return date == null ? '' : _ymd(date.year, date.month, date.day);
+    return SmartParserCore.isoDate(raw, shortYear: true) ?? '';
   }
 
   static String _ymd(int year, int month, int day) =>
@@ -516,6 +521,8 @@ class CaseSpreadsheetImport {
         final notes = <String>[];
         final extra = <String>[];
         final origins=<String,String>{};
+        final evidence = <String,String>{};
+        final ambiguousEvidence = <String>{};
         final conflicts=<String>{};
         final districts=<String>{};
         for (var j = 0; j < row.length; j++) {
@@ -535,6 +542,12 @@ class CaseSpreadsheetImport {
             if(!_blank(value))districts.add(value.replaceAll(RegExp(r'\s+'),' '));
           }
           if (key != null) {
+            if (CaseParserLearning.field(label) != null && value.length <= 500) {
+              if (evidence.containsKey(label) && evidence[label] != value) {
+                ambiguousEvidence.add(label);
+                evidence.remove(label);
+              } else if (!ambiguousEvidence.contains(label)) { evidence[label] = value; }
+            }
             if(conflicts.contains(key)){
               extra.add('$label: $value');
             }else if(!data.containsKey(key)||_blank(data[key].toString())){
@@ -579,9 +592,10 @@ class CaseSpreadsheetImport {
         if (fir != null) {
           final suffix = int.parse(fir[2]!);
           final inferred = fir[2]!.length == 2
-              ? (suffix < 50 ? 2000 + suffix : 1900 + suffix)
+              ? (year != null && year >= 1900 && year <= 2100 &&
+                    year % 100 == suffix ? year : suffix < 50 ? 2000 + suffix : null)
               : suffix;
-          if ((!_blank(get('year')) && year == null) ||
+          if (inferred == null || (!_blank(get('year')) && year == null) ||
               (year != null && year != inferred)) {
             issues.add('$location: अपराध वर्ष और अपराध संख्या का वर्ष अलग है।');
             extra.add('मूल अपराध वर्ष: ${get('year')}');
@@ -594,7 +608,7 @@ class CaseSpreadsheetImport {
           crime = fir[1]!;
         }
         final validCnr = CnrCaseImport.normalizeCnr(get('cnr_no')) != null;
-        final validCrime = RegExp(r'^\d+$').hasMatch(crime) && !_blank(crime);
+        final validCrime = SmartParserCore.caseNumber(crime) != null && !crime.contains('/') && !_blank(crime);
         final validYear = year != null && year >= 1900 && year <= 2100;
         if (!validCnr && !validCrime && !_blank(crime)) {
           issues.add('$location: अपराध संख्या स्पष्ट नहीं; मूल मान समीक्षा में है।');
@@ -659,7 +673,10 @@ class CaseSpreadsheetImport {
             data['disposal_status']=status;
           }
         } else {
-          final stageText = extra.where((v)=>v.startsWith('मूल मुकदमे की स्थिति:')).join(' ');
+          // The short stage heading does not designate a disposal field.
+          // Preserve its unknown source wording as a review note instead.
+          final stageText = _header(origins['case_stage']??'')==_header('वर्तमान स्थिति')
+              ? '' : extra.where((v)=>v.startsWith('मूल मुकदमे की स्थिति:')).join(' ');
           if (RegExp(r':\s*(?:विचाराधीन(?:\s*न्यायालय)?|case pending)\s*$',caseSensitive:false).hasMatch(stageText)) {
             data['disposal_status']='लंबित';
           } else if(RegExp(r':\s*case\s+disposed\s*$',caseSensitive:false).hasMatch(stageText)) {
@@ -758,11 +775,26 @@ class CaseSpreadsheetImport {
           for(var p=0;p<indexes.length;p++){
             final pos=indexes[p];
             final old=people[pos];
+            final pno=value('pno',p);
+            final phone=isWitness?value('phone',p):'';
+            final externalPno=ImportedCasePerson.normalizedPno(pno);
+            final inName=LegalAliasParser.pno(old.name);
+            if(pno.isNotEmpty && externalPno==null) {
+              notes.add('अलग PNO कॉलम का मान अमान्य है; मूल विवरण टिप्पणी में है।');
+            } else if(inName!=null && externalPno!=null && inName!=externalPno) {
+              notes.add('एक व्यक्ति के दो अलग PNO मिले; पुष्टि से पहले PNO खाली है।');
+            }
+            final externalPhone=ImportedCasePerson.normalizedPhone(phone);
+            if(phone.isNotEmpty&&externalPhone==null) {
+              notes.add('अलग मोबाइल कॉलम का मान अमान्य है; मूल विवरण टिप्पणी में है।');
+            } else if(old.phone.isNotEmpty&&externalPhone!=null&&old.phone!=externalPhone) {
+              notes.add('एक व्यक्ति के दो अलग मोबाइल नंबर मिले; पुष्टि से पहले मोबाइल खाली है।');
+            }
             people[pos]=old.withSeparateFields(
               relationship:value('relationship',p),relativeName:value('relative',p),
               residence:value('residence',p),policeStation:value('station',p),
               district:value('district',p),
-              phone:isWitness?value('phone',p):'',
+              phone:phone,pno:pno,
               role:isWitness?value('role',p):'',
               exam:isWitness?value('exam',p):'',
               summon:isWitness?value('summon',p):'',
@@ -822,6 +854,7 @@ class CaseSpreadsheetImport {
             people: List.unmodifiable(people),
             sourceFields: Set.unmodifiable(knownFields),
             sourceTable: '$sheetIndex:$blockIndex',
+            sourceEvidence: Map.unmodifiable(evidence),
           ),
         );
         }

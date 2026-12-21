@@ -18,6 +18,8 @@ import '../models/dak_intake.dart';
 import '../models/dak_record.dart';
 import '../services/dak_intake_service.dart';
 import '../utils/dak_learning.dart';
+import '../utils/dak_person_identity.dart';
+import '../utils/dak_auto_learning.dart';
 import '../utils/secure_settings.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../services/dak_reminder_service.dart';
@@ -232,7 +234,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         try {
           final session = await OcrSessionAccess.authorize(context, useCloud: false,
             cancelled: () => !mounted, allowEmbeddedText: true, mode: mode,
-            collectAiImages: false, sourceDescription: source.name);
+            collectAiImages: false, forDak: true, sourceDescription: source.name);
           final draft = await OcrHelper.scanFile(preview.file, cloud: session);
           if (!mounted) return 0;
           if (draft.hasRecognizedText) {
@@ -341,7 +343,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         try {
           final session = await OcrSessionAccess.authorize(context, useCloud: false,
             cancelled: () => !mounted, allowEmbeddedText: true, mode: mode,
-            collectAiImages: false, sourceDescription: 'PDF के चुने पृष्ठ');
+            collectAiImages: false, forDak: true, sourceDescription: 'PDF के चुने पृष्ठ');
           draft = await OcrHelper.scanFile(preview.file,
             cloud: session,
             selectedPages: remaining, preferEmbeddedText: true,
@@ -385,7 +387,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
   }) async {
     final mode = UnifiedOcrMode.parse(draft.recognitionMode);
     if (!mounted || !mode.usesCloud ||
-        (!mode.allEngines && !UnifiedOcrSession.needsFurtherReview(draft))) return local;
+        (!mode.allEngines && !UnifiedOcrSession.needsFurtherReview(draft, forDak: true))) return local;
     try {
       final files = await _store.loadSources([source],
         sourcePages: {source.id: selectedOriginalPages});
@@ -401,11 +403,12 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           initialAttachments: files, initialOcrMode: mode, initialOcrEvidence: evidence,
           sendInitialInstruction: true, preferAiReview: true,
           onDakPlan: (plan, instruction, attachments) async {
-            proposals = DakIntakeService.fromPlan(plan, attachments: attachments);
+            proposals = DakIntakeService.fromPlan(plan, attachments: attachments,
+              learning: await DakLearning.load(store: widget.learningStore));
           },
         ),
       ));
-      return proposals ?? local;
+      return proposals == null ? local : DakIntakeService.reconcileLocalAndAi(local, proposals!);
     } catch (_) {
       return local;
     }
@@ -583,6 +586,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
               plan,
               originalText: instruction,
               attachments: files,
+              learning: await DakLearning.load(store: widget.learningStore),
             );
             await _store.addCandidates(
               id,
@@ -613,6 +617,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           draftReview: true,
           learningStore: widget.learningStore,
           originalSourceText: draft.candidate.originalText,
+          originalIsTypedPaste: draft.candidate.isTypedPaste,
           originalSourcePages: draft.sourcePages,
           originalSources: [for (final source in _batch!.sources)
             if (draft.sourcePages.containsKey(source.id)) source],
@@ -633,6 +638,9 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
   });
 
   Future<void> _reviewed(DakIntakeDraft draft, bool value) => _guard(() async {
+    if (value && draft.candidate.requiresDocumentSplit && !draft.reviewed) {
+      throw const FormatException('मूल पृष्ठ में कई डाक या अस्पष्ट सीमा है। फॉर्म खोलकर एक डाक का विवरण स्वयं जाँचें।');
+    }
     if (value && draft.candidate.requiresSource && draft.sourcePages.isEmpty) {
       throw const FormatException('पहले इस डाक के स्रोत पृष्ठ चुनें।');
     }
@@ -768,6 +776,20 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         }
         await _store.commit(draft);
         saved++;
+        if (draft.candidate.isTypedPaste) {
+          await DakAutoLearning.afterTypedSave(
+            draft.record,
+            source: draft.candidate.originalText,
+            reviewedKeys: {
+              for (final key in draft.record.activeFieldKeys)
+                if (draft.record.value(key) != (draft.candidate.fields[key] ?? '')) key,
+            },
+            store: widget.learningStore,
+          );
+        } else {
+          await DakAutoLearning.afterSave(draft.record,
+            source: draft.candidate.originalText, store: widget.learningStore);
+        }
         _changed = true;
         _selected.remove(draft.id);
       } catch (error) {
@@ -1102,8 +1124,23 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                         _selected.remove(draft.id);
                     }),
             ),
-          for (final entry in draft.record.fields.entries.where(
-              (entry) => draft.record.activeFieldKeys.contains(entry.key)))
+          for (final entry in draft.record.category
+              .personIdentityLabels(draft.record.value('subject')).entries)
+            if (draft.record.personIdentity(entry.key).isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('${entry.value}: ${draft.record.personIdentity(entry.key)}'),
+              ),
+          for (final entry in draft.record.fields.entries.where((entry) {
+            final record = draft.record;
+            final subject = record.value('subject');
+            final owner = record.category.personLegacyOwner(entry.key, subject);
+            return record.activeFieldKeys.contains(entry.key) &&
+                !record.category.personIdentityLabels(subject).containsKey(entry.key) &&
+                (owner == null || !DakPersonIdentity.containsPart(
+                  record.personIdentity(owner), entry.value,
+                ));
+          }))
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(

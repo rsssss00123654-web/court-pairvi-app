@@ -42,7 +42,8 @@ void main() {
         'जमानत सत्यापन\nअभियुक्त: राम\nजमानतदार: मोहन\nपता: ग्राम उदाहरण',
       );
       expect(verification.category, DakCategory.suretyVerification);
-      expect(verification.fields['address'], 'ग्राम उदाहरण');
+      expect(verification.fields['address'], isNull);
+      expect(verification.rawText, contains('ग्राम उदाहरण'));
       expect(verification.fields['surety_name'], 'मोहन');
       final summons = DakOcrParser.parse(
         'साक्षी सम्मन\nअभियुक्त: राम\nसाक्षी: श्याम\nपेशी तिथि: १५/०२/२०२७',
@@ -145,7 +146,7 @@ void main() {
       );
       expect(adr.fields, {
         'court_name': 'ADR',
-        'recipient_name': 'नमूना',
+        'recipient_name': 'नमूना पिता उदाहरण निवासी ग्राम परीक्षण',
         'father_name': 'उदाहरण',
         'address': 'ग्राम परीक्षण',
       });

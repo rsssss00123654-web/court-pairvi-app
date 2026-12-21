@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:court_pairvi_register/services/dak_intake_service.dart';
 import 'package:court_pairvi_register/utils/pdf_ocr_document.dart';
 import 'package:court_pairvi_register/utils/printed_ocr_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,6 +50,46 @@ void main() {
     expect(crime.value, '142/2026');
     expect(crime.page, 1);
     expect(crime.rawLine, 'FIR No: 142/2026');
+  });
+
+  test('embedded PDF continuation is flagged only for consecutive pages of the same file', () async {
+    final file = await writePdf([
+      pw.Text('Cover sheet'),
+      pw.Text('Witness Summons\nCourt name: CJM 18'),
+      pw.Text('Continued\nHearing date: 25 December 2026'),
+      pw.Text('Continued\nHearing date: 26 December 2026'),
+    ]);
+    final adjacent = await PdfOcrDocument.read(
+      file,
+      selectedPages: [2, 3],
+      recognizePage: unexpectedScan,
+    );
+    final gap = await PdfOcrDocument.read(
+      file,
+      selectedPages: [2, 4],
+      recognizePage: unexpectedScan,
+    );
+    final originalPages = [29, 30, 31, 32];
+    final adjacentProposals = DakIntakeService.fromLocalPdf(
+      adjacent, name: 'sample.pdf', originalPages: originalPages,
+    );
+    final gapProposals = DakIntakeService.fromLocalPdf(
+      gap, name: 'sample.pdf', originalPages: originalPages,
+    );
+    expect(adjacent.sourceDocuments, hasLength(2));
+    expect(adjacent.sourceDocuments.toSet().single, isNotEmpty);
+    expect(gap.sourceDocuments, adjacent.sourceDocuments);
+    expect(adjacentProposals.map((p) => p.sourcePages.single.page), [30, 31]);
+    expect(adjacentProposals.first.fields['next_date'], isNull);
+    expect(adjacentProposals.last.fields['next_date'], '2026-12-25');
+    expect(adjacentProposals.last.warnings, contains(contains('संभावित निरंतरता')));
+    expect(gapProposals.last.warnings, isNot(contains(contains('संभावित निरंतरता'))));
+
+    final otherFileWithSameName = await writePdf([pw.Text('Different letter')]);
+    final unrelated = await PdfOcrDocument.read(
+      otherFileWithSameName, recognizePage: unexpectedScan,
+    );
+    expect(unrelated.sourceDocuments.single, isNot(adjacent.sourceDocuments.first));
   });
 
   test('image-only PDF goes through raster OCR', () async {

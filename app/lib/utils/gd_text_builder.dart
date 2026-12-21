@@ -1,4 +1,5 @@
 import '../models/dak_record.dart';
+import 'dak_person_identity.dart';
 
 /// Local, deterministic GD wording. The approved information is the source of
 /// truth; generating a new draft never reads notes, linked cases or AI state.
@@ -32,9 +33,39 @@ class GdTextBuilder {
     }
 
     final parts = <String>[];
+    String identity(String key) {
+      // Validate the stored fields before projecting them. A role's combined
+      // text is never assembled from a different person's legacy columns.
+      value(key);
+      for (final component in ['father_name', 'address', 'opponent_address']) {
+        value(component);
+      }
+      return record.personIdentityKeys.contains(key)
+          ? record.personIdentity(key)
+          : value(key);
+    }
+
     void add(String label, String key) {
       final text = value(key);
       if (text.isNotEmpty) parts.add('$label $text');
+    }
+
+    void addPerson(String label, String key) {
+      final text = identity(key);
+      if (text.isNotEmpty) parts.add('$label $text');
+    }
+
+    void addUnassigned(String label, String field) {
+      final component = value(field);
+      if (component.isEmpty) return;
+      // Preserve explicit, unassigned legacy facts separately. Never append
+      // a lone address to each of several people or infer a missing relation.
+      if (record.personIdentityKeys.any(
+        (key) =>
+            DakPersonIdentity.coversLegacyComponent(identity(key), component),
+      ))
+        return;
+      parts.add('$label $component');
     }
 
     void courtAndCase({bool caseNumber = false}) {
@@ -48,78 +79,75 @@ class GdTextBuilder {
       case DakCategory.surrenderApplication:
         parts.add('प्रार्थना पत्र आत्मसमर्पण');
         courtAndCase();
-        add('आवेदक', 'applicant_name');
+        addPerson('आवेदक', 'applicant_name');
       case DakCategory.surrenderNotice:
         parts.add('सूचना आत्मसमर्पण');
-        add('अभियुक्त', 'accused_name');
-        add('जमानतदार', 'surety_name');
+        addPerson('अभियुक्त', 'accused_name');
+        addPerson('जमानतदार', 'surety_name');
         courtAndCase();
-        add('आवेदक', 'applicant_name');
+        addPerson('आवेदक', 'applicant_name');
       case DakCategory.highCourt:
         parts.add('उच्च न्यायालय से संबंधित पत्र');
         add('अपील संख्या', 'appeal_no');
         add('पक्षकार', 'parties');
-        add('विपक्षी', 'opponent_name');
+        addPerson('विपक्षी', 'opponent_name');
       case DakCategory.mediation:
         parts.add('मध्यस्थता केन्द्र का नोटिस');
         add('न्यायालय', 'court_name');
-        add('प्राप्तकर्ता', 'recipient_name');
-        add('पिता:', 'father_name');
-        add('पता', 'address');
+        addPerson('संबंधित व्यक्ति', 'recipient_name');
+        addUnassigned('पिता:', 'father_name');
+        addUnassigned('पता', 'address');
       case DakCategory.suretyVerification:
         parts.add('जमानतदार सत्यापन');
         courtAndCase();
-        add('अभियुक्त', 'accused_name');
-        add('जमानतदार', 'surety_name');
-        add('पता', 'address');
+        addPerson('अभियुक्त', 'accused_name');
+        addPerson('जमानतदार', 'surety_name');
+        addUnassigned('पता', 'address');
       case DakCategory.witnessSummons:
         parts.add('साक्षी सम्मन');
         courtAndCase(caseNumber: true);
-        add('अभियुक्त', 'accused_name');
-        add('जमानतदार', 'surety_name');
+        addPerson('अभियुक्त', 'accused_name');
+        addPerson('जमानतदार', 'surety_name');
         add('पक्षकार', 'parties');
-        add('साक्षी', 'recipient_name');
-        add('पिता:', 'father_name');
-        add('पता', 'address');
+        addPerson('साक्षी', 'recipient_name');
+        addUnassigned('पिता:', 'father_name');
+        addUnassigned('पता', 'address');
       case DakCategory.anticipatoryBail:
         parts.add('अग्रिम जमानत से संबंधित पत्र');
         courtAndCase();
-        add('आवेदक', 'applicant_name');
+        addPerson('आवेदक', 'applicant_name');
       case DakCategory.application1734:
         parts.add('धारा 173(4) प्रार्थना पत्र');
         add('न्यायालय', 'court_name');
-        final name = value('applicant_name');
-        final father = value('father_name');
-        final address = value('address');
-        final opponents = value('opponent_name');
-        final opponentAddress = value('opponent_address');
-        final claimant = <String>[
-          if (name.isNotEmpty) 'वादी $name',
-          if (father.isNotEmpty)
-            '${name.isEmpty ? 'वादी के ' : ''}पिता: $father',
-          if (address.isNotEmpty)
-            '${name.isEmpty ? 'वादी का ' : ''}पता $address',
-        ].join(', ');
-        final opposition = <String>[
-          if (opponents.isNotEmpty) opponents,
-          if (opponentAddress.isNotEmpty)
-            '${opponents.isEmpty ? 'विपक्षी का ' : ''}पता $opponentAddress',
-        ].join(', ');
+        final claimant = identity('applicant_name');
+        final opposition = identity('opponent_name');
         if (claimant.isNotEmpty && opposition.isNotEmpty) {
-          parts.add('$claimant बनाम $opposition');
+          parts.add('वादी $claimant बनाम $opposition');
         } else if (claimant.isNotEmpty) {
-          parts.add(claimant);
+          parts.add('वादी $claimant');
         } else if (opposition.isNotEmpty) {
-          parts.add(opponents.isEmpty ? opposition : 'विपक्षी $opposition');
+          parts.add('विपक्षी $opposition');
         }
+        addUnassigned('आवेदक के पिता:', 'father_name');
+        addUnassigned('आवेदक का पता:', 'address');
+        addUnassigned('विपक्षीगण का पता:', 'opponent_address');
       case DakCategory.vehicleRelease:
         // The category alone cannot establish whether this is an application
         // or a court order. Exact document wording belongs in informationText.
         final vehicleType = DakRecord.musannaSubjectType(value('subject'));
-        parts.add(DakRecord.vehicleTypes.contains(vehicleType) ? vehicleType! : 'वाहन रिलीज़');
+        parts.add(
+          DakRecord.vehicleTypes.contains(vehicleType)
+              ? vehicleType!
+              : 'वाहन रिलीज़',
+        );
         courtAndCase(caseNumber: true);
         add('वाहन संख्या', 'vehicle_no');
-        add('आवेदक', 'applicant_name');
+        addPerson(
+          vehicleType == DakRecord.vehicleOrderType
+              ? 'आवेदक/जमानतदार'
+              : 'आवेदक',
+          'applicant_name',
+        );
         add('विवरण', 'document_details');
       case DakCategory.other:
         final otherType = DakRecord.musannaSubjectType(value('subject'));
@@ -130,11 +158,16 @@ class GdTextBuilder {
           add('विषय', 'subject');
         }
         courtAndCase(caseNumber: true);
-        add('आवेदक', 'applicant_name');
-        add('पता', 'address');
+        addPerson('आवेदक', 'applicant_name');
         add('पक्षकार', 'parties');
-        add('अभियुक्त', 'accused_name');
-        add('प्राप्तकर्ता', 'recipient_name');
+        addPerson('अभियुक्त', 'accused_name');
+        addPerson(switch (DakRecord.letterSubjectType(value('subject'))) {
+          DakRecord.plaintiffNoticeType => 'वादी',
+          DakRecord.deathReportType ||
+          DakRecord.progressType => 'संबंधित व्यक्ति',
+          _ => 'प्राप्तकर्ता',
+        }, 'recipient_name');
+        addUnassigned('पता', 'address');
         add('विवरण', 'document_details');
     }
 

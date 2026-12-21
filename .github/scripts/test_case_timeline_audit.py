@@ -19,7 +19,7 @@ if "event_type IN ('case.created', 'case.updated', 'case.imported'," not in data
     raise SystemExit("C01/C03 case records must be restricted to allow-listed event types")
 if "event_type = 'accused.replaced'" not in database or "event_type = 'witnesses.replaced'" not in database:
     raise SystemExit("C01 group records must be restricted to their matching event types")
-if "details_json = ? AND event_type = 'attachment.created'" not in database:
+if "(details_json = ? OR details_json LIKE ?) AND event_type = 'attachment.created'" not in database:
     raise SystemExit("C01 attachment events must remain case-scoped")
 if "entity_type = 'witness' AND entity_id IN (" not in database:
     raise SystemExit("Witness events must be scoped through stable witness IDs")
@@ -28,7 +28,7 @@ for event_type in ("witness.created", "witness.updated", "witness.archived",
                    "witness.observation_recorded", "witness.reminder_updated"):
     if event_type not in database:
         raise SystemExit(f"Witness audit query is missing {event_type}")
-if "whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseDetails]" not in database:
+if "whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseOperatorDetails, caseDetails, caseOperatorDetails]" not in database:
     raise SystemExit("C01 case query arguments must match the scoped predicates")
 # Dart builds this SQL predicate from adjacent quoted string fragments.
 # Join the literals inside the production query before checking its semantics.
@@ -36,7 +36,7 @@ query_source_for_purge = database.split("Future<List<Map<String, Object?>>> getC
     "Future<Database> _openEncrypted", 1
 )[0]
 query_sql_for_purge = "".join(re.findall(r'"([^"]*)"', query_source_for_purge))
-if "SELECT entity_id FROM audit_events WHERE details_json = ? AND event_type = 'witness.purged'" not in query_sql_for_purge:
+if "SELECT entity_id FROM audit_events WHERE (details_json = ? OR details_json LIKE ?) AND event_type = 'witness.purged'" not in query_sql_for_purge:
     raise SystemExit("Purged witness history must remain linked through its case-scoped purge event")
 
 # Execute the production predicate to verify that the additional argument
@@ -59,11 +59,14 @@ with sqlite3.connect(":memory:") as conn:
         (8, "witness", "16", "witness.purged", '{"case_id":7}'),
         (9, "witness", "16", "witness.observation_recorded", '{"case_id":7,"kind":"cross"}'),
         (10, "witness", "17", "witness.purged", '{"case_id":8}'),
+        (11, "witness", "18", "witness.purged", '{"case_id":7,"operator_label":"test"}'),
+        (12, "attachment", "19", "attachment.created", '{"case_id":7,"operator_label":"test"}'),
+        (13, "attachment", "20", "attachment.created", '{"case_id":70,"operator_label":"test"}'),
     ])
     predicate = predicate.replace("$tableWitnesses", "witnesses")
     assert conn.execute("SELECT id FROM audit_events WHERE " + predicate + " ORDER BY id",
-        ("7", "7", "7", "7", '{"case_id":7}', '{"case_id":7}')).fetchall() == [
-            (1,), (4,), (5,), (6,), (7,), (8,), (9,)
+        ("7", "7", "7", "7", '{"case_id":7}', '{"case_id":7,"operator_label":%', '{"case_id":7}', '{"case_id":7,"operator_label":%')).fetchall() == [
+            (1,), (4,), (5,), (6,), (7,), (8,), (9,), (11,), (12,)
         ]
 if "_auditTimelineUnavailable" not in screen:
     raise SystemExit("C01 audit timeline failure state is missing")

@@ -134,10 +134,24 @@ void main() {
         },
       ),
     );
+    final divider = text.indexOf(' बनाम ');
+    expect(divider, greaterThan(0));
     expect(
-      text,
-      'धारा 173(4) प्रार्थना पत्र, वादी नमूना वादी, पिता: नमूना अभिभावक, '
-      'पता ग्राम उदाहरण\nजिला उदाहरण बनाम $opponents, पता अन्य दिया गया पता, तारीख पेशी 21-12-2026।',
+      text.substring(0, divider),
+      allOf(
+        contains('वादी नमूना वादी'),
+        contains('नमूना अभिभावक'),
+        contains('ग्राम उदाहरण\nजिला उदाहरण'),
+        isNot(contains('अन्य दिया गया पता')),
+      ),
+    );
+    expect(
+      text.substring(divider),
+      allOf(
+        contains(opponents),
+        contains('अन्य दिया गया पता'),
+        endsWith('तारीख पेशी 21-12-2026।'),
+      ),
     );
     for (var i = 1; i <= 8; i++) {
       expect(text, contains('विपक्षी नमूना $i'));
@@ -169,11 +183,60 @@ void main() {
       expect(text, contains('पक्षकार नमूना पक्ष अ बनाम नमूना पक्ष ब'));
       expect(
         text,
-        contains(
-          'साक्षी नमूना साक्षी, आयु 35 वर्ष, व्यवसाय कृषि, पिता: नमूना अभिभावक, पता ग्राम उदाहरण, थाना उदाहरण',
+        allOf(
+          contains('साक्षी नमूना साक्षी, आयु 35 वर्ष, व्यवसाय कृषि'),
+          contains('नमूना अभिभावक'),
+          contains('ग्राम उदाहरण, थाना उदाहरण'),
         ),
       );
+      expect(RegExp('नमूना अभिभावक').allMatches(text), hasLength(1));
+      expect(RegExp('ग्राम उदाहरण').allMatches(text), hasLength(1));
       expect(text, endsWith('तारीख पेशी 22-12-2026।'));
+    },
+  );
+
+  test(
+    'GD does not repeat an identity already combined or add witness mobile',
+    () {
+      final text = GdTextBuilder.fromFields(
+        record(
+          DakCategory.witnessSummons,
+          fields: {
+            'recipient_name': 'नमूना साक्षी पति नमूना संबंधी निवासी नमूना गाँव',
+            'father_name': 'नमूना संबंधी',
+            'address': 'नमूना गाँव',
+            'witness_phone': '9000000001',
+          },
+        ),
+      );
+      expect(RegExp('नमूना संबंधी').allMatches(text), hasLength(1));
+      expect(RegExp('नमूना गाँव').allMatches(text), hasLength(1));
+      expect(text, contains('पति नमूना संबंधी'));
+      expect(text, isNot(contains('9000000001')));
+    },
+  );
+
+  test(
+    'numbered opponent addresses stay with their own row and appear once',
+    () {
+      final text = GdTextBuilder.fromFields(
+        record(
+          DakCategory.application1734,
+          fields: {
+            'applicant_name': 'नमूना आवेदक',
+            'opponent_name': '1. नमूना पहला\n2. नमूना दूसरा',
+            'opponent_address': '1. ग्राम पहला\n2. ग्राम दूसरा',
+          },
+        ),
+      );
+      expect(
+        text,
+        contains(
+          '1. नमूना पहला निवासी ग्राम पहला\n2. नमूना दूसरा निवासी ग्राम दूसरा',
+        ),
+      );
+      expect(RegExp('ग्राम पहला').allMatches(text), hasLength(1));
+      expect(RegExp('ग्राम दूसरा').allMatches(text), hasLength(1));
     },
   );
 

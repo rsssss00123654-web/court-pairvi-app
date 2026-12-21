@@ -39,7 +39,7 @@ class _DakExportScreenState extends State<DakExportScreen>
   late final DakExportPreferences _preferences;
   late DakExportFormat _format;
   final _selectedRows = <int>{};
-  final _columns = DakExportService.defaultColumns.toSet();
+  late final Set<String> _columns;
   bool _columnsEdited = false;
   bool _busy = false;
 
@@ -49,6 +49,7 @@ class _DakExportScreenState extends State<DakExportScreen>
     _records = List.unmodifiable(
       widget.records.map((record) => record.copyWith()),
     );
+    _columns = DakExportService.suggestedColumns(_records).toSet();
     _tabs = TabController(length: 3, vsync: this);
     _format = widget.initialFormat;
     _selectedRows.addAll(List.generate(_records.length, (index) => index));
@@ -60,7 +61,9 @@ class _DakExportScreenState extends State<DakExportScreen>
 
   Future<void> _loadPreferences() async {
     try {
-      final columns = await _preferences.load();
+      final columns = await _preferences.load(
+        defaults: DakExportService.suggestedColumns(_records),
+      );
       if (!mounted || _columnsEdited) return;
       setState(
         () => _columns
@@ -297,6 +300,13 @@ class _DakExportScreenState extends State<DakExportScreen>
               child: const Text('सभी हटाएँ'),
             ),
           ],
+        ),
+      ),
+      const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Text(
+          'नाम, संबंध और पता साथ चाहिए तो संयुक्त कॉलम चुनें। '
+          'मोबाइल नंबर संयुक्त कॉलम में शामिल नहीं है।',
         ),
       ),
       Expanded(

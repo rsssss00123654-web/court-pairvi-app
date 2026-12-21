@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../models/case_model.dart';
 import '../utils/dak_court_match.dart';
 import '../utils/case_identity.dart';
+import '../utils/smart_parser_core.dart';
 import '../utils/constants.dart';
 import '../utils/legal_alias_parser.dart';
 import 'case_import_people.dart';
@@ -43,7 +44,7 @@ class CaseImportMerge {
 
   static String _cnr(CaseModel c) {
     final key = CaseIdentity.normalize(c.cnrNo);
-    return RegExp(r'^[a-z0-9]{16}$').hasMatch(key) ? key : '';
+    return SmartParserCore.cnr(key)?.toLowerCase() ?? '';
   }
 
   static String _court(String value) {
@@ -226,6 +227,82 @@ class CaseImportMerge {
     return x.length==y.length&&x.containsAll(y);
   }
 
+  /// Contradictory hearing dates must be reviewed before any row from the
+  /// matching import group can turn into an active hearing. A row with no
+  /// supplied date does not contradict another one. Buckets avoid comparing
+  /// every row against every other row in large import files.
+  static Map<int,List<String>> batchHearingConflicts(
+      Iterable<({CaseModel item,String sourceTable})> rows) {
+    final entries=rows.toList(growable:false);
+    final cnrGroups=<String,List<int>>{};
+    final sameTable=<String,List<int>>{};
+    final docketGroups=<String,Map<String,List<int>>>{};
+    for(var i=0;i<entries.length;i++){
+      final row=entries[i], item=row.item;
+      if(!validSourceIdentity(item))continue;
+      final cnr=_cnr(item);
+      if(cnr.isNotEmpty)cnrGroups.putIfAbsent(cnr,()=>[]).add(i);
+      final fir=_fir(item), station=_station(item.thana);
+      if(fir.conflict||fir.number.isEmpty||fir.year==0||station.isEmpty)continue;
+      final districts=CaseIdentity.districts(item.remarks).toList()..sort();
+      final base=[station,fir.number,fir.year,districts];
+      if(row.sourceTable.isNotEmpty){
+        final key=jsonEncode([row.sourceTable,...base,
+          CaseIdentity.normalize(item.cnrNo),
+          CaseIdentity.normalize(item.mukadmaNo),
+          CaseIdentity.normalize(item.courtName)]);
+        sameTable.putIfAbsent(key,()=>[]).add(i);
+      }
+      final docket=_docket(item.mukadmaNo),court=_court(item.courtName);
+      if(docket.isNotEmpty&&court.isNotEmpty){
+        final key=jsonEncode([...base,docket,court]);
+        docketGroups.putIfAbsent(key,()=>{}).putIfAbsent(cnr,()=>[]).add(i);
+      }
+    }
+    final conflicts=<int,Set<String>>{};
+    // The user needs representative dates, not an unbounded list copied
+    // into every row of a large ambiguous file.
+    const maxDates=8;
+    Set<String> datesFor(List<int> indexes){
+      final dates=<String>{};
+      for(final i in indexes){
+        final date=entries[i].item.nextDate;
+        if(_validDate(date))dates.add(date);
+        if(dates.length>=maxDates)break;
+      }
+      return dates;
+    }
+    void mark(List<int> indexes,Set<String> dates){
+      if(dates.length<2)return;
+      for(final i in indexes){
+        final current=conflicts.putIfAbsent(i,()=>{});
+        current.addAll(dates.where((date)=>!current.contains(date))
+          .take(maxDates-current.length).toList(growable:false));
+      }
+    }
+    for(final group in [...cnrGroups.values,...sameTable.values]){
+      mark(group,datesFor(group));
+    }
+    for(final group in docketGroups.values){
+      // Distinct explicit CNRs are separate. CNR-less rows can overlap an
+      // explicit group, but never prove two different CNRs equal.
+      final without=group['']??const <int>[];
+      final unassignedDates=datesFor(without);
+      final unassignedConflicts={...unassignedDates};
+      for(final entry in group.entries){
+        if(entry.key.isEmpty)continue;
+        final dates={...datesFor(entry.value),...unassignedDates};
+        mark(entry.value,dates);
+        if(dates.length>=2) {
+          unassignedConflicts.addAll(dates.where((date)=>!unassignedConflicts.contains(date))
+            .take(maxDates-unassignedConflicts.length).toList(growable:false));
+        }
+      }
+      mark(without,unassignedConflicts);
+    }
+    return {for(final e in conflicts.entries)e.key:e.value.toList()..sort()};
+  }
+
   /// An explicitly unknown outcome is not a conviction/acquittal or proof of
   /// pendency. It is eligible for date-based work until the user reviews it.
   static List<String> validateFields(Map<String,dynamic> map){
@@ -236,8 +313,8 @@ class CaseImportMerge {
       final n=int.tryParse(year);
       if(n==null||n<1900||n>2100)errors.add('अपराध वर्ष');
     }
-    if(get('crime_no').isNotEmpty&&!RegExp(r'^\d+$').hasMatch(get('crime_no')))errors.add('FIR');
-    if(get('cnr_no').isNotEmpty&&!RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(get('cnr_no')))errors.add('CNR');
+    if(get('crime_no').isNotEmpty&&(SmartParserCore.caseNumber(get('crime_no')) == null || get('crime_no').contains('/')))errors.add('FIR');
+    if(get('cnr_no').isNotEmpty&&SmartParserCore.cnr(get('cnr_no')) == null)errors.add('CNR');
     if(get('remaining_witnesses').isNotEmpty&&!RegExp(r'^\d+$').hasMatch(get('remaining_witnesses')))errors.add('शेष गवाह');
     for(final key in ['next_date','chargesheet_date','cognizance_date','charge_frame_date','pairvi_done_date','pending_since_date']){
       if(get(key).isNotEmpty&&!_validDate(get(key)))errors.add(key);
@@ -322,10 +399,33 @@ class CaseImportMerge {
       p.details.toMap().entries.every((e)=>_text(before[e.key])==e.value) &&
       (!p.witness||(_text(before['phone'])==p.phone&&_text(before['role'])==p.role));
 
+  static String? personPno(ImportedCasePerson person)=>LegalAliasParser.pno(person.name);
+
+  static bool pnoNameConflict(Map<String,Object?> before,ImportedCasePerson incoming){
+    final oldName=_text(before['name']);
+    final oldPno=LegalAliasParser.pno(oldName),pno=personPno(incoming);
+    return oldPno!=null&&oldPno==pno&&personNameKey(oldName)!=personNameKey(incoming.name);
+  }
+
+  /// Independent identities cannot borrow the same PNO within one role in a
+  /// single source row, even if neither person is already in the register.
+  static Set<({bool witness,String pno})> conflictingPersonPnos(
+      Iterable<ImportedCasePerson> people){
+    final names=<({bool witness,String pno}),Set<String>>{};
+    for(final person in people){
+      final pno=personPno(person);
+      if(pno!=null){
+        names.putIfAbsent((witness:person.witness,pno:pno),()=>{})
+          .add(personNameKey(person.name));
+      }
+    }
+    return {for(final e in names.entries) if(e.value.length>1)e.key};
+  }
+
   /// Name match alone is not permission to overwrite or merge conflicting people.
   static bool personConflicts(Map<String, Object?> before, ImportedCasePerson incoming) {
-    final a=LegalAliasParser.pno(_text(before['name'])),b=LegalAliasParser.pno(incoming.name);
-    if(a!=null&&b!=null&&a!=b)return true;
+    final a=LegalAliasParser.pno(_text(before['name'])),b=personPno(incoming);
+    if((a!=null&&b!=null&&a!=b)||pnoNameConflict(before,incoming))return true;
     for (final e in incoming.details.toMap().entries) {
       if (e.value.isNotEmpty && !blank(before[e.key]) &&
           ImportedCasePerson.key(_text(before[e.key])) != ImportedCasePerson.key(e.value)) return true;
@@ -340,6 +440,7 @@ class CaseImportMerge {
   }
 
   static Map<String, Object?> personPatch(Map<String, Object?> before, ImportedCasePerson incoming) {
+    if (personConflicts(before,incoming)) return const {};
     final data = <String,Object?>{
       ...incoming.details.toMap(),
       if (incoming.witness) ...{
@@ -348,9 +449,20 @@ class CaseImportMerge {
         'summon_status':incoming.summonStatus,
       } else 'custody_status':incoming.custodyStatus,
     };
+    final oldName=_text(before['name']);
+    final newPno=LegalAliasParser.pno(incoming.name);
+    final enriched=LegalAliasParser.withPno(oldName,newPno);
     return {for (final e in data.entries)
       if (blank(before[e.key]) && !blank(e.value) &&
-          (e.key!='testimony_date'||_validDate(e.value.toString()))) e.key: e.value};
+          (e.key!='testimony_date'||_validDate(e.value.toString()))) e.key: e.value,
+      if(incoming.approvePnoEnrichment && newPno!=null &&
+          !RegExp(r'(?:^|\s)(?:P\s*\.?\s*N\s*\.?\s*[O0]\.?|पी\s*एन\s*ओ)(?=\s|[:：.\-–]|$)',
+            caseSensitive:false).hasMatch(oldName) &&
+          enriched.length<=120 &&
+          personNameKey(oldName)==personNameKey(incoming.name) &&
+          strongPerson(before,incoming))
+        'name':enriched,
+    };
   }
 }
 

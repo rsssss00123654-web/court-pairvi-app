@@ -19,6 +19,7 @@ import '../models/case_checklist_item.dart';
 import '../services/attachment_vault_service.dart';
 import '../services/witness_reminder_service.dart';
 import '../utils/constants.dart';
+import '../services/witness_contact.dart';
 import '../ui/app_actions.dart';
 import '../ui/app_choices.dart';
 
@@ -41,6 +42,8 @@ class CaseDetailScreen extends StatefulWidget {
 }
 
 class _CaseDetailScreenState extends State<CaseDetailScreen> {
+  late CaseModel _caseItem = widget.caseItem;
+  int _loadGeneration = 0;
   List<HearingHistoryItem> _history = [];
   List<CaseAuditTimelineItem> _caseAuditEvents = [];
   bool _auditTimelineUnavailable = false;
@@ -52,8 +55,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   bool _loading = true;
 
   bool get _isReadOnly =>
-      widget.caseItem.archivedAtUtc != null ||
-      widget.caseItem.deletedAtUtc != null;
+      _caseItem.archivedAtUtc != null ||
+      _caseItem.deletedAtUtc != null;
 
   @override
   void initState() {
@@ -78,10 +81,15 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   bool _initialQuickActionLaunched = false;
 
   Future<void> _loadAll() async {
-    final id = widget.caseItem.id;
+    final id = _caseItem.id;
     if (id == null) return;
+    final generation = ++_loadGeneration;
     setState(() => _loading = true);
+    try {
     final db = DatabaseHelper.instance;
+    final current = await db.getCaseById(id);
+    if (!mounted || generation != _loadGeneration) return;
+    if (current == null) { Navigator.maybePop(context); return; }
     final res = await Future.wait([
       db.getHearingHistory(id),
       db.getWitnesses(id, includeArchived: true),
@@ -105,8 +113,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     } catch (_) {
       checklistUnavailable = true;
     }
-    if (!mounted) return;
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
+      _caseItem = current;
       _history = res[0] as List<HearingHistoryItem>;
       _witnesses = res[1] as List<WitnessItem>;
       _attachments = res[2] as List<AttachmentItem>;
@@ -117,17 +126,23 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       _auditTimelineUnavailable = auditUnavailable;
       _loading = false;
     });
+    } catch (_) {
+      if (mounted && generation == _loadGeneration) {
+        setState(()=>_loading=false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('मुकदमे का वर्तमान विवरण नहीं मिला। पुनः खोलें।')));
+      }
+    }
   }
 
   bool _entryOpen = false;
 
   Future<void> _addHearingEntry() async {
-    if (_entryOpen || _isReadOnly || widget.caseItem.id == null) return;
+    if (_entryOpen || _isReadOnly || _caseItem.id == null) return;
     _entryOpen = true;
     try {
       final entry = await showDialog<HearingHistoryItem>(
         context: context,
-        builder: (_) => CaseHearingEditorDialog(caseItem: widget.caseItem),
+        builder: (_) => CaseHearingEditorDialog(caseItem: _caseItem),
       );
       if (!mounted || entry == null || _isReadOnly) return;
       await DatabaseHelper.instance.addHearingEntryAndUpdateCase(
@@ -152,13 +167,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _transferCase() async {
-    final caseId = widget.caseItem.id;
+    final caseId = _caseItem.id;
     if (_isReadOnly || caseId == null) return;
     var customCourt = '';
     var transferReason = '';
     final manualCourt = AppConstants.courts.last;
     var selectedCourt = AppConstants.courts.firstWhere(
-      (court) => court != widget.caseItem.courtName && court != manualCourt,
+      (court) => court != _caseItem.courtName && court != manualCourt,
       orElse: () => manualCourt,
     );
     var transferDate = DateTime.now();
@@ -174,7 +189,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('वर्तमान न्यायालय: ${widget.caseItem.courtName}'),
+                Text('वर्तमान न्यायालय: ${_caseItem.courtName}'),
                 const SizedBox(height: 10),
                 AppChoiceField<String>(
                   id: 'case.transfer.court',
@@ -262,7 +277,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   );
                   return;
                 }
-                if (targetCourt == widget.caseItem.courtName.trim()) {
+                if (targetCourt == _caseItem.courtName.trim()) {
                   setDlg(
                     () => validationError =
                         'नया न्यायालय वर्तमान न्यायालय से अलग होना चाहिए।',
@@ -308,13 +323,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _reopenCase() async {
-    final caseId = widget.caseItem.id;
+    final caseId = _caseItem.id;
     if (_isReadOnly ||
         caseId == null ||
         !AppConstants.disposalOptions.contains(
-          widget.caseItem.disposalStatus,
+          _caseItem.disposalStatus,
         ) ||
-        widget.caseItem.disposalStatus == 'लंबित') {
+        _caseItem.disposalStatus == 'लंबित') {
       return;
     }
     var reopenReason = '';
@@ -327,9 +342,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('पूर्व निस्तारण: ${widget.caseItem.disposalStatus}'),
-              if (widget.caseItem.disposalNote.trim().isNotEmpty)
-                Text('पूर्व विवरण: ${widget.caseItem.disposalNote}'),
+              Text('पूर्व निस्तारण: ${_caseItem.disposalStatus}'),
+              if (_caseItem.disposalNote.trim().isNotEmpty)
+                Text('पूर्व विवरण: ${_caseItem.disposalNote}'),
               const SizedBox(height: 8),
               const Text(
                 'पुराना निस्तारण विवरण इतिहास में सुरक्षित रहेगा। फिर खोलने का कारण अनिवार्य है।',
@@ -381,12 +396,12 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _addWitness() async {
-    if (_entryOpen || _isReadOnly || widget.caseItem.id == null) return;
+    if (_entryOpen || _isReadOnly || _caseItem.id == null) return;
     _entryOpen = true;
     try {
       final witness = await showDialog<WitnessItem>(
         context: context,
-        builder: (_) => CaseWitnessEditorDialog(caseItem: widget.caseItem),
+        builder: (_) => CaseWitnessEditorDialog(caseItem: _caseItem),
       );
       if (!mounted || witness == null || _isReadOnly) return;
       await DatabaseHelper.instance.addWitness(witness);
@@ -407,7 +422,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _attachFile(bool fromCamera) async {
-    if (widget.caseItem.id == null) return;
+    if (_caseItem.id == null) return;
 
     try {
       late String srcPath;
@@ -444,7 +459,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         sourcePath: srcPath,
         fileName: fileName,
         fileType: type,
-        caseId: widget.caseItem.id!,
+        caseId: _caseItem.id!,
       );
       await DatabaseHelper.instance.addAttachment(staged);
 
@@ -494,15 +509,28 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _openWhatsApp(WitnessItem w) async {
-    final clean = w.phone.replaceAll(RegExp(r'[^0-9]'), '');
-    if (clean.isEmpty) return;
-    final msg = Uri.encodeComponent(
-      'नमस्कार ${w.name} जी, न्यायालय ${widget.caseItem.courtName} में मुकदमा सं. ${widget.caseItem.mukadmaNo} में आपकी गवाही ${AppConstants.formatDisplayDate(widget.caseItem.nextDate)} को नियत है।',
-    );
-    final uri = Uri.parse(
-      'https://wa.me/91${clean.substring(clean.length > 10 ? clean.length - 10 : 0)}?text=$msg',
-    );
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    try {
+      final current = await DatabaseHelper.instance.getCaseById(_caseItem.id!);
+      if (!mounted) return;
+      if (current == null || current.archivedAtUtc != null ||
+          !WitnessContact.validHearing(current.nextDate, current.disposalStatus)) {
+        throw StateError('वर्तमान पेशी तारीख उपलब्ध नहीं है।');
+      }
+      final latest = await DatabaseHelper.instance.getWitnesses(current.id!);
+      final person = latest.where((item) => item.id == w.id).firstOrNull;
+      if (!mounted) return;
+      if (person == null) throw StateError('साक्षी अब उपलब्ध नहीं है।');
+      final uri = WitnessContact.whatsapp(person.phone, WitnessContact.message(
+        name: person.name, court: current.courtName, crime: current.crimeNo,
+        sections: current.sections, date: current.nextDate));
+      if (uri == null) throw FormatException('वैध मोबाइल नंबर दर्ज करें।');
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        throw StateError('WhatsApp उपलब्ध नहीं है।');
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('साक्षी का मोबाइल नंबर और वर्तमान पेशी जाँचें।')));
+    }
   }
 
   @override
@@ -512,9 +540,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            widget.caseItem.parties.isEmpty
-                ? 'मुकदमा ${widget.caseItem.mukadmaNo}'
-                : widget.caseItem.parties,
+            _caseItem.parties.isEmpty
+                ? 'मुकदमा ${_caseItem.mukadmaNo}'
+                : _caseItem.parties,
           ),
           backgroundColor: Theme.of(context).colorScheme.surface,
           foregroundColor: Theme.of(context).colorScheme.onSurface,
@@ -535,9 +563,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                     child: Text('न्यायालय स्थानांतरण दर्ज करें'),
                   ),
                   if (AppConstants.disposalOptions.contains(
-                        widget.caseItem.disposalStatus,
+                        _caseItem.disposalStatus,
                       ) &&
-                      widget.caseItem.disposalStatus != 'लंबित')
+                      _caseItem.disposalStatus != 'लंबित')
                     const PopupMenuItem(
                       value: 'reopen',
                       child: Text('निस्तारित मुकदमा फिर खोलें'),
@@ -598,17 +626,17 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
-          Text('मुकदमा संख्या: ${widget.caseItem.mukadmaNo}'),
-          Text('अपराध संख्या: ${widget.caseItem.crimeNo}'),
-          if (widget.caseItem.year > 0) Text('वर्ष: ${widget.caseItem.year}'),
-          if (widget.caseItem.parties.isNotEmpty)
-            SelectableText('पक्षकार: ${widget.caseItem.parties}'),
-          Text('थाना: ${widget.caseItem.thana}'),
-          Text('न्यायालय: ${widget.caseItem.courtName}'),
-          if (widget.caseItem.sections.isNotEmpty)
-            Text('धारा: ${widget.caseItem.sections}'),
+          Text('मुकदमा संख्या: ${_caseItem.mukadmaNo}'),
+          Text('अपराध संख्या: ${_caseItem.crimeNo}'),
+          if (_caseItem.year > 0) Text('वर्ष: ${_caseItem.year}'),
+          if (_caseItem.parties.isNotEmpty)
+            SelectableText('पक्षकार: ${_caseItem.parties}'),
+          Text('थाना: ${_caseItem.thana}'),
+          Text('न्यायालय: ${_caseItem.courtName}'),
+          if (_caseItem.sections.isNotEmpty)
+            Text('धारा: ${_caseItem.sections}'),
           Text(
-            'अगली पेशी: ${AppConstants.formatDisplayDate(widget.caseItem.nextDate)}',
+            'अगली पेशी: ${AppConstants.formatDisplayDate(_caseItem.nextDate)}',
           ),
           if (_isReadOnly)
             const Text(
@@ -728,7 +756,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   );
 
   Future<void> _createDefaultCaseChecklist() async {
-    final caseId = widget.caseItem.id;
+    final caseId = _caseItem.id;
     if (caseId == null || _checklistUnavailable) return;
     try {
       await DatabaseHelper.instance.addDefaultCaseChecklistItems(caseId);
@@ -743,7 +771,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _addCaseChecklistItem() async {
-    final caseId = widget.caseItem.id;
+    final caseId = _caseItem.id;
     if (caseId == null || _checklistUnavailable) return;
     var enteredTitle = '';
     final title = await showDialog<String>(
@@ -840,7 +868,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _addRelatedCase() async {
-    final caseId = widget.caseItem.id;
+    final caseId = _caseItem.id;
     if (caseId == null || _isReadOnly) return;
     try {
       final existingIds = _relatedCases
@@ -955,7 +983,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
   }
 
   Future<void> _removeRelatedCase(CaseModel related) async {
-    final caseId = widget.caseItem.id;
+    final caseId = _caseItem.id;
     final relatedId = related.id;
     if (caseId == null || relatedId == null || _isReadOnly) return;
     final confirmed = await showDialog<bool>(
@@ -1270,12 +1298,12 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       final db = DatabaseHelper.instance;
       if (purge) {
         await db.purgeWitness(
-          widget.caseItem.id!,
+          _caseItem.id!,
           witness.id!,
           confirmationPhrase: phrase!,
         );
       } else if (action == 'restore') {
-        await db.restoreWitness(widget.caseItem.id!, witness.id!);
+        await db.restoreWitness(_caseItem.id!, witness.id!);
       } else {
         await db.deleteWitness(witness.id!);
       }
@@ -1456,7 +1484,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                     onPressed: () => Navigator.of(context).push<void>(
                       MaterialPageRoute(
                         builder: (_) => WitnessSummonsDraftScreen(
-                          caseItem: widget.caseItem,
+                          caseItem: _caseItem,
                           witness: witness,
                         ),
                       ),
@@ -1496,9 +1524,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     children: [
       OutlinedButton.icon(
         key: const ValueKey('case.linked-dak'),
-        onPressed: widget.caseItem.id == null ? null : () => Navigator.of(context).push<void>(
+        onPressed: _caseItem.id == null ? null : () => Navigator.of(context).push<void>(
           MaterialPageRoute(builder: (_) => DakScreen(
-            caseId: widget.caseItem.id,
+            caseId: _caseItem.id,
             onDataChanged: widget.onUpdated,
           )),
         ),

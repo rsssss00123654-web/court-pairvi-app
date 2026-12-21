@@ -18,16 +18,21 @@ class GdSentenceTemplates {
     return type == null ? record.category.name : '${record.category.name}:$type';
   }
 
+  static String _identitySlot(String role) =>
+      '${role.substring(0, role.length - '_name'.length)}_identity';
+
   static Set<String> fields(DakRecord record) => {
     'letter_type',
-    if (record.activeFieldKeys.any(DakRecord.personFieldKeys.contains)) 'person_details',
-    ...record.activeFieldKeys,
+    if (record.personIdentityKeys.isNotEmpty ||
+        record.activeFieldKeys.any(DakRecord.personFieldKeys.contains)) 'person_details',
+    for (final role in record.personIdentityKeys) _identitySlot(role),
+    ...record.activeFieldKeys.where((key) => key != 'witness_phone'),
   };
 
   static String starter(DakRecord record) => [
     '{letter_type}',
     for (final key in record.activeFieldKeys)
-      if (!DakRecord.personFieldKeys.contains(key) && key != 'subject')
+      if (!DakRecord.personFieldKeys.contains(key) && key != 'subject' && key != 'witness_phone')
         '${DakRecord.fieldLabels[key]} {$key}',
     if (fields(record).contains('person_details')) '{person_details}',
   ].join('\n');
@@ -50,6 +55,10 @@ class GdSentenceTemplates {
     String value(String key) {
       if (key == 'letter_type') return record.letterTypeLabel;
       if (key == 'person_details') return record.personDetails;
+      for (final role in record.personIdentityKeys) {
+        if (_identitySlot(role) == key) return record.personIdentity(role);
+        if (role == key) return record.personNamesOnly(role);
+      }
       final text = record.value(key).trim();
       if (key != 'next_date' || text.isEmpty) return text;
       if (!DakRecord.validDate(text)) return '';

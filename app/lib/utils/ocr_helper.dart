@@ -327,7 +327,6 @@ class OcrHelper {
           }
         },
       );
-      final document = (await sha256.bind(input.openRead()).first).toString();
       final sourcePages = draft.sourcePageNumbers.isEmpty
           ? List.generate(draft.pageCount, (index) => index + 1)
           : draft.sourcePageNumbers;
@@ -335,7 +334,7 @@ class OcrHelper {
             for (final page in sourcePages) alternatives[page]!,
           ], hint: hint)
           .withSourceDocuments(
-            List.filled(draft.pageCount, document),
+            draft.sourceDocuments,
             previews: {
               for (var i = 0; i < sourcePages.length; i++)
                 if (previews.containsKey(sourcePages[i])) i + 1: previews[sourcePages[i]]!,

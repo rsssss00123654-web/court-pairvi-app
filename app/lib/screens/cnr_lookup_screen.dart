@@ -91,11 +91,9 @@ class _CnrLookupScreenState extends State<CnrLookupScreen> {
       }
       final text = decoded['text'] as String;
       final blocks = decoded['blocks'];
-      final structured = blocks is List
-          ? CnrCaseImport.parseDom(blocks, widget.cnr, visibleText: text)
-          : null;
-      // Only an unsupported layout may fall back; never an identity error.
-      final result = structured ?? CnrCaseImport.parse(text, widget.cnr);
+      final result = CnrCaseImport.parseResult(
+        blocks is List ? blocks : const [], text, widget.cnr,
+      );
       if (mounted) Navigator.pop(context, result);
     } on FormatException catch (error) {
       if (mounted) {

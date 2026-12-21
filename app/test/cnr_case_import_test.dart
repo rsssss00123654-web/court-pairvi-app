@@ -289,4 +289,135 @@ Acts''');
       expect(CnrCaseImport.officialUrl(url), isFalse);
     }
   });
+
+  test('numbered counsel never becomes an accused in typed party columns', () {
+    final text = fixture
+        .replaceFirst('1) Synthetic Person A\n2) Synthetic Person B',
+          'Advocate\tRespondent\n1) Synthetic Counsel\t1) Synthetic Person A');
+    final a = CnrCaseImport.parse(text, cnr);
+    expect(a.accused, ['Synthetic Person A']);
+    expect(a.fields['parties'], isNot(contains('Synthetic Counsel')));
+    final b = CnrCaseImport.parseDom([
+      {'heading': 'Case Details', 'rows': [
+        ['Registration Number', '123/2025'],
+        ['Case Type', 'CRIMINAL CASE'],
+        ['CNR Number', cnr],
+      ]},
+      {'heading': 'Respondent and Advocate', 'rows': [
+        ['Advocate', 'Respondent'],
+        ['1) Synthetic Counsel', '1) Synthetic Person A'],
+      ]},
+    ], cnr, visibleText: text);
+    expect(b!.accused, ['Synthetic Person A']);
+  });
+
+  test('text-only heading with numbered counsel stops without consuming next role', () {
+    final result = CnrCaseImport.parse(
+      fixture.replaceFirst('Advocate-null', 'Advocate\n1) Synthetic Counsel'), cnr,
+    );
+    expect(result.accused, ['Synthetic Person A', 'Synthetic Person B']);
+  });
+
+  test('blank secondary pair does not consume a later unrelated table cell', () {
+    final result = CnrCaseImport.parseDom([
+      {'heading': 'Case Details', 'rows': [
+        ['Registration Number', '123/2025'],
+        ['CNR Number', cnr],
+      ]},
+      {'heading': 'FIR Details', 'rows': [
+        ['FIR Number', '25', 'Police Station', ''],
+        ['Unrelated row'],
+        ['Year', '2024'],
+      ]},
+    ], cnr, visibleText: fixture);
+    expect(result!.fields, containsPair('crime_no', '25'));
+    expect(result.fields.containsKey('thana'), isFalse);
+  });
+
+  test('related registrations are isolated; conflicting primary results stay blocked', () {
+    final text = '$fixture\nConnected Cases\nCNR Number\tUPXX010012352026\nRegistration Number\t321/2025';
+    expect(CnrCaseImport.parse(text, cnr).fields['case_no'], '123/2025');
+    expect(
+      () => CnrCaseImport.parse('$text\nCase Details\nCNR Number\t$cnr\nRegistration Number\t321/2025', cnr),
+      throwsFormatException,
+    );
+  });
+
+  test('same-case visible text safely fills omitted fields but does not override DOM', () {
+    final blocks = [
+      {'heading': 'Case Details', 'rows': [
+        ['Registration Number', '000123/2025'],
+        ['CNR Number', cnr],
+      ]},
+      {'heading': 'Case Status', 'rows': [['Court Number and Judge', '17-Chief Judicial Magistrate']]},
+    ];
+    final result = CnrCaseImport.parseResult(blocks, fixture, cnr);
+    expect(result.source, 'DOM+TEXT');
+    expect(result.fields['next_date'], '2026-12-15');
+    expect(result.fields['court'], 'CJM-17');
+    expect(result.accused, isEmpty);
+    expect(
+      () => CnrCaseImport.parseResult(blocks, fixture.replaceFirst('123/2025', '321/2025'), cnr),
+      throwsFormatException,
+    );
+  });
+
+  test('visible text cannot fill a contradictory DOM hearing or conflicting FIR tuple', () {
+    final result = CnrCaseImport.parseResult([
+      {'heading': 'Case Details', 'rows': [
+        ['Registration Number', '123/2025'], ['CNR Number', cnr],
+      ]},
+      {'heading': 'Case Status', 'rows': [
+        ['Next Hearing Date', '22/12/2026'], ['Next Hearing Date', '23/12/2026'],
+      ]},
+      {'heading': 'FIR Details', 'rows': [['FIR Number', '26']]},
+    ], fixture, cnr);
+    expect(result.fields.containsKey('next_date'), isFalse);
+    expect(result.fields['crime_no'], '26');
+    expect(result.fields.containsKey('thana'), isFalse);
+    expect(result.fields.containsKey('year'), isFalse);
+  });
+
+  test('strict numbers reject zero and impossible years; preserve normalized source digits', () {
+    final data = CnrCaseImport.parse(fixture
+      .replaceFirst('123/2025', '१२३ / २०२५')
+      .replaceFirst('FIR Number\t25', 'FIR Number\t०२५')
+      .replaceFirst('Year\t2024', 'Year\t२०२४'), cnr);
+    expect(data.fields['case_no'], '123/2025');
+    expect(data.fields['crime_no'], '025');
+    expect(data.fields['year'], '2024');
+    for (final invalid in ['0/2025', '00/0000', '123/9999']) {
+      expect(() => CnrCaseImport.parse(fixture.replaceFirst('123/2025', invalid), cnr),
+          throwsFormatException);
+    }
+    expect(CnrCaseImport.parse(fixture.replaceFirst('FIR Number\t25', 'FIR Number\t0'), cnr)
+        .fields.containsKey('crime_no'), isFalse);
+  });
+
+  test('native digits in CNR and multiline numbered parties keep exact identities', () {
+    final localized = cnr.replaceAllMapped(RegExp(r'[0-9]'),
+      (match) => String.fromCharCode(0x0966 + int.parse(match[0]!)));
+    final result = CnrCaseImport.parseDom([
+      {'heading': 'Case Details', 'rows': [
+        ['Registration Number', '123/2025'], ['CNR Number', localized],
+        ['Case Type', 'CRIMINAL CASE'],
+      ]},
+      {'heading': 'Respondent and Advocate', 'rows': [
+        ['१) Synthetic Person A\n२) Synthetic Person B\nAdvocate\n३) Synthetic Counsel'],
+      ]},
+    ], cnr, visibleText: fixture.replaceFirst(cnr, localized));
+    expect(result!.fields['cnr'], cnr);
+    expect(result.accused, ['Synthetic Person A', 'Synthetic Person B']);
+  });
+
+  test('disposed case never suggests a stale hearing even with compatible visible text', () {
+    final disposed = fixture.replaceFirst('Case Stage\tAwaiting', 'Case Status\tDisposed\nCase Stage\tAwaiting');
+    expect(CnrCaseImport.parse(disposed, cnr).fields.containsKey('next_date'), isFalse);
+    final a = CnrCaseImport.parseResult([
+      {'heading': 'Case Details', 'rows': [['Registration Number', '123/2025'], ['CNR Number', cnr]]},
+      {'heading': 'Case Status', 'rows': [['Next Hearing Date', '15/12/2026']]},
+    ], disposed, cnr);
+    expect(a.fields.containsKey('next_date'), isFalse);
+  });
+
 }

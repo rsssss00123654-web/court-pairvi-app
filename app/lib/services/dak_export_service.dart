@@ -29,9 +29,10 @@ class DakExportPreferences {
   final SecureValueStore store;
   static const storageKey = 'dak_export_columns_v1';
 
-  Future<List<String>> load() async {
+  Future<List<String>> load({Iterable<String>? defaults}) async {
     final value = await store.read(storageKey);
-    if (value == null) return List.of(DakExportService.defaultColumns);
+    if (value == null)
+      return List.of(defaults ?? DakExportService.defaultColumns);
     try {
       final decoded = jsonDecode(value);
       if (decoded is List) {
@@ -44,7 +45,7 @@ class DakExportPreferences {
     } on FormatException {
       // A stale preference must not prevent access to exports.
     }
-    return List.of(DakExportService.defaultColumns);
+    return List.of(defaults ?? DakExportService.defaultColumns);
   }
 
   Future<void> save(Iterable<String> columns) => store.write(
@@ -56,6 +57,23 @@ class DakExportPreferences {
 /// All three formats use the same explicit row/column projection. The PDF
 /// never adds an unselected case number, name, date, note or other record field.
 class DakExportService {
+  // New projection keys do not expand older saved name-only selections.
+  // The raw storage fields and the mobile number remain separately selectable.
+  static const identityRoles = <String, String>{
+    'recipient_identity': 'recipient_name',
+    'applicant_identity': 'applicant_name',
+    'accused_identity': 'accused_name',
+    'surety_identity': 'surety_name',
+    'opponent_identity': 'opponent_name',
+  };
+  static const identityColumnLabels = <String, String>{
+    'recipient_identity': 'साक्षी / प्राप्तकर्ता (नाम एवं पता)',
+    'applicant_identity': 'आवेदक (नाम एवं पता)',
+    'accused_identity': 'अभियुक्त (नाम एवं पता)',
+    'surety_identity': 'जमानतदार (नाम एवं पता)',
+    'opponent_identity': 'विपक्षीगण (नाम एवं पता)',
+  };
+
   static const columnLabels = <String, String>{
     'serial_number': 'डाक क्रमांक',
     'received_date': 'प्राप्ति तिथि',
@@ -63,6 +81,7 @@ class DakExportService {
     'main_category': 'मुख्य श्रेणी',
     'letter_type': 'पत्र का प्रकार',
     'person_details': 'नाम एवं पता',
+    ...identityColumnLabels,
     'status': 'स्थिति',
     'due_date': 'पेशी / नियत तिथि',
     'case_id': 'जुड़ा केस क्रमांक',
@@ -83,9 +102,21 @@ class DakExportService {
     'due_date',
     'crime_no',
     'court_name',
-    'applicant_name',
-    'recipient_name',
+    'person_details',
   ];
+
+  // One role column may contain several numbered people in the same role.
+  // Different roles (e.g. applicant and opponents) never share a default
+  // column. The aggregate stays available as an explicit optional selection.
+  static List<String> suggestedColumns(Iterable<DakRecord> records) {
+    final roles = records.expand((record) => record.personIdentityKeys).toSet();
+    if (roles.isEmpty) return List.of(defaultColumns);
+    return [
+      ...defaultColumns.where((key) => key != 'person_details'),
+      for (final entry in identityRoles.entries)
+        if (roles.contains(entry.value)) entry.key,
+    ];
+  }
 
   static List<String> selectedColumns(Iterable<String>? columns) {
     final result = (columns ?? columnLabels.keys).toSet().toList();
@@ -104,6 +135,11 @@ class DakExportService {
     'main_category' => record.mainCategoryLabel,
     'letter_type' => record.letterTypeLabel,
     'person_details' => record.personDetails,
+    _ when identityRoles.containsKey(key) =>
+      record.personIdentityKeys.contains(identityRoles[key])
+          ? record.personIdentity(identityRoles[key]!)
+          : '',
+    _ when identityRoles.containsValue(key) => record.personNamesOnly(key),
     'status' => record.status.label,
     'due_date' => record.effectiveDueDate,
     'case_id' => record.caseId?.toString() ?? '',
@@ -307,7 +343,9 @@ class DakExportService {
                         'source_text' ||
                         'notes' ||
                         'address' ||
-                        'opponent_address' => 2.0,
+                        'opponent_address' ||
+                        'person_details' => 2.0,
+                        _ when identityRoles.containsKey(key) => 2.0,
                         'category' || 'parties' || 'subject' => 1.5,
                         _ => 1.0,
                       },

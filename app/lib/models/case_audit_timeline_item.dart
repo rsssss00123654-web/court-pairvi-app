@@ -60,12 +60,22 @@ class CaseAuditTimelineItem {
     Map<String, dynamic> details = const {};
     if (safeEventType == 'case.transferred' ||
         safeEventType == 'case.reopened' ||
-        safeEventType == 'case.ocr_confirmed') {
+        safeEventType == 'case.ocr_confirmed' ||
+        _labels.containsKey(safeEventType)) {
       final encodedDetails = event['details_json'];
       if (encodedDetails is String) {
         try {
           final decoded = jsonDecode(encodedDetails);
-          if (decoded is Map) details = Map<String, dynamic>.from(decoded);
+          if (decoded is Map) {
+            if (safeEventType == 'case.transferred' || safeEventType == 'case.reopened' ||
+                safeEventType == 'case.ocr_confirmed') {
+              details = Map<String,dynamic>.from(decoded);
+            } else {
+              details = {'operator_label':decoded['operator_label'],
+                if (safeEventType == 'case.created' || safeEventType == 'case.updated')
+                  'recognized_sources':decoded['recognized_sources']};
+            }
+          }
         } catch (_) {
           details = const {};
         }
@@ -125,6 +135,21 @@ class CaseAuditTimelineItem {
       detail = _ocrDetail(details['fields']);
     }
 
+    final recognized = details['recognized_sources'];
+    if (recognized is Map) {
+      final entries = <String>[];
+      for (final field in recognized.entries.take(30)) {
+        final value = field.value;
+        if (value is! Map || !const {'text','ai','ecourts'}.contains(value['kind'])) continue;
+        final evidence = value['evidence']?.toString() ?? '';
+        final label = switch(value['kind']) {'ecourts'=>'eCourts', 'ai'=>'AI', _=>'टेक्स्ट'};
+        entries.add('$label • ${field.key}: ${evidence.length > 500 ? evidence.substring(0,500) : evidence}');
+      }
+      if (entries.isNotEmpty) detail = [if(detail.isNotEmpty) detail, ...entries].join('\n');
+    }
+
+    final operator = safeValue('operator_label', maxLength:80);
+    if (operator.isNotEmpty) detail = [if(detail.isNotEmpty) detail, 'कर्मचारी (स्व-घोषित): $operator'].join('\n');
     return CaseAuditTimelineItem(
       id: event['id'] is int ? event['id'] as int : 0,
       label: _labels[safeEventType] ?? 'रजिस्टर में बदलाव दर्ज हुआ',

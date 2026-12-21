@@ -135,6 +135,7 @@ class _DakScreenState extends State<DakScreen> {
     'main_category': 'मुख्य श्रेणी',
     'letter_type': 'पत्र का प्रकार',
     'person_details': 'नाम एवं पता',
+    ...DakExportService.identityColumnLabels,
     'status': 'स्थिति',
     'received_date': 'प्राप्ति तिथि',
     'due_date': 'पेशी / नियत तिथि',

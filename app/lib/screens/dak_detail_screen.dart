@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../database/dak_repository.dart';
 import '../database/database_helper.dart';
 import '../models/dak_record.dart';
 import '../models/gd_report.dart';
 import '../services/dak_reminder_service.dart';
+import '../services/dak_witness_contact.dart';
 import '../utils/constants.dart';
+import '../utils/dak_person_identity.dart';
 import '../utils/gd_text_builder.dart';
 import '../utils/gd_sentence_templates.dart';
 import 'case_detail_screen.dart';
@@ -68,6 +71,95 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
           _busy = false;
           _failed = true;
         });
+    }
+  }
+
+  Iterable<({String label, String value})> _displayFields(
+    DakRecord record,
+  ) sync* {
+    final subject = record.value('subject');
+    final labels = record.category.personIdentityLabels(subject);
+    for (final key in record.activeFieldKeys) {
+      final raw = record.value(key);
+      final owner = record.category.personLegacyOwner(key, subject);
+      if (owner != null &&
+          (raw.isEmpty ||
+              DakPersonIdentity.containsPart(
+                record.personIdentity(owner),
+                raw,
+              ))) {
+        continue;
+      }
+      yield (
+        label: labels[key] ?? DakRecord.fieldLabels[key] ?? key,
+        value: labels.containsKey(key) ? record.personIdentity(key) : raw,
+      );
+    }
+  }
+
+  Future<void> _openWitnessDraft() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final fresh = await _repository.get(widget.dakId);
+      if (!mounted) return;
+      final contact = fresh == null
+          ? null
+          : DakWitnessContact.fromRecord(fresh);
+      if (contact == null) {
+        dakMessage(
+          context,
+          'एक साक्षी का सही मोबाइल, न्यायालय और पेशी तारीख पहले जाँचें।',
+        );
+        return;
+      }
+      final useWhatsApp = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('साक्षी संदेश की समीक्षा'),
+          content: SingleChildScrollView(
+            child: Text(
+              '${contact.name} • ${contact.phone}\n\n${contact.message}',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('रद्द'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('SMS खोलें'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('WhatsApp खोलें'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || useWhatsApp == null) return;
+      final latest = await _repository.get(widget.dakId);
+      if (!mounted) return;
+      final confirmed = latest == null
+          ? null
+          : DakWitnessContact.fromRecord(latest);
+      if (confirmed == null ||
+          confirmed.phone != contact.phone ||
+          confirmed.message != contact.message) {
+        dakMessage(context, 'डाक की जानकारी बदल गई है। संदेश फिर से जाँचें।');
+        return;
+      }
+      final uri = confirmed.draftUri(whatsapp: useWhatsApp);
+      if (uri == null ||
+          !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        if (mounted) dakMessage(context, 'संदेश ऐप नहीं खुला।');
+      }
+    } catch (_) {
+      if (mounted)
+        dakMessage(context, 'साक्षी संदेश नहीं खुला। जानकारी फिर से जाँचें।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -288,6 +380,12 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
                       icon: const Icon(Icons.edit),
                       label: const Text('डाक बदलें'),
                     ),
+                    if (DakWitnessContact.fromRecord(record) != null)
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _openWitnessDraft,
+                        icon: const Icon(Icons.message_outlined),
+                        label: const Text('साक्षी संदेश'),
+                      ),
                     if (record.caseId != null)
                       OutlinedButton.icon(
                         onPressed: _busy
@@ -332,14 +430,12 @@ class _DakDetailScreenState extends State<DakDetailScreen> {
                     label: const Text('इस सूचना से GD ड्राफ्ट'),
                   ),
                 ),
-                for (final key in record.activeFieldKeys)
+                for (final item in _displayFields(record))
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(DakRecord.fieldLabels[key]!),
+                    title: Text(item.label),
                     subtitle: SelectableText(
-                      record.value(key).isEmpty
-                          ? 'दर्ज नहीं'
-                          : record.value(key),
+                      item.value.isEmpty ? 'दर्ज नहीं' : item.value,
                     ),
                   ),
                 if (record.notes.isNotEmpty)

@@ -11,11 +11,14 @@ workflow = (ROOT / ".github/workflows/main.yml").read_text(encoding="utf-8")
 
 # The same identity rules must be used by both the user-facing preflight and
 # the transaction-level guard that protects against races.
-assert "if (same('cnr_no')) return true;" in identity
+assert "SmartParserCore.cnr(x('cnr_no')) != null && same('cnr_no')" in identity
 assert "if (x('cnr_no').isNotEmpty && y('cnr_no').isNotEmpty) return false;" in identity
-for field in ("year", "court_name", "mukadma_no", "thana", "crime_no"):
+for field in ("year", "court_name", "thana"):
     assert f"same('{field}')" in identity
 
+assert "_number(a['mukadma_no']) == _number(b['mukadma_no'])" in identity
+assert "_crime(a) == _crime(b)" in identity
+assert "SmartParserCore.canonicalNumber" in identity
 lookup = db.split("Future<List<CaseModel>> _findDuplicateCases(", 1)[1].split(
     "Future<void> _ensureCaseActive", 1
 )[0]

@@ -32,6 +32,7 @@ replacement = """class MainActivity : FlutterFragmentActivity() {
         AppUpdateInstallerChannel.register(this, flutterEngine)
         PairviVoiceChannel.register(this, flutterEngine)
         PairviLocalOcrChannel.register(this, flutterEngine)
+
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

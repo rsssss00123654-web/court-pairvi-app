@@ -875,7 +875,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         if (evidence == null && request.attachments.isNotEmpty) {
           final session = await OcrSessionAccess.authorize(context, useCloud: false,
             cancelled: () => !current(), mode: ocrMode,
-            allowEmbeddedText: true, collectAiImages: false,
+            allowEmbeddedText: true, collectAiImages: false, forDak: widget.form == PairviAiForm.dak,
             sourceDescription: 'चुने फोटो / PDF पृष्ठ');
           if (!current()) return;
           evidence = await OcrAiEvidence.readAttachments(request.attachments, session,
@@ -1465,27 +1465,129 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     });
   }
 
-  Future<void> _review(_AiTurn turn, int index, PairviAiCase item) async {
+  bool _allowsField(String key) =>
+      widget.allowedFields == null || widget.allowedFields!.contains(key);
+
+  bool _allowsPerson(PairviAiPerson person) => widget.personKind == null
+      ? widget.allowedFields == null
+      : person.kind == widget.personKind;
+
+  bool _hasSourceAlternatives(PairviCaseComparison comparison) =>
+      comparison.sources.length > 1 &&
+      (comparison.fields.entries.any(
+            (entry) => _allowsField(entry.key) && entry.value.length > 1,
+          ) ||
+          (comparison.peopleDiffer &&
+              comparison.sources.any((s) => s.item.people.any(_allowsPerson))));
+
+  Widget _sourceAlternatives(
+    _AiTurn turn,
+    PairviCaseComparison comparison, {
+    required int comparisonIndex,
+    int? planIndex,
+  }) {
+    final canReview = planIndex != null && widget.onDakPlan == null;
+    final disputed = {
+      for (final entry in comparison.fields.entries)
+        if (_allowsField(entry.key) && entry.value.length > 1) entry.key,
+    };
+    final showPeople =
+        comparison.peopleDiffer &&
+        comparison.sources.any((s) => s.item.people.any(_allowsPerson));
+    String pageLabel(PairviAiValue value) => value.page > 0
+        ? ' · ${_sourceLabel(turn.request.attachments, value.page)}'
+        : '';
+    String describe(PairviAiValue value, String label) =>
+        '$label: ${PairviAiRegistry.display(value.key, value.value)}${pageLabel(value)}';
+    return ExpansionTile(
+      key: ValueKey('pairvi-ai-alternatives-${turn.id}-$comparisonIndex'),
+      leading: const Icon(Icons.compare_arrows),
+      title: Text(
+        canReview
+            ? 'AI स्रोतों में मतभेद'
+            : 'AI स्रोतों में मतभेद · केवल देखें',
+      ),
+      subtitle: !canReview && comparison.item.label.isNotEmpty
+          ? Text(comparison.item.label)
+          : null,
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          canReview
+              ? 'नीचे हर AI का अलग प्रस्ताव है। किसी एक स्रोत की समीक्षा चुनें।'
+              : 'इन प्रस्तावों को फॉर्म में नहीं भेजा जाएगा। मूल दस्तावेज़ देखकर पुष्टि करें।',
+        ),
+        for (var i = 0; i < comparison.sources.length; i++) ...[
+          const Divider(),
+          Text(
+            comparison.sources[i].provider.labelFor(turn.request.attachments),
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          for (final key in disputed)
+            if (comparison.sources[i].item.value(key).isEmpty)
+              Text('${PairviAiRegistry.label(key)}: इस स्रोत में नहीं मिला')
+            else
+              for (final value in comparison.sources[i].item.fields)
+                if (value.key == key)
+                  Text(describe(value, PairviAiRegistry.label(value.key))),
+          if (showPeople) ...[
+            if (!comparison.sources[i].item.people.any(_allowsPerson))
+              const Text('इस स्रोत में कोई व्यक्ति नहीं मिला।'),
+            for (final person in comparison.sources[i].item.people.where(
+              _allowsPerson,
+            ))
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  [
+                    describe(
+                      person.name,
+                      person.kind == 'accused' ? 'अभियुक्त' : 'साक्षी',
+                    ),
+                    for (final detail in person.details)
+                      describe(detail, _personFieldLabel(detail.key)),
+                  ].join('\n'),
+                ),
+              ),
+          ],
+          if (canReview)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: ValueKey(
+                  'pairvi-ai-review-source-${turn.id}-$comparisonIndex-$i',
+                ),
+                onPressed: _disabled || turn.opened.contains(planIndex)
+                    ? null
+                    : () => _review(
+                        turn,
+                        planIndex,
+                        comparison.sources[i].item,
+                        provider: comparison.sources[i].provider,
+                      ),
+                child: const Text('इस स्रोत की समीक्षा'),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _review(
+    _AiTurn turn,
+    int index,
+    PairviAiCase item, {
+    PairviAiProvider? provider,
+  }) async {
     if (widget.onDakPlan != null) {
       // A failed durable collection still owns the whole plan. Never fall
       // back to the legacy single-selection pop and lose its siblings.
       await _run(turn);
       return;
     }
-    final fields = item.fields
-        .where(
-          (v) =>
-              widget.allowedFields == null ||
-              widget.allowedFields!.contains(v.key),
-        )
-        .toList();
-    final people = item.people
-        .where(
-          (p) => widget.personKind == null
-              ? widget.allowedFields == null
-              : p.kind == widget.personKind,
-        )
-        .toList();
+    final fields = item.fields.where((v) => _allowsField(v.key)).toList();
+    final people = item.people.where(_allowsPerson).toList();
     final selectedFields = <int>{}, selectedPeople = <int>{};
     final empty = fields.isEmpty && people.isEmpty;
     final reviewed = await showDialog<PairviAiSelection>(
@@ -1515,6 +1617,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     ),
                   if (item.value('event_witness_name').isNotEmpty)
                     Text('संबंधित साक्षी: ${item.value('event_witness_name')}'),
+                  if (provider != null)
+                    Text(
+                      'AI स्रोत: ${provider.labelFor(turn.request.attachments)}',
+                    ),
                   if (item.value('event_kind').isNotEmpty)
                     Text(
                       'विवरण का प्रकार: ${PairviAiRegistry.display('event_kind', item.value('event_kind'))}',
@@ -1613,11 +1719,17 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                         ),
                         cloud: turn.cloud,
                         sourceLabels: Map.unmodifiable({
-                          for (final i in selectedFields)
-                            if (fields[i].page > 0)
-                              fields[i].page: _sourceLabel(
+                          for (final value in [
+                            for (final i in selectedFields) fields[i],
+                            for (final i in selectedPeople) ...[
+                              people[i].name,
+                              ...people[i].details,
+                            ],
+                          ])
+                            if (value.page > 0)
+                              value.page: _sourceLabel(
                                 turn.request.attachments,
-                                fields[i].page,
+                                value.page,
                               ),
                         }),
                       ),
@@ -1764,6 +1876,24 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
 
   Widget _turnView(_AiTurn turn) {
     final plan = turn.plan;
+    final comparisons = turn.fusion?.cases ?? const <PairviCaseComparison>[];
+    // OCR constraints can rebuild, discard, and add records. Object identity
+    // proves the proposal still belongs to this comparison without guessing
+    // from order or borrowing a provider's evidence across records.
+    final finalCases = plan?.cases ?? const <PairviAiCase>[];
+    final alternatives = <int, int>{};
+    final unattachedAlternatives = <int>[];
+    for (var i = 0; i < comparisons.length; i++) {
+      if (!_hasSourceAlternatives(comparisons[i])) continue;
+      final index = finalCases.indexWhere(
+        (c) => identical(c, comparisons[i].item),
+      );
+      if (index >= 0) {
+        alternatives[index] = i;
+      } else {
+        unattachedAlternatives.add(i);
+      }
+    }
     final isLatest = identical(turn, _turns.last);
     return Padding(
       key: ValueKey('pairvi-ai-turn-${turn.id}'),
@@ -1897,27 +2027,46 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             for (var i = 0; i < plan!.cases.length; i++)
               Card(
                 margin: const EdgeInsets.only(top: 8),
-                child: ListTile(
-                  key: ValueKey('pairvi-ai-proposal-${turn.id}-$i'),
-                  title: Text(
-                    plan.cases[i].label.isEmpty
-                        ? '${PairviAiRegistry.formLabels[widget.form]} ${i + 1}'
-                        : plan.cases[i].label,
-                  ),
-                  subtitle: Text(
-                    '${plan.cases[i].fields.length} फ़ील्ड · ${plan.cases[i].people.length} व्यक्ति · जाँचें और चुनें',
-                  ),
-                  trailing: Icon(
-                    turn.opened.contains(i)
-                        ? Icons.check_circle
-                        : Icons.chevron_right,
-                  ),
-                  enabled: !_disabled && !turn.opened.contains(i),
-                  onTap: _disabled || turn.opened.contains(i)
-                      ? null
-                      : () => _review(turn, i, plan.cases[i]),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+    ListTile(
+                      key: ValueKey('pairvi-ai-proposal-${turn.id}-$i'),
+                      title: Text(
+                        plan.cases[i].label.isEmpty
+                            ? '${PairviAiRegistry.formLabels[widget.form]} ${i + 1}'
+                            : plan.cases[i].label,
+                      ),
+                      subtitle: Text(
+                        '${plan.cases[i].fields.length} फ़ील्ड · ${plan.cases[i].people.length} व्यक्ति · जाँचें और चुनें',
+                      ),
+                      trailing: Icon(
+                        turn.opened.contains(i)
+                            ? Icons.check_circle
+                            : Icons.chevron_right,
+                      ),
+                      enabled: !_disabled && !turn.opened.contains(i),
+                      onTap: _disabled || turn.opened.contains(i)
+                          ? null
+                          : () => _review(turn, i, plan.cases[i]),
+                    ),
+                    if (alternatives.containsKey(i))
+                      _sourceAlternatives(
+                        turn,
+                        comparisons[alternatives[i]!],
+                        comparisonIndex: alternatives[i]!,
+                        planIndex: i,
+                      ),
+                  ],
                 ),
               ),
+          // Preserve the provider disagreement for manual inspection without
+          // making an OCR-excluded identity or field selectable.
+          for (final i in unattachedAlternatives)
+            Card(
+              margin: const EdgeInsets.only(top: 8),
+              child: _sourceAlternatives(turn, comparisons[i], comparisonIndex: i),
+            ),
           if (plan != null &&
               plan.action != PairviAiAction.caseDraft &&
               plan.action != PairviAiAction.unsupported)

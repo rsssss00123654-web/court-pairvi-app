@@ -535,6 +535,12 @@ class DakIntakeRepository implements DakIntakeStore {
             (d) => d.candidate.copyWith(
               category: d.record.category,
               fields: d.record.fields,
+              // A value explicitly reviewed in the form is no longer an
+              // unresolved OCR conflict. The original candidate retains the
+              // audit metadata; other unresolved conflicts remain blocked.
+              conflictedFields: d.reviewed
+                  ? d.candidate.conflictedFields.where((key) => d.record.value(key).trim().isEmpty)
+                  : d.candidate.conflictedFields,
               // Request-local index zero can refer to a different file on a
               // later retry. Rebase provenance to durable batch source IDs.
               sourcePages: [

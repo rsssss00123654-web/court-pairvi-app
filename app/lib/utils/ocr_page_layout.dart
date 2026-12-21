@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'legal_alias_parser.dart';
 import 'printed_ocr_parser.dart';
+import 'smart_parser_core.dart';
 
 /// A word/line in image coordinates. Kept independent of ML Kit for regression
 /// tests and for PDFs that already contain positioned text.
@@ -93,6 +94,12 @@ class OcrPageLayout {
     while (index < bands.length) {
       final header = _headerAt(bands, index, typical);
       if (header == null) {
+        final dak = _dakTableAt(bands, index, typical);
+        if (dak != null) {
+          output.addAll(dak.rows);
+          index = dak.end;
+          continue;
+        }
         output.add(bands[index].render(typical));
         index++;
         continue;
@@ -258,6 +265,45 @@ class OcrPageLayout {
         !keys.contains('address'))
       return null;
     return (cells: cells, keys: keys.cast<String>(), end: end);
+  }
+
+
+  /// Reconstruct a distinctly labelled Dak table without guessing cell
+  /// boundaries from spaces. Repeated/overlapping headings, weak identity,
+  /// unreadable wrapped rows and inconsistent geometry stay as raw lines.
+  /// Multiple readable rows are retained as multiple rows; Dak review
+  /// deliberately requires a split before applying fields to a record.
+  static ({List<OcrTextBox> rows, int end})? _dakTableAt(
+      List<_OcrBand> bands, int start, double typical) {
+    final headers = bands[start].chunks(typical);
+    if (headers.length < 2 || headers.length > 12 || start + 1 >= bands.length) return null;
+    final keys = headers.map((cell) => SmartParserCore.tableField(cell.text)).toList();
+    if (keys.any((key) => key == null) || keys.toSet().length != keys.length) return null;
+    const anchors = {'crime_no','case_no','appeal_no','vehicle_no','next_date'};
+    if (!keys.any(anchors.contains)) return null;
+    final end = _bodyEnd(bands, start + 1, typical);
+    final cuts = _columnCuts(headers, bands, start + 1, end, typical);
+    if (cuts == null) return null;
+    final output = <OcrTextBox>[_joined(headers, ' | ')];
+    var cursor = start + 1;
+    while (cursor < end && cursor - start <= 100) {
+      final band = bands[cursor];
+      final placed = _place(band.boxes, cuts, headers.length);
+      final cells = placed.cells.map((cell) => cell.map((box) => box.text.trim()).join(' ')).toList();
+      if (placed.ambiguous) return null;
+      var anchorsFound = 0, fieldsFound = 0;
+      for (var i = 0; i < cells.length; i++) {
+        if (cells[i].isEmpty) continue;
+        if (!SmartParserCore.validTableValue(keys[i]!, cells[i])) return null;
+        if (anchors.contains(keys[i])) anchorsFound++;
+        fieldsFound++;
+      }
+      if (anchorsFound == 0 || fieldsFound < 2) return null;
+      output.add(_bounds(band.boxes, cells.join(' | ')));
+      cursor++;
+    }
+    if (cursor != end || output.length < 2) return null;
+    return (rows: output, end: cursor);
   }
 
   static int _bodyEnd(List<_OcrBand> bands, int start, double typical) {

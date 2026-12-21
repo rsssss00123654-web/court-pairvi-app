@@ -47,7 +47,7 @@ void main() {
           'crime_no': '11/2024',
           'sections': '506 ipc',
           'parties': 'राम सिंह',
-          'recipient_name': 'हरिशंकर शर्मा',
+          'recipient_name': 'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी',
           'father_name': 'रामलाल',
           'address': 'निवासी शाहपुर थाना जैदपुर बाराबंकी',
           'next_date': '2026-12-25',
@@ -68,7 +68,7 @@ void main() {
       final result = DakIntakeService.fromText('1. $surrender\n2) $summons');
       expect(result, hasLength(2));
       expect(result[0].fields['applicant_name'], 'रामू');
-      expect(result[1].fields['recipient_name'], 'हरिशंकर शर्मा');
+      expect(result[1].fields['recipient_name'], 'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी');
     });
 
     test(
@@ -77,7 +77,7 @@ void main() {
         final result = DakIntakeService.fromText('$surrender $summons');
         expect(result, hasLength(2));
         expect(result[0].fields['applicant_name'], 'रामू');
-        expect(result[1].fields['recipient_name'], 'हरिशंकर शर्मा');
+        expect(result[1].fields['recipient_name'], 'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी');
       },
     );
 
@@ -131,6 +131,7 @@ void main() {
         'तारीख पेशी 31-02-2026।',
       ).single;
       expect(result.fields.containsKey('applicant_name'), isFalse);
+      expect(result.conflictedFields, contains('applicant_name'));
       expect(result.fields.containsKey('next_date'), isFalse);
       expect(result.unmappedFields.containsKey('applicant_name'), isFalse);
       expect(result.originalText, contains('श्याम'));
@@ -155,7 +156,8 @@ void main() {
         );
         expect(result!.cases, hasLength(2));
         expect(result.cases[0].value('applicant_name'), 'रामू');
-        expect(result.cases[1].value('recipient_name'), 'हरिशंकर शर्मा');
+        expect(result.cases[1].value('recipient_name'),
+            'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी');
       },
     );
   });

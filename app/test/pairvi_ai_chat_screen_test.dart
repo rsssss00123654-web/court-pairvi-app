@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
 import 'package:court_pairvi_register/services/pairvi_ai_context.dart';
+import 'package:court_pairvi_register/services/pairvi_ai_fusion.dart';
 import 'package:court_pairvi_register/ui/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,6 +89,84 @@ PairviAiHttpResponse _response({int page = 0, String fieldKey = 'court'}) => Pai
   ),
 );
 
+// Two independent, fully synthetic provider responses. The second Groq
+// record is deliberately unrelated and must never appear in the first card.
+class _DisagreeingTransport implements PairviAiTransport {
+  final called = <String>[];
+
+  @override
+  Future<PairviAiHttpResponse> send({
+    required String method,
+    required Uri uri,
+    required Map<String, String> headers,
+    List<int>? body,
+    required Duration timeout,
+    required int maxResponseBytes,
+  }) async {
+    expect(method, 'POST');
+    called.add(uri.host);
+    final gemini = uri.host == 'generativelanguage.googleapis.com';
+    if (!gemini) expect(uri.host, 'api.groq.com');
+    Map<String, Object> field(String key, String value) => {
+      'key': key,
+      'value': value,
+      'evidence': value,
+      'page': 0,
+    };
+    Map<String, Object> record(
+      String caseNo,
+      String section,
+      String person,
+      String pno,
+    ) => {
+      'fields': [
+        field('case_no', caseNo),
+        field('court', 'CJM 18'),
+        field('sections', section),
+      ],
+      'people': [
+        {
+          'kind': 'witness',
+          'name': field('name', person),
+          'details': [field('pno', pno)],
+        },
+      ],
+    };
+    final proposal = jsonEncode({
+      'action': 'caseDraft',
+      'query': '',
+      'cases': gemini
+          ? [record('99/2024', '323', 'साक्षी नमूना अ', '123456789')]
+          : [
+              record('88/2024', '504', 'अलग साक्षी', '456789123'),
+              record('99/2024', '506', 'साक्षी नमूना ब', '987654321'),
+            ],
+    });
+    final response = gemini
+        ? {
+            'candidates': [
+              {
+                'finishReason': 'STOP',
+                'content': {
+                  'parts': [
+                    {'text': proposal},
+                  ],
+                },
+              },
+            ],
+          }
+        : {
+            'choices': [
+              {
+                'finish_reason': 'stop',
+                'message': {'content': proposal},
+              },
+            ],
+          };
+    return PairviAiHttpResponse(200, utf8.encode(jsonEncode(response)));
+  }
+}
+
 Future<void> _until(WidgetTester tester, Finder finder) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 350));
@@ -120,7 +199,7 @@ Future<void> _reveal(WidgetTester tester, Finder finder) async {
 Future<void> _open(
   WidgetTester tester, {
   _Store? store,
-  _Transport? transport,
+  PairviAiTransport? transport,
   List<PairviAiAttachment> attachments = const [],
   PairviAiForm form = PairviAiForm.caseDraft,
   PairviAiContext? aiContext,
@@ -178,6 +257,90 @@ Future<void> _consent(WidgetTester tester) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'Combined AI shows the disputed fields and separate source packets before explicit review',
+    (tester) async {
+      final store = _Store();
+      final transport = _DisagreeingTransport();
+      final opened = <PairviAiSelection>[];
+      store.values['pairvi_ai_fallback_groq_v1'] = 'synthetic-groq-widget-key';
+      await PairviAiPolicySettings.save(
+        const PairviAiPolicy(
+          mode: PairviAiMode.combined,
+          combined: [PairviAiProvider.gemini, PairviAiProvider.groq],
+        ),
+        store: store,
+      );
+      await _open(
+        tester,
+        store: store,
+        transport: transport,
+        onOpenCase: (value) async {
+          opened.add(value);
+          return true;
+        },
+      );
+      await tester.tap(find.byKey(const ValueKey('pairvi-ai-explicit-review')));
+      await _send(
+        tester,
+        'कृपया तुलना करें: CJM 18; 99/2024, 88/2024; 323, 506, 504; '
+        'साक्षी नमूना अ 123456789; साक्षी नमूना ब 987654321; अलग साक्षी 456789123।',
+      );
+      expect(transport.called, isEmpty);
+      await _consent(tester);
+      final comparison = find.byKey(
+        const ValueKey('pairvi-ai-alternatives-1-0'),
+      );
+      await _until(tester, comparison);
+      expect(transport.called, hasLength(2));
+      await _reveal(tester, comparison);
+      await tester.tap(comparison);
+      await tester.pumpAndSettle();
+      Finder content(String text) =>
+          find.descendant(of: comparison, matching: find.textContaining(text));
+      expect(content('Gemini'), findsOneWidget);
+      expect(content('Groq'), findsOneWidget);
+      expect(content('323'), findsOneWidget);
+      expect(content('506'), findsOneWidget);
+      expect(content('123456789'), findsOneWidget);
+      expect(content('987654321'), findsOneWidget);
+      expect(content('अलग साक्षी'), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(opened, isEmpty);
+
+      final chooseGroq = find.byKey(
+        const ValueKey('pairvi-ai-review-source-1-0-1'),
+      );
+      await _reveal(tester, chooseGroq);
+      await tester.tap(chooseGroq);
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const ValueKey('pairvi-ai-review-confirm'));
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+      final person = find.byKey(const ValueKey('pairvi-ai-review-person-0'));
+      final sections = find.byKey(const ValueKey('pairvi-ai-review-field-2'));
+      expect(
+        find.byKey(const ValueKey('pairvi-ai-review-person-1')),
+        findsNothing,
+      );
+      await tester.ensureVisible(sections);
+      await tester.tap(sections);
+      await tester.ensureVisible(person);
+      await tester.tap(person);
+      await tester.pumpAndSettle();
+      expect(opened, isEmpty);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(opened, hasLength(1));
+      expect(opened.single.original.value('case_no'), '99/2024');
+      expect(opened.single.selected.value('sections'), '506');
+      expect(opened.single.selected.people.single.name.value, 'साक्षी नमूना ब');
+      expect(
+        opened.single.selected.people.single.details.single.value,
+        '987654321',
+      );
+    },
+  );
 
   testWidgets('one Send resolves local navigation without key or network', (
     tester,

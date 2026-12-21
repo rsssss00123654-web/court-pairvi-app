@@ -1,4 +1,5 @@
 import 'case_model.dart';
+import '../utils/smart_parser_core.dart';
 
 /// Bounded bulk edits intentionally exclude identity, court, hearing dates,
 /// disposal and witness records, which have their own lifecycle operations.
@@ -19,8 +20,10 @@ class CaseRegisterTools {
       "COALESCE(TRIM(${prefix}disposal_status),'') NOT IN ('सज़ा (Conviction)','दोषमुक्ति (Acquittal)','अन्य निस्तारण')";
   static bool validPartialIdentity({required String thana,required String crimeNo,
       required int? year,required String cnr}) =>
-      RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(cnr.trim()) ||
-      (thana.trim().isNotEmpty&&RegExp(r'^\d+$').hasMatch(crimeNo.trim())&&validYear(year));
+      SmartParserCore.cnr(cnr) != null ||
+      (thana.trim().isNotEmpty && validYear(year) &&
+        SmartParserCore.caseNumber(crimeNo) != null &&
+        (!crimeNo.contains('/') || SmartParserCore.caseNumber(crimeNo)!.endsWith('/$year')));
 
   static List<String> missingFields(CaseModel item) => [
     if (item.thana.trim().isEmpty) 'थाना',
@@ -32,6 +35,9 @@ class CaseRegisterTools {
     if (item.courtName.trim().isEmpty || item.courtName == 'अन्य (मैन्युअल लिखें)') 'न्यायालय',
     if (item.caseStage.trim().isEmpty) 'केस स्टेज',
     if (item.fileCategory.trim().isEmpty) 'फाइल श्रेणी',
+    if (item.custodyStatus.trim().isEmpty) 'अभियुक्त की स्थिति',
+    if (item.summonStatus.trim().isEmpty) 'समन स्थिति',
+    if (item.disposalStatus.trim().isEmpty) 'निस्तारण स्थिति',
     if (!validDate(item.nextDate) && needsHearingReview(item.disposalStatus)) 'अग्रिम तिथि',
     if (item.cnrNo.trim().isEmpty) 'CNR (वैकल्पिक)',
   ];

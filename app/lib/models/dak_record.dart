@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../utils/dak_person_identity.dart';
+
 /// Stable IDs are persisted; Hindi labels may change independently.
 enum DakCategory {
   surrenderApplication,
@@ -71,6 +73,7 @@ enum DakCategory {
       'recipient_name',
       'father_name',
       'address',
+      'witness_phone',
       'next_date',
     ],
     anticipatoryBail => const [
@@ -103,11 +106,19 @@ enum DakCategory {
     other => const ['subject', 'court_name', 'recipient_name', 'next_date'],
   };
 
+  /// Minimal capture allowlist. Do not discard historical/manual fields from
+  /// the storage schema when restricting new OCR/AI proposals.
+  List<String> get ocrFieldKeys => switch (this) {
+    suretyVerification => fieldKeys.where((key) => key != 'address').toList(),
+    witnessSummons => fieldKeys.where((key) => key != 'surety_name').toList(),
+    _ => fieldKeys,
+  };
+
   /// Same legacy category ID; expose only the logical keys relevant to an
   /// explicitly recognised Musanna subject. Generic Other keeps its old form.
   List<String> fieldsForSubject(String subject) {
     if (this != other) return fieldKeys;
-    final type = DakRecord.musannaSubjectType(subject);
+    final type = DakRecord.letterSubjectType(subject);
     return switch (type) {
       DakRecord.vehicleOrderType || DakRecord.vehicleApplicationType ||
       DakRecord.vehicleUnspecifiedType => DakCategory.vehicleRelease.fieldKeys,
@@ -119,6 +130,13 @@ enum DakCategory {
         'subject', 'court_name', 'case_no', 'crime_no', 'sections',
         'parties', 'accused_name', 'recipient_name', 'document_details', 'next_date',
       ],
+      DakRecord.nbwType || DakRecord.bwType || DakRecord.arrestType ||
+      DakRecord.accusedSummonsType => const [
+        'subject', 'court_name', 'case_no', 'crime_no', 'sections', 'accused_name', 'address', 'next_date',
+      ],
+      DakRecord.plaintiffNoticeType || DakRecord.processFeeType || DakRecord.deathReportType => const [
+        'subject', 'court_name', 'case_no', 'crime_no', 'sections', 'recipient_name', 'address', 'document_details', 'next_date',
+      ],
       _ => fieldKeys,
     };
   }
@@ -129,9 +147,56 @@ enum DakCategory {
   Set<String> get storageFieldKeys => {
     ...fieldKeys,
     if (this == other)
-      for (final type in [...DakRecord.musannaOtherTypes, ...DakRecord.vehicleTypes])
+      for (final type in [...DakRecord.knownOtherTypes, ...DakRecord.vehicleTypes])
         ...fieldsForSubject(type),
   };
+
+  /// Labels for the visible combined identities; persisted keys do not move.
+  Map<String, String> personIdentityLabels([String subject = '']) => switch (this) {
+    witnessSummons => const {'recipient_name': 'साक्षी का नाम एवं पता'},
+    mediation => const {'recipient_name': 'संबंधित व्यक्ति'},
+    surrenderApplication || anticipatoryBail => const {'applicant_name': 'आवेदक'},
+    surrenderNotice => const {'accused_name': 'अभियुक्त'},
+    suretyVerification => const {'accused_name': 'अभियुक्त', 'surety_name': 'जमानतदार'},
+    application1734 => const {'applicant_name': 'आवेदक', 'opponent_name': 'विपक्षीगण'},
+    highCourt => const {'opponent_name': 'विपक्षी'},
+    vehicleRelease => DakRecord.letterSubjectType(subject) == DakRecord.vehicleApplicationType
+        ? const {'applicant_name': 'आवेदक'}
+        : const {'applicant_name': 'आवेदक/जमानतदार'},
+    other => switch (DakRecord.letterSubjectType(subject)) {
+      DakRecord.vehicleApplicationType || DakRecord.mobileApplicationType =>
+        const {'applicant_name': 'आवेदक'},
+      DakRecord.vehicleOrderType || DakRecord.vehicleUnspecifiedType =>
+        const {'applicant_name': 'आवेदक/जमानतदार'},
+      DakRecord.decisionType || DakRecord.nbwType || DakRecord.bwType ||
+      DakRecord.arrestType || DakRecord.accusedSummonsType =>
+        const {'accused_name': 'अभियुक्त'},
+      DakRecord.plaintiffNoticeType => const {'recipient_name': 'वादी'},
+      DakRecord.progressType || DakRecord.deathReportType =>
+        const {'recipient_name': 'संबंधित व्यक्ति'},
+      _ => const {'recipient_name': 'प्राप्तकर्ता'},
+    },
+  };
+
+  /// A legacy component can be projected only when the category establishes
+  /// its owner. An old bail-verification address can belong to either role.
+  String? personLegacyOwner(String component, [String subject = '']) {
+    if (component == 'opponent_address') {
+      return this == application1734 ? 'opponent_name' : null;
+    }
+    if (component != 'father_name' && component != 'address') return null;
+    if (this == suretyVerification || this == surrenderNotice || this == highCourt) {
+      return null;
+    }
+    if (this == application1734) return 'applicant_name';
+    final roles = personIdentityLabels(subject);
+    return roles.length == 1 ? roles.keys.single : null;
+  }
+
+  List<String> personComponentKeys([String subject = '']) => [
+    for (final key in const ['father_name', 'address', 'opponent_address'])
+      if (personLegacyOwner(key, subject) != null) key,
+  ];
 
   Map<String, String> get defaultFields =>
       this == mediation ? const {'court_name': 'ADR'} : const {};
@@ -185,6 +250,7 @@ class DakRecord {
     'opponent_address': 'विपक्षी का पता',
     'recipient_name': 'प्राप्तकर्ता / साक्षी का नाम',
     'father_name': 'पिता का नाम',
+    'witness_phone': 'मोबाइल नंबर',
     'address': 'पता',
     'case_no': 'मुकदमा संख्या',
     'accused_name': 'अभियुक्त का नाम',
@@ -266,6 +332,42 @@ class DakRecord {
     vehicleOrderType, vehicleApplicationType, vehicleUnspecifiedType,
   ];
 
+
+  // Distinct logical letter types using the existing Other storage ID.
+  // They must not be classified or exported as Musanna.
+  static const nbwType = 'NBW वारंट';
+  static const bwType = 'BW वारंट';
+  static const arrestType = 'गिरफ्तारी वारंट';
+  static const accusedSummonsType = 'अभियुक्त सम्मन';
+  static const plaintiffNoticeType = 'वादी नोटिस';
+  static const processFeeType = 'तलवाना नोटिस';
+  static const deathReportType = 'मृत्यु आख्या';
+  static const knownOtherTypes = [
+    ...musannaOtherTypes, nbwType, bwType, arrestType, accusedSummonsType,
+    plaintiffNoticeType, processFeeType, deathReportType,
+  ];
+
+  static String? letterSubjectType(String text) {
+    final musanna = musannaSubjectType(text);
+    if (musanna != null) return musanna;
+    final heading = text.trim()
+        .replaceFirst(RegExp(r'^[0-9०-९]+[.)]\s*'), '')
+        .replaceFirst(RegExp(r'^(?:पत्र का प्रकार|विषय|subject)\s*[:：]\s*',
+            caseSensitive: false), '')
+        .split(RegExp(r'[\r\n,;।]')).first.trim();
+    bool starts(String pattern) => RegExp(
+      '^(?:$pattern)(?=\$|[\\s:：–-])', caseSensitive: false,
+    ).hasMatch(heading);
+    if (starts(r'NBW(?:\s+वारंट)?|N\s*\.\s*B\s*\.\s*W\.?|गैर\s*जमानती\s*(?:वारंट|अधिपत्र)|non[- ]bailable\s+warrant')) return nbwType;
+    if (starts(r'BW(?:\s+वारंट)?|B\s*\.\s*W\.?|जमानती\s*(?:वारंट|अधिपत्र)|bailable\s+warrant')) return bwType;
+    if (starts(r'गिरफ्तारी\s*(?:का\s*)?(?:वारंट|अधिपत्र)|arrest\s+warrant')) return arrestType;
+    if (starts(r'अभियुक्त\s*(?:का\s*)?(?:सम्मन|समन)|(?:सम्मन|समन)\s*अभियुक्त|accused\s+summons')) return accusedSummonsType;
+    if (starts(r'वादी\s*नोटिस|नोटिस\s*वादी')) return plaintiffNoticeType;
+    if (starts(r'तलवाना\s*नोटिस')) return processFeeType;
+    if (starts(r'मृत्यु\s*आख्या|मृत्यु\s*रिपोर्ट')) return deathReportType;
+    return null;
+  }
+
   /// Recognise only explicit headings, not a mention in a party's address
   /// or a narrative. Generic release wording never invents an order.
   static String? musannaSubjectType(String text) {
@@ -340,13 +442,47 @@ class DakRecord {
     'opponent_address',
   ];
 
-  /// Read-only projection used by register cards and tables. Separate roles
-  /// remain available to GD, OCR review, case linking and backup.
-  String get personDetails => [
-    for (final key in personFieldKeys)
-      if (value(key).trim().isNotEmpty)
-        '${category == DakCategory.application1734 && key == 'applicant_name' ? 'प्रार्थी' : fieldLabels[key]}: ${value(key)}',
-  ].join('\n');
+  List<String> get personIdentityKeys =>
+      List.unmodifiable(category.personIdentityLabels(value('subject')).keys);
+
+  String personIdentity(String roleKey) {
+    final subject = value('subject');
+    return DakPersonIdentity.combine(
+      value(roleKey),
+      relative: category.personLegacyOwner('father_name', subject) == roleKey
+          ? value('father_name') : '',
+      address: category.personLegacyOwner('opponent_address', subject) == roleKey
+          ? value('opponent_address')
+          : category.personLegacyOwner('address', subject) == roleKey
+              ? value('address') : '',
+    );
+  }
+
+  String personNamesOnly(String roleKey) =>
+      DakPersonIdentity.namesOnly(value(roleKey));
+
+  /// Read-only role projection. Ambiguous or incompatible legacy details stay
+  /// visible separately rather than being assigned to the wrong person.
+  String get personDetails {
+    final subject = value('subject');
+    final labels = category.personIdentityLabels(subject);
+    final parts = <String>[];
+    for (final key in personFieldKeys) {
+      final owner = category.personLegacyOwner(key, subject);
+      final raw = value(key).trim();
+      if (owner != null && raw.isNotEmpty) {
+        final projected = personIdentity(owner);
+        if (DakPersonIdentity.coversLegacyComponent(projected, raw)) continue;
+      }
+      final current = labels.containsKey(key) ? personIdentity(key) : raw;
+      if (current.isEmpty) continue;
+      final label = category == DakCategory.application1734 && key == 'applicant_name'
+          ? 'प्रार्थी'
+          : labels[key] ?? fieldLabels[key]!;
+      parts.add('$label: $current');
+    }
+    return parts.join('\n');
+  }
 
   String get effectiveDueDate => dueDate.isEmpty ? value('next_date') : dueDate;
 
@@ -417,7 +553,9 @@ class DakRecord {
         jsonEncode(fields).length > maxEncodedFieldsLength ||
         fields.keys.any((key) => !category.storageFieldKeys.contains(key) &&
             !(category == DakCategory.application1734 && retired1734Fields.contains(key))) ||
-        fields.values.any((value) => value.length > 2000)) {
+        fields.values.any((value) => value.length > DakPersonIdentity.maxLength) ||
+        (value('witness_phone').isNotEmpty &&
+            DakPersonIdentity.witnessPhone(value('witness_phone')) == null)) {
       throw const FormatException(
         'डाक फॉर्म की जानकारी अमान्य या बहुत लंबी है।',
       );

@@ -37,20 +37,39 @@ const cnrDomScript = r'''
   const headingTags = /^(H[1-6]|CAPTION|LEGEND)$/;
   const labelTags = /^(DIV|SPAN|P|B|STRONG|CENTER|LABEL|FONT|TD|TH)$/;
   const party = () => active && /^(petitioner and advocate|respondent and advocate)$/.test(active.heading);
+  const numberPrefix = /^[0-9०-९]+\s*[.)]\s*.+/;
+  const counselLabel = /^(?:advocates?|counsel|lawyers?)(?:$|[ :–—-])/i;
+  const partyLines = text => {
+    const names = [];
+    for (const line of text.split(/\n+/).map(clean)) {
+      if (counselLabel.test(line)) break;
+      if (numberPrefix.test(line)) names.push(line);
+    }
+    return names;
+  };
+  const digits = s => s.replace(/[०-९]/g, c => String(c.charCodeAt(0) - 0x0966));
   const valueLabel = s => /^(first hearing date|next hearing date|case stage|court number and judge|decision date|disposal date|nature of disposal|case status)$/.test(key(s));
-  const dateValue = s => /^(?:\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}(?:st|nd|rd|th)? [A-Za-z]+ \d{4})$/i.test(s);
-  const courtValue = s => /^\d+\s*-\s*\S/.test(s);
+  const dateValue = s => /^(?:\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}(?:st|nd|rd|th)? [A-Za-z\u0900-\u097f]+ \d{4})$/i.test(digits(s));
+  const courtValue = s => /^\d+\s*-\s*\S/.test(digits(s));
   const readTable = table => {
     if (table.querySelector('table')) {
       for (const child of table.children) walk(child);
       return;
     }
     if (table.caption && visible(table.caption)) walk(table.caption);
-    const rows = [...table.rows].filter(row => visible(row) &&
+    const shownInTable = row => {
+      for (let element = row; element && element !== table; element = element.parentElement) {
+        if (!visible(element)) return false;
+      }
+      return true;
+    };
+    const rows = [...table.rows].filter(row => shownInTable(row) &&
       row.closest('table') === table).map(row =>
-      [...row.cells].filter(visible).map(cell => ({
-        text: cell.innerText || '', span: cell.rowSpan
+      [...row.cells].map(cell => ({
+        text: visible(cell) ? cell.innerText || '' : '', span: cell.rowSpan
       })));
+    let partyColumn = null;
+    let counselOnly = false;
     for (let i = 0; i < rows.length; i++) {
       const cells = rows[i];
       if (!cells.length) continue;
@@ -67,15 +86,33 @@ const cnrDomScript = r'''
           add(values);
         } else {
           boundary(h);
+          partyColumn = null;
+          counselOnly = false;
         }
         continue;
       }
       if (party()) {
-        // A single cell may contain several numbered people on separate lines.
-        for (const cell of cells) {
-          for (const line of cell.text.split(/\n+/)) {
-            if (/^\d+\s*[.)]\s*.+/.test(clean(line))) add([line]);
+        const role = active.heading.startsWith('petitioner') ? 'petitioner' : 'respondent';
+        const label = new RegExp('^(?:name of (?:the )?)?' + role + 's?(?: name)?$');
+        const partyCols = values.flatMap((text, index) => label.test(key(text)) ? [index] : []);
+        if (partyCols.length === 1) {
+          partyColumn = partyCols[0];
+          counselOnly = false;
+          continue;
+        }
+        if (cells.length === 1 && counselLabel.test(key(values[0]))) {
+          counselOnly = true;
+          continue;
+        }
+        if (counselOnly) continue;
+        if (partyColumn !== null) {
+          if (cells[partyColumn]) {
+            for (const line of partyLines(cells[partyColumn].text)) add([line]);
           }
+        } else {
+          // Without role headings, independently numbered cells are ambiguous.
+          const options = cells.map(cell => partyLines(cell.text)).filter(list => list.length);
+          if (options.length === 1) for (const line of options[0]) add([line]);
         }
         continue;
       }
@@ -139,8 +176,10 @@ const cnrDomScript = r'''
     }
     if (!e.children.length) {
       if (party()) {
-        for (const line of (e.innerText || '').split(/\n+/)) {
-          if (/^\d+\s*[.)]\s*.+/.test(clean(line))) add([line]);
+        // Keep explicit role boundaries for the Dart reader rather than
+        // flattening a numbered counsel list into a respondent list.
+        for (const line of (e.innerText || '').split(/\n+/).map(clean)) {
+          if (numberPrefix.test(line) || counselLabel.test(line)) add([line]);
         }
       }
       return;

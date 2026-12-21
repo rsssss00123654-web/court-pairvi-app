@@ -44,7 +44,7 @@ class OcrAiEvidence {
         _PageEvidence(page == null ? p : 1, texts[p] ?? const [], form, eventKind),
     ];
     return OcrAiEvidence._(pages, draft.engineNotes,
-      UnifiedOcrSession.needsFurtherReview(draft) ||
+      UnifiedOcrSession.needsFurtherReview(draft, forDak: form == PairviAiForm.dak) ||
         pages.any((p) => p.conflicts.isNotEmpty || p.peopleConflict), form);
   }
 
@@ -72,7 +72,7 @@ class OcrAiEvidence {
           if (!active()) throw const OcrScanCancelled();
           if (draft.pageCount != doc.pages) throw const FormatException('page mapping');
           final source = readings(draft);
-          weak |= UnifiedOcrSession.needsFurtherReview(draft);
+          weak |= UnifiedOcrSession.needsFurtherReview(draft, forDak: form == PairviAiForm.dak);
           notes.addAll(draft.engineNotes);
           for (var p = 1; p <= doc.pages; p++) {
             pages.add(_PageEvidence(offset + p, source[p] ?? const [], form, eventKind));

@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
 import '../utils/secure_settings.dart';
+import 'app_access_guard.dart';
 
 /// Local tamper-evident audit log. This is not tamper-proof or externally
 /// anchored: a compromised device may expose both the database and key.
@@ -96,7 +97,8 @@ class AuditTrailService {
         : previousRows.first['digest'] as String;
     final id = previousId + 1;
     final occurredAt = DateTime.now().toUtc().toIso8601String();
-    final detailsJson = jsonEncode(details);
+    final operator = OperatorSettings.instance.operatorLabel;
+    final detailsJson = jsonEncode({...details, if (operator.isNotEmpty) 'operator_label':operator});
     final digest = await calculateDigest(
       key: key,
       id: id,

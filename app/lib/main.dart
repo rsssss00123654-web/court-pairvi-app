@@ -20,6 +20,7 @@ import 'screens/witness_overview_screen.dart';
 import 'screens/pending_summons_screen.dart';
 import 'screens/pairvi_ai_screen.dart';
 import 'services/pairvi_ai.dart';
+import 'services/app_access_guard.dart';
 import 'services/witness_reminder_service.dart';
 import 'services/dak_reminder_service.dart';
 import 'services/attachment_vault_service.dart';
@@ -58,6 +59,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   DiagnosticsService.instance.installGlobalHandlers();
   await AppAppearance.instance.load();
+  unawaited(OperatorSettings.instance.load());
   try {
     await _runStartupRecovery();
   } catch (_) {
@@ -507,7 +509,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     AppActionRegistry.label('settings.open'),
     const SingleChildScrollView(
       padding: EdgeInsets.all(16),
-      child: AppAppearancePicker(),
+      child: Column(children: [AppAppearancePicker(), OperatorControls()]),
     ),
   );
 

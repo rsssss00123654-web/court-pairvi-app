@@ -28,6 +28,9 @@ import '../utils/pdf_ocr_document.dart';
 import 'pairvi_ai_screen.dart';
 import 'case_text_entry_dialog.dart';
 import '../services/case_text_entry.dart';
+import '../services/case_parser_learning.dart';
+import '../utils/smart_parser_core.dart';
+import '../utils/secure_settings.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_context.dart';
 import '../services/cnr_case_import.dart';
@@ -45,7 +48,7 @@ class _AccusedDraft {
   String custody;
   PersonDetails details;
   OcrSourceSelection? ocrSource;
-  _AccusedDraft({String name = '', this.ocrSource, this.custody = 'ज़मानत पर', this.details = const PersonDetails()})
+  _AccusedDraft({String name = '', this.ocrSource, this.custody = '', this.details = const PersonDetails()})
       : nameCtrl = TextEditingController(text: details.combined(name));
 }
 
@@ -86,11 +89,13 @@ class CaseFormReadAccess {
     required this.pendingAttachments,
     required this.lostCamera,
     this.lookupCnr,
+    this.learningStore,
   });
   final Future<CaseFormRelatedData> Function(int) related;
   final Future<List<Map<String, Object?>>> Function() pendingAttachments;
   final Future<LostDataResponse> Function() lostCamera;
   final Future<CnrCaseImport?> Function(String)? lookupCnr;
+  final SecureValueStore? learningStore;
 }
 
 class CaseFormScreen extends StatefulWidget {
@@ -146,18 +151,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   final _remWitCtrl = TextEditingController();
   final _nextActionCtrl = TextEditingController();
 
-  String _courtName = AppConstants.courts.first;
-  String _caseStage = AppConstants.stages.first;
-  String _fileCategory = AppConstants.fileCategories.first;
-  String _summonStatus = AppConstants.caseSummonStatuses.first;
-  String _custodyStatus = AppConstants.custodyOptions.first;
-  String _disposalStatus = AppConstants.disposalOptions.first;
+  String _courtName = '';
+  String _caseStage = '';
+  String _fileCategory = '';
+  String _summonStatus = '';
+  String _custodyStatus = '';
+  String _disposalStatus = '';
   String _priority = 'normal';
   String _priorityReason = '';
   DateTime? _pendingSinceDate;
   DateTime? _nextDate;
   bool _cnrDateEdited = false;
-  bool _cnrRegistrationDateEdited = false;
   bool _cnrCourtEdited = false;
   bool _cnrImporting = false;
 
@@ -173,6 +177,29 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   bool _cancelOcr = false;
   ({int completed, int total})? _ocrProgress;
   final _ocrSources = <String, OcrSourceSelection>{};
+  // Memory only; persisted learning contains generic label mappings only.
+  final _caseLearningSources = <String>[];
+  final _recognizedSources = <String, ({String kind, String value, String evidence, int page})>{};
+  void _markRecognized(String key, String kind, String value, String evidence, int page) {
+    if (OcrFieldAudit.caseColumns.containsKey(key) && value.isNotEmpty) {
+      _recognizedSources[key] = (kind:kind, value:value,
+        evidence:evidence.length > 500 ? evidence.substring(0,500) : evidence, page:page);
+    }
+  }
+  Map<String,Object> _confirmedSources(CaseModel saved) {
+    final data = saved.toMap();
+    return {
+      for (final entry in _recognizedSources.entries)
+        if (data[OcrFieldAudit.caseColumns[entry.key]]?.toString() == entry.value.value
+            && !_ocrSources.containsKey(entry.key))
+          entry.key: {'kind':entry.value.kind,'evidence':entry.value.evidence,'page':entry.value.page},
+    };
+  }
+  void _rememberCaseSource(String source) {
+    if (source.isEmpty || source.length > 30000 || _caseLearningSources.contains(source)) return;
+    if (_caseLearningSources.length >= 20) _caseLearningSources.removeAt(0);
+    _caseLearningSources.add(source);
+  }
   bool _draftRestoreError = false;
   bool _recoveringCameraData = true;
   int? _currentDraftId;
@@ -206,7 +233,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _reExamCtrl.text = c.reExam;
       _remWitCtrl.text = c.remainingWitnesses;
       _nextActionCtrl.text = c.nextAction;
-      if (AppConstants.courts.contains(c.courtName) && c.courtName != 'अन्य (मैन्युअल लिखें)') {
+      if (c.courtName.isEmpty || AppConstants.courts.contains(c.courtName) && c.courtName != 'अन्य (मैन्युअल लिखें)') {
         _courtName = c.courtName;
       } else {
         _courtName = 'अन्य (मैन्युअल लिखें)';
@@ -233,7 +260,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
     // Changes after initial hydration (including OCR/AI and clearing a
     // date) must not be silently undone by a later CNR import.
-    _cogDateCtrl.addListener(() => _cnrRegistrationDateEdited = true);
     _initialDraftSnapshot = jsonEncode(_buildDraftPayload());
     final selection = widget.initialAiSelection;
     if (selection != null && c == null && widget.initialDraft == null) {
@@ -282,8 +308,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     setText(_remWitCtrl, 'remainingWitnesses');
     setText(_nextActionCtrl, 'nextAction');
 
-    final court = value('courtName', AppConstants.courts.first);
-    if (AppConstants.courts.contains(court) &&
+    final court = value('courtName', '');
+    if (court.isEmpty || AppConstants.courts.contains(court) &&
         court != 'अन्य (मैन्युअल लिखें)') {
       _courtName = court;
     } else {
@@ -292,15 +318,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         _customCourtCtrl.text = court;
       }
     }
-    final stage = value('caseStage', AppConstants.stages.first);
+    final stage = value('caseStage', '');
     _caseStage = stage.isEmpty||AppConstants.stages.contains(stage) ? stage : '';
-    final category = value('fileCategory', AppConstants.fileCategories.first);
+    final category = value('fileCategory', '');
     _fileCategory = AppConstants.fileCategories.contains(category) ? category : '';
-    final summon = value('summonStatus', AppConstants.caseSummonStatuses.first);
+    final summon = value('summonStatus', '');
     _summonStatus = summon.isEmpty||AppConstants.caseSummonStatuses.contains(summon) ? summon : '';
-    final custody = value('custodyStatus', AppConstants.custodyOptions.first);
+    final custody = value('custodyStatus', '');
     _custodyStatus = custody.isEmpty||AppConstants.custodyOptions.contains(custody) ? custody : '';
-    final disposal = value('disposalStatus', AppConstants.disposalOptions.first);
+    final disposal = value('disposalStatus', '');
     _disposalStatus = disposal.isEmpty||AppConstants.disposalOptions.contains(disposal) ? disposal : '';
     final priority = value('priority', 'normal');
     _priority = CaseModel.priorityLabels.containsKey(priority) ? priority : 'normal';
@@ -323,7 +349,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       for (final raw in rawAccused) {
         if (raw is! Map) continue;
         final row = Map<String, dynamic>.from(raw);
-        final rawCustody = (row['custody'] ?? AppConstants.custodyOptions.first).toString();
+        final rawCustody = (row['custody'] ?? '').toString();
         _accusedDrafts.add(_AccusedDraft(
           name: (row['name'] ?? '').toString(),
           details: PersonDetails.fromMap(row),
@@ -786,6 +812,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   bool _ocrCanApply(OcrCandidate c) {
     if (OcrFieldAudit.legalDocumentFields.contains(c.key)) return true;
+    if (c.key == 'crime_no') return CaseFormParser.crime(c.value)?.serial == c.value;
+    if (c.key == 'case_no' || c.key == 'year' || c.key == 'cnr') {
+      return CaseParserLearning.normalize(c.key,c.value) == c.value;
+    }
     if (c.key == 'court') return widget.existingCase == null && c.value.length <= 120 && c.value != 'अन्य (मैन्युअल लिखें)';
     if (c.key == 'stage') return AppConstants.stages.contains(c.value);
     if (c.key == 'file_category') return AppConstants.fileCategories.contains(c.value);
@@ -896,7 +926,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     setState(() => _scanning = true);
     try {
       final result = await showDialog<CaseTextResult>(context: context,
-        builder: (_) => const CaseTextEntryDialog());
+        builder: (_) => CaseTextEntryDialog(learningStore: widget.readAccess?.learningStore));
       if (!mounted || result == null || !result.canFill) return;
       final original = result.proposal;
       // Existing remarks are not overwritten; append explicit new lines.
@@ -910,7 +940,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           else v,
       ];
       await _applyPairviAi(PairviAiSelection(original, PairviAiCase(fields,original.people),
-        cloud:false), fromText:true, recognitionWarnings:result.warnings);
+        cloud:false), fromText:true, recognitionWarnings:result.warnings, learningSource:result.sourceText);
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
@@ -991,7 +1021,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       for (final key in ['case_no', 'crime_no', 'year']) {
         final old = _ocrTextFields[key]!.text.trim();
         final incoming = data.fields[key];
-        if (old.isNotEmpty && incoming != null && old != incoming) {
+        final same = incoming == null || old == incoming ||
+            (key != 'year' && SmartParserCore.canonicalNumber(old) != null &&
+              SmartParserCore.canonicalNumber(old) == SmartParserCore.canonicalNumber(incoming));
+        if (old.isNotEmpty && incoming != null && !same) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('मुकदमा/FIR की पहचान अलग है। पहले सही केस और पहचान जाँचें।')));
           return;
@@ -1027,12 +1060,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               existingOrRestored: widget.existingCase != null || widget.initialDraft != null,
               manuallyEdited: _cnrDateEdited)) selected.add(key);
         } else if (key == 'registration_date') {
-          if (old.isEmpty && CnrCaseImport.selectDateByDefault(
-              current: null,
-              existingOrRestored: widget.existingCase != null || widget.initialDraft != null,
-              manuallyEdited: _cnrRegistrationDateEdited)) {
-            selected.add(key);
-          }
+          // Registration is not proof of cognizance. Keep this optional
+          // mapping unchecked even for a new record with an empty date.
+          continue;
         } else if (old.isEmpty ||
             (key == 'court' && old == AppConstants.courts.first &&
              widget.existingCase == null && widget.initialDraft == null &&
@@ -1060,9 +1090,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               const Text('केवल चुनी जानकारी आएगी। पहले से भरी तारीख बदलने के लिए स्वयं चुनें।'),
               if (data.missingFields.isNotEmpty)
                 Text('कुछ जानकारी स्पष्ट नहीं मिली: ${data.missingFields.map((key) => labels[key] ?? key).join(', ')}। पुरानी जानकारी सुरक्षित रहेगी।'),
-              Text(data.source == 'DOM' ? 'स्रोत: वेबसाइट की टेबल' : 'स्रोत: वेबसाइट का दिखाई देने वाला टेक्स्ट'),
+              Text(switch (data.source) {
+                'DOM' => 'स्रोत: वेबसाइट की टेबल',
+                'DOM+TEXT' => 'स्रोत: वेबसाइट की टेबल और उसी केस का दिखाई देने वाला टेक्स्ट',
+                _ => 'स्रोत: वेबसाइट का दिखाई देने वाला टेक्स्ट',
+              }),
               if (fields.containsKey('registration_date'))
-                const Text('eCourts की Registration Date (पंजीकरण दिनांक) और वास्तविक संज्ञान दिनांक अलग हो सकते हैं। संज्ञान दिनांक में भरने से पहले न्यायालय के रिकॉर्ड से मिलाएँ। गलत होने पर इस विकल्प का चयन हटाएँ।'),
+                const Text('eCourts की Registration Date (पंजीकरण दिनांक) और वास्तविक संज्ञान दिनांक अलग हो सकते हैं। संज्ञान दिनांक में भरने से पहले न्यायालय के रिकॉर्ड से मिलाएँ। सिर्फ दोनों तारीखें एक होने की पुष्टि पर यह विकल्प चुनें।'),
               if (data.stage.isNotEmpty) Text('eCourts अवस्था (संदर्भ): ${data.stage}'),
               if (widget.existingCase != null && data.fields['court'] != null)
                 Text('eCourts न्यायालय: ${data.fields['court']}। बदलाव के लिए स्थानांतरण दर्ज करें।'),
@@ -1101,7 +1135,16 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       setState(() {
         for (final key in selected) {
           final value = fields[key]!;
-          _ocrSources.remove(key == 'registration_date' ? 'cognizance_date' : key);
+          final auditKey = key == 'registration_date' ? 'cognizance_date' : key;
+          _ocrSources.remove(auditKey);
+          _markRecognized(auditKey, 'ecourts', value, '${data.source}: ${labels[key]}', 0);
+          // Only the expressly selected source fields can teach the parser;
+          // registration date is never used as a cognizance training label.
+          const learningLabels = {'cnr':'cnr number','case_no':'case number',
+            'crime_no':'fir number','year':'अपराध वर्ष','next_date':'next hearing date','sections':'sections'};
+          if (learningLabels.containsKey(key)) {
+            _rememberCaseSource('${learningLabels[key]}: $value');
+          }
           if (key == 'registration_date') {
             _cogDateCtrl.text = value;
           } else if (key == 'next_date') {
@@ -1141,18 +1184,26 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   }
 
   Future<void> _applyPairviAi(PairviAiSelection selection, {bool fromText = false,
-    List<String> recognitionWarnings = const []}) async {
+    List<String> recognitionWarnings = const [], String learningSource = ''}) async {
     if (!mounted || _saving) return;
+    final originalCase = CaseFormParser.proposal(selection.original);
+    final selectedCase = CaseFormParser.proposal(selection.selected);
+    if (originalCase == null || selectedCase == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('अपराध संख्या और वर्ष का मेल नहीं है; मूल दस्तावेज़ से जाँचें।')));
+      return;
+    }
     final existing = widget.existingCase;
     const identity = ['case_no','crime_no','year','cnr','thana'];
     final current = {for (final key in identity) key: _aiCurrent(key)};
-    if (selection.original.conflictsWith(current)) {
+    if (originalCase.conflictsWith(current)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('AI प्रस्ताव और खुले केस की पहचान अलग है। इसे नए केस में खोलें।')));
       return;
     }
-    final fields = selection.selected.fields.where((v) {
-      if (PairviAiRegistry.normalize(v.key, v.value) != v.value) return false;
+    final fields = selectedCase.fields.where((v) {
+      if (!(fromText && v.key == 'remarks' && v.value.trim().isNotEmpty) &&
+          PairviAiRegistry.normalize(v.key, v.value) != v.value) return false;
       if (existing != null && identity.contains(v.key) && _aiCurrent(v.key).trim().isNotEmpty) return false;
       if (v.key == 'court' && existing != null) return false;
       if (v.key == 'disposal_status' && existing != null && existing.disposalStatus != 'लंबित') return false;
@@ -1178,12 +1229,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       for (final w in _witnessDrafts)
         if (w.nameCtrl.text.trim().isNotEmpty) 'witness|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(w.nameCtrl.text)))}',
     };
-    final people = selection.selected.people.where((person) =>
+    final people = selectedCase.people.where((person) =>
         (person.kind == 'accused' || person.kind == 'witness') &&
         (!fromText || existingNames.add('${person.kind}|${_ocrNameKey(person.name.value)}')) &&
         identities.add('${person.kind}|${_ocrNameKey(personIdentity(person))}')).toList();
     if (fields.isEmpty && people.isEmpty) {
-      if (selection.selected.fields.isNotEmpty || selection.selected.people.isNotEmpty) {
+      if (selectedCase.fields.isNotEmpty || selectedCase.people.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('कोई सुरक्षित नया फ़ील्ड नहीं मिला। समान पहचान या संरक्षित फ़ील्ड स्वयं जाँचें।')));
       }
       return;
@@ -1193,13 +1244,23 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('केवल चुनी हुई जानकारी फॉर्म में आएगी। यह अभी डेटाबेस में सुरक्षित नहीं होगी। पुराने और नए मान मिलाएँ।'),
-          for (final warning in recognitionWarnings) Text(warning),
+          if (fromText)
+            Text('${fields.length} फ़ील्ड · ${people.where((p) => p.kind == 'accused').length} अभियुक्त · '
+              '${people.where((p) => p.kind == 'witness').length} साक्षी',
+              key: const ValueKey('case.text.review.summary')),
+          for (final warning in recognitionWarnings) Text(warning,
+            style: fromText ? TextStyle(color: Theme.of(ctx).colorScheme.error) : null),
           if (existing != null) const Text('खुले मुकदमे से दस्तावेज का संबंध स्वयं सत्यापित करें।'),
           for (final v in fields) ListTile(dense: true,
             title: Text(PairviAiRegistry.fields[v.key] ?? v.key),
-            subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}')),
-          for (final person in people) Text('${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}'),
-          if (fields.length != selection.selected.fields.length || people.length != selection.selected.people.length)
+            subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}\n${v.page > 0 ? "पृष्ठ ${v.page}: " : "स्रोत: "}${v.evidence}')),
+          for (final person in people)
+            Text([
+              '${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}',
+              if (fromText && person.value('phone').isNotEmpty) 'मोबाइल: ${person.value('phone')}',
+              if (fromText && person.value('role').isNotEmpty) 'भूमिका: ${person.value('role')}',
+            ].join('\n')),
+          if (fields.length != selectedCase.fields.length || people.length != selectedCase.people.length)
             Text(fromText ? 'संरक्षित फ़ील्ड, समान नाम या अमान्य मान छोड़े गए हैं। समान नाम वाले अलग व्यक्ति को स्वयं जाँचकर जोड़ें।' : 'संरक्षित फ़ील्ड / समान पूरी पहचान / अमान्य मान छोड़े गए हैं।'),
         ])),
       actions: [
@@ -1208,8 +1269,14 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       ],
     ));
     if (!mounted || approved != true || _saving) return;
+    if (fromText) _rememberCaseSource(learningSource);
+    else {
+      for (final field in fields) { _rememberCaseSource(field.evidence); }
+    }
     setState(() {
       for (final v in fields) {
+        _ocrSources.remove(v.key);
+        _markRecognized(v.key, fromText ? 'text' : 'ai', v.value, v.evidence, v.page);
         final ctrl = _ocrTextFields[v.key];
         if (ctrl != null) { ctrl.text = v.value; continue; }
         switch (v.key) {
@@ -1279,19 +1346,72 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
     }
     if (!mounted) return;
-    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+    String? retryText;
+    var reading = false;
+    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
+      builder:(ctx,refresh)=>AlertDialog(
       title: Text('स्रोत पृष्ठ ${candidate.page}'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         if (!cropped) const Text('पूरा पृष्ठ देखें और नीचे लिखी पंक्ति मिलाएँ।'),
         InteractiveViewer(child: Image.memory(bytes)),
         SelectableText(candidate.rawLine),
+        if (retryText != null) ...[
+          const Text('स्थानीय पुनः पहचान (केवल तुलना, अपने आप कोई कॉलम नहीं बदलेगा)'),
+          SelectableText(retryText!),
+        ],
         if (continuation != null) ...[
           Text('जारी स्रोत पृष्ठ ${candidate.continuedPage}'),
           InteractiveViewer(child: Image.memory(continuation.bytes)),
         ],
       ])),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('बंद करें'))],
-    ));
+      actions: [
+        TextButton(onPressed:reading ? null : () async {
+          refresh(()=>reading=true);
+          try {
+            // Only the displayed local crop; no cloud call and no automatic fill.
+            final chosen = cropped ? bytes : await reviewOcrPhoto(ctx,bytes);
+            if (chosen == null || !ctx.mounted) return;
+            final recognized = await LocalOcrService.recognize(chosen);
+            if (ctx.mounted) refresh(()=>retryText=recognized.rawText.trim().isEmpty ? 'पाठ नहीं मिला।' : recognized.rawText);
+          } catch (_) {
+            if (ctx.mounted) refresh(()=>retryText='स्थानीय पुनः पहचान नहीं हुई। अधिक साफ हिस्सा चुनें।');
+          } finally {
+            if(ctx.mounted) refresh(()=>reading=false);
+          }
+        },child:Text(reading ? 'पहचान जारी…' : 'इस हिस्से को दोबारा पढ़ें')),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('बंद करें')),
+      ],
+    )));
+  }
+
+  Future<OcrDraft?> _chooseCasePages(OcrDraft result) async {
+    final selected = <int>{};
+    final pages = await showDialog<Set<int>>(context:context,
+      builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
+        title:const Text('अलग मुकदमों के पृष्ठ मिले'),
+        content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const Text('केवल एक मुकदमे के संबंधित पृष्ठ चुनें। बाकी पृष्ठ इस फॉर्म में नहीं आएँगे।'),
+          for(var page=1;page<=result.pageCount;page++)
+            CheckboxListTile(title:Text('पृष्ठ ${result.sourcePageNumbers.isEmpty ? page : result.sourcePageNumbers[page-1]}'),
+              subtitle:Text(result.candidates.where((c)=>c.page==page &&
+                const {'cnr','case_no','crime_no','year'}.contains(c.key)).map((c)=>c.value).toSet().join(' • ')),
+              value:selected.contains(page),onChanged:(v)=>refresh(() {
+                if(v==true){selected.add(page);}else{selected.remove(page);}
+              })),
+        ])),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('रद्द')),
+          FilledButton(onPressed:selected.isEmpty || selected.length==result.pageCount ? null : ()=>Navigator.pop(ctx,selected),
+            child:const Text('चुने पृष्ठ जाँचें')),
+        ],
+      )));
+    if(pages==null) return null;
+    final draft=result.selectPages(pages);
+    if(CaseFormParser.multipleCases(draft.candidates)) {
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('चुने पृष्ठों में अभी भी अलग मुकदमे हैं।')));
+      return null;
+    }
+    return draft;
   }
 
   Future<void> _runOcrJob(Future<OcrDraft?> Function() scan) async {
@@ -1303,9 +1423,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     });
     var retry = false;
     try {
-      final result = await scan();
-      if (!mounted || result == null || _cancelOcr) return;
+      final scanned = await scan();
+      if (!mounted || scanned == null || _cancelOcr) return;
+      var result = scanned;
       if (_ocrProgress != null) setState(() => _ocrProgress = null);
+      if (CaseFormParser.multipleCases(result.candidates)) {
+        final picked = await _chooseCasePages(result);
+        if (!mounted || picked == null || _cancelOcr) return;
+        result = picked;
+      }
       final mode = UnifiedOcrMode.parse(result.recognitionMode);
       if (mode.usesCloud &&
           (mode.allEngines || UnifiedOcrSession.needsFurtherReview(result))) {
@@ -1322,7 +1448,19 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       final selected = <int>{};
       var rawTextCopied = false;
-      final candidates = result.candidates.toList();
+      final learnedLabels = await CaseParserLearning.read();
+      if (!mounted || _cancelOcr) return;
+      final sourceReadings = OcrAiEvidence.readings(result);
+      final candidates = CaseFormParser.ocrFields([
+        ...result.candidates,
+        ...CaseParserLearning.supplements(sourceReadings, result.candidates, learnedLabels),
+      ]);
+      if (CaseFormParser.multipleCases(candidates)) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content:Text('अलग मुकदमे के पृष्ठ मिले। पृष्ठ अलग करके पहचानें।')));
+        return;
+      }
+      final originalCandidates = candidates.toList();
       final manual = <int>{};
       final editedRows = <int>{};
       final personDocuments = {
@@ -1363,8 +1501,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               !repeatedNames.contains(nameKey(candidates[i])))
             i,
       };
-      selected.addAll(result.suggestedScalarSelections(
-        canFill: (c) => _ocrCanApply(c) && !OcrFieldAudit.legalDocumentFields.contains(c.key),
+      selected.addAll(OcrDraft(candidates,result.rawText).suggestedScalarSelections(
+        canFill: (c) => c.sourceType != 'explicit_label_fallback' && _ocrCanApply(c) && !OcrFieldAudit.legalDocumentFields.contains(c.key),
         isEmpty: (c) => _ocrCurrent(c).trim().isEmpty,
       ));
       selected.addAll(safeBulk);
@@ -1452,6 +1590,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             if (itemIndex == 0) return Column(children: [
           const Text('स्पष्ट खाली फ़ील्ड और नए व्यक्ति पहले से चुने हैं। मूल दस्तावेज़ से मिलाएँ। पहले से भरी जानकारी स्वतः नहीं बदलेगी। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
+          if (const ['case_no','crime_no','year','sections','court','next_date']
+              .any((key)=>!candidates.any((c)=>c.key==key)))
+            Text('छूटे कॉलम: ${const ['case_no','crime_no','year','sections','court','next_date']
+                .where((key)=>!candidates.any((c)=>c.key==key)).map((key)=>PrintedOcrParser.labels[key] ?? key).join(', ')}। '
+                'इनके लिए संबंधित हिस्से का साफ फोटो लेकर दोबारा पहचानें।'),
           for (final note in result.engineNotes.take(40)) Text(note),
           if (candidates.isEmpty) ...[
             const SizedBox(height: 8),
@@ -1499,7 +1642,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               final index = itemIndex - 1;
               final c = candidates[index];
               final current = _ocrCurrent(c);
-              final conflict = !c.isPerson && result.hasConflict(c.key);
+              final conflict = !c.isPerson && candidates.where((v) => v.key == c.key).map((v) => v.value).toSet().length > 1;
               final allowed = _ocrCanApply(c);
               final preview = result.previews[c.page];
               return Column(mainAxisSize: MainAxisSize.min, children: [CheckboxListTile(
@@ -1564,7 +1707,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       setState(() {
         for (var i = 0; i < candidates.length; i++) {
           if (selected.contains(i) && _ocrCanApply(candidates[i])) {
-            _applyOcrCandidate(candidates[i], result, confirmedAt, manual: manual.contains(i), original: editedRows.contains(i) ? result.candidates[i] : null);
+            _applyOcrCandidate(candidates[i], result, confirmedAt, manual: manual.contains(i), original: editedRows.contains(i) && i < originalCandidates.length ? originalCandidates[i] : null);
+            if (!manual.contains(i) && !candidates[i].isPerson) {
+              _rememberCaseSource(originalCandidates[i].rawLine);
+            }
           }
         }
       });
@@ -2026,7 +2172,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             .any((field)=>field.text.trim().isEmpty)) ||
         (partial&&!CaseRegisterTools.validPartialIdentity(
           thana:_thanaCtrl.text,crimeNo:_crimeCtrl.text,
-          year:int.tryParse(_yearCtrl.text.trim()),cnr:_cnrCtrl.text))) {
+          year:int.tryParse(SmartParserCore.digits(_yearCtrl.text.trim())),cnr:_cnrCtrl.text))) {
       _showSection(_identityTitle, _identitySectionKey);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('मुकदमे की जानकारी के जरूरी फ़ील्ड भरें।')),
@@ -2047,7 +2193,21 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       return;
     }
     if (_saving || _formKey.currentState?.validate() != true) return;
-    final year = int.tryParse(_yearCtrl.text.trim());
+    final year = int.tryParse(SmartParserCore.digits(_yearCtrl.text.trim()));
+    final crime = CaseFormParser.crime(_crimeCtrl.text);
+    final docketRaw = _mukadmaCtrl.text.trim();
+    final caseNo = SmartParserCore.caseNumber(docketRaw) ??
+        (widget.existingCase?.mukadmaNo == docketRaw ? docketRaw : null);
+    final cnr = SmartParserCore.cnr(_cnrCtrl.text);
+    if ((_crimeCtrl.text.trim().isNotEmpty && (crime == null ||
+          (_crimeCtrl.text.contains('/') && (crime.year == null || crime.year != year?.toString())))) ||
+        (_mukadmaCtrl.text.trim().isNotEmpty && caseNo == null) ||
+        (_cnrCtrl.text.trim().isNotEmpty && cnr == null)) {
+      _showSection(_identityTitle, _identitySectionKey);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('मुकदमा संख्या, अपराध संख्या/वर्ष और CNR मूल दस्तावेज़ से जाँचें।')));
+      return;
+    }
     if ((!partial||_yearCtrl.text.trim().isNotEmpty)&&!CaseRegisterTools.validYear(year)) {
       _showSection(_identityTitle, _identitySectionKey);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('वैध अपराध वर्ष लिखें; अज्ञात हो तो ड्राफ्ट में रखें।')));
@@ -2065,8 +2225,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final model = CaseModel(
       id: widget.existingCase?.id,
       thana: _thanaCtrl.text.trim(),
-      mukadmaNo: _mukadmaCtrl.text.trim(),
-      crimeNo: _crimeCtrl.text.trim(),
+      mukadmaNo: caseNo ?? '',
+      crimeNo: crime?.serial ?? '',
       year: year??0,
       sections: _sectionsCtrl.text.trim(),
       parties: partiesText,
@@ -2090,7 +2250,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       reExam: _reExamCtrl.text.trim(),
       remainingWitnesses: _remWitCtrl.text.trim(),
       nextAction: _nextActionCtrl.text.trim(),
-      cnrNo: _cnrCtrl.text.trim().toUpperCase(),
+      cnrNo: cnr ?? '',
       pairviDoneDate: widget.existingCase?.pairviDoneDate ?? '',
       suchnaTag: widget.existingCase?.suchnaTag ?? '',
       remarks: _remarksCtrl.text.trim(),
@@ -2133,7 +2293,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       await DatabaseHelper.instance.saveCaseWithRelatedData(
         item: model,
+        expectedCase: widget.existingCase,
         ocrAudit: ocrAudit,
+        recognizedSources: _confirmedSources(model),
         ocrCorrectionReason: correctionReason,
         sourceDraftId: _currentDraftId,
         accused: validAccused.map((a) => AccusedItem(
@@ -2152,6 +2314,17 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         attachments: pendingAttachments,
       );
       _pendingAttachments.clear();
+      // Learning runs only after the transaction succeeds and cannot turn a
+      // committed record into a failed save if local storage is unavailable.
+      try {
+        await CaseParserLearning.remember(_caseLearningSources, {
+          'case_no': model.mukadmaNo, 'crime_no': model.crimeNo,
+          'year': model.year.toString(), 'cnr': model.cnrNo,
+          'sections': model.sections, 'next_date': model.nextDate,
+          'chargesheet_date': model.chargesheetDate,
+          'cognizance_date': model.cognizanceDate, 'charge_date': model.chargeFrameDate,
+        }).timeout(const Duration(seconds:3));
+      } catch (_) { /* Best effort, never roll back saved data. */ }
       if (!mounted) return;
       Navigator.pop(context, _currentDraftId == null ? true : 'activated');
     } catch (e) {
@@ -2473,7 +2646,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 ),
                 const SizedBox(height: 12),
                 _field(_mukadmaCtrl, widget.existingCase==null?'मुकदमा संख्या *':'मुकदमा संख्या', required: widget.existingCase==null),
-                _field(_crimeCtrl, widget.existingCase==null?'अपराध संख्या (FIR) *':'अपराध संख्या (FIR)', required: widget.existingCase==null),
+                _field(_crimeCtrl, widget.existingCase==null?'अपराध संख्या (FIR) *':'अपराध संख्या (FIR)', required: widget.existingCase==null, keyboard: TextInputType.number),
                 _field(_yearCtrl, widget.existingCase==null?'अपराध वर्ष *':'अपराध वर्ष', required: widget.existingCase==null, keyboard: TextInputType.number),
                 _field(_thanaCtrl, 'थाना'),
                 _field(_sectionsCtrl, widget.existingCase==null?'अधिनियम और धाराएँ *':'अधिनियम और धाराएँ', required: widget.existingCase==null),
@@ -2919,7 +3092,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           value: val,
           options: [for(final value in items) AppChoiceOption(value: value,
             label: AppFieldRegistry.optionLabel(id.split('.').last, value)),
-            if(val.isEmpty&&!items.contains('')) const AppChoiceOption(value:'',label:'अज्ञात / दर्ज नहीं')],
+            if(!items.contains('')) const AppChoiceOption(value:'',label:'अज्ञात / दर्ज नहीं')],
           onChanged: enabled && !_saving && !_scanning ? (v) { if (v != null) onChanged(v); } : null,
         ),
       );

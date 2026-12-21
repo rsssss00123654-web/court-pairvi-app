@@ -15,6 +15,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
   DakLearning _rules = DakLearning.empty;
   late DakCategory _category;
   final _label = TextEditingController();
+  final _heading = TextEditingController();
   String? _field;
   bool _busy = true;
   @override
@@ -32,7 +33,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
     }
   }
   @override
-  void dispose() { _label.dispose(); super.dispose(); }
+  void dispose() { _label.dispose(); _heading.dispose(); super.dispose(); }
 
   Future<void> _run(Future<void> Function() operation) async {
     if (_busy) return;
@@ -60,13 +61,29 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
     await _replace(next);
     if (mounted) _label.clear();
   });
+  Future<void> _addHeading() => _run(() async {
+    final heading = _heading.text.trim();
+    final builtIn = DakOcrParser.categoriesIn(heading);
+    if (builtIn.isNotEmpty) {
+      throw const FormatException('यह शीर्षक पहले से पहचाना जाता है; मूल नियम नहीं बदलेंगे।');
+    }
+    _rules.addHeading(heading, _category);
+    if (!await confirmDakAction(context, title: 'सामान्य डाक शीर्षक याद रखें?',
+      message: 'इस छपे हुए शीर्षक की सटीक पहचान चुनी श्रेणी में होगी। अन्य श्रेणी से विरोध होने पर ऐप समीक्षा मांगेगा।',
+      action: 'याद रखें')) return;
+    // Reload to avoid overwriting changes from a different learning screen.
+    final latest = await DakLearning.load(requireAvailable: true);
+    await _replace(latest.addHeading(heading, _category));
+    if (mounted) _heading.clear();
+  });
+
   @override
   Widget build(BuildContext context) {
     final fields = _category.storageFieldKeys.where(DakLearning.allowedFields.contains).toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('OCR के सीखे लेबल')),
+      appBar: AppBar(title: const Text('OCR के सीखे नियम')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('केवल सामान्य छपे हुए कॉलम-शीर्षक याद रखें। नियम श्रेणी तक सीमित हैं और अगली स्थानीय पहचान में लागू होंगे।'),
+        const Text('स्वतः सीखना हमेशा सक्रिय है। सही जानकारी जाँचकर डाक सुरक्षित करें; सुरक्षित सामान्य नियम अगली ऑफलाइन पहचान में अपने आप लागू होंगे। यहाँ नियम देख, जोड़ या हटा सकते हैं।'),
         if (_busy) const LinearProgressIndicator(),
         DropdownButtonFormField<DakCategory>(
           value: _category, isExpanded: true,
@@ -87,7 +104,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
           onChanged: _busy ? null : (v) => setState(() => _field = v)),
         FilledButton(onPressed: _busy ? null : _add, child: const Text('लेबल याद रखें')),
         const Divider(),
-        for (final entry in _rules.forCategory(_category).entries)
+        for (final entry in _rules.forTypedCategory(_category).entries)
           ListTile(title: Text(entry.key), subtitle: Text(DakRecord.fieldLabels[entry.value]!),
             trailing: IconButton(tooltip: 'नियम हटाएँ', icon: const Icon(Icons.delete_outline),
               onPressed: _busy ? null : () => _run(() => _replace(_rules.remove(_category, entry.key))))),
@@ -99,6 +116,19 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
               trailing: IconButton(tooltip: 'न्यायालय नियम हटाएँ', icon: const Icon(Icons.delete_outline),
                 onPressed: _busy ? null : () => _run(() => _replace(_rules.removeCourt(_category, entry.key))))),
         ],
+        const Divider(),
+        const Text('दस्तावेज़ शीर्षक की पहचान'),
+        const Text('नया सामान्य छपा शीर्षक चुनकर ऊपर की श्रेणी से जोड़ें। केवल सटीक शीर्षक याद रखा जाएगा।'),
+        TextField(controller: _heading, enabled: !_busy, maxLength: 80,
+          decoration: const InputDecoration(labelText: 'सामान्य दस्तावेज़ शीर्षक')),
+        FilledButton(onPressed: _busy ? null : _addHeading, child: const Text('शीर्षक याद रखें')),
+        for (final entry in _rules.headingRules.entries.where((e) => e.value == _category.name))
+          ListTile(title: Text(entry.key), subtitle: Text(_category.label),
+            trailing: IconButton(tooltip: 'शीर्षक नियम हटाएँ', icon: const Icon(Icons.delete_outline),
+              onPressed: _busy ? null : () => _run(() async {
+                final latest = await DakLearning.load(requireAvailable: true);
+                await _replace(latest.removeHeading(entry.key));
+              }))),
         Wrap(spacing: 8, children: [
           OutlinedButton(onPressed: _busy ? null : () => _run(() async {
             await _rules.backup();
