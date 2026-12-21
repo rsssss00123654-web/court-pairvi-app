@@ -686,13 +686,21 @@ class DakIntakeService {
       final allowed = category.fieldsForSubject(subject).toSet()
         ..removeWhere((key) => category != DakCategory.other && !category.ocrFieldKeys.contains(key));
       final fields = <String,String>{}, evidence = <String,String>{};
+      final roles = category.personIdentityLabels(subject);
+      final aiIdentityReview = <String,String>{};
       for (final field in allowed) {
         final a = original.fields[field], b = remote.fields[field];
-        final localIdentityContainsBareAiName = a != null && b != null &&
-            category.personIdentityLabels(subject).containsKey(field) &&
-            DakPersonIdentity.isBareNameOf(b, a);
-        if (a != null && b != null && !localIdentityContainsBareAiName &&
-            PairviAiCase.compact(a) != PairviAiCase.compact(b)) conflicts.add(field);
+        if (a != null && b != null && PairviAiCase.compact(a) != PairviAiCase.compact(b)) {
+          final isIdentity = roles.containsKey(field);
+          if (isIdentity && DakPersonIdentity.isBareNameOf(b, a)) {
+            // Keep fully grounded local details.
+          } else if (isIdentity && DakPersonIdentity.isBareNameOf(a, b) &&
+              (remote.evidence[field]?.trim().isNotEmpty ?? false)) {
+            aiIdentityReview[field] = b;
+          } else {
+            conflicts.add(field);
+          }
+        }
         if (conflicts.contains(field)) continue;
         final value = a ?? b;
         final quote = a == null ? remote.evidence[field] : original.evidence[field];
@@ -700,21 +708,39 @@ class DakIntakeService {
         fields[field] = value;
         evidence[field] = quote;
       }
-      if (fields.containsKey('witness_phone') &&
-          ((fields['recipient_name'] ?? '').isEmpty ||
-              fields['recipient_name']!.contains('\n'))) {
-        fields.remove('witness_phone');
-        evidence.remove('witness_phone');
+      for (final field in fields.keys.toList()) {
+        final owner = field == 'witness_phone' ? 'recipient_name' :
+            category.personLegacyOwner(field, subject);
+        final identity = fields[owner];
+        final fromLocal = original.fields.containsKey(field);
+        final sourceOwner = (fromLocal ? original : remote).fields[owner];
+        final orphan = owner != null &&
+            (conflicts.contains(owner) ||
+              (field == 'witness_phone' && (identity == null || identity.contains('\n'))) ||
+              (!fromLocal && (aiIdentityReview.containsKey(owner) || identity == null)) ||
+              (identity != null && (sourceOwner == null ||
+                (sourceOwner != identity && !DakPersonIdentity.isBareNameOf(sourceOwner, identity)))));
+        final unscopedConflict = owner == null &&
+            const {'father_name', 'address', 'opponent_address'}.contains(field) &&
+            roles.keys.any(conflicts.contains);
+        if (!orphan && !unscopedConflict) continue;
+        fields.remove(field);
+        evidence.remove(field);
+        if (conflicts.contains(owner) || unscopedConflict) conflicts.add(field);
       }
       final unmapped = Map<String,String>.of(original.unmappedFields)
         ..removeWhere((field, value) => conflicts.contains(field) || fields.containsKey(field));
       result.add(original.copyWith(category: category, fields: fields, evidence: evidence,
         originalText: original.originalText.trim().isEmpty ? remote.originalText : original.originalText,
         unmappedFields: unmapped, conflictedFields: conflicts,
-        warnings: <String>{...original.warnings, ...remote.warnings,
+        warnings: <String>{
+          for (final entry in aiIdentityReview.entries)
+            if (!conflicts.contains(entry.key) && fields.containsKey(entry.key))
+              'AI सुझाव, स्वतः नहीं भरा (${roles[entry.key]}): ${entry.value}। मूल से जाँचें।',
           if (conflicts.isNotEmpty)
             'स्थानीय OCR और AI में विरोधी मान खाली रखे गए: ' +
               conflicts.map((key) => DakRecord.fieldLabels[key] ?? key).join(', '),
+          ...original.warnings, ...remote.warnings,
         }.take(100).toList()));
     }
     return List.unmodifiable(result);

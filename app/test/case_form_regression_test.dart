@@ -104,7 +104,7 @@ void main() {
     expect(field('witness.1.name'),findsNothing);
   });
 
-  testWidgets('CNR registration date fills the existing cognizance field only after review', (tester) async {
+  testWidgets('CNR registration requires explicit opt-in even for new cognizance field', (tester) async {
     const cnr = 'UPXX010012342026';
     final imported = CnrCaseImport.parse('''
 Case Details
@@ -127,13 +127,17 @@ Next Hearing Date	15-12-2026
     final registration = find.widgetWithText(CheckboxListTile,
       'Registration Date → न्यायालय संज्ञान दिनांक');
     await tap(tester, field('cnr_import'));
-    expect(tester.widget<CheckboxListTile>(registration).value, isTrue);
+    expect(tester.widget<CheckboxListTile>(registration).value, isFalse);
     await tester.tap(find.text('रद्द'));
     await tester.pumpAndSettle();
     await tap(tester, section(more));
     expect(field('cognizance_date.clear'), findsNothing);
     await tap(tester, section(more));
     await tap(tester, field('cnr_import'));
+    await tester.ensureVisible(registration);
+    await tester.tap(registration);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(registration).value, isTrue);
     await tester.tap(find.text('फॉर्म में भरें'));
     await tester.pumpAndSettle();
     await tap(tester, section(more));
@@ -153,11 +157,11 @@ Next Hearing Date	15-12-2026
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('CNR review does not preselect a saved cognizance date', (tester) async {
+  testWidgets('CNR review does not preselect saved cognizance or manually held hearing dates', (tester) async {
     const cnr = 'UPXX010012342026';
     const item = CaseModel(id: 7, mukadmaNo: '123/2025', crimeNo: '25',
       year: 2025, sections: 'IPC 323', parties: 'Synthetic', courtName: 'CJM',
-      caseStage: 'हाज़िरी', nextDate: '', fileCategory: 'General',
+      caseStage: 'हाज़िरी', nextDate: '2026-12-20', fileCategory: 'General',
       cnrNo: cnr, cognizanceDate: '2025-04-10');
     final imported = CnrCaseImport.parse('''
 Case Details
@@ -172,6 +176,8 @@ Next Hearing Date	15-12-2026
     final registration = find.widgetWithText(CheckboxListTile,
       'Registration Date → न्यायालय संज्ञान दिनांक');
     expect(tester.widget<CheckboxListTile>(registration).value, isFalse);
+    final hearing = find.widgetWithText(CheckboxListTile, 'तारीख पेशी');
+    expect(tester.widget<CheckboxListTile>(hearing).value, isFalse);
     await tester.tap(find.text('रद्द'));
     await tester.pumpAndSettle();
     await tap(tester, section(more));

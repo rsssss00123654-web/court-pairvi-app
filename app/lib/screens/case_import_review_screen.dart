@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'case_import_mapping_screen.dart';
 import '../models/person_details.dart';
 import '../utils/case_identity.dart';
+import '../utils/legal_alias_parser.dart';
 
 import '../models/case_model.dart';
 import '../services/case_import_merge.dart';
@@ -66,35 +67,54 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
   }
 
   Future<ImportedCasePerson?> _editPerson(ImportedCasePerson p) async {
+    final storedPno=LegalAliasParser.pno(p.name);
     final c=<String,TextEditingController>{
-      'name':TextEditingController(text:p.name),
+      'name':TextEditingController(text:storedPno==null?p.name:LegalAliasParser.withoutPno(p.name)),
+      'pno':TextEditingController(text:storedPno??''),
       'phone':TextEditingController(text:p.phone),
       'role':TextEditingController(text:p.role),
       for(final e in p.details.toMap().entries)e.key:TextEditingController(text:e.value),
     };
-    final result=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+    var approvePno=p.approvePnoEnrichment;
+    final result=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(
+      builder:(dialog,refresh)=>AlertDialog(
       title:Text(p.witness?'गवाह की जानकारी सुधारें':'अभियुक्त की जानकारी सुधारें'),
       content:SizedBox(width:double.maxFinite,child:SingleChildScrollView(child:Column(children:[
         for(final e in c.entries)
           if(p.witness||!const {'phone','role'}.contains(e.key))
             Padding(padding:const EdgeInsets.only(bottom:8),child:TextField(controller:e.value,
-              keyboardType:e.key=='phone'?TextInputType.phone:TextInputType.text,
-              decoration:InputDecoration(labelText:PersonDetails.labels[e.key]??const {'name':'नाम','role':'पद / भूमिका','phone':'मोबाइल'}[e.key]))),
+              onChanged:e.key=='name'||e.key=='pno'?(_)=>refresh(()=>approvePno=false):null,
+              keyboardType:e.key=='phone'?TextInputType.phone:e.key=='pno'?TextInputType.number:TextInputType.text,
+              decoration:InputDecoration(labelText:PersonDetails.labels[e.key]??const
+                {'name':'नाम','pno':'PNO','role':'पद / भूमिका','phone':'मोबाइल'}[e.key]))),
+        CheckboxListTile(
+          key:const ValueKey('case-import-approve-pno'),
+          value:approvePno,
+          title:const Text('पुराने मेल खाते व्यक्ति में यह सत्यापित PNO जोड़ें'),
+          subtitle:const Text('नाम और पहचान की पुष्टि होने पर ही। पुराना मोबाइल नहीं बदलेगा।'),
+          onChanged:ImportedCasePerson.normalizedPno(c['pno']!.text)==null
+            ?null:(value)=>refresh(()=>approvePno=value==true),
+        ),
       ]))),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('रद्द')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('ठीक'))],
-    ));
+    )));
     final values={for(final e in c.entries)e.key:e.value.text.trim()};
     for(final controller in c.values)controller.dispose();
     if(result!=true)return null;
-    final name=values['name']!, phone=values['phone']!;
-    if(name.isEmpty||name.length>120||(phone.isNotEmpty&&!RegExp(r'^\d{10}$').hasMatch(phone))){
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('नाम या मोबाइल नंबर अमान्य है।')));
+    final rawName=values['name']!, rawPhone=values['phone']!, rawPno=values['pno']!;
+    final phone=ImportedCasePerson.normalizedPhone(rawPhone);
+    final pno=ImportedCasePerson.normalizedPno(rawPno);
+    final name=LegalAliasParser.withPno(rawName,pno);
+    if(rawName.isEmpty||LegalAliasParser.pno(rawName)!=null||name.length>120||
+        (rawPhone.isNotEmpty&&phone==null)||(rawPno.isNotEmpty&&pno==null)){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('नाम, PNO या मोबाइल नंबर अमान्य है।')));
       return null;
     }
     return ImportedCasePerson(witness:p.witness,name:name,details:PersonDetails.fromMap(values),
-      phone:phone,role:values['role']!,examStatus:p.examStatus,testimonyDate:p.testimonyDate,
-      summonStatus:p.summonStatus,custodyStatus:p.custodyStatus,linkedToCaseDate:p.linkedToCaseDate);
+      phone:phone??'',role:values['role']!,examStatus:p.examStatus,testimonyDate:p.testimonyDate,
+      summonStatus:p.summonStatus,custodyStatus:p.custodyStatus,linkedToCaseDate:p.linkedToCaseDate)
+      .withPnoReview(approvePno);
   }
   Future<void> _edit(int index) async {
     final row = _rows[index];
@@ -227,12 +247,26 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
     }
     for(final c in ctrls.values)c.dispose();
   }
+  Map<int,List<String>> _selectedHearingConflicts(){
+    if(!_fields.contains('next_date'))return const {};
+    final indexes=_selected.toList(growable:false);
+    return {for(final e in CaseImportMerge.batchHearingConflicts(
+        indexes.map((i)=>(item:_rows[i].item,sourceTable:_rows[i].sourceTable))).entries)
+      indexes[e.key]:e.value};
+  }
+
   void _finish(){
+    final hearingConflicts=_selectedHearingConflicts();
+    if(!_drafts&&hearingConflicts.isNotEmpty){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content:Text('अलग पेशी तारीखें हैं। तारीख सही करें, एक पंक्ति चुनें या ड्राफ्ट में रखें।')));
+      return;
+    }
     final result=<CaseImportRow>[];
     for(final i in _selected){
       final r=_rows[i];
       final fields=<String>{...r.sourceFields};
-      final draft=!CaseImportMerge.validSourceIdentity(r.item);
+      final draft=!CaseImportMerge.validSourceIdentity(r.item)||hearingConflicts.containsKey(i);
       if(draft&&!_drafts)continue;
       fields.retainAll({..._fields,..._identity,'remarks'});
       if(!_remarks)fields.remove('remarks');
@@ -259,7 +293,9 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
     Navigator.pop(context,result);
   }
   @override
-  Widget build(BuildContext context)=>Scaffold(
+  Widget build(BuildContext context){
+    final hearingConflicts=_selectedHearingConflicts();
+    return Scaffold(
     appBar:AppBar(title:const Text('Import की समीक्षा')),
     body:ListView.builder(
       itemCount:1+_preview.issues.length+_rows.length,
@@ -267,6 +303,15 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         if(i==0)return Column(children:[
           ListTile(title:Text('${_rows.length} मुकदमे · ${_preview.issues.length} समस्याएँ'),
             subtitle:const Text('संदिग्ध मुकदमा दोबारा नहीं जोड़ा जाएगा। सही पुराना रिकॉर्ड चुनें; अनसुलझी पहचान ड्राफ्ट में रहेगी या छोड़ी जाएगी। भरे हुए पुराने मान बिना अनुमति नहीं बदलेंगे।')),
+          if(hearingConflicts.isNotEmpty)
+            ListTile(
+              key:const ValueKey('case-import-batch-hearing-conflicts'),
+              leading:const Icon(Icons.warning_amber_outlined),
+              title:Text('${hearingConflicts.length} पंक्तियों में एक मुकदमे की अलग पेशी तारीखें'),
+              subtitle:Text(_drafts
+                ?'सही तारीख की पुष्टि तक ये पंक्तियाँ केवल ड्राफ्ट में सुरक्षित होंगी।'
+                :'आयात से पहले तारीख सही करें या टकराने वाली पंक्ति का चयन हटाएँ।'),
+            ),
           if(_preview.sourceSheets.isNotEmpty)
             ListTile(leading:const Icon(Icons.table_chart_outlined),title:const Text('कॉलम पहचान बदलें'),
               subtitle:const Text('नई पहचान लगाने पर पिछली Preview editing रीसेट होगी।'),
@@ -292,14 +337,16 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
         final matches=CaseImportMerge.candidates(c,widget.existing);
         final decision=CaseImportMerge.resolve(c,matches,targetId:r.targetCaseId,approvedSeparate:r.approvedSeparate);
         final incomplete=!CaseImportMerge.validSourceIdentity(c);
-        final label=incomplete?'अधूरा — ड्राफ्ट':
+        final dates=hearingConflicts[index];
+        final label=dates!=null?'पेशी तारीख टकराव: ${dates.join(" / ")}':
+          incomplete?'अधूरा — ड्राफ्ट':
           decision.issue!=null?'संदिग्ध समान मुकदमा — नया रिकॉर्ड रोका गया':
           decision.existing!=null?'मौजूदा मुकदमा #${decision.existing!.id} — अपडेट / अपरिवर्तित':
           matches.isNotEmpty?'अलग मुकदमा — पुष्टि की गई':'नया मुकदमा';
         return ExpansionTile(
           leading:Checkbox(value:_selected.contains(index),onChanged:!_drafts&&!CaseImportMerge.validSourceIdentity(c)?null:(v)=>setState(()=>v==true?_selected.add(index):_selected.remove(index))),
           title:Text('${c.thana} · ${c.crimeNo}/${c.year}'),
-          subtitle:Text('${r.location} · $label\n${c.mukadmaNo} · ${c.nextDate}', style: decision.issue!=null
+          subtitle:Text('${r.location} · $label\n${c.mukadmaNo} · ${c.nextDate}', style: decision.issue!=null || dates!=null
              ? TextStyle(color:Theme.of(context).colorScheme.error) : null),
           children:[
             ListTile(title:Text('${c.courtName} · ${c.sections}'),subtitle:Text(c.parties)),
@@ -313,4 +360,5 @@ class _CaseImportReviewScreenState extends State<CaseImportReviewScreen> {
     bottomNavigationBar:SafeArea(child:Padding(padding:const EdgeInsets.all(12),
       child:FilledButton(onPressed:_selected.isEmpty?null:_finish,child:Text('${_selected.length} रिकॉर्ड सुरक्षित करें')))),
   );
+  }
 }

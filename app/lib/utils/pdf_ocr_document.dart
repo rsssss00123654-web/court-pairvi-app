@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:crypto/crypto.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'printed_ocr_parser.dart';
@@ -102,7 +103,11 @@ class PdfOcrDocument {
         texts.add(text);
         onProgress?.call(texts.length, pages.length);
       }
-      final draft = PrintedOcrParser.parsePages(texts);
+      // Embedded-text fallback and raster OCR must carry the same physical
+      // file identity; filenames and neighbouring pages alone don't prove it.
+      final source = (await sha256.bind(file.openRead()).first).toString();
+      final draft = PrintedOcrParser.parsePages(texts)
+          .withSourceDocuments(List.filled(pages.length, source));
       return selected == null ? draft : draft.withSourcePageNumbers(selected);
     } finally {
       await document.dispose();

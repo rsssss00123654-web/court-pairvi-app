@@ -236,8 +236,18 @@ class DakOcrParser {
     )) {
       result.add(DakCategory.highCourt);
     }
+    // An ADR mention in someone's address (or in the body citing another
+    // court) is not a second letter. Recognize headings and explicit court/
+    // subject labels, including a labelled field in comma-separated input.
+    const adrName = r'(?:मध्यस्थता[ \t]*(?:केन्द्र|केंद्र)|(?:मीडिएशन|मेडिएशन|मिडिएशन)[ \t]*(?:सेन्टर|सेंटर|केन्द्र|केंद्र)|mediation[ \t]+(?:centre|center)|ADR|ए[0.]?[ \t]*डी[0.]?[ \t]*आर[0.]?)';
     if (matches(
-      r'(?:मध्यस्थता\s*(?:केन्द्र|केंद्र)|(?:मीडिएशन|मेडिएशन|मिडिएशन)\s*(?:सेन्टर|सेंटर|केन्द्र|केंद्र)|mediation\s+(?:centre|center)|\bADR\b|ए[0.]\s*डी[0.]?\s*आर)',
+      r'^[ \t]*(?:(?:जिला|जनपद|न्यायालय|district)[ \t]+)?' +
+          adrName +
+          r'(?:[ \t]+(?:(?:के[ \t]+)?नोटिस|notice|भवन))?(?:[ \t]*\([^\n)]*\))?[ \t]*[:：.]?[ \t]*(?:$|[,;।])',
+    ) || matches(
+      r'(?:^|[,;])[ \t]*(?:(?:माननीय[ \t]+)?न्यायालय(?:[ \t]+का[ \t]+नाम)?|कोर्ट|court(?:[ \t]+name)?|विषय|subject)[ \t]*[:：\-]?[ \t]*' +
+          adrName +
+          r'(?=[ \t,;।(:：\-]|$)',
     )) {
       result.add(DakCategory.mediation);
     }
@@ -1511,16 +1521,58 @@ class DakOcrParser {
     }
     final fields = <String, String>{}, evidence = <String, String>{};
     if (chosen != null && !requiresDocumentSplit) {
+      final subject = values['subject']?.keys.singleOrNull ?? '';
+      final roles = chosen.personIdentityLabels(subject);
       for (final entry in values.entries) {
-        if (entry.value.length == 1 && !conflictedFields.contains(entry.key)) {
-          fields[entry.key] = entry.value.keys.single;
-          evidence[entry.key] = entry.value.values.single;
+        String? selected;
+        if (!conflictedFields.contains(entry.key)) {
+          selected = entry.value.keys.singleOrNull;
+          if (selected == null && roles.containsKey(entry.key)) {
+            // A complete reading may win over its own bare name on this
+            // same page. Keep that verbatim reading and never build a
+            // composite from incompatible or independently partial values.
+            selected = entry.value.keys.where((complete) =>
+              entry.value.keys.every((other) => other == complete ||
+                DakPersonIdentity.isBareNameOf(other, complete)),
+            ).singleOrNull;
+          }
+        }
+        if (selected != null) {
+          fields[entry.key] = selected;
+          evidence[entry.key] = entry.value[selected]!;
         } else {
           conflictedFields.add(entry.key);
           warnings.add(
             '${DakRecord.fieldLabels[entry.key]} के OCR पाठ अलग हैं; फ़ील्ड खाली रखी गई।',
           );
         }
+      }
+      // Compare identity before accepting dependent legacy fields, even
+      // when the address or phone happened to be identical in two readings.
+      for (final field in fields.keys.toList()) {
+        final owner = field == 'witness_phone' ? 'recipient_name' :
+            chosen.personLegacyOwner(field, subject);
+        final stableOwner = fields[owner];
+        final orphan = owner != null &&
+            (conflictedFields.contains(owner) ||
+              (stableOwner == null && (parsed.length > 1 || field == 'witness_phone')) ||
+              (stableOwner != null &&
+                ((field == 'witness_phone' && stableOwner.contains('\n')) ||
+                  !parsed.any((reading) {
+                    final observed = reading.fields[owner];
+                    return reading.fields[field] == fields[field] &&
+                      (observed == stableOwner ||
+                        (observed != null &&
+                          DakPersonIdentity.isBareNameOf(observed, stableOwner)));
+                  }))));
+        final unscopedConflict = owner == null &&
+            const {'father_name', 'address', 'opponent_address'}.contains(field) &&
+            roles.keys.any(conflictedFields.contains);
+        if (!orphan && !unscopedConflict) continue;
+        fields.remove(field);
+        evidence.remove(field);
+        conflictedFields.add(field);
+        warnings.add('${DakRecord.fieldLabels[field]} की पहचान स्पष्ट नहीं है; मूल से जाँचें।');
       }
     }
     if (chosen == DakCategory.other || chosen == DakCategory.vehicleRelease) {

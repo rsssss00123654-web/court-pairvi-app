@@ -58,9 +58,18 @@ class CaseTextEntry {
   };
   static final _labels = _aliases.keys.toList()..sort((a,b) => b.length.compareTo(a.length));
   static final _labelPattern = _labels.map(RegExp.escape).join('|');
+  // The Case form has no guarantor slot. Still recognize an explicitly
+  // labelled role as a boundary so its facts cannot reach a previous person.
+  static const _unsupportedRolePattern =
+      r'(?:जमानतदार(?:ों|गण)?|प्रतिभू(?:गण)?|surety|sureties|guarantors?)(?=\s|[:：–—-]|$)';
+  static final _unsupportedRole = RegExp(
+    r'^(?:[0-9०-९]+[.)]\s*)?' + _unsupportedRolePattern,
+    caseSensitive: false,
+  );
   static final _boundary = RegExp(
     r'[,;，；]\s*(?=(?:' + _labelPattern +
-      r')(?=\s|[:：]|$)|(?:सरकार|राज्य|state(?: government)?)\s+(?:बनाम|vs\.?)\s+)',
+      r')(?=\s|[:：]|$)|(?:[0-9०-९]+[.)]\s*)?' + _unsupportedRolePattern +
+      r'|(?:सरकार|राज्य|state(?: government)?)\s+(?:बनाम|vs\.?)\s+)',
     caseSensitive: false);
   static final _labelled = RegExp(
     r'^(' + _labelPattern + r')(?:\s*[:：]\s*|\s+)(.+)$', caseSensitive: false);
@@ -100,10 +109,18 @@ class CaseTextEntry {
     final courtBases = <String>{}, courtNumbers = <String>{};
     final caseDistricts = <String>{}, times = <String>{}, locations = <String>{};
     final remarkLines = <String>{};
+    final unsupportedPersonLines = <String>{};
     _PersonText? person;
     String? personKind;
     bool personScope = false;
     bool personTable = false;
+    bool unsupportedPerson = false;
+
+    const relations = {'father':'पिता','son':'पुत्र','daughter':'पुत्री',
+      'husband':'पति','wife':'पत्नी','mother':'माता'};
+    const personFields = {
+      'residence','person_police_station','person_district','phone','role','pno',
+    };
 
     void add(String key, String raw, String source) {
       if (_missing(raw)) return;
@@ -128,6 +145,7 @@ class CaseTextEntry {
     }
 
     void beginPerson(String kind, String raw, String source) {
+      unsupportedPerson = false;
       personScope = true;
       personKind = kind;
       person = null;
@@ -154,11 +172,30 @@ class CaseTextEntry {
       }
     }
 
-    void newCaseScope() { person = null; personKind = null; personScope = false; personTable = false; }
+    void newCaseScope() {
+      person = null;
+      personKind = null;
+      personScope = false;
+      personTable = false;
+      unsupportedPerson = false;
+    }
+
+    void beginUnsupportedPerson(String source) {
+      newCaseScope();
+      unsupportedPerson = true;
+      unsupportedPersonLines.add(source.trim());
+      warnings.add('जमानतदार/प्रतिभू का विवरण व्यक्ति फ़ील्ड में नहीं भरा गया; मूल पाठ की समीक्षा करें।');
+    }
 
     void consume(String key, String raw, String source) {
       final value = _clean(raw);
       if (_missing(value)) return;
+      if (unsupportedPerson &&
+          (key == 'name' || key == 'station' || key == 'district' ||
+            relations.containsKey(key) || personFields.contains(key))) {
+        unsupportedPersonLines.add(source.trim());
+        return;
+      }
       if (key == 'name') {
         if (personKind == null) {
           warnings.add('नाम का व्यक्ति प्रकार स्पष्ट नहीं; स्वयं जाँचें।');
@@ -191,8 +228,6 @@ class CaseTextEntry {
         }
         return;
       }
-      const relations = {'father':'पिता','son':'पुत्र','daughter':'पुत्री',
-        'husband':'पति','wife':'पत्नी','mother':'माता'};
       if (relations.containsKey(key)) {
         if (person != null) {
           person!.add('relationship',relations[key]!,source);
@@ -202,7 +237,7 @@ class CaseTextEntry {
         }
         return;
       }
-      if (const {'residence','person_police_station','person_district','phone','role','pno'}.contains(key)) {
+      if (personFields.contains(key)) {
         if (person == null) {
           warnings.add('व्यक्ति का विवरण बिना स्पष्ट नाम के छोड़ा गया।');
           return;
@@ -273,6 +308,7 @@ class CaseTextEntry {
       if (line.isEmpty) continue;
       final heading = RegExp(r'^(साक्षी|गवाह|अभियुक्त)\s*(?:का|के)?\s*विवरण\s*[:：]?$').firstMatch(line);
       if (heading != null) {
+        newCaseScope();
         person = null; personScope = true; personTable = true;
         personKind = heading[1] == 'अभियुक्त' ? 'accused' : 'witness';
         continue;
@@ -281,6 +317,10 @@ class CaseTextEntry {
         final cells = line.split('|').map(_clean).toList();
         if (cells.isNotEmpty && cells.first.isEmpty) cells.removeAt(0);
         if (cells.isNotEmpty && cells.last.isEmpty) cells.removeLast();
+        if (cells.isNotEmpty && _unsupportedRole.hasMatch(cells.first)) {
+          beginUnsupportedPerson(cells.where((cell) => cell.isNotEmpty).join(': '));
+          continue;
+        }
         if (cells.length == 2) {
           final label = cells.first.toLowerCase().replaceFirst(RegExp(r'[:：]$'),'').trim();
           final key = _aliases[SmartParserCore.label(label)] ?? CaseParserLearning.field(label,learned);
@@ -294,7 +334,8 @@ class CaseTextEntry {
           } else if (label.isNotEmpty && !_missing(cells.last) &&
               !RegExp(r'^[-: ]+$').hasMatch(label) &&
               !const {'विवरण','फ़ील्ड','फील्ड','प्राप्त जानकारी','field','label'}.contains(label)) {
-            remarkLines.add('$label: ${cells.last}');
+            (unsupportedPerson ? unsupportedPersonLines : remarkLines)
+                .add('$label: ${cells.last}');
           }
         }
         continue;
@@ -302,6 +343,10 @@ class CaseTextEntry {
       for (final rawPart in line.split(_boundary)) {
         final part = _clean(rawPart);
         if (part.isEmpty) continue;
+        if (_unsupportedRole.hasMatch(part)) {
+          beginUnsupportedPerson(part);
+          continue;
+        }
         if (RegExp(r'^साक्षी\s*(?:सम्मन|समन)\s*$',caseSensitive:false).hasMatch(part)) {
           newCaseScope(); continue;
         }
@@ -325,7 +370,9 @@ class CaseTextEntry {
             final key = _aliases[SmartParserCore.label(pair.label)] ??
                 CaseParserLearning.field(pair.label,learned);
             if (key != null) consume(key,pair.value,part);
-            else remarkLines.add(part);
+            else (unsupportedPerson ? unsupportedPersonLines : remarkLines).add(part);
+          } else if (unsupportedPerson) {
+            unsupportedPersonLines.add(part);
           }
         }
       }
@@ -355,6 +402,15 @@ class CaseTextEntry {
     }
     if (times.length == 1) remarkLines.add('पेशी का समय: ' + times.single);
     if (times.length > 1) warnings.add('अलग पेशी समय मिले; स्वयं जाँचें।');
+    // Keep unsupported facts clearly labelled for review; they alone must
+    // not create an otherwise empty case draft. The full original stays in
+    // sourceText, even when no additional comment can be proposed.
+    if (unsupportedPersonLines.isNotEmpty &&
+        (fields.keys.any((key) => !clashes.contains(key)) ||
+            people.any((item) => !item.conflict))) {
+      remarkLines.add('जमानतदार/प्रतिभू (स्वयं जाँचें):\n' +
+          unsupportedPersonLines.join('\n'));
+    }
     if (remarkLines.isNotEmpty) {
       final remarks = remarkLines.join('\n');
       fields['remarks'] = PairviAiValue('remarks',remarks,remarks,0);

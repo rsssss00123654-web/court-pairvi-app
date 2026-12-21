@@ -2415,8 +2415,19 @@ class DatabaseHelper {
             entityType:'case_draft',entityId:'$id',details:{'source':source});
           drafts++;
       }
-      for (final row in rows) {
+      final activeIndexes=[for(var i=0;i<rows.length;i++) if(!rows[i].saveAsDraft)i];
+      final batchConflicts=CaseImportMerge.batchHearingConflicts(
+        activeIndexes.map((i)=>(item:rows[i].item,sourceTable:rows[i].sourceTable)));
+      final blockedHearings={for(final e in batchConflicts.entries) activeIndexes[e.key]:e.value};
+      for (var rowIndex=0;rowIndex<rows.length;rowIndex++) {
+        final row=rows[rowIndex];
         final item = row.item;
+        final dates=blockedHearings[rowIndex];
+        if(dates!=null){
+          issues.add('${row.location}: इसी आयात में अलग पेशी तारीखें (${dates.join(" / ")}) हैं; सक्रिय रिकॉर्ड नहीं बना।');
+          if(row.retainUnresolved)await preserveDraft(row);
+          continue;
+        }
         final invalidFields=CaseImportMerge.validateFields(item.toMap());
         if(invalidFields.isNotEmpty){
           issues.add('${row.location}: अमान्य मान: ${invalidFields.join(", ")}');
@@ -2489,6 +2500,8 @@ class DatabaseHelper {
           }
         }
 
+        final duplicatePnos=CaseImportMerge.conflictingPersonPnos(row.people);
+        var pnoConflictDraftSaved=false;
         for (final sourcePerson in row.people) {
           // A user-selected case-date conflict must not attach a witness to the wrong date.
           final current=existing.firstWhere((c)=>c.id==caseId);
@@ -2500,6 +2513,16 @@ class DatabaseHelper {
           final all=personCache[cacheKey]??=List<Map<String,Object?>>.of(
             await txn.query(table,where:'case_id = ?',whereArgs:[caseId]));
           final possible=all.where((p)=>CaseImportMerge.possiblePerson(p,person)).toList();
+          final pno=CaseImportMerge.personPno(person);
+          if((pno!=null&&duplicatePnos.contains((witness:person.witness,pno:pno)))||
+              possible.any((p)=>CaseImportMerge.pnoNameConflict(p,person))){
+            issues.add('${row.location}: एक PNO के साथ अलग नाम मिले; व्यक्ति जोड़ा या बदला नहीं गया।');
+            if(row.retainUnresolved&&!pnoConflictDraftSaved){
+              await preserveDraft(row);
+              pnoConflictDraftSaved=true;
+            }
+            continue;
+          }
           final strong=possible.where((p)=>CaseImportMerge.strongPerson(p,person)).toList();
           final same=strong.isNotEmpty?strong:possible;
           if (same.length > 1 ||

@@ -162,7 +162,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   DateTime? _pendingSinceDate;
   DateTime? _nextDate;
   bool _cnrDateEdited = false;
-  bool _cnrRegistrationDateEdited = false;
   bool _cnrCourtEdited = false;
   bool _cnrImporting = false;
 
@@ -261,7 +260,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     }
     // Changes after initial hydration (including OCR/AI and clearing a
     // date) must not be silently undone by a later CNR import.
-    _cogDateCtrl.addListener(() => _cnrRegistrationDateEdited = true);
     _initialDraftSnapshot = jsonEncode(_buildDraftPayload());
     final selection = widget.initialAiSelection;
     if (selection != null && c == null && widget.initialDraft == null) {
@@ -1062,12 +1060,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               existingOrRestored: widget.existingCase != null || widget.initialDraft != null,
               manuallyEdited: _cnrDateEdited)) selected.add(key);
         } else if (key == 'registration_date') {
-          if (old.isEmpty && CnrCaseImport.selectDateByDefault(
-              current: null,
-              existingOrRestored: widget.existingCase != null || widget.initialDraft != null,
-              manuallyEdited: _cnrRegistrationDateEdited)) {
-            selected.add(key);
-          }
+          // Registration is not proof of cognizance. Keep this optional
+          // mapping unchecked even for a new record with an empty date.
+          continue;
         } else if (old.isEmpty ||
             (key == 'court' && old == AppConstants.courts.first &&
              widget.existingCase == null && widget.initialDraft == null &&
@@ -1095,9 +1090,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
               const Text('केवल चुनी जानकारी आएगी। पहले से भरी तारीख बदलने के लिए स्वयं चुनें।'),
               if (data.missingFields.isNotEmpty)
                 Text('कुछ जानकारी स्पष्ट नहीं मिली: ${data.missingFields.map((key) => labels[key] ?? key).join(', ')}। पुरानी जानकारी सुरक्षित रहेगी।'),
-              Text(data.source == 'DOM' ? 'स्रोत: वेबसाइट की टेबल' : 'स्रोत: वेबसाइट का दिखाई देने वाला टेक्स्ट'),
+              Text(switch (data.source) {
+                'DOM' => 'स्रोत: वेबसाइट की टेबल',
+                'DOM+TEXT' => 'स्रोत: वेबसाइट की टेबल और उसी केस का दिखाई देने वाला टेक्स्ट',
+                _ => 'स्रोत: वेबसाइट का दिखाई देने वाला टेक्स्ट',
+              }),
               if (fields.containsKey('registration_date'))
-                const Text('eCourts की Registration Date (पंजीकरण दिनांक) और वास्तविक संज्ञान दिनांक अलग हो सकते हैं। संज्ञान दिनांक में भरने से पहले न्यायालय के रिकॉर्ड से मिलाएँ। गलत होने पर इस विकल्प का चयन हटाएँ।'),
+                const Text('eCourts की Registration Date (पंजीकरण दिनांक) और वास्तविक संज्ञान दिनांक अलग हो सकते हैं। संज्ञान दिनांक में भरने से पहले न्यायालय के रिकॉर्ड से मिलाएँ। सिर्फ दोनों तारीखें एक होने की पुष्टि पर यह विकल्प चुनें।'),
               if (data.stage.isNotEmpty) Text('eCourts अवस्था (संदर्भ): ${data.stage}'),
               if (widget.existingCase != null && data.fields['court'] != null)
                 Text('eCourts न्यायालय: ${data.fields['court']}। बदलाव के लिए स्थानांतरण दर्ज करें।'),

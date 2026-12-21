@@ -103,4 +103,103 @@ void main() {
       expect(result.proposal.value('thana'),'');
     }
   });
+  test('unsupported guarantor lines do not alter the preceding witness', () {
+    final result = CaseTextEntry.parse('मुकदमा संख्या: 17/2026\n'
+      'साक्षी: नमूना गवाह\nपिता का नाम: नमूना पिता\n'
+      'मोबाइल: 9000000001\nजमानतदार का नाम: अलग व्यक्ति\n'
+      'पिता का नाम: अलग पिता\nपता: अलग गाँव\nमोबाइल: 9000000002\n'
+      'थाना: अलग थाना\nजनपद: अलग जनपद\n'
+      'मुकदमे का थाना: मुकदमा थाना\nतारीख पेशी: 25/12/2026\n'
+      'अभियुक्त: उदाहरण व्यक्ति\nपता: अभियुक्त का निवास');
+    final witness = result.proposal.people.first;
+    final accused = result.proposal.people.last;
+    expect(result.canFill, isTrue);
+    expect(result.proposal.people.map((person) => person.kind), [
+      'witness', 'accused',
+    ]);
+    expect(witness.value('relative_name'), 'नमूना पिता');
+    expect(witness.value('phone'), '9000000001');
+    expect(witness.value('residence'), isEmpty);
+    expect(witness.value('person_police_station'), isEmpty);
+    expect(witness.value('person_district'), isEmpty);
+    expect(accused.name.value, 'उदाहरण व्यक्ति');
+    expect(accused.value('residence'), 'अभियुक्त का निवास');
+    expect(result.proposal.value('thana'), 'मुकदमा थाना');
+    expect(result.proposal.value('next_date'), '2026-12-25');
+    final remarks = result.proposal.value('remarks');
+    for (final detail in ['अलग व्यक्ति', 'अलग पिता', 'अलग गाँव',
+      '9000000002', 'अलग थाना', 'अलग जनपद']) {
+      expect(remarks, contains(detail));
+    }
+    expect(result.warnings, anyElement(contains('जमानतदार/प्रतिभू')));
+  });
+
+  test('inline unsupported role terminates accused scope until next witness', () {
+    final result = CaseTextEntry.parse('मुकदमा संख्या: 17/2026, '
+      'अभियुक्त: पहला व्यक्ति, जमानतदार दूसरा व्यक्ति, '
+      'पिता: अलग पिता, पता: अलग गाँव, PNO: 001234567, '
+      'गवाह: तीसरा व्यक्ति, पिता: गवाह पिता, '
+      'पता: गवाह गाँव, तारीख पेशी: 25/12/2026');
+    final people = result.proposal.people;
+    expect(people.map((person) => person.name.value), [
+      'पहला व्यक्ति', 'तीसरा व्यक्ति',
+    ]);
+    expect(people.first.details, isEmpty);
+    expect(people.last.value('relative_name'), 'गवाह पिता');
+    expect(people.last.value('residence'), 'गवाह गाँव');
+    expect(people.last.value('pno'), isEmpty);
+    expect(result.proposal.value('next_date'), '2026-12-25');
+    final remarks = result.proposal.value('remarks');
+    expect(remarks, contains('जमानतदार दूसरा व्यक्ति'));
+    expect(remarks, contains('PNO: 001234567'));
+  });
+
+  test('blank guarantor table heading clears scope until new supported heading', () {
+    final result = CaseTextEntry.parse('''
+| मुकदमा संख्या | 17/2026 |
+| साक्षी का नाम | उदाहरण गवाह |
+| प्रतिभू का विवरण | |
+| नाम | अलग व्यक्ति |
+| पिता का नाम | अलग पिता |
+| पता | अलग गाँव |
+| मोबाइल नंबर | 9000000002 |
+### अभियुक्त का विवरण
+| नाम | उदाहरण आरोपी |
+| पता | आरोपी गाँव |
+| पहली अज्ञात पंक्ति | छोड़ा गया मान |
+''');
+    final people = result.proposal.people;
+    expect(people.map((person) => person.name.value), [
+      'उदाहरण गवाह', 'उदाहरण आरोपी',
+    ]);
+    expect(people.first.details, isEmpty);
+    expect(people.last.value('residence'), 'आरोपी गाँव');
+    expect(people.last.value('phone'), isEmpty);
+    expect(result.proposal.value('remarks'), contains('प्रतिभू का विवरण'));
+    expect(result.proposal.value('remarks'), contains('अलग पिता'));
+    expect(result.proposal.value('remarks'), contains('9000000002'));
+  });
+
+  test('numbered guarantor heading alone creates no case', () {
+    const input = '१. जमानतदार का विवरण:\nनाम: अलग व्यक्ति\nपता: अलग गाँव';
+    final result = CaseTextEntry.parse(input);
+    expect(result.canFill, isFalse);
+    expect(result.proposal.people, isEmpty);
+    expect(result.sourceText, input);
+    expect(result.warnings, anyElement(contains('जमानतदार/प्रतिभू')));
+  });
+
+  test('English guarantor labels stop subsequent Hindi personal fields', () {
+    final result = CaseTextEntry.parse('मुकदमा संख्या: 17/2026; '
+      'साक्षी: पहला व्यक्ति; surety: Second Person; '
+      'पति का नाम: तीसरा व्यक्ति; मोबाइल नंबर: 9000000002; '
+      'मुकदमे का थाना: मुकदमा थाना');
+    final witness = result.proposal.people.single;
+    expect(witness.name.value, 'पहला व्यक्ति');
+    expect(witness.details, isEmpty);
+    expect(result.proposal.value('thana'), 'मुकदमा थाना');
+    expect(result.proposal.value('remarks'), contains('surety: Second Person'));
+    expect(result.proposal.value('remarks'), contains('पति का नाम: तीसरा व्यक्ति'));
+  });
+
 }

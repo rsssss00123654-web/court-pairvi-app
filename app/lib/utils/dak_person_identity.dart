@@ -139,10 +139,16 @@ class DakPersonIdentity {
     return _key(raw.replaceFirst(_stripRank, ''));
   }
 
-  /// A locally observed complete source can supersede a bare AI name, but
-  /// only when it unambiguously identifies the exact same single person.
+  /// A complete reading can corroborate a bare name only when both refer to
+  /// the exact same, single named person. Neither a second fuller reading
+  /// (including a residence abbreviation) nor a list is a bare name.
   static bool isBareNameOf(String bare, String complete) {
-    if (hasRelative(bare) || hasAddress(bare)) return false;
+    if (hasRelative(bare) ||
+        hasAddress(bare) ||
+        LegalAliasParser.parse(bare) != null ||
+        LegalAliasParser.parse(complete) == null) {
+      return false;
+    }
     final name = _singleName(bare);
     return name != null && name == _singleName(complete);
   }

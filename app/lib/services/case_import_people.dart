@@ -1,37 +1,64 @@
 import '../models/person_details.dart';
 import '../utils/legal_alias_parser.dart';
+import '../utils/smart_parser_core.dart';
 
 /// A reviewable candidate, not evidence of service or testimony.
 class ImportedCasePerson {
   const ImportedCasePerson({
     required this.witness, required this.name,
     this.details = const PersonDetails(), this.phone = '', this.role = '',
-    this.examStatus = '', this.testimonyDate = '', this.summonStatus = '', this.custodyStatus = '', this.linkedToCaseDate = false,
+    this.examStatus = '', this.testimonyDate = '', this.summonStatus = '', this.custodyStatus = '', this.linkedToCaseDate = false, this.approvePnoEnrichment = false,
   });
   final bool witness;
   final String name, phone, role, examStatus, testimonyDate, summonStatus, custodyStatus;
   final PersonDetails details;
   // Preview provenance only; no extra database column.
   final bool linkedToCaseDate;
+  // Explicit UI review, scoped to this person and never stored in the database.
+  final bool approvePnoEnrichment;
+
+  ImportedCasePerson withPnoReview(bool approved) => ImportedCasePerson(
+    witness:witness,name:name,details:details,phone:phone,role:role,
+    examStatus:examStatus,testimonyDate:testimonyDate,summonStatus:summonStatus,
+    custodyStatus:custodyStatus,linkedToCaseDate:linkedToCaseDate,
+    approvePnoEnrichment:approved && LegalAliasParser.pno(name)!=null,
+  );
+
+  static String? normalizedPhone(String raw) {
+    var digits = SmartParserCore.digits(raw.trim())
+        .replaceAll(RegExp(r'[\s()-]'), '');
+    if (digits.startsWith('+91')) digits=digits.substring(3);
+    else if (digits.length==11 && digits.startsWith('0')) digits=digits.substring(1);
+    return RegExp(r'^[0-9]{10}$').hasMatch(digits) ? digits : null;
+  }
+
+  static String? normalizedPno(String raw) {
+    final digits = SmartParserCore.digits(raw.trim()).replaceFirst(
+      RegExp(r'^(?:P\s*\.?\s*N\s*\.?\s*[O0]\.?|पी\s*एन\s*ओ)\s*[:：.\-–]?\s*',
+          caseSensitive:false),'');
+    return RegExp(r'^[0-9]{6,12}$').hasMatch(digits) ? digits : null;
+  }
+
   static String key(String value) => value.toLowerCase().replaceAll(RegExp(r'[\s.,:;।]+'), '');
   String get identityKey => key(name);
   String get reviewText => details.combined(name);
   ImportedCasePerson withTestimonyDate(String date,{bool linked = false}) => ImportedCasePerson(
     witness: witness, name: name, details: details, phone: phone, role: role,
     examStatus: examStatus, testimonyDate: date, summonStatus:summonStatus,custodyStatus:custodyStatus,linkedToCaseDate:linked,
+    approvePnoEnrichment:approvePnoEnrichment,
   );
 
   static List<String>? alignedValues(String source,int count){
     if(count<=0)return null;
     final lines=source.trim().split(RegExp(r'\r?\n')).where((v)=>v.trim().isNotEmpty).toList();
     if(count==1&&lines.length==1){
-      return [lines.single.replaceFirst(RegExp(r'^\s*1[.)]\s*'),'').trim()];
+      return [lines.single.replaceFirst(RegExp(r'^\s*[1१][.)]\s*'),'').trim()];
     }
     if(lines.length!=count)return null;
     final values=<String>[];
     for(var i=0;i<count;i++){
-      final mark=RegExp(r'^\s*(\d+)[.)]\s*(.*)$').firstMatch(lines[i]);
-      if(mark==null||int.tryParse(mark[1]!)!=i+1)return null;
+      final mark=RegExp(r'^\s*([0-9०-९]+)[.)]\s*(.*)$').firstMatch(lines[i]);
+      if(mark==null||int.tryParse(SmartParserCore.digits(mark[1]!))!=i+1)return null;
       values.add(mark[2]!.trim());
     }
     return values;
@@ -39,7 +66,7 @@ class ImportedCasePerson {
 
   ImportedCasePerson withSeparateFields({
     String relationship='',String relativeName='',String residence='',
-    String policeStation='',String district='',String phone='',String role='',
+    String policeStation='',String district='',String phone='',String pno='',String role='',
     String exam='',String summon='',String custody='',String testimonyDate='',
   }){
     String fill(String previous,String raw){
@@ -47,7 +74,14 @@ class ImportedCasePerson {
       final value=raw.trim();
       return const {'','-','—','nil','null','n/a','अज्ञात'}.contains(value.toLowerCase())?'':value;
     }
-    return ImportedCasePerson(witness:witness,name:name,
+    final embeddedPno = LegalAliasParser.pno(name);
+    final suppliedPno = normalizedPno(pno);
+    final pnoConflict = embeddedPno!=null && suppliedPno!=null && embeddedPno!=suppliedPno;
+    final suppliedPhone = normalizedPhone(phone);
+    final phoneConflict = this.phone.isNotEmpty && suppliedPhone!=null && this.phone!=suppliedPhone;
+    return ImportedCasePerson(witness:witness,
+      name:pnoConflict ? LegalAliasParser.withoutPno(name) : embeddedPno!=null
+          ? name : LegalAliasParser.withPno(name,suppliedPno),
       details:PersonDetails(
         relationship:fill(details.relationship,relationship),
         relativeName:fill(details.relativeName,relativeName),
@@ -55,7 +89,7 @@ class ImportedCasePerson {
         policeStation:fill(details.policeStation,policeStation),
         district:fill(details.district,district),
       ),
-      phone:fill(this.phone,RegExp(r'^\d{10}$').hasMatch(phone)?phone:''),
+      phone:phoneConflict ? '' : fill(this.phone,suppliedPhone??''),
       role:fill(this.role,role),
       examStatus:fill(examStatus,const {'परीक्षित','अपरीक्षित','जिरह जारी'}.contains(exam)?exam:''),
       summonStatus:fill(summonStatus,const {'लंबित','समन जारी','तामील','BW जारी','NBW जारी','गवाही पूर्ण'}.contains(summon)?summon:''),
@@ -108,9 +142,18 @@ class ImportedCasePerson {
       if (raw.isEmpty || raw.length > 500 ||
           RegExp(r'^(?:[-—]+|nil|null|n/?a|नहीं|ना|निल|अज्ञात)$', caseSensitive: false).hasMatch(raw) ||
           RegExp(r'फाइल|पत्रावली|नहीं मिल|नही मिल|अज्ञात व्यक्ति|व्यक्ति नाम पता अज्ञात|तहत\s*313|^[0-9०-९]+$|^कुल\s*[0-9०-९]+|^[0-9०-९]+\s*(?:अभियुक्त|गवाह|साक्षी)$').hasMatch(raw)) continue;
-      final phoneMatch = RegExp(r'(?:मो[०0.]?|मोबाइल|mobile|phone)\s*[:.\-]?\s*([0-9]{10})(?!\d)', caseSensitive: false).firstMatch(raw);
-      final phone = phoneMatch?[1] ?? '';
-      if (phoneMatch != null) raw = raw.replaceRange(phoneMatch.start, phoneMatch.end, '').trim();
+      // Strip every explicitly labelled phone span before person/address
+      // parsing. Do not guess a phone from an unlabelled number or from PNO.
+      final labelledPhone = RegExp(
+        r'(?:^|[\s,;])(?:(?:मोबाइल|फोन)(?:\s*(?:नंबर|नम्बर))?|मो[०0.]?|(?:mobile|phone)(?:\s+(?:no\.?|number))?)'
+        r'\s*[:：.\-]?\s*((?:\+[9९][1१][ \t-]*)?(?:[0०](?=[0-9०-९]{10}))?'
+        r'(?:[0-9०-९]{5}[ \t-]?[0-9०-९]{5}|[0-9०-९]+))(?![0-9०-९])',
+        caseSensitive:false,
+      );
+      final phones = labelledPhone.allMatches(raw)
+          .map((match)=>normalizedPhone(match[1]!)).whereType<String>().toSet();
+      final phone = witness && phones.length==1 ? phones.single : '';
+      raw = raw.replaceAll(labelledPhone,' ').trim();
       final exam = witness && RegExp(r'(?:[-–:]\s*)?(?:गवाही पूर्ण|गवाही हो गई|गवाही हुई|गवाही हूई|परीक्षित|परिक्षित)\s*$').hasMatch(raw) &&
           !RegExp(r'अपरीक्षित|अपरिक्षित|नहीं|नही|न हुई').hasMatch(raw) ? 'परीक्षित' : '';
       if (exam.isNotEmpty) raw = raw.replaceFirst(RegExp(r'\s*[-–:]?\s*(गवाही पूर्ण|गवाही हो गई|गवाही हुई|गवाही हूई|परीक्षित|परिक्षित)\s*$'), '').trim();

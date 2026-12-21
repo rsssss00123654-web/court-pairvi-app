@@ -6,6 +6,7 @@ import 'package:excel_plus/excel_plus.dart' as excel;
 import '../models/case_model.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
+import '../utils/legal_alias_parser.dart';
 import '../utils/smart_parser_core.dart';
 import 'case_import_people.dart';
 import 'case_import_document.dart';
@@ -120,7 +121,7 @@ class CaseSpreadsheetImport {
       'न्यायालय का नाम',
       'court name', 'कोर्ट', 'मा0 न्यायालय का नाम',
     ],
-    'case_stage': ['मुकदमे की अवस्था', 'स्थिति', 'मुकदमे की वर्तमान स्थिति', 'अभियोग की स्थिति', 'case stage', 'मा0न्या0 में वर्तमान स्थिति', 'मा0न्या0 में स्थिति', 'अभियोग की वर्तमान स्थिति', 'अभियोग की वर्तमान स्थिति (साक्ष्य/313 तहत /हाजिरी )'],
+    'case_stage': ['मुकदमे की अवस्था', 'वर्तमान स्थिति', 'स्थिति', 'मुकदमे की वर्तमान स्थिति', 'अभियोग की स्थिति', 'case stage', 'मा0न्या0 में वर्तमान स्थिति', 'मा0न्या0 में स्थिति', 'अभियोग की वर्तमान स्थिति', 'अभियोग की वर्तमान स्थिति (साक्ष्य/313 तहत /हाजिरी )'],
     'next_date': [
       'नियत अग्रिम तिथि',
       'अग्रिम तिथि',
@@ -172,6 +173,8 @@ class CaseSpreadsheetImport {
     'witness_residence_source': ['साक्षी का पता', 'गवाह का पता', 'witness address'],
     'witness_station_source': ['साक्षी का थाना', 'गवाह का थाना', 'witness residence police station'],
     'witness_district_source': ['साक्षी का जनपद', 'गवाह का जनपद', 'witness district'],
+    'accused_pno_source': ['अभियुक्त का PNO','अभियुक्त का पीएनओ','accused PNO'],
+    'witness_pno_source': ['साक्षी का PNO','गवाह का PNO','साक्षी का पीएनओ','गवाह का पीएनओ','witness PNO'],
     'witness_phone_source': ['साक्षी का मोबाइल नंबर', 'गवाह का मोबाइल नंबर', 'witness phone'],
     'witness_role_source': ['साक्षी का क्रम / भूमिका', 'गवाह का पद', 'साक्षी का पद', 'witness role'],
     'witness_exam_source': ['साक्षी की परीक्षा की स्थिति', 'गवाह की परीक्षा की स्थिति', 'witness exam status'],
@@ -240,6 +243,8 @@ class CaseSpreadsheetImport {
     'witness_residence_source':'साक्षी का पता',
     'witness_station_source':'साक्षी का थाना',
     'witness_district_source':'साक्षी का जनपद',
+    'accused_pno_source':'अभियुक्त का PNO',
+    'witness_pno_source':'साक्षी का PNO',
     'witness_phone_source':'साक्षी का मोबाइल नंबर',
     'witness_role_source':'साक्षी का क्रम / भूमिका',
     'witness_exam_source':'साक्षी की परीक्षा की स्थिति',
@@ -668,7 +673,10 @@ class CaseSpreadsheetImport {
             data['disposal_status']=status;
           }
         } else {
-          final stageText = extra.where((v)=>v.startsWith('मूल मुकदमे की स्थिति:')).join(' ');
+          // The short stage heading does not designate a disposal field.
+          // Preserve its unknown source wording as a review note instead.
+          final stageText = _header(origins['case_stage']??'')==_header('वर्तमान स्थिति')
+              ? '' : extra.where((v)=>v.startsWith('मूल मुकदमे की स्थिति:')).join(' ');
           if (RegExp(r':\s*(?:विचाराधीन(?:\s*न्यायालय)?|case pending)\s*$',caseSensitive:false).hasMatch(stageText)) {
             data['disposal_status']='लंबित';
           } else if(RegExp(r':\s*case\s+disposed\s*$',caseSensitive:false).hasMatch(stageText)) {
@@ -767,11 +775,26 @@ class CaseSpreadsheetImport {
           for(var p=0;p<indexes.length;p++){
             final pos=indexes[p];
             final old=people[pos];
+            final pno=value('pno',p);
+            final phone=isWitness?value('phone',p):'';
+            final externalPno=ImportedCasePerson.normalizedPno(pno);
+            final inName=LegalAliasParser.pno(old.name);
+            if(pno.isNotEmpty && externalPno==null) {
+              notes.add('अलग PNO कॉलम का मान अमान्य है; मूल विवरण टिप्पणी में है।');
+            } else if(inName!=null && externalPno!=null && inName!=externalPno) {
+              notes.add('एक व्यक्ति के दो अलग PNO मिले; पुष्टि से पहले PNO खाली है।');
+            }
+            final externalPhone=ImportedCasePerson.normalizedPhone(phone);
+            if(phone.isNotEmpty&&externalPhone==null) {
+              notes.add('अलग मोबाइल कॉलम का मान अमान्य है; मूल विवरण टिप्पणी में है।');
+            } else if(old.phone.isNotEmpty&&externalPhone!=null&&old.phone!=externalPhone) {
+              notes.add('एक व्यक्ति के दो अलग मोबाइल नंबर मिले; पुष्टि से पहले मोबाइल खाली है।');
+            }
             people[pos]=old.withSeparateFields(
               relationship:value('relationship',p),relativeName:value('relative',p),
               residence:value('residence',p),policeStation:value('station',p),
               district:value('district',p),
-              phone:isWitness?value('phone',p):'',
+              phone:phone,pno:pno,
               role:isWitness?value('role',p):'',
               exam:isWitness?value('exam',p):'',
               summon:isWitness?value('summon',p):'',
