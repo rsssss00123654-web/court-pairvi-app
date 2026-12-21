@@ -16,6 +16,24 @@ class DakPasteLetter {
   final List<String> warnings;
 
   String? originalQuote(String quote) {
+    final single = _originalSingleQuote(quote);
+    if (single != null) return single;
+
+    // Compound document details retain one parser quote per explicit fact.
+    // Those quotes can come from comma-separated text on the same source line.
+    final pieces = quote.split('\n');
+    if (pieces.length < 2) return null;
+    final sources = <String>[];
+    for (final piece in pieces) {
+      final source = _originalSingleQuote(piece.trim());
+      if (source == null) return null;
+      sources.add(source);
+    }
+    return _sourceSpan(sources);
+  }
+
+  String? _originalSingleQuote(String quote) {
+    if (quote.trim().isEmpty) return null;
     if (originalText.contains(quote)) return quote;
     final start = text.indexOf(quote.trim());
     if (start < 0) return null;
@@ -32,9 +50,23 @@ class DakPasteLetter {
       }
       offset = lineEnd + 1;
     }
-    final joined = sources.join('\n');
-    if (joined.isNotEmpty && originalText.contains(joined)) return joined;
-    return sources.where(originalText.contains).firstOrNull;
+    return _sourceSpan(sources);
+  }
+
+  String? _sourceSpan(List<String> sources) {
+    int? start;
+    var cursor = 0;
+    var end = 0;
+    for (final source in sources) {
+      final at = originalText.indexOf(source, cursor);
+      if (at < 0) return null;
+      start ??= at;
+      // Multiple normalized fields may share one physical table/prose row.
+      cursor = at;
+      final after = at + source.length;
+      if (after > end) end = after;
+    }
+    return start == null ? null : originalText.substring(start, end);
   }
 }
 
@@ -358,6 +390,7 @@ class DakPasteText {
       }
       if (value != numbered &&
           originalFacts.isNotEmpty &&
+          numbered.startsWith(originalFacts.first.evidence) &&
           DakOcrParser.categoriesIn(numbered, learning: learning).isEmpty)
         value = numbered;
       if (originalFacts.any(
