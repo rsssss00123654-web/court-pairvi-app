@@ -42,6 +42,21 @@ class DakOcrResult {
       fields.containsKey(key) && evidence[key]?.trim().isNotEmpty == true
           ? 'source_evidence' : 'missing';
 
+  /// Heuristic evidence points (not percentages). An exact scalar/date/role
+  /// anchor is stronger than a candidate reconstructed from a text block.
+  /// A conflict always has zero usable evidence, even if other engines agree.
+  int fieldEvidencePoints(String key) {
+    if (fieldReview(key) != 'source_evidence') return 0;
+    final quote = evidence[key]!, value = fields[key]!;
+    if (key == 'next_date') return DakOcrParser.hasHearingDateRole(quote, expectedDate: value) ? 80 : 30;
+    if (const {'applicant_name','recipient_name','father_name','opponent_name','accused_name','surety_name'}.contains(key)) {
+      return DakOcrParser.hasFieldRole(key, value, quote) ? 80 : 40;
+    }
+    final direct = SmartParserCore.label(SmartParserCore.digits(quote))
+        .contains(SmartParserCore.label(SmartParserCore.digits(value)));
+    return direct ? 70 : 40;
+  }
+
   Set<String> get expectedReviewKeys {
     final type = category;
     if (type == null) return const {};
@@ -66,8 +81,10 @@ class DakOcrResult {
 
   Set<String> get missingReviewKeys =>
       expectedReviewKeys.where((key) => fieldReview(key) != 'source_evidence').toSet();
+  Set<String> get weakReviewKeys => expectedReviewKeys.where((key) =>
+      fieldReview(key) == 'source_evidence' && fieldEvidencePoints(key) < 60).toSet();
   bool get needsFieldReview => needsCategoryReview || requiresDocumentSplit ||
-      conflictedFields.isNotEmpty || missingReviewKeys.isNotEmpty;
+      conflictedFields.isNotEmpty || missingReviewKeys.isNotEmpty || weakReviewKeys.isNotEmpty;
 }
 
 /// Adds category/field interpretation to the existing OCR engine. It makes no
@@ -135,17 +152,18 @@ class DakOcrParser {
     ).hasMatch(text);
   }
 
-  static bool _hasMultipleHeadings(String text) {
+  static bool _hasMultipleHeadings(String text, DakLearning learning) {
     var headings = 0;
     for (final line in text.split(RegExp(r'[\r\n]+'))) {
       final value = line.trim();
       if (value.length > 100 || value.contains(':') || value.contains('：'))
         continue;
-      final categories = categoriesIn(value);
+      final categories = categoriesIn(value, learning: learning);
       if (categories.length != 1) continue;
       // Full standalone headings (not a sentence citing another court or
       // an ADR address) can separate two letters on the same physical page.
       final standalone =
+          learning.categoryForHeading(value) != null ||
           DakCategory.values.any((category) => value == category.label) ||
           DakRecord.letterSubjectType(value) != null ||
           RegExp(
@@ -157,7 +175,7 @@ class DakOcrParser {
     return false;
   }
 
-  static List<DakCategory> categoriesIn(String text) {
+  static List<DakCategory> categoriesIn(String text, {DakLearning learning = DakLearning.empty}) {
     final heading = PrintedOcrParser.digits(text.replaceAll(RegExp(r'[\u200b-\u200d\ufeff]'), '').replaceAll('\u00a0', ' '))
         .split(RegExp(r'[\r\n]+'))
         .where((line) => line.trim().isNotEmpty)
@@ -258,7 +276,70 @@ class DakOcrParser {
         }
       }
     }
+    // Learned rules only match exact generic title lines. An explicit built-in
+    // rule is never overwritten: conflicting evidence remains reviewable.
+    for (final line in heading.split('\n').take(14)) {
+      final candidate = line.trim().split(RegExp(r'[,;।]')).first.trim();
+      final learned = learning.categoryForHeading(candidate);
+      if (learned != null) result.add(learned);
+    }
     return List.unmodifiable(result);
+  }
+
+  /// Weighted evidence for ordering category suggestions, not a probability.
+  /// Never discard a conflicting category solely due to its lower score.
+  static Map<DakCategory, int> categoryScores(String text, {
+      DakLearning learning = DakLearning.empty}) {
+    if (text.length > PrintedOcrParser.maxTextChars) return const {};
+    final categories = categoriesIn(text, learning: learning);
+    final scores = {for (final category in categories) category: 10};
+    final lines = text.split(RegExp(r'[\r\n]+'))
+        .map((line) => line.trim()).where((line) => line.isNotEmpty).take(14).toList();
+    for (var index = 0; index < lines.length; index++) {
+      final heading = lines[index].split(RegExp(r'[,;।]')).first.trim();
+      if (heading.length > 100) continue;
+      for (final category in categoriesIn(heading, learning: learning)) {
+        if (!scores.containsKey(category)) continue;
+        final exact = SmartParserCore.label(heading) == SmartParserCore.label(category.label);
+        final subtype = DakRecord.letterSubjectType(heading);
+        final subjectMatch = category == DakCategory.vehicleRelease &&
+            DakRecord.vehicleTypes.contains(subtype) ||
+            category == DakCategory.other && DakRecord.knownOtherTypes.contains(subtype);
+        final confirmed = learning.categoryForHeading(heading) == category;
+        final weight = (exact || subjectMatch ? 80 : confirmed ? 65 : 35) +
+            (index < 3 ? 15 : index < 6 ? 8 : 0);
+        // Repeated words cannot inflate score indefinitely.
+        final candidate = 10 + weight;
+        if (candidate > scores[category]!) scores[category] = candidate;
+      }
+    }
+    // Role evidence is secondary. Count only explicitly labelled fields that
+    // distinguish a category rather than common court/number/date fields.
+    final keys = labelledValues(text).map((fact) => fact.key).toSet();
+    const distinctive = <DakCategory, Set<String>>{
+      DakCategory.suretyVerification: {'surety_name'},
+      DakCategory.witnessSummons: {'recipient_name'},
+      DakCategory.highCourt: {'appeal_no'},
+      DakCategory.mediation: {'recipient_name','father_name'},
+      DakCategory.application1734: {'opponent_name','opponent_address'},
+      DakCategory.anticipatoryBail: {'applicant_name'},
+      DakCategory.surrenderApplication: {'applicant_name'},
+      DakCategory.vehicleRelease: {'vehicle_no'},
+    };
+    for (final category in categories) {
+      scores[category] = scores[category]! +
+          (distinctive[category] ?? const <String>{}).intersection(keys).length * 5;
+    }
+    return Map.unmodifiable(scores);
+  }
+
+  static List<DakCategory> rankedCategories(String text, {
+      DakLearning learning = DakLearning.empty}) {
+    final scores = categoryScores(text, learning: learning);
+    return scores.keys.toList()..sort((a, b) {
+      final ranked = scores[b]!.compareTo(scores[a]!);
+      return ranked != 0 ? ranked : a.index.compareTo(b.index);
+    });
   }
 
   static const _aliases = <String, String>{
@@ -481,7 +562,7 @@ class DakOcrParser {
       if (delimiter.isEmpty) { remaining.add(line); continue; }
       final labels=cells(line,delimiter);
       if (labels.length<2 || labels.length>16) { remaining.add(line); continue; }
-      final keys=labels.map((label) => _labelKey(label,learned)).toList();
+      final keys=labels.map((label) => _labelKey(label,learned) ?? SmartParserCore.tableField(label)).toList();
       final known=keys.whereType<String>().toList();
       if (known.length<2) { remaining.add(line); continue; }
       final scalarKeys = known.where((key) => key != 'document_details').toList();
@@ -605,7 +686,7 @@ class DakOcrParser {
       // Explicit numbered opposition: retain each name and its address as
       // one value. Nested addresses must not overwrite the applicant address.
       if (const {'opponent_name','surety_name','recipient_name','accused_name'}.contains(key) &&
-          const {'विपक्षीगण','जमानतदार के नाम','साक्षीगण','अभियुक्तगण'}.contains(label) &&
+          const {'विपक्षीगण','विपक्षीगण के नाम','जमानतदार के नाम','साक्षीगण','अभियुक्तगण'}.contains(label) &&
           value.isEmpty && newline == end &&
           RegExp(r'[:：]\s*$').hasMatch(text.substring(match.start, match.end))) {
         var cursor = text.startsWith('\r\n', newline) ? newline + 2 : newline + 1;
@@ -663,7 +744,7 @@ class DakOcrParser {
   /// Separates explicitly entered letters. A blank paragraph or a repeated
   /// heading starts a new letter; blank lines before another field remain in
   /// the same letter. PDF page grouping is deliberately handled separately.
-  static List<String> splitLetters(String text) {
+  static List<String> splitLetters(String text, {DakLearning learning = DakLearning.empty}) {
     if (text.length > PrintedOcrParser.maxTextChars) {
       throw const FormatException(
         'डाक का पाठ बहुत लंबा है। कम डाक साथ में डालें।',
@@ -710,7 +791,7 @@ class DakOcrParser {
       final isField =
           !startsWithSummons && !startsWith1734 &&
           _labelPattern.firstMatch(unnumbered)?.start == 0;
-      final knownHeading = (!isField || DakRecord.letterSubjectType(unnumbered) != null) && categoriesIn(unnumbered).isNotEmpty;
+      final knownHeading = (!isField || DakRecord.letterSubjectType(unnumbered) != null || learning.categoryForHeading(unnumbered) != null) && categoriesIn(unnumbered, learning: learning).isNotEmpty;
       final numberedOpponent = !knownHeading &&
           RegExp(r'^[0-9०-९]+[.)]\s*\S').hasMatch(value) &&
           current.any((line) => RegExp(r'^\s*विपक्षीगण\s*[:：]').hasMatch(line));
@@ -733,8 +814,38 @@ class DakOcrParser {
       List<DakLabelledValue> facts, String source, DakCategory? category) {
     final result = <DakLabelledValue>[];
     for (final fact in facts) {
-      if (!const {'applicant_name','recipient_name','opponent_name','accused_name','surety_name'}.contains(fact.key) ||
-          fact.value.contains('\n')) {
+      if (!const {'applicant_name','recipient_name','opponent_name','accused_name','surety_name'}.contains(fact.key)) {
+        result.add(fact); continue;
+      }
+      if (fact.value.contains('\n')) {
+        // Split only a complete, explicitly numbered opponent list where
+        // every row has its own unambiguous address. Preserve row identifiers
+        // so no address can migrate to another person. Otherwise retain the
+        // entire verbatim block for editing and do not invent separate fields.
+        if (fact.key == 'opponent_name' && category == DakCategory.application1734 &&
+            !facts.any((item) => item.key == 'opponent_address')) {
+          final names = <String>[], addresses = <String>[];
+          final numbers = <String>{};
+          for (final row in fact.value.split('\n')) {
+            final match = RegExp(r'^([0-9०-९]+)[.)]\s*(.+)$').firstMatch(row.trim());
+            if (match == null || !numbers.add(SmartParserCore.digits(match[1]!))) break;
+            final value = match[2]!.replaceAll(RegExp(r',\s*(?=निवासी|पुत्र|पिता|थाना|जनपद)'), ' ');
+            final identity = LegalAliasParser.parse(value);
+            if (identity == null || identity.residence == null) break;
+            final number = match[1]!;
+            names.add('$number. ' + identity.name);
+            addresses.add('$number. ' + [
+              identity.residence!,
+              if (identity.policeStation != null) 'थाना ' + identity.policeStation!,
+              if (identity.district != null) 'जनपद ' + identity.district!,
+            ].join(', '));
+          }
+          if (names.length == fact.value.split('\n').length && names.length > 1) {
+            result.add(DakLabelledValue(fact.key, fact.label, names.join('\n'), fact.evidence));
+            result.add(DakLabelledValue('opponent_address', fact.label, addresses.join('\n'), fact.evidence));
+            continue;
+          }
+        }
         result.add(fact); continue;
       }
       final offset = source.indexOf(fact.evidence);
@@ -850,7 +961,7 @@ class DakOcrParser {
         page > 100000) {
       throw const FormatException('डाक OCR पाठ या पृष्ठ सीमा अमान्य है।');
     }
-    final categories = categoriesIn(text);
+    final categories = rankedCategories(text, learning: learning);
     final chosen =
         category ??
         (categories.length == 1
@@ -860,7 +971,7 @@ class DakOcrParser {
             : null);
     final learned = chosen == null ? const <String,String>{} : learning.forCategory(chosen);
     final table = _explicitTable(text, learned);
-    final multipleHeadings = _hasMultipleHeadings(text);
+    final multipleHeadings = _hasMultipleHeadings(text, learning);
     var requiresDocumentSplit = multipleHeadings || table.ambiguous;
     final warnings = <String>[];
     if (table.ambiguous) warnings.add('तालिका में कई पंक्तियाँ या अस्पष्ट कॉलम हैं। एक डाक की पंक्ति चुनकर अलग समीक्षा करें।');
@@ -1094,7 +1205,7 @@ class DakOcrParser {
           page: draft.sourcePageNumbers.firstOrNull ?? 1,
           sourceDocument: draft.sourceDocuments.firstOrNull,
           fallbackToOther:
-              fallbackToOther && categoriesIn(draft.rawText).isEmpty,
+              fallbackToOther && categoriesIn(draft.rawText, learning: learning).isEmpty,
         ),
       ];
     }
@@ -1142,7 +1253,16 @@ class DakOcrParser {
     String? sourceDocument,
     DakLearning learning = DakLearning.empty,
   }) {
-    final categories = {for (final text in texts) ...categoriesIn(text)};
+    final rank = <DakCategory,int>{};
+    for (final text in texts) {
+      for (final entry in categoryScores(text, learning: learning).entries) {
+        if (entry.value > (rank[entry.key] ?? 0)) rank[entry.key] = entry.value;
+      }
+    }
+    final categories = rank.keys.toList()..sort((a,b) {
+      final order = rank[b]!.compareTo(rank[a]!);
+      return order != 0 ? order : a.index.compareTo(b.index);
+    });
     final chosen =
         category ??
         (categories.length == 1

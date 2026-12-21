@@ -85,7 +85,7 @@ class UnifiedOcrSession implements OcrRecognitionSession {
           .where((text) => text.trim().isNotEmpty).toSet().toList();
 
   /// A completeness heuristic, not a confidence probability.
-  static bool needsFurtherReview(OcrDraft draft) {
+  static bool needsFurtherReview(OcrDraft draft, {bool forDak = false}) {
     if (!draft.hasRecognizedText || draft.unresolvedPersonRows != 0 ||
         draft.candidates.any((c) => !c.isPerson && draft.hasConflict(c.key))) return true;
     try {
@@ -93,6 +93,7 @@ class UnifiedOcrSession implements OcrRecognitionSession {
       if (pages.length == draft.pageCount &&
           pages.every((p) => !p.needsFieldReview)) return false;
     } catch (_) { /* unknown category is not evidence of completeness */ }
+    if (forDak) return true;
     final fields = draft.candidates.where((c) => !c.isPerson && !c.superseded)
         .map((c) => c.key).toSet();
     return !(draft.pageCount == 1 && fields.length >= 5 &&

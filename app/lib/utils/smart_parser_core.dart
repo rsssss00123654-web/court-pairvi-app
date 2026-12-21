@@ -94,6 +94,44 @@ class SmartParserCore {
     return raw;
   }
 
+
+  /// Exact generic header registry for positioned court tables shared by the
+  /// layout and text parsers. Never fuzzy-match cell contents.
+  static const tableHeaders = <String,String>{
+    'अपराध संख्या':'crime_no', 'मुअसं':'crime_no', 'मु.अ.सं.':'crime_no',
+    'fir no':'crime_no', 'crime no':'crime_no',
+    'मुकदमा संख्या':'case_no', 'वाद संख्या':'case_no', 'case no':'case_no',
+    'अपील संख्या':'appeal_no', 'अपील नंबर':'appeal_no', 'appeal no':'appeal_no',
+    'धारा':'sections', 'sections':'sections', 'section':'sections',
+    'न्यायालय':'court_name', 'न्यायालय का नाम':'court_name', 'court name':'court_name',
+    'तारीख पेशी':'next_date', 'पेशी तिथि':'next_date', 'अग्रिम तिथि':'next_date',
+    'नियत तिथि':'next_date', 'hearing date':'next_date',
+    'अभियुक्त का नाम':'accused_name', 'accused name':'accused_name',
+    'जमानतदार का नाम':'surety_name', 'surety name':'surety_name',
+    'आवेदक का नाम':'applicant_name', 'प्रार्थी का नाम':'applicant_name',
+    'applicant name':'applicant_name', 'साक्षी का नाम':'recipient_name',
+    'गवाह का नाम':'recipient_name', 'witness name':'recipient_name',
+    'पिता का नाम':'father_name', 'father name':'father_name',
+    'पता':'address','address':'address',
+    'विपक्षी का नाम':'opponent_name','विपक्षी का पता':'opponent_address',
+    'वाहन संख्या':'vehicle_no','वाहन नंबर':'vehicle_no','vehicle no':'vehicle_no',
+  };
+  static String? tableField(String header) => tableHeaders[label(header)];
+
+  static bool validTableValue(String key, String value) {
+    if (value.isEmpty || value.length > 500 || tableField(value) != null) return false;
+    if (const {'case_no','crime_no','appeal_no'}.contains(key)) return caseNumber(value) != null;
+    if (key == 'next_date') return date(value, shortYear: true) != null;
+    if (key == 'sections') return RegExp(r'[0-9०-९]').hasMatch(value);
+    if (const {'applicant_name','accused_name','surety_name','recipient_name','father_name','opponent_name'}.contains(key)) {
+      return RegExp(r'^[A-Za-z\u0900-\u0963\u0970-\u097f .]+$').hasMatch(value) &&
+          value.length <= 120;
+    }
+    if (key == 'vehicle_no') return RegExp(r'^[A-Z]{2}\s*\d{1,2}\s*[A-Z]{0,3}\s*\d{1,4}$',
+        caseSensitive: false).hasMatch(digits(value));
+    return true;
+  }
+
   /// Neither a completeness score nor a probability of OCR correctness.
   static bool complete(Iterable<String> expected, Map<String, String> fields) =>
       expected.every((key) => fields[key]?.trim().isNotEmpty == true);

@@ -6,6 +6,7 @@ import 'package:excel_plus/excel_plus.dart' as excel;
 import '../models/case_model.dart';
 import '../utils/constants.dart';
 import '../utils/case_identity.dart';
+import '../utils/smart_parser_core.dart';
 import 'case_import_people.dart';
 import 'case_import_document.dart';
 import 'cnr_case_import.dart';
@@ -55,14 +56,10 @@ class CaseSpreadsheetImport {
   static const maxColumns = 128;
   static const maxCellLength = 32000;
 
-  static String _digits(String value) => value.replaceAllMapped(
-    RegExp(r'[०-९]'),
-    (m) => '${m[0]!.codeUnitAt(0) - 0x0966}',
-  );
+  static String _digits(String value) => SmartParserCore.digits(value);
 
   static String _header(String value) =>
-      _digits(value)
-          .toLowerCase()
+      SmartParserCore.label(_digits(value))
           .replaceAll(RegExp(r'[\s._/():\-–—]+'), '')
           .replaceAll('न्यायलय', 'न्यायालय')
           .replaceAll('परिक्षित', 'परीक्षित')

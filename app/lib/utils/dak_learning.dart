@@ -6,13 +6,15 @@ import 'smart_parser_core.dart';
 
 /// Bounded, category-local generic field labels, never extracted field values.
 class DakLearning {
-  const DakLearning(this.rules, {this.courtAliases = const {}});
+  const DakLearning(this.rules, {this.courtAliases = const {}, this.headingRules = const {}});
   final Map<String, Map<String, String>> rules;
   final Map<String, Map<String, String>> courtAliases;
+  final Map<String, String> headingRules;
   static const empty = DakLearning({});
   static const storageKey = 'dak_learned_labels_v1';
   static const backupKey = 'dak_learned_labels_backup_v1';
   static const _courtKey = '_confirmed_court_aliases';
+  static const _headingKey = '_confirmed_document_headings';
   static const allowedFields = {
     'crime_no', 'case_no', 'appeal_no', 'sections', 'court_name',
     'applicant_name', 'recipient_name', 'opponent_name',
@@ -105,11 +107,80 @@ class DakLearning {
           if (aliases.isNotEmpty) courtRules[category.name] = Map.unmodifiable(aliases);
         }
       }
-      return DakLearning(Map.unmodifiable(result), courtAliases: Map.unmodifiable(courtRules));
+      final headings = <String, String>{};
+      final rawHeadings = data[_headingKey];
+      if (rawHeadings is Map) {
+        for (final entry in rawHeadings.entries) {
+          final key = entry.key, value = entry.value;
+          if (key is String && value is String && validHeading(key) &&
+              DakCategory.values.any((c) => c.name == value) &&
+              headings.length < 40) {
+            headings[labelKey(key)] = value;
+          }
+        }
+      }
+      return DakLearning(Map.unmodifiable(result), courtAliases: Map.unmodifiable(courtRules),
+          headingRules: Map.unmodifiable(headings));
     } catch (_) { return empty; }
   }
 
-  String encode() => jsonEncode({...rules, if (courtAliases.isNotEmpty) _courtKey: courtAliases});
+  String encode() => jsonEncode({...rules,
+    if (courtAliases.isNotEmpty) _courtKey: courtAliases,
+    if (headingRules.isNotEmpty) _headingKey: headingRules,
+  });
+
+  /// Restrict learned headings to generic court vocabulary. Do not allow an
+  /// arbitrary string containing a name/address merely because it includes
+  /// one legal word. No case numbers or dates are accepted.
+  static bool validHeading(String raw) {
+    final value = labelKey(raw);
+    if (value.length < 5 || value.length > 80 ||
+        !RegExp(r'^[a-z\u0900-\u0963\u0970-\u097f .()/-]+$').hasMatch(value) ||
+        RegExp(r'[0-9०-९]').hasMatch(value)) return false;
+    const words = {
+      'प्रार्थना','पत्र','आवेदन','वास्ते','हेतु','बाबत','सूचना','आत्मसमर्पण',
+      'आत्म','समर्पण','जमानत','अग्रिम','जमानतदार','प्रतिभू','सत्यापन',
+      'समन','सम्मन','साक्षी','गवाह','अभियुक्त','वादी','नोटिस','वारंट','अधिपत्र',
+      'गिरफ्तारी','गैर','जमानती','वाहन','रिलीज','रिलीज़','अवमुक्त','अवमुक्ति',
+      'रिहाई','सुपुर्दगी','मोबाइल','फोन','आदेश','पर्चा','फैसला','निर्णय',
+      'प्रगति','आख्या','रिपोर्ट','तलवाना','मृत्यु','उच्च','न्यायालय',
+      'आपराधिक','अपील','मध्यस्थता','केन्द्र','केंद्र','मीडिएशन','सेन्टर',
+      'सेंटर','की','का','के','और','प्राप्त','जारी','संबंधित','अनुपालन',
+      'अंतर्गत','अन्तर्गत','प्रेषण','तामील','विशेष','अनुरोध','application',
+      'notice','witness','summons','accused','arrest','warrant','bailable',
+      'non','nbw','bw','surety','verification','vehicle','release','order',
+      'surrender','bail','anticipatory','mediation','centre','center','high',
+      'court','appeal','report','judgment','decision','adr',
+    };
+    final tokens = value.split(RegExp(r'[ .()/-]+')).where((t) => t.isNotEmpty).toList();
+    return tokens.length >= 2 && tokens.length <= 12 && tokens.every(words.contains) &&
+        tokens.any(const {'पत्र','आवेदन','सूचना','समन','सम्मन','नोटिस',
+          'वारंट','अधिपत्र','आदेश','फैसला','आख्या','सत्यापन','अपील',
+          'application','notice','summons','warrant','verification','order',
+          'appeal','report','judgment','decision'}.contains);
+  }
+
+  DakCategory? categoryForHeading(String heading) {
+    final id = headingRules[labelKey(heading)];
+    return DakCategory.values.where((c) => c.name == id).firstOrNull;
+  }
+
+  DakLearning addHeading(String heading, DakCategory category) {
+    final key = labelKey(heading);
+    if (!validHeading(key)) throw const FormatException(
+        'केवल सामान्य न्यायालयी शीर्षक रखें; नाम, पता और संख्या नहीं।');
+    final existing = categoryForHeading(key);
+    if (existing != null && existing != category) throw const FormatException(
+        'पहले पुराने शीर्षक का नियम हटाएँ।');
+    final next = {...headingRules, key: category.name};
+    if (next.length > 40) throw const FormatException('अधिकतम 40 शीर्षक नियम रखें।');
+    return DakLearning.decode(jsonEncode({...rules, _courtKey: courtAliases, _headingKey: next}));
+  }
+
+  DakLearning removeHeading(String heading) {
+    final next = Map<String,String>.of(headingRules)..remove(labelKey(heading));
+    return DakLearning.decode(jsonEncode({...rules, _courtKey: courtAliases, _headingKey: next}));
+  }
 
   static bool validCourt(String value) {
     final normalized = DakCourtMatch.key(value);
@@ -144,7 +215,7 @@ class DakLearning {
     if (next.values.fold<int>(0, (n,m) => n + m.length) > 40) {
       throw const FormatException('अधिकतम 40 न्यायालय नियम रख सकते हैं।');
     }
-    return DakLearning.decode(jsonEncode({...rules, _courtKey:next}));
+    return DakLearning.decode(jsonEncode({...rules, _courtKey:next, _headingKey: headingRules}));
   }
 
   DakLearning removeCourt(DakCategory category,String from) {
@@ -152,7 +223,7 @@ class DakLearning {
       for (final entry in courtAliases.entries) entry.key: Map.of(entry.value),
     };
     next[category.name]?.remove(labelKey(from));
-    return DakLearning.decode(jsonEncode({...rules, _courtKey:next}));
+    return DakLearning.decode(jsonEncode({...rules, _courtKey:next, _headingKey: headingRules}));
   }
 
   DakLearning add(DakCategory category, String label, String field) {
@@ -172,7 +243,7 @@ class DakLearning {
     if (next.values.fold<int>(0, (n, m) => n + m.length) > 80) {
       throw const FormatException('अधिकतम 80 सीखने के नियम रख सकते हैं।');
     }
-    return DakLearning.decode(jsonEncode({...next, _courtKey:courtAliases}));
+    return DakLearning.decode(jsonEncode({...next, _courtKey:courtAliases, _headingKey: headingRules}));
   }
 
   DakLearning remove(DakCategory category, String label) {
@@ -180,7 +251,7 @@ class DakLearning {
       for (final entry in rules.entries) entry.key: Map.of(entry.value),
     };
     next[category.name]?.remove(labelKey(label));
-    return DakLearning.decode(jsonEncode({...next, _courtKey:courtAliases}));
+    return DakLearning.decode(jsonEncode({...next, _courtKey:courtAliases, _headingKey: headingRules}));
   }
 
   /// Learning is optional, never a prerequisite for offline data entry.

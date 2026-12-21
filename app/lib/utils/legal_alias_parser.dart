@@ -1,3 +1,5 @@
+import 'smart_parser_core.dart';
+
 /// Explicit legal aliases supplied by the owner. Person-local metadata must
 /// never be promoted to case-level police station/district automatically.
 class LegalPersonIdentity {
@@ -30,12 +32,7 @@ class LegalAliasParser {
   static String? pno(String text) {
     final matches = pnoPattern.allMatches(text).toList();
     if (matches.length != 1) return null;
-    return matches.single
-        .group(1)!
-        .replaceAllMapped(
-          RegExp(r'[०-९]'),
-          (m) => String.fromCharCode(m.group(0)!.codeUnitAt(0) - 0x0966 + 0x30),
-        );
+    return SmartParserCore.digits(matches.single.group(1)!);
   }
 
   static String withoutPno(String text) =>

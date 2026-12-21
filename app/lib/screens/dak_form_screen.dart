@@ -1106,7 +1106,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     final aiPageIndex = draft.sourcePageNumbers.isEmpty
       ? page.page : draft.sourcePageNumbers.indexOf(page.page) + 1;
     if (mode.usesCloud &&
-        (mode.allEngines || UnifiedOcrSession.needsFurtherReview(draft))) {
+        (mode.allEngines || UnifiedOcrSession.needsFurtherReview(draft, forDak: true))) {
       final evidence = OcrAiEvidence.fromDraft(draft, form: PairviAiForm.dak, page: aiPageIndex);
       final images = OcrAiEvidence.images(draft, page: aiPageIndex);
       if (images.isNotEmpty || evidence.hasText) {
@@ -1136,8 +1136,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
       preview: draft.previews[pageIndex],
       evidence: page.evidence,
       warnings: [...page.warnings,
-        if (page.missingReviewKeys.isNotEmpty)
-          'मूल से जाँचें: ' + page.missingReviewKeys.map((key) => DakRecord.fieldLabels[key] ?? key).join(', '),
+        if (page.missingReviewKeys.isNotEmpty || page.weakReviewKeys.isNotEmpty)
+          'मूल से जाँचें: ' + {...page.missingReviewKeys, ...page.weakReviewKeys}.map((key) => DakRecord.fieldLabels[key] ?? key).join(', '),
         ...draft.engineNotes.take(40)],
       sourceLabels: {
         for (final key in page.fields.keys) key: 'मूल पृष्ठ ${page.page}',

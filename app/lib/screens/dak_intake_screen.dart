@@ -385,7 +385,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
   }) async {
     final mode = UnifiedOcrMode.parse(draft.recognitionMode);
     if (!mounted || !mode.usesCloud ||
-        (!mode.allEngines && !UnifiedOcrSession.needsFurtherReview(draft))) return local;
+        (!mode.allEngines && !UnifiedOcrSession.needsFurtherReview(draft, forDak: true))) return local;
     try {
       final files = await _store.loadSources([source],
         sourcePages: {source.id: selectedOriginalPages});
@@ -405,7 +405,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           },
         ),
       ));
-      return proposals ?? local;
+      return proposals == null ? local : DakIntakeService.reconcileLocalAndAi(local, proposals!);
     } catch (_) {
       return local;
     }
@@ -633,6 +633,9 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
   });
 
   Future<void> _reviewed(DakIntakeDraft draft, bool value) => _guard(() async {
+    if (value && draft.candidate.requiresDocumentSplit && !draft.reviewed) {
+      throw const FormatException('मूल पृष्ठ में कई डाक या अस्पष्ट सीमा है। फॉर्म खोलकर एक डाक का विवरण स्वयं जाँचें।');
+    }
     if (value && draft.candidate.requiresSource && draft.sourcePages.isEmpty) {
       throw const FormatException('पहले इस डाक के स्रोत पृष्ठ चुनें।');
     }
