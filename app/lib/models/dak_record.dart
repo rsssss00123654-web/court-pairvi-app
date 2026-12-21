@@ -393,11 +393,33 @@ class DakRecord {
 
   /// Read-only projection used by register cards and tables. Separate roles
   /// remain available to GD, OCR review, case linking and backup.
-  String get personDetails => [
-    for (final key in personFieldKeys)
-      if (value(key).trim().isNotEmpty)
-        '${category == DakCategory.application1734 && key == 'applicant_name' ? 'प्रार्थी' : fieldLabels[key]}: ${value(key)}',
-  ].join('\n');
+  /// Combine legacy identity components without mutating stored fields.
+  String get personDetails {
+    final parts = <String>[];
+    final owner = switch (category) {
+      DakCategory.witnessSummons || DakCategory.mediation => 'recipient_name',
+      DakCategory.application1734 => 'applicant_name',
+      _ => null,
+    };
+    for (final key in personFieldKeys) {
+      final current = value(key).trim();
+      if (current.isEmpty) continue;
+      if (owner != null && value(owner).trim().isNotEmpty &&
+          (key == 'father_name' || key == 'address')) continue;
+      var details = current;
+      void append(String label, String extra) {
+        if (extra.trim().isNotEmpty && !details.contains(extra.trim())) {
+          details += ' $label ${extra.trim()}';
+        }
+      }
+      if (key == owner) {
+        append('पिता', value('father_name'));
+        append('निवासी', value('address'));
+      }
+      parts.add('${category == DakCategory.application1734 && key == 'applicant_name' ? 'प्रार्थी' : fieldLabels[key]}: $details');
+    }
+    return parts.join('\n');
+  }
 
   String get effectiveDueDate => dueDate.isEmpty ? value('next_date') : dueDate;
 
