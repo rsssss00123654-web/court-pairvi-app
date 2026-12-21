@@ -32,6 +32,10 @@ class GdTextBuilder {
     }
 
     final parts = <String>[];
+    bool alreadyIncluded(String key, String owner) {
+      final extra = value(key);
+      return extra.isNotEmpty && value(owner).contains(extra);
+    }
     void add(String label, String key) {
       final text = value(key);
       if (text.isNotEmpty) parts.add('$label $text');
@@ -64,8 +68,8 @@ class GdTextBuilder {
         parts.add('मध्यस्थता केन्द्र का नोटिस');
         add('न्यायालय', 'court_name');
         add('प्राप्तकर्ता', 'recipient_name');
-        add('पिता:', 'father_name');
-        add('पता', 'address');
+        if (!alreadyIncluded('father_name', 'recipient_name')) add('पिता:', 'father_name');
+        if (!alreadyIncluded('address', 'recipient_name')) add('पता', 'address');
       case DakCategory.suretyVerification:
         parts.add('जमानतदार सत्यापन');
         courtAndCase();
@@ -79,8 +83,8 @@ class GdTextBuilder {
         add('जमानतदार', 'surety_name');
         add('पक्षकार', 'parties');
         add('साक्षी', 'recipient_name');
-        add('पिता:', 'father_name');
-        add('पता', 'address');
+        if (!alreadyIncluded('father_name', 'recipient_name')) add('पिता:', 'father_name');
+        if (!alreadyIncluded('address', 'recipient_name')) add('पता', 'address');
       case DakCategory.anticipatoryBail:
         parts.add('अग्रिम जमानत से संबंधित पत्र');
         courtAndCase();
@@ -95,14 +99,14 @@ class GdTextBuilder {
         final opponentAddress = value('opponent_address');
         final claimant = <String>[
           if (name.isNotEmpty) 'वादी $name',
-          if (father.isNotEmpty)
+          if (father.isNotEmpty && !alreadyIncluded('father_name', 'applicant_name'))
             '${name.isEmpty ? 'वादी के ' : ''}पिता: $father',
-          if (address.isNotEmpty)
+          if (address.isNotEmpty && !alreadyIncluded('address', 'applicant_name'))
             '${name.isEmpty ? 'वादी का ' : ''}पता $address',
         ].join(', ');
         final opposition = <String>[
           if (opponents.isNotEmpty) opponents,
-          if (opponentAddress.isNotEmpty)
+          if (opponentAddress.isNotEmpty && !alreadyIncluded('opponent_address', 'opponent_name'))
             '${opponents.isEmpty ? 'विपक्षी का ' : ''}पता $opponentAddress',
         ].join(', ');
         if (claimant.isNotEmpty && opposition.isNotEmpty) {
@@ -131,7 +135,9 @@ class GdTextBuilder {
         }
         courtAndCase(caseNumber: true);
         add('आवेदक', 'applicant_name');
-        add('पता', 'address');
+        if (!alreadyIncluded('address', 'applicant_name') &&
+            !alreadyIncluded('address', 'accused_name') &&
+            !alreadyIncluded('address', 'recipient_name')) add('पता', 'address');
         add('पक्षकार', 'parties');
         add('अभियुक्त', 'accused_name');
         add('प्राप्तकर्ता', 'recipient_name');
