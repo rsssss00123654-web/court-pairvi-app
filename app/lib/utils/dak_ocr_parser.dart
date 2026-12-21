@@ -879,9 +879,9 @@ class DakOcrParser {
           (category == DakCategory.witnessSummons || category == DakCategory.mediation) ||
           fact.key == 'applicant_name' && category == DakCategory.application1734 ||
           fact.key == 'opponent_name' && category == DakCategory.application1734;
-      // Name-only categories keep their existing columns; the source still
-      // contains the relationship and address for manual review.
-      result.add(DakLabelledValue(fact.key, fact.label, identity.name, evidence));
+      // Preserve the complete source identity in the existing person field.
+      // Retain structured legacy address fields for compatibility.
+      result.add(DakLabelledValue(fact.key, fact.label, block.trim(), evidence));
       if (!ownsAddress) continue;
       final address = [
         if (identity.residence != null) identity.residence!,
