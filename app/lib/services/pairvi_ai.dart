@@ -12,6 +12,7 @@ import '../utils/dak_ocr_parser.dart';
 import '../utils/google_api_key.dart';
 import '../utils/legal_alias_parser.dart';
 import '../utils/printed_ocr_parser.dart';
+import '../utils/smart_parser_core.dart';
 import '../utils/secure_settings.dart';
 
 /// AI proposes only registered actions; the phone owns all execution.
@@ -215,19 +216,17 @@ class PairviAiRegistry {
     }
     final d = PrintedOcrParser.digits(v);
     if (key == 'case_no' || key == 'crime_no') {
-      final id = d.replaceAll(RegExp(r'\s+'), '');
-      return RegExp(r'^\d{1,12}(?:/\d{2,4})?$').hasMatch(id) ? id : null;
+      return SmartParserCore.caseNumber(v);
     }
     if (key == 'year') {
       final y = int.tryParse(d);
       return y != null && y >= 1900 && y <= 2100 && d.length == 4 ? d : null;
     }
     if (key == 'cnr') {
-      final id = d.replaceAll(RegExp(r'\s+'), '').toUpperCase();
-      return RegExp(r'^[A-Z]{4}\d{12}$').hasMatch(id) ? id : null;
+      return SmartParserCore.cnr(v);
     }
     if (key.endsWith('_date')) {
-      final date = PrintedOcrParser.date(d.replaceAll('.', '/'));
+      final date = SmartParserCore.isoDate(v, shortYear: key == 'next_date');
       final year = date == null ? null : int.tryParse(date.substring(0, 4));
       return year != null &&
               year >= (key == 'task_due_date' ? 2000 : 1900) &&

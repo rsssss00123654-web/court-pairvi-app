@@ -29,6 +29,7 @@ import 'pairvi_ai_screen.dart';
 import 'case_text_entry_dialog.dart';
 import '../services/case_text_entry.dart';
 import '../services/case_parser_learning.dart';
+import '../utils/smart_parser_core.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_context.dart';
 import '../services/cnr_case_import.dart';
@@ -46,7 +47,7 @@ class _AccusedDraft {
   String custody;
   PersonDetails details;
   OcrSourceSelection? ocrSource;
-  _AccusedDraft({String name = '', this.ocrSource, this.custody = 'ज़मानत पर', this.details = const PersonDetails()})
+  _AccusedDraft({String name = '', this.ocrSource, this.custody = '', this.details = const PersonDetails()})
       : nameCtrl = TextEditingController(text: details.combined(name));
 }
 
@@ -147,12 +148,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   final _remWitCtrl = TextEditingController();
   final _nextActionCtrl = TextEditingController();
 
-  String _courtName = AppConstants.courts.first;
-  String _caseStage = AppConstants.stages.first;
-  String _fileCategory = AppConstants.fileCategories.first;
-  String _summonStatus = AppConstants.caseSummonStatuses.first;
-  String _custodyStatus = AppConstants.custodyOptions.first;
-  String _disposalStatus = AppConstants.disposalOptions.first;
+  String _courtName = '';
+  String _caseStage = '';
+  String _fileCategory = '';
+  String _summonStatus = '';
+  String _custodyStatus = '';
+  String _disposalStatus = '';
   String _priority = 'normal';
   String _priorityReason = '';
   DateTime? _pendingSinceDate;
@@ -214,7 +215,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       _reExamCtrl.text = c.reExam;
       _remWitCtrl.text = c.remainingWitnesses;
       _nextActionCtrl.text = c.nextAction;
-      if (AppConstants.courts.contains(c.courtName) && c.courtName != 'अन्य (मैन्युअल लिखें)') {
+      if (c.courtName.isEmpty || AppConstants.courts.contains(c.courtName) && c.courtName != 'अन्य (मैन्युअल लिखें)') {
         _courtName = c.courtName;
       } else {
         _courtName = 'अन्य (मैन्युअल लिखें)';
@@ -290,8 +291,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     setText(_remWitCtrl, 'remainingWitnesses');
     setText(_nextActionCtrl, 'nextAction');
 
-    final court = value('courtName', AppConstants.courts.first);
-    if (AppConstants.courts.contains(court) &&
+    final court = value('courtName', '');
+    if (court.isEmpty || AppConstants.courts.contains(court) &&
         court != 'अन्य (मैन्युअल लिखें)') {
       _courtName = court;
     } else {
@@ -300,15 +301,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         _customCourtCtrl.text = court;
       }
     }
-    final stage = value('caseStage', AppConstants.stages.first);
+    final stage = value('caseStage', '');
     _caseStage = stage.isEmpty||AppConstants.stages.contains(stage) ? stage : '';
-    final category = value('fileCategory', AppConstants.fileCategories.first);
+    final category = value('fileCategory', '');
     _fileCategory = AppConstants.fileCategories.contains(category) ? category : '';
-    final summon = value('summonStatus', AppConstants.caseSummonStatuses.first);
+    final summon = value('summonStatus', '');
     _summonStatus = summon.isEmpty||AppConstants.caseSummonStatuses.contains(summon) ? summon : '';
-    final custody = value('custodyStatus', AppConstants.custodyOptions.first);
+    final custody = value('custodyStatus', '');
     _custodyStatus = custody.isEmpty||AppConstants.custodyOptions.contains(custody) ? custody : '';
-    final disposal = value('disposalStatus', AppConstants.disposalOptions.first);
+    final disposal = value('disposalStatus', '');
     _disposalStatus = disposal.isEmpty||AppConstants.disposalOptions.contains(disposal) ? disposal : '';
     final priority = value('priority', 'normal');
     _priority = CaseModel.priorityLabels.containsKey(priority) ? priority : 'normal';
@@ -331,7 +332,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       for (final raw in rawAccused) {
         if (raw is! Map) continue;
         final row = Map<String, dynamic>.from(raw);
-        final rawCustody = (row['custody'] ?? AppConstants.custodyOptions.first).toString();
+        final rawCustody = (row['custody'] ?? '').toString();
         _accusedDrafts.add(_AccusedDraft(
           name: (row['name'] ?? '').toString(),
           details: PersonDetails.fromMap(row),
@@ -1217,7 +1218,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           if (existing != null) const Text('खुले मुकदमे से दस्तावेज का संबंध स्वयं सत्यापित करें।'),
           for (final v in fields) ListTile(dense: true,
             title: Text(PairviAiRegistry.fields[v.key] ?? v.key),
-            subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}')),
+            subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}\n${v.page > 0 ? "पृष्ठ ${v.page}: " : "स्रोत: "}${v.evidence}')),
           for (final person in people) Text('${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}'),
           if (fields.length != selectedCase.fields.length || people.length != selectedCase.people.length)
             Text(fromText ? 'संरक्षित फ़ील्ड, समान नाम या अमान्य मान छोड़े गए हैं। समान नाम वाले अलग व्यक्ति को स्वयं जाँचकर जोड़ें।' : 'संरक्षित फ़ील्ड / समान पूरी पहचान / अमान्य मान छोड़े गए हैं।'),
@@ -1229,6 +1230,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     ));
     if (!mounted || approved != true || _saving) return;
     if (fromText) _rememberCaseSource(learningSource);
+    else {
+      for (final field in fields) { _rememberCaseSource(field.evidence); }
+    }
     setState(() {
       for (final v in fields) {
         final ctrl = _ocrTextFields[v.key];
@@ -1327,6 +1331,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       final result = await scan();
       if (!mounted || result == null || _cancelOcr) return;
       if (_ocrProgress != null) setState(() => _ocrProgress = null);
+      if (CaseFormParser.multipleCases(result.candidates)) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content:Text('अलग पृष्ठों पर अलग मुकदमे की पहचान मिली। एक मुकदमे के पृष्ठ चुनकर फिर स्कैन करें।')));
+        return;
+      }
       final mode = UnifiedOcrMode.parse(result.recognitionMode);
       if (mode.usesCloud &&
           (mode.allEngines || UnifiedOcrSession.needsFurtherReview(result))) {
@@ -1350,6 +1359,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         ...result.candidates,
         ...CaseParserLearning.supplements(sourceReadings, result.candidates, learnedLabels),
       ]);
+      if (CaseFormParser.multipleCases(candidates)) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content:Text('अलग मुकदमे के पृष्ठ मिले। पृष्ठ अलग करके पहचानें।')));
+        return;
+      }
       final originalCandidates = candidates.toList();
       final manual = <int>{};
       final editedRows = <int>{};
@@ -1480,6 +1494,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             if (itemIndex == 0) return Column(children: [
           const Text('स्पष्ट खाली फ़ील्ड और नए व्यक्ति पहले से चुने हैं। मूल दस्तावेज़ से मिलाएँ। पहले से भरी जानकारी स्वतः नहीं बदलेगी। केवल चुनी जानकारी भरेगी; रिकॉर्ड अभी सुरक्षित नहीं होगा।'),
           Text('पृष्ठ: ${result.pageCount} | चयनित: ${selected.length} / ${candidates.length}'),
+          if (const ['case_no','crime_no','year','sections','court','next_date']
+              .any((key)=>!candidates.any((c)=>c.key==key)))
+            Text('छूटे कॉलम: ${const ['case_no','crime_no','year','sections','court','next_date']
+                .where((key)=>!candidates.any((c)=>c.key==key)).map((key)=>PrintedOcrParser.labels[key] ?? key).join(', ')}। '
+                'इनके लिए संबंधित हिस्से का साफ फोटो लेकर दोबारा पहचानें।'),
           for (final note in result.engineNotes.take(40)) Text(note),
           if (candidates.isEmpty) ...[
             const SizedBox(height: 8),
@@ -2057,7 +2076,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             .any((field)=>field.text.trim().isEmpty)) ||
         (partial&&!CaseRegisterTools.validPartialIdentity(
           thana:_thanaCtrl.text,crimeNo:_crimeCtrl.text,
-          year:int.tryParse(_yearCtrl.text.trim()),cnr:_cnrCtrl.text))) {
+          year:int.tryParse(SmartParserCore.digits(_yearCtrl.text.trim())),cnr:_cnrCtrl.text))) {
       _showSection(_identityTitle, _identitySectionKey);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('मुकदमे की जानकारी के जरूरी फ़ील्ड भरें।')),
@@ -2078,7 +2097,21 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       return;
     }
     if (_saving || _formKey.currentState?.validate() != true) return;
-    final year = int.tryParse(_yearCtrl.text.trim());
+    final year = int.tryParse(SmartParserCore.digits(_yearCtrl.text.trim()));
+    final crime = CaseFormParser.crime(_crimeCtrl.text);
+    final docketRaw = _mukadmaCtrl.text.trim();
+    final caseNo = SmartParserCore.caseNumber(docketRaw) ??
+        (widget.existingCase?.mukadmaNo == docketRaw ? docketRaw : null);
+    final cnr = SmartParserCore.cnr(_cnrCtrl.text);
+    if ((_crimeCtrl.text.trim().isNotEmpty && (crime == null ||
+          (_crimeCtrl.text.contains('/') && (crime.year == null || crime.year != year?.toString())))) ||
+        (_mukadmaCtrl.text.trim().isNotEmpty && caseNo == null) ||
+        (_cnrCtrl.text.trim().isNotEmpty && cnr == null)) {
+      _showSection(_identityTitle, _identitySectionKey);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('मुकदमा संख्या, अपराध संख्या/वर्ष और CNR मूल दस्तावेज़ से जाँचें।')));
+      return;
+    }
     if ((!partial||_yearCtrl.text.trim().isNotEmpty)&&!CaseRegisterTools.validYear(year)) {
       _showSection(_identityTitle, _identitySectionKey);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('वैध अपराध वर्ष लिखें; अज्ञात हो तो ड्राफ्ट में रखें।')));
@@ -2096,8 +2129,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final model = CaseModel(
       id: widget.existingCase?.id,
       thana: _thanaCtrl.text.trim(),
-      mukadmaNo: _mukadmaCtrl.text.trim(),
-      crimeNo: _crimeCtrl.text.trim(),
+      mukadmaNo: caseNo ?? '',
+      crimeNo: crime?.serial ?? '',
       year: year??0,
       sections: _sectionsCtrl.text.trim(),
       parties: partiesText,
@@ -2121,7 +2154,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       reExam: _reExamCtrl.text.trim(),
       remainingWitnesses: _remWitCtrl.text.trim(),
       nextAction: _nextActionCtrl.text.trim(),
-      cnrNo: _cnrCtrl.text.trim().toUpperCase(),
+      cnrNo: cnr ?? '',
       pairviDoneDate: widget.existingCase?.pairviDoneDate ?? '',
       suchnaTag: widget.existingCase?.suchnaTag ?? '',
       remarks: _remarksCtrl.text.trim(),
@@ -2164,6 +2197,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       await DatabaseHelper.instance.saveCaseWithRelatedData(
         item: model,
+        expectedCase: widget.existingCase,
         ocrAudit: ocrAudit,
         ocrCorrectionReason: correctionReason,
         sourceDraftId: _currentDraftId,
@@ -2515,7 +2549,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 ),
                 const SizedBox(height: 12),
                 _field(_mukadmaCtrl, widget.existingCase==null?'मुकदमा संख्या *':'मुकदमा संख्या', required: widget.existingCase==null),
-                _field(_crimeCtrl, widget.existingCase==null?'अपराध संख्या (FIR) *':'अपराध संख्या (FIR)', required: widget.existingCase==null),
+                _field(_crimeCtrl, widget.existingCase==null?'अपराध संख्या (FIR) *':'अपराध संख्या (FIR)', required: widget.existingCase==null, keyboard: TextInputType.number),
                 _field(_yearCtrl, widget.existingCase==null?'अपराध वर्ष *':'अपराध वर्ष', required: widget.existingCase==null, keyboard: TextInputType.number),
                 _field(_thanaCtrl, 'थाना'),
                 _field(_sectionsCtrl, widget.existingCase==null?'अधिनियम और धाराएँ *':'अधिनियम और धाराएँ', required: widget.existingCase==null),
@@ -2961,7 +2995,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           value: val,
           options: [for(final value in items) AppChoiceOption(value: value,
             label: AppFieldRegistry.optionLabel(id.split('.').last, value)),
-            if(val.isEmpty&&!items.contains('')) const AppChoiceOption(value:'',label:'अज्ञात / दर्ज नहीं')],
+            if(!items.contains('')) const AppChoiceOption(value:'',label:'अज्ञात / दर्ज नहीं')],
           onChanged: enabled && !_saving && !_scanning ? (v) { if (v != null) onChanged(v); } : null,
         ),
       );

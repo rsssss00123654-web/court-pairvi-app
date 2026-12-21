@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../models/case_model.dart';
 import '../utils/dak_court_match.dart';
 import '../utils/case_identity.dart';
+import '../utils/smart_parser_core.dart';
 import '../utils/constants.dart';
 import '../utils/legal_alias_parser.dart';
 import 'case_import_people.dart';
@@ -43,7 +44,7 @@ class CaseImportMerge {
 
   static String _cnr(CaseModel c) {
     final key = CaseIdentity.normalize(c.cnrNo);
-    return RegExp(r'^[a-z0-9]{16}$').hasMatch(key) ? key : '';
+    return SmartParserCore.cnr(key)?.toLowerCase() ?? '';
   }
 
   static String _court(String value) {
@@ -236,8 +237,8 @@ class CaseImportMerge {
       final n=int.tryParse(year);
       if(n==null||n<1900||n>2100)errors.add('अपराध वर्ष');
     }
-    if(get('crime_no').isNotEmpty&&!RegExp(r'^\d+$').hasMatch(get('crime_no')))errors.add('FIR');
-    if(get('cnr_no').isNotEmpty&&!RegExp(r'^[A-Za-z0-9]{16}$').hasMatch(get('cnr_no')))errors.add('CNR');
+    if(get('crime_no').isNotEmpty&&(SmartParserCore.caseNumber(get('crime_no')) == null || get('crime_no').contains('/')))errors.add('FIR');
+    if(get('cnr_no').isNotEmpty&&SmartParserCore.cnr(get('cnr_no')) == null)errors.add('CNR');
     if(get('remaining_witnesses').isNotEmpty&&!RegExp(r'^\d+$').hasMatch(get('remaining_witnesses')))errors.add('शेष गवाह');
     for(final key in ['next_date','chargesheet_date','cognizance_date','charge_frame_date','pairvi_done_date','pending_since_date']){
       if(get(key).isNotEmpty&&!_validDate(get(key)))errors.add(key);

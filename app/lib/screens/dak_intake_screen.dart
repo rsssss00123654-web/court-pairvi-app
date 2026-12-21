@@ -233,7 +233,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         try {
           final session = await OcrSessionAccess.authorize(context, useCloud: false,
             cancelled: () => !mounted, allowEmbeddedText: true, mode: mode,
-            collectAiImages: false, sourceDescription: source.name);
+            collectAiImages: false, forDak: true, sourceDescription: source.name);
           final draft = await OcrHelper.scanFile(preview.file, cloud: session);
           if (!mounted) return 0;
           if (draft.hasRecognizedText) {
@@ -342,7 +342,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         try {
           final session = await OcrSessionAccess.authorize(context, useCloud: false,
             cancelled: () => !mounted, allowEmbeddedText: true, mode: mode,
-            collectAiImages: false, sourceDescription: 'PDF के चुने पृष्ठ');
+            collectAiImages: false, forDak: true, sourceDescription: 'PDF के चुने पृष्ठ');
           draft = await OcrHelper.scanFile(preview.file,
             cloud: session,
             selectedPages: remaining, preferEmbeddedText: true,

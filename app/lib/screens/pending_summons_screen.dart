@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../services/witness_contact.dart';
 
 import '../database/database_helper.dart';
 import '../models/pending_summons_row.dart';
@@ -104,6 +106,72 @@ class _PendingSummonsScreenState extends State<PendingSummonsScreen> {
     }
   }
 
+  Future<void> _reviewContacts() async {
+    if (_busy || _station == null) return;
+    final date = _date, station = _station;
+    setState(() => _busy = true);
+    try {
+      final rows = (await DatabaseHelper.instance.getPendingSummons(date))
+          .where((r) => r.thana == station && WitnessContact.mobile(r.phone) != null).toList();
+      if (!mounted || _date != date || _station != station) return;
+      final chosen = <int>{};
+      final approved = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(
+        builder: (ctx, redraw) => AlertDialog(
+          title: const Text('साक्षी संदेश — अधिकतम 20 चुनें'),
+          content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min, children: [
+              const Text('प्रत्येक संदेश भेजने से पहले WhatsApp या SMS में स्वयं पुष्टि करें।'),
+              for (final row in rows)
+                CheckboxListTile(title: Text(row.witnessName),
+                  subtitle: Text('${WitnessContact.mobile(row.phone)} | ${row.crimeNo} | ${row.nextDate}'),
+                  value: chosen.contains(row.witnessId),
+                  onChanged: (checked) => redraw(() {
+                    if (checked == true && chosen.length < 20) { chosen.add(row.witnessId); }
+                    else if (checked == false) { chosen.remove(row.witnessId); }
+                  })),
+              if (rows.isEmpty) const Text('वैध मोबाइल नंबर वाला साक्षी नहीं मिला।'),
+            ]))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+            FilledButton(onPressed: chosen.isEmpty ? null : () => Navigator.pop(ctx,true), child: const Text('संदेश समीक्षा')),
+          ],
+        )));
+      if (approved == true && mounted) await _contactQueue(date,station!,chosen);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('साक्षी सूची सत्यापित नहीं हुई।')));
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _contactQueue(String date,String station,Set<int> selected) async {
+    for (final id in selected) {
+      if (!mounted) return;
+      // Read fresh data for every individual action. Changed/removed hearings
+      // disappear from the exact-date pending list.
+      final rows = await DatabaseHelper.instance.getPendingSummons(date);
+      if (!mounted) return;
+      final row = rows.where((r) => r.witnessId == id && r.thana == station).firstOrNull;
+      if (row == null || WitnessContact.mobile(row.phone) == null) continue;
+      final message = WitnessContact.message(name:row.witnessName,court:row.courtName,
+          crime:row.crimeNo,sections:row.sections,date:row.nextDate);
+      final action = await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+        title: Text(row.witnessName),
+        content: Text('${WitnessContact.mobile(row.phone)}\n$message'),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(ctx,'stop'),child:const Text('रोकें')),
+          TextButton(onPressed:()=>Navigator.pop(ctx,'skip'),child:const Text('छोड़ें')),
+          TextButton(onPressed:()=>Navigator.pop(ctx,'sms'),child:const Text('SMS')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,'wa'),child:const Text('WhatsApp')),
+        ]));
+      if (!mounted || action == null || action == 'stop') return;
+      if (action == 'skip') continue;
+      final uri = action == 'sms' ? WitnessContact.sms(row.phone,message) :
+          WitnessContact.whatsapp(row.phone,message);
+      if (uri == null || !await launchUrl(uri,mode:LaunchMode.externalApplication)) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('संदेश ऐप नहीं खुला।')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
@@ -193,6 +261,8 @@ class _PendingSummonsScreenState extends State<PendingSummonsScreen> {
                 icon: const Icon(Icons.picture_as_pdf),
                 label: const Text('PDF जाँचकर देखें'),
               ),
+              OutlinedButton.icon(onPressed: _busy || visible.isEmpty ? null : _reviewContacts,
+                icon: const Icon(Icons.message_outlined), label: const Text('WhatsApp / SMS संदेश')),
               ...visible.map(
                 (r) => Card(
                   child: ListTile(

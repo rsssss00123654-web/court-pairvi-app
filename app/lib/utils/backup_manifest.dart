@@ -135,7 +135,9 @@ class BackupManifest {
     final portableSettings = payload['portableSettings'];
     if (portableSettings != null) {
       if (portableSettings is! Map ||
-          portableSettings.keys.any((key) => key != 'backupRetentionCount') ||
+          portableSettings.keys.any((key) => !const {'backupRetentionCount','caseParserRules','dakParserRules'}.contains(key)) ||
+          ['caseParserRules','dakParserRules'].any((key) => portableSettings[key] != null &&
+              (portableSettings[key] is! String || (portableSettings[key] as String).length > 16000)) ||
           (portableSettings['backupRetentionCount'] != null &&
               (portableSettings['backupRetentionCount'] is! int ||
                   (portableSettings['backupRetentionCount'] as int) < 1 ||

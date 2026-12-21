@@ -20,6 +20,7 @@ import 'screens/witness_overview_screen.dart';
 import 'screens/pending_summons_screen.dart';
 import 'screens/pairvi_ai_screen.dart';
 import 'services/pairvi_ai.dart';
+import 'services/app_access_guard.dart';
 import 'services/witness_reminder_service.dart';
 import 'services/dak_reminder_service.dart';
 import 'services/attachment_vault_service.dart';
@@ -180,7 +181,7 @@ class CourtPairviApp extends StatelessWidget {
       darkTheme: AppTheme.dark,
       themeMode: mode,
       builder: (context, child) =>
-          AppTextPreference(child: child ?? const SizedBox.shrink()),
+          AppTextPreference(child: AppAccessGuard(child: child ?? const SizedBox.shrink())),
       home: const MainShell(),
     ),
   );
@@ -507,7 +508,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     AppActionRegistry.label('settings.open'),
     const SingleChildScrollView(
       padding: EdgeInsets.all(16),
-      child: AppAppearancePicker(),
+      child: Column(children: [AppAppearancePicker(), AppAccessControls()]),
     ),
   );
 

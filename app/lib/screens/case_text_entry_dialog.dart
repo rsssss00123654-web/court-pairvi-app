@@ -33,6 +33,23 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
     }
     Navigator.pop(context,result);
   }
+  Future<void> _resetRules() async {
+    final approved = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('सीखे हुए मुकदमा नियम हटाएँ?'),
+      content:const Text('केवल स्थानीय Parser नियम हटेंगे। दर्ज मुकदमे सुरक्षित रहेंगे। सीखना फिर भी सक्रिय रहेगा।'),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('रद्द')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('नियम हटाएँ')),
+      ]));
+    if (!mounted || approved != true) return;
+    setState(()=>_reading=true);
+    try {
+      await CaseParserLearning.reset();
+      if(mounted) setState(()=>_notice='सीखे नियम हट गए।');
+    } catch (_) {
+      if(mounted) setState(()=>_notice='नियम नहीं हटे। पुनः प्रयास करें।');
+    } finally { if(mounted) setState(()=>_reading=false); }
+  }
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('टेक्स्ट से मुकदमा भरें'),
@@ -51,6 +68,7 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
               alignLabelWithHint: true),
             onChanged: (_) { if (_notice.isNotEmpty) setState(() => _notice = ''); },
           ),
+          TextButton(onPressed: _reading ? null : _resetRules, child: const Text('सीखे हुए नियम हटाएँ')),
           if (_notice.isNotEmpty) Text(_notice,
             key: const ValueKey('case-text-error'),
             style: TextStyle(color: Theme.of(context).colorScheme.error)),

@@ -65,9 +65,11 @@ class UnifiedOcrSession implements OcrRecognitionSession {
     required Future<OcrRecognitionSession?> Function() authorizeCloud,
     required bool Function() cancelled,
     this.collectAiImages = true,
+    this.forDak = false,
   }) : _local = local, _authorizeCloud = authorizeCloud, _cancelled = cancelled;
   final UnifiedOcrMode mode;
   final bool collectAiImages;
+  final bool forDak;
   final OcrRecognitionSession _local;
   final Future<OcrRecognitionSession?> Function() _authorizeCloud;
   final bool Function() _cancelled;
@@ -88,12 +90,12 @@ class UnifiedOcrSession implements OcrRecognitionSession {
   static bool needsFurtherReview(OcrDraft draft, {bool forDak = false}) {
     if (!draft.hasRecognizedText || draft.unresolvedPersonRows != 0 ||
         draft.candidates.any((c) => !c.isPerson && draft.hasConflict(c.key))) return true;
-    try {
-      final pages = DakOcrParser.parseDraft(draft);
-      if (pages.length == draft.pageCount &&
-          pages.every((p) => !p.needsFieldReview)) return false;
-    } catch (_) { /* unknown category is not evidence of completeness */ }
-    if (forDak) return true;
+    if (forDak) {
+      try {
+        final pages = DakOcrParser.parseDraft(draft);
+        return pages.length != draft.pageCount || pages.any((p) => p.needsFieldReview);
+      } catch (_) { return true; }
+    }
     final fields = draft.candidates.where((c) => !c.isPerson && !c.superseded)
         .map((c) => c.key).toSet();
     return !(draft.pageCount == 1 && fields.length >= 5 &&
@@ -146,7 +148,7 @@ class UnifiedOcrSession implements OcrRecognitionSession {
     final texts = readings(value);
     if (texts.isEmpty) return true;
     try {
-      return needsFurtherReview(PrintedOcrParser.parseAlternatives([texts]));
+      return needsFurtherReview(PrintedOcrParser.parseAlternatives([texts]), forDak: forDak);
     } catch (_) { return true; }
   }
 

@@ -21,8 +21,7 @@ class CnrCaseImport {
   final String stage;
 
   static String? normalizeCnr(String value) {
-    final normalized = value.trim().toUpperCase();
-    return RegExp(r'^[A-Z0-9]{16}$').hasMatch(normalized) ? normalized : null;
+    return SmartParserCore.cnr(value);
   }
 
   static bool officialUrl(String value) {

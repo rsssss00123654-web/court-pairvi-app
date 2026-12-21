@@ -68,11 +68,9 @@ class CaseParserLearning {
     return null;
   }
 
-  static Future<Map<String,String>> read({SecureValueStore? store}) async {
+  static Map<String,String> decode(String? raw) {
+    if (raw == null || raw.length > 16000) return {};
     try {
-      final raw = await (store ?? SecureSettings.valueStore).read(storageKey)
-          .timeout(const Duration(seconds: 1));
-      if (raw == null || raw.length > 16000) return {};
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return {};
       return {
@@ -81,6 +79,21 @@ class CaseParserLearning {
               field(item.key as String) == item.value)
             item.key as String: item.value as String,
       };
+    } catch (_) { return {}; }
+  }
+
+  static Future<void> reset({SecureValueStore? store}) async {
+    final target = store ?? SecureSettings.valueStore;
+    final job = _writes.then((_) => target.write(storageKey,'{}'));
+    _writes = job.catchError((Object _) {});
+    await job.timeout(const Duration(seconds:2));
+  }
+
+  static Future<Map<String,String>> read({SecureValueStore? store}) async {
+    try {
+      final raw = await (store ?? SecureSettings.valueStore).read(storageKey)
+          .timeout(const Duration(seconds: 1));
+      return decode(raw);
     } catch (_) { return {}; }
   }
 
@@ -143,8 +156,11 @@ class CaseParserLearning {
     final existing = original.map((c) => c.key).toSet();
     final output = <OcrCandidate>[];
     for (final page in pages.entries) {
-      if (page.value.length != 1 || page.value.single.length > 30000) continue;
-      final lines = page.value.single.split('\n');
+      if (page.value.isEmpty || page.value.any((text) => text.length > 30000)) continue;
+      // Recover the same explicit fact from several independent readings
+      // only if every reading agrees. A divergent value stays unresolved.
+      final first = page.value.first;
+      final lines = first.split('\n');
       for (var i = 0; i < lines.length && i < 1000; i++) {
         final pair = explicit(lines[i],learned);
         if (pair == null) continue;
@@ -152,6 +168,16 @@ class CaseParserLearning {
         if (key == null || existing.contains(key)) continue;
         final value = normalize(key,pair.value);
         if (value == null) continue;
+        if (page.value.length > 1 && !page.value.skip(1).every((reading) {
+          final values = <String>{};
+          for (final line in reading.split('\n').take(1000)) {
+            final other = explicit(line,learned);
+            if (other == null || field(other.label,learned) != key) continue;
+            final normalized = normalize(key,other.value);
+            if (normalized != null) values.add(normalized);
+          }
+          return values.length == 1 && values.single == value;
+        })) continue;
         if (output.length >= maxRules) return output;
         output.add(OcrCandidate(key,value,lines[i],i+1,page:page.key,
           alternative:true, sourceType:'explicit_label_fallback'));
@@ -172,6 +198,24 @@ class CaseFormParser {
     if (pieces.length == 1) return (serial:pieces.first,year:null);
     final year = pieces.last;
     return (serial:pieces.first,year:year.length == 4 ? year : null);
+  }
+
+  /// Distinct unambiguous court identifiers on different pages require separate scans.
+  static bool multipleCases(Iterable<OcrCandidate> source) {
+    for (final key in const ['cnr','case_no','crime_no','year']) {
+      final pages = <int,Set<String>>{};
+      for (final row in source.where((c)=>c.key==key && !c.superseded)) {
+        final value = switch(key) {
+          'cnr' => SmartParserCore.cnr(row.value),
+          'case_no' => SmartParserCore.canonicalNumber(row.value),
+          'crime_no' => SmartParserCore.canonicalNumber(row.value)?.split('/').first,
+          _ => CaseParserLearning.normalize(key,row.value),
+        };
+        if (value != null) pages.putIfAbsent(row.page,()=> <String>{}).add(value);
+      }
+      if (pages.values.where((v)=>v.length==1).map((v)=>v.single).toSet().length>1) return true;
+    }
+    return false;
   }
 
   static List<OcrCandidate> ocrFields(Iterable<OcrCandidate> source) {

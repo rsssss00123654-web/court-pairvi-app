@@ -932,7 +932,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       final mode = await UnifiedOcrSettings.read(preferenceStore: widget.learningStore);
       if (!mounted || _cancelOcr) return;
       final session = await OcrSessionAccess.authorize(
-        context, useCloud: useCloud, mode: mode,
+        context, useCloud: useCloud, mode: mode, forDak: true,
         cancelled: () => !mounted || _cancelOcr,
         allowEmbeddedText: type == 'pdf',
         sourceDescription: type == 'pdf'

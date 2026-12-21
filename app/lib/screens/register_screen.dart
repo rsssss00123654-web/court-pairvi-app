@@ -114,6 +114,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _compact = false;
   Timer? _searchDebounce;
   int _loadRequest = 0;
+  static const _pageSize = 100;
+  int _shownCount = _pageSize;
   static const _savedFilterKey = 'case_register_filter_v2';
   Future<void> _savedFilter(String action) async {
     try {
@@ -264,6 +266,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
     final request = ++_loadRequest;
     setState(() {
+      _shownCount = _pageSize;
       _loading = true;
       _caseLoadError = false;
     });
@@ -932,7 +935,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final active = !_draftsMode && !_archivedMode && !_recycleBinMode;
-    final count = _draftsMode ? _drafts.length : _visibleCases.length;
+    final total = _draftsMode ? _drafts.length : _visibleCases.length;
+    final count = _draftsMode ? total : total.clamp(0,_shownCount).toInt();
     return Column(
       children: [
         Padding(
@@ -1209,7 +1213,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
               child: RegisterTable<CaseModel>(
-                rows: _visibleCases, settings: _view, labels: _viewLabels,
+                rows: _visibleCases.take(count).toList(), settings: _view, labels: _viewLabels,
                 value: (item, key) => key == 'next_date'
                   ? AppConstants.formatDisplayDate(item.nextDate)
                   : item.toMap()[key]?.toString() ?? '',
@@ -1231,6 +1235,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       : _card(_visibleCases[index]),
             ),
           ),
+        if (!_draftsMode && !_loading && !_caseLoadError && count < total)
+          SliverToBoxAdapter(child: Padding(
+            padding: const EdgeInsets.fromLTRB(16,0,16,100),
+            child: OutlinedButton(onPressed:()=>setState(()=>_shownCount += _pageSize),
+              child:Text('और मुकदमे देखें ($count / $total)')),
+          )),
       ],
           ),
         ),

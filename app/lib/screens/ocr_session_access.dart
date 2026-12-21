@@ -14,6 +14,7 @@ class OcrSessionAccess {
     String sourceDescription = 'चुना दस्तावेज़',
     UnifiedOcrMode? mode,
     bool collectAiImages = true,
+    bool forDak = false,
   }) async {
     bool inactive() => !context.mounted || cancelled();
     if (inactive()) throw const OcrScanCancelled();
@@ -54,6 +55,6 @@ class OcrSessionAccess {
     if (inactive()) throw const OcrScanCancelled();
     return UnifiedOcrSession(mode: selected, local: LocalOcrSession(isCancelled: inactive),
       authorizeCloud: () => cloud(explicit: false), cancelled: inactive,
-      collectAiImages: collectAiImages);
+      collectAiImages: collectAiImages, forDak: forDak);
   }
 }

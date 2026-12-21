@@ -1,9 +1,18 @@
+import 'smart_parser_core.dart';
+import 'dak_search.dart';
+
 class CaseIdentity {
-  static String normalize(Object? value) => (value ?? '')
-      .toString()
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp(r'\s+'), '');
+  static String normalize(Object? value) => DakSearch.normalize((value ?? '').toString());
+
+  static String _number(Object? value) =>
+      SmartParserCore.canonicalNumber((value ?? '').toString()) ?? normalize(value);
+
+  static String _crime(Map<String,Object?> row) {
+    final value = _number(row['crime_no']);
+    if (!value.contains('/')) return value;
+    final parts = value.split('/');
+    return parts.length == 2 && parts.last == normalize(row['year']) ? parts.first : value;
+  }
 
   // Existing remarks carry explicit source FIR district; no schema change.
   // Never use a person's residence district as a case identity.
@@ -25,7 +34,7 @@ class CaseIdentity {
     String y(String key) => normalize(b[key]);
     bool same(String key) => x(key).isNotEmpty && x(key) == y(key);
 
-    if (same('cnr_no')) return true;
+    if (SmartParserCore.cnr(x('cnr_no')) != null && same('cnr_no')) return true;
     // A shared FIR may produce multiple court cases. Distinct known CNRs
     // must therefore never be treated as duplicates.
     if (x('cnr_no').isNotEmpty && y('cnr_no').isNotEmpty) return false;
@@ -33,8 +42,8 @@ class CaseIdentity {
 
     return same('year') &&
         same('court_name') &&
-        same('mukadma_no') &&
+        _number(a['mukadma_no']).isNotEmpty && _number(a['mukadma_no']) == _number(b['mukadma_no']) &&
         same('thana') &&
-        same('crime_no');
+        _crime(a).isNotEmpty && _crime(a) == _crime(b);
   }
 }

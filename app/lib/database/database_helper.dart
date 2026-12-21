@@ -219,6 +219,7 @@ class DatabaseHelper {
     final safeLimit = limit.clamp(1, 200).toInt();
     final caseIdText = caseId.toString();
     final caseDetails = '{"case_id":$caseId}';
+    final caseOperatorDetails = '{"case_id":$caseId,"operator_label":%';
     return db.query(
       AuditTrailService.tableName,
       where: "(entity_type = 'case' AND entity_id = ? "
@@ -234,13 +235,13 @@ class DatabaseHelper {
           "AND event_type IN ('witness.created', 'witness.updated', 'witness.archived', "
           "'witness.restored', 'witness.observation_recorded', 'witness.reminder_updated')) "
           "OR (entity_type = 'witness' AND entity_id IN ("
-          "SELECT entity_id FROM audit_events WHERE details_json = ? "
+          "SELECT entity_id FROM audit_events WHERE (details_json = ? OR details_json LIKE ?) "
           "AND event_type = 'witness.purged') "
           "AND event_type IN ('witness.created', 'witness.updated', 'witness.archived', "
           "'witness.restored', 'witness.purged', 'witness.observation_recorded', "
           "'witness.reminder_updated')) "
-          "OR (details_json = ? AND event_type = 'attachment.created')",
-      whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseDetails],
+          "OR ((details_json = ? OR details_json LIKE ?) AND event_type = 'attachment.created')",
+      whereArgs: [caseIdText, caseIdText, caseIdText, caseIdText, caseDetails, caseOperatorDetails, caseDetails, caseOperatorDetails],
       orderBy: 'id DESC',
       limit: safeLimit,
     );
@@ -273,7 +274,7 @@ class DatabaseHelper {
     return found;
   }
 
-  Future<Database> _openEncrypted(String path, String password) => openDatabase(
+  Future<Database> _openEncrypted(String path, String password, {bool migration = false}) => openDatabase(
     path,
     password: password,
     version: _dbVersion,
@@ -281,6 +282,11 @@ class DatabaseHelper {
     onUpgrade: _onUpgrade,
     onConfigure: (db) async {
       await db.rawQuery('PRAGMA journal_mode=DELETE');
+    },
+    // Enable constraints after legacy migrations, outside their transaction.
+    // Existing orphan rows are retained for explicit repair, never deleted.
+    onOpen: (db) async {
+      if (!migration) await db.execute('PRAGMA foreign_keys=ON');
     },
   );
 
@@ -398,7 +404,7 @@ class DatabaseHelper {
     Database? staging;
     try {
       legacy = await _openLegacyReadOnly(legacyPath);
-      staging = await _openEncrypted(stagingPath, password);
+      staging = await _openEncrypted(stagingPath, password, migration:true);
       await _copyLegacyTables(legacy, staging);
       await staging.close();
       staging = null;
@@ -833,16 +839,14 @@ class DatabaseHelper {
     final args = <Object?>[item.id ?? -1];
 
     if (cnr.isNotEmpty) {
-      predicates.add(
-        "lower(replace(replace(replace(replace(trim(cnr_no), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ?",
-      );
+      predicates.add("${DakSearch.sqlNormalize('cnr_no')} = ?");
       args.add(cnr);
     }
     if (candidate['year'] != null && thana.isNotEmpty && crimeNo.isNotEmpty) {
-      predicates.add(
-        "(year = ? AND lower(replace(replace(replace(replace(trim(thana), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ? AND lower(replace(replace(replace(replace(trim(crime_no), ' ', ''), char(9), ''), char(10), ''), char(13), '')) = ?)",
-      );
-      args.addAll([candidate['year'], thana, crimeNo]);
+      // The Dart comparison handles zero-padded and legacy combined FIRs.
+      // Do not exclude those rows in the SQL prefilter.
+      predicates.add("(year = ? AND ${DakSearch.sqlNormalize('thana')} = ?)");
+      args.addAll([candidate['year'], thana]);
     }
     if (predicates.isEmpty) return const <CaseModel>[];
 
@@ -1222,6 +1226,7 @@ class DatabaseHelper {
   /// Saves the case and its edited related records in one transaction.
   Future<int> saveCaseWithRelatedData({
     required CaseModel item,
+    CaseModel? expectedCase,
     required List<AccusedItem> accused,
     required List<WitnessItem> witnesses,
     Set<int>? expectedWitnessIds,
@@ -1258,17 +1263,17 @@ class DatabaseHelper {
       if (item.id != null) {
         final currentRows = await txn.query(
           tableCases,
-          columns: {
-            'court_name', 'disposal_status', 'disposal_note', 'archived_at_utc', 'deleted_at_utc',
-            for (final entry in ocrAudit)
-              if (OcrFieldAudit.caseColumns[entry.field] case final column?) column,
-          }.toList(),
+
           where: 'id = ?',
           whereArgs: [item.id],
           limit: 1,
         );
         if (currentRows.isEmpty) throw StateError('मुकदमा रिकॉर्ड नहीं मिला; बदलाव सुरक्षित नहीं हुए।');
         final current = currentRows.first;
+        if (expectedCase != null &&
+            !CaseRegisterTools.matchesBulkDeleteSnapshot(expectedCase, CaseModel.fromMap(current))) {
+          throw StateError('मुकदमे में दूसरे बदलाव हो चुके हैं। फॉर्म दोबारा खोलें।');
+        }
         previousCase = current;
         if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
           throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
@@ -2837,7 +2842,7 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.rawQuery(
         'SELECT w.id AS witness_id, w.case_id, w.name AS witness_name, '
-        'w.summon_status, w.exam_status, w.event_history_json, '
+        'w.summon_status, w.exam_status, w.event_history_json, w.phone, '
         'c.thana, c.crime_no, c.sections, c.parties, c.court_name, '
         'c.file_category, c.next_date '
         'FROM $tableWitnesses w JOIN $tableCases c ON c.id = w.case_id '
@@ -3004,6 +3009,7 @@ class DatabaseHelper {
   Future<List<CaseModel>> getFilteredCases({
     String? query, String? dateFrom, String? dateTo, bool overdueOnly = false,
     bool hearingReviewOnly = false,
+    int? limit, int offset = 0,
     String? thana,
     String? courtName, String? caseStage, String? fileCategory,
     String? custodyStatus, String? disposalStatus, String? summonStatus,
@@ -3074,6 +3080,8 @@ class DatabaseHelper {
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: args.isEmpty ? null : args,
       orderBy: '${priority}next_date ${ascending ? 'ASC' : 'DESC'}, id DESC',
+      limit: limit == null ? null : limit.clamp(1, 500).toInt(),
+      offset: limit == null ? null : offset.clamp(0, 10000000).toInt(),
     );
     return rows.map(CaseModel.fromMap).toList();
   }

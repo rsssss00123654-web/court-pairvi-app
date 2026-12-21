@@ -875,7 +875,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         if (evidence == null && request.attachments.isNotEmpty) {
           final session = await OcrSessionAccess.authorize(context, useCloud: false,
             cancelled: () => !current(), mode: ocrMode,
-            allowEmbeddedText: true, collectAiImages: false,
+            allowEmbeddedText: true, collectAiImages: false, forDak: widget.form == PairviAiForm.dak,
             sourceDescription: 'चुने फोटो / PDF पृष्ठ');
           if (!current()) return;
           evidence = await OcrAiEvidence.readAttachments(request.attachments, session,

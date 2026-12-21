@@ -54,7 +54,7 @@ for header in ("'priority'", "'priority_reason'", "'pending_since_date'"):
 for required in (
     "CaseModel.csvHeaders.where",
     "_header(name): name",
-    "static String? detectColumn(String label) => _keys[_header(label)]",
+    "final exact = _keys[_header(label)]",
     "detectColumn(labels[c])",
     "data[key]=value",
     "CaseModel.fromMap(data)",

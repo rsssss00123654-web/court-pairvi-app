@@ -32,6 +32,14 @@ replacement = """class MainActivity : FlutterFragmentActivity() {
         AppUpdateInstallerChannel.register(this, flutterEngine)
         PairviVoiceChannel.register(this, flutterEngine)
         PairviLocalOcrChannel.register(this, flutterEngine)
+        io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+            "com.pairvi.register/app_security").setMethodCallHandler { call, result ->
+            if (call.method == "setSecure" && call.arguments is Boolean) {
+                val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+                if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                result.success(null)
+            } else result.notImplemented()
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

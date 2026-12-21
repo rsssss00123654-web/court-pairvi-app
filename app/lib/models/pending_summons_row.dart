@@ -10,6 +10,7 @@ class PendingSummonsRow {
   final String parties;
   final String courtName;
   final String witnessName;
+  final String phone;
   final String fileCategory;
   final String nextDate;
   final bool legacy;
@@ -17,7 +18,7 @@ class PendingSummonsRow {
   const PendingSummonsRow({required this.witnessId, required this.caseId,
       required this.thana, required this.crimeNo, required this.sections,
       required this.parties, required this.courtName, required this.witnessName,
-      required this.fileCategory, required this.nextDate, required this.legacy});
+      required this.fileCategory, required this.nextDate, required this.legacy, this.phone = ''});
 
   static const headers = ['क्रम संख्या', 'अपराध संख्या', 'धारा', 'बनाम',
     'न्यायालय का नाम', 'साक्षी का नाम', 'फाइल श्रेणी', 'अग्रिम तिथि'];
@@ -52,7 +53,7 @@ class PendingSummonsRow {
     return PendingSummonsRow(witnessId: row['witness_id'] as int,
         caseId: row['case_id'] as int, thana: text('thana'), crimeNo: text('crime_no'),
         sections: text('sections'), parties: text('parties'), courtName: text('court_name'),
-        witnessName: text('witness_name'), fileCategory: text('file_category'),
+        witnessName: text('witness_name'), phone: text('phone'), fileCategory: text('file_category'),
         nextDate: text('next_date'), legacy: WitnessEvent.latest(events, 'summons') == null);
   }
 

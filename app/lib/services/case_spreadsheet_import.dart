@@ -10,6 +10,7 @@ import '../utils/smart_parser_core.dart';
 import 'case_import_people.dart';
 import 'case_import_document.dart';
 import 'cnr_case_import.dart';
+import 'case_parser_learning.dart';
 
 class CaseImportRow {
   const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false, this.approvedSeparate});
@@ -245,7 +246,18 @@ class CaseSpreadsheetImport {
     'witness_testimony_date_source':'गवाह की गवाही तारीख',
   };
 
-  static String? detectColumn(String label) => _keys[_header(label)];
+  static String? detectColumn(String label) {
+    final exact = _keys[_header(label)];
+    if (exact != null) return exact;
+    // Only generic scalar headings are fuzzy matched, never person fields.
+    return switch(CaseParserLearning.field(label)) {
+      'case_no' => 'mukadma_no', 'crime_no' => 'crime_no',
+      'year' => 'year', 'cnr' => 'cnr_no', 'sections' => 'sections',
+      'next_date' => 'next_date', 'chargesheet_date' => 'chargesheet_date',
+      'cognizance_date' => 'cognizance_date', 'charge_date' => 'charge_frame_date',
+      _ => null,
+    };
+  }
 
   static CaseImportPreview remap(CaseImportPreview preview,
       Map<String,CaseImportMapping> mappings) =>
@@ -253,17 +265,7 @@ class CaseSpreadsheetImport {
 
   static String _date(String raw) {
     if (_blank(raw)) return '';
-    var value = _digits(raw.trim());
-    final short = RegExp(r'^(\d{1,2})[./-](\d{1,2})[./-](\d{2})$')
-        .firstMatch(value);
-    if (short != null) {
-      final y = int.parse(short[3]!);
-      value = '${short[1]}-${short[2]}-${y < 50 ? 2000 + y : 1900 + y}';
-    } else {
-      value = value.replaceAll('.', '-');
-    }
-    final date = CnrCaseImport.parseDate(value);
-    return date == null ? '' : _ymd(date.year, date.month, date.day);
+    return SmartParserCore.isoDate(raw, shortYear: true) ?? '';
   }
 
   static String _ymd(int year, int month, int day) =>
@@ -576,9 +578,10 @@ class CaseSpreadsheetImport {
         if (fir != null) {
           final suffix = int.parse(fir[2]!);
           final inferred = fir[2]!.length == 2
-              ? (suffix < 50 ? 2000 + suffix : 1900 + suffix)
+              ? (year != null && year >= 1900 && year <= 2100 &&
+                    year % 100 == suffix ? year : suffix < 50 ? 2000 + suffix : null)
               : suffix;
-          if ((!_blank(get('year')) && year == null) ||
+          if (inferred == null || (!_blank(get('year')) && year == null) ||
               (year != null && year != inferred)) {
             issues.add('$location: अपराध वर्ष और अपराध संख्या का वर्ष अलग है।');
             extra.add('मूल अपराध वर्ष: ${get('year')}');
@@ -591,7 +594,7 @@ class CaseSpreadsheetImport {
           crime = fir[1]!;
         }
         final validCnr = CnrCaseImport.normalizeCnr(get('cnr_no')) != null;
-        final validCrime = RegExp(r'^\d+$').hasMatch(crime) && !_blank(crime);
+        final validCrime = SmartParserCore.caseNumber(crime) != null && !crime.contains('/') && !_blank(crime);
         final validYear = year != null && year >= 1900 && year <= 2100;
         if (!validCnr && !validCrime && !_blank(crime)) {
           issues.add('$location: अपराध संख्या स्पष्ट नहीं; मूल मान समीक्षा में है।');

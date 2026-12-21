@@ -4,12 +4,21 @@ import 'dart:ui' as ui;
 
 class OcrImageTools {
   static Future<ui.Image> decode(Uint8List bytes) async {
-    final codec = await ui.instantiateImageCodec(bytes);
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     try {
-      return (await codec.getNextFrame()).image;
-    } finally {
-      codec.dispose();
-    }
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        final width = descriptor.width, height = descriptor.height;
+        // Cap decoded memory, including highly compressed oversized photos.
+        final scale = math.min(1.0, math.min(6000 / math.max(width,height),
+          math.sqrt(20000000 / (width * height))));
+        final codec = await descriptor.instantiateCodec(
+          targetWidth: math.max(1,(width*scale).round()),
+          targetHeight: math.max(1,(height*scale).round()));
+        try { return (await codec.getNextFrame()).image; }
+        finally { codec.dispose(); }
+      } finally { descriptor.dispose(); }
+    } finally { buffer.dispose(); }
   }
 
   static Future<({bool lowContrast, bool soft, int skew})> assess(

@@ -12,6 +12,8 @@ import 'backup_manifest.dart';
 import 'backup_stream_crypto.dart';
 import 'full_backup.dart';
 import 'secure_settings.dart';
+import 'dak_learning.dart';
+import '../services/case_parser_learning.dart';
 
 /// Password-wrapped Tink Streaming AEAD container for portable backups.
 ///
@@ -131,7 +133,11 @@ class PortableBackupService {
       plaintextFile = await FullBackup.exportPayload(
         password,
         backupId: backupId,
-        portableSettings: {'backupRetentionCount': await retentionCount()},
+        portableSettings: {
+          'backupRetentionCount': await retentionCount(),
+          'caseParserRules': jsonEncode(await CaseParserLearning.read()),
+          'dakParserRules': (await DakLearning.load()).encode(),
+        },
       );
       final clearLength = await plaintextFile.length();
       if (clearLength == 0 || clearLength > _maxPayloadBytes) {
@@ -307,8 +313,21 @@ class PortableBackupService {
             retention is int &&
             retention >= 1 &&
             retention <= 10) {
-          await setRetentionCount(retention);
+          try { await setRetentionCount(retention); } catch (_) {}
         }
+        // Settings are optional; never report that committed register rows
+        // were lost if secure storage fails. Do not replace existing learning.
+        try {
+          final caseRules = portableSettings['caseParserRules'];
+          if (caseRules is String && await SecureSettings.read(CaseParserLearning.storageKey) == null) {
+            await SecureSettings.write(CaseParserLearning.storageKey,
+              jsonEncode(CaseParserLearning.decode(caseRules)));
+          }
+          final dakRules = portableSettings['dakParserRules'];
+          if (dakRules is String && await SecureSettings.read(DakLearning.storageKey) == null) {
+            await DakLearning.decode(dakRules).save();
+          }
+        } catch (_) { /* database restore already succeeded */ }
       }
     } finally {
       await _deleteQuietly(opened.plaintextFile);
