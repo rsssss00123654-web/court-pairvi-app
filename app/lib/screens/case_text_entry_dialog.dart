@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/case_text_entry.dart';
+import '../services/case_parser_learning.dart';
 
 /// The paste box never uses a network service or writes to the database.
 class CaseTextEntryDialog extends StatefulWidget {
@@ -10,13 +11,20 @@ class CaseTextEntryDialog extends StatefulWidget {
 class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
   final _text = TextEditingController();
   String _notice = '';
+  bool _reading = false;
   @override
   void dispose() {
     _text.dispose();
     super.dispose();
   }
-  void _read() {
-    final result = CaseTextEntry.parse(_text.text);
+  Future<void> _read() async {
+    if (_reading) return;
+    final source = _text.text;
+    setState(() => _reading = true);
+    final learned = await CaseParserLearning.read();
+    if (!mounted) return;
+    setState(() => _reading = false);
+    final result = CaseTextEntry.parse(source, learned:learned);
     if (!result.canFill) {
       setState(() => _notice = result.warnings.isEmpty
         ? 'स्पष्ट जानकारी नहीं मिली। कॉलम के नाम सहित पाठ लिखें।'
@@ -35,7 +43,7 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
           const SizedBox(height: 12),
           TextField(
             key: const ValueKey('case-text-input'), controller: _text,
-            minLines: 6, maxLines: 10, maxLength: CaseTextEntry.maxChars,
+            enabled: !_reading, minLines: 6, maxLines: 10, maxLength: CaseTextEntry.maxChars,
             keyboardType: TextInputType.multiline, textInputAction: TextInputAction.newline,
             decoration: const InputDecoration(
               border: OutlineInputBorder(), labelText: 'मुकदमे का पूरा विवरण',
@@ -51,7 +59,7 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
     )),
     actions: [
       TextButton(onPressed: () => Navigator.pop(context), child: const Text('रद्द')),
-      FilledButton(key: const ValueKey('case-text-parse'), onPressed: _read,
+      FilledButton(key: const ValueKey('case-text-parse'), onPressed: _reading ? null : _read,
         child: const Text('जानकारी पहचानें')),
     ],
   );

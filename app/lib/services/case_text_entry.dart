@@ -2,15 +2,18 @@ import '../utils/printed_ocr_parser.dart';
 import '../utils/legal_alias_parser.dart';
 import '../utils/dak_court_match.dart';
 import 'pairvi_ai.dart';
+import 'case_parser_learning.dart';
+import '../utils/smart_parser_core.dart';
 
 /// Offline, single-case text entry. The user may paste a Markdown key/value
 /// table or a comma-separated summons. Person-local labels are scoped to the
 /// current person. No network, inferred identity, or persisted new fields.
 class CaseTextResult {
-  const CaseTextResult(this.proposal, this.warnings, {this.blocked = false});
+  const CaseTextResult(this.proposal, this.warnings, {this.blocked = false, this.sourceText = ''});
   final PairviAiCase proposal;
   final List<String> warnings;
   final bool blocked;
+  final String sourceText;
   bool get canFill => !blocked &&
       (proposal.fields.isNotEmpty || proposal.people.isNotEmpty);
 }
@@ -19,34 +22,39 @@ class CaseTextEntry {
   static const maxChars = 30000;
   static const _aliases = <String, String>{
     'मुकदमा संख्या':'case_no','वाद संख्या':'case_no','case no':'case_no',
-    'case number':'case_no','अपराध संख्या':'crime_no','अपराध संख्या (fir)':'crime_no',
-    'मु0अ0सं0':'crime_no','fir no':'crime_no','fir':'crime_no',
-    'अपराध वर्ष':'year','वर्ष':'year','year':'year','cnr':'cnr','cnr नंबर':'cnr',
+    'case number':'case_no','मुकदमा नंबर':'case_no','मुकदमा नं.':'case_no','अपराध संख्या':'crime_no','अपराध संख्या (fir)':'crime_no',
+    'मु0अ0सं0':'crime_no','मुअसं':'crime_no','मु.अ.सं.':'crime_no','अपराध सं०':'crime_no','अपराध नंबर':'crime_no','fir no':'crime_no','fir':'crime_no',
+    'अपराध वर्ष':'year','वर्ष':'year','year':'year','cnr':'cnr','cnr नंबर':'cnr','cnr संख्या':'cnr','cnr number':'cnr',
     'धारा':'sections','धाराएँ':'sections','अधिनियम और धाराएँ':'sections','sections':'sections',
     'थाना':'station','पुलिस स्टेशन':'station','police station':'station',
     'मुकदमे का थाना':'thana','अपराध का थाना':'thana',
     'न्यायालय':'court','न्यायालय का नाम':'court','court':'court',
     'कोर्ट संख्या':'court_number','न्यायालय संख्या':'court_number',
     'court number':'court_number','जनपद':'district','जिला':'district','district':'district',
-    'वादी':'plaintiff','पक्षकार':'parties','सरकार बनाम':'caption',
+    'वादी':'plaintiff','वादी का नाम':'plaintiff','पक्षकार':'parties','सरकार बनाम':'caption',
     'अभियुक्त का नाम':'accused','अभियुक्त':'accused','आरोपी का नाम':'accused',
-    'accused name':'accused','साक्षी का नाम':'witness','साक्षी':'witness',
+    'accused name':'accused','नाम':'name','साक्षी का नाम':'witness','साक्षी':'witness',
     'गवाह का नाम':'witness','गवाह':'witness','witness name':'witness',
-    'पिता का नाम':'father','पिता':'father','पुत्र':'son','पुत्री':'daughter',
+    'अभियुक्त के पिता का नाम':'father','साक्षी के पिता का नाम':'father','पिता का नाम':'father','पिता':'father','पुत्र':'son','पुत्री':'daughter',
     'पति का नाम':'husband','पति':'husband','पत्नी':'wife','माता का नाम':'mother',
     'ग्राम':'residence','गाँव':'residence','गांव':'residence','निवासी':'residence',
-    'निवास':'residence','पता':'residence','साक्षी का थाना':'person_police_station',
+    'निवास':'residence','अभियुक्त का पता':'residence','साक्षी का पता':'residence','पता':'residence','साक्षी का थाना':'person_police_station',
     'साक्षी का जनपद':'person_district','साक्षी का जिला':'person_district',
-    'मोबाइल नंबर':'phone','मोबाइल नम्बर':'phone','मोबाइल':'phone','फोन':'phone',
+    'अभियुक्त का मोबाइल नंबर':'phone','साक्षी का मोबाइल नंबर':'phone','मोबाइल नंबर':'phone','मोबाइल नम्बर':'phone','मोबाइल':'phone','फोन':'phone',
     'साक्षी का क्रम':'role','साक्षी की भूमिका':'role','pno':'pno',
-    'तारीख पेशी':'next_date','अग्रिम तिथि':'next_date','अगली पेशी':'next_date',
+    'तारीख पेशी':'next_date','नियत तिथि':'next_date','पेशी तिथि':'next_date','अग्रिम तिथि':'next_date','अगली पेशी':'next_date',
     'अगली तारीख':'next_date','पेशी दिनांक':'next_date','next hearing date':'next_date',
     'पेशी का समय':'time','समय':'time','पेशी का उद्देश्य':'stage',
     'केस स्टेज':'stage','कार्यवाही की स्थिति':'stage','स्टेज':'stage',
     'टिप्पणी':'remarks','पैरवी की टिप्पणी':'remarks','अगली कार्यवाही':'next_action',
     'अभियोजन अधिकारी':'officer','पैरोकार':'officer',
-    'आरोपपत्र दिनांक':'chargesheet_date','संज्ञान दिनांक':'cognizance_date',
-    'आरोप गठन दिनांक':'charge_date',
+    'आरोपपत्र दिनांक':'chargesheet_date','आरोप पत्र दिनांक':'chargesheet_date',
+    'न्यायालय में आरोप पत्र प्रेषित करने की दिनांक':'chargesheet_date',
+    'संज्ञान दिनांक':'cognizance_date','न्यायालय संज्ञान दिनांक':'cognizance_date',
+    'आरोप गठन दिनांक':'charge_date','आरोप तय दिनांक':'charge_date',
+    'मुख्य परीक्षा':'chief_exam','प्रति परीक्षा':'cross_exam','जिरह':'cross_exam',
+    'पुनः परीक्षा':'re_exam','शेष साक्षी':'remaining_witnesses','फाइल श्रेणी':'file_category',
+    'मुकदमे के निस्तारण की स्थिति':'disposal_status','निस्तारण विवरण':'disposal_note',
   };
   static final _labels = _aliases.keys.toList()..sort((a,b) => b.length.compareTo(a.length));
   static final _labelPattern = _labels.map(RegExp.escape).join('|');
@@ -79,7 +87,7 @@ class CaseTextEntry {
     RegExp(r'^[A-Za-z\u0900-\u0963\u0970-\u097F .]+$').hasMatch(value) &&
     !RegExp(r'(?:सम्मन|समन|निर्देश|निर्धारित तारीख|न्यायालय|उपस्थित|आधार कार्ड|साक्षी का विवरण|पेशी)').hasMatch(value);
 
-  static CaseTextResult parse(String input) {
+  static CaseTextResult parse(String input, {Map<String,String> learned = const {}}) {
     if (input.trim().isEmpty || input.length > maxChars) {
       return const CaseTextResult(PairviAiCase([],[]),
         ['एक मुकदमे का अधिकतम 30,000 अक्षरों का विवरण पेस्ट करें।'], blocked:true);
@@ -93,13 +101,19 @@ class CaseTextEntry {
     final caseDistricts = <String>{}, times = <String>{}, locations = <String>{};
     final remarkLines = <String>{};
     _PersonText? person;
+    String? personKind;
     bool personScope = false;
     bool personTable = false;
 
     void add(String key, String raw, String source) {
       if (_missing(raw)) return;
-      final value = PairviAiRegistry.normalize(key, raw);
+      final value = key == 'next_date'
+          ? SmartParserCore.isoDate(raw, shortYear:true)
+          : (key == 'case_no' || key == 'crime_no')
+            ? SmartParserCore.caseNumber(raw)
+            : PairviAiRegistry.normalize(key, raw);
       if (value == null) {
+        if (source.length <= 1000) remarkLines.add(source.trim());
         warnings.add(PairviAiRegistry.label(key) + ': मान स्पष्ट नहीं, स्वयं जाँचें।');
         return;
       }
@@ -115,6 +129,7 @@ class CaseTextEntry {
 
     void beginPerson(String kind, String raw, String source) {
       personScope = true;
+      personKind = kind;
       person = null;
       final value = _name(raw);
       if (_missing(value)) return;
@@ -139,11 +154,25 @@ class CaseTextEntry {
       }
     }
 
-    void newCaseScope() { person = null; personScope = false; personTable = false; }
+    void newCaseScope() { person = null; personKind = null; personScope = false; personTable = false; }
 
     void consume(String key, String raw, String source) {
       final value = _clean(raw);
       if (_missing(value)) return;
+      if (key == 'name') {
+        if (personKind == null) {
+          warnings.add('नाम का व्यक्ति प्रकार स्पष्ट नहीं; स्वयं जाँचें।');
+        } else { beginPerson(personKind!,value,source); }
+        return;
+      }
+      final explicitKind = RegExp(r'^(?:\|[ ]*)?(अभियुक्त|साक्षी)\s+(?:के पिता|का मोबाइल|का पता)')
+          .firstMatch(_clean(source));
+      if (explicitKind != null && person?.kind !=
+          (explicitKind[1] == 'अभियुक्त' ? 'accused' : 'witness')) {
+        warnings.add('व्यक्ति का स्पष्ट नाम/प्रकार नहीं मिला; विवरण स्वयं जाँचें।');
+        remarkLines.add(source.trim());
+        return;
+      }
       if (key == 'witness' || key == 'accused') {
         beginPerson(key,value,source);
         return;
@@ -216,9 +245,10 @@ class CaseTextEntry {
         if (RegExp(r'^\d{1,4}$').hasMatch(number)) courtNumbers.add(number);
         else warnings.add('कोर्ट संख्या स्पष्ट नहीं है।');
       } else if (key == 'crime_no') {
-        final normalized = PairviAiRegistry.normalize(key,value);
+        final normalized = SmartParserCore.caseNumber(value);
         if (normalized == null) {
           warnings.add('अपराध संख्या स्पष्ट नहीं है।');
+          remarkLines.add(source.trim());
           return;
         }
         final pieces = normalized.split('/');
@@ -226,7 +256,8 @@ class CaseTextEntry {
         if (pieces.length == 2 && pieces.last.length == 4) {
           add('year',pieces.last,source);
         } else if (pieces.length == 2) {
-          warnings.add('दो अंकों का अपराध वर्ष स्वयं जाँचें।');
+          warnings.add('चार अंकों का अपराध वर्ष स्वयं जाँचें।');
+          remarkLines.add(source.trim());
         }
       } else if (key == 'time') {
         times.add(value);
@@ -240,8 +271,11 @@ class CaseTextEntry {
     for (final original in input.split(RegExp(r'\r?\n'))) {
       final line = _clean(original);
       if (line.isEmpty) continue;
-      if (RegExp(r'^(?:साक्षी|गवाह|अभियुक्त)\s*(?:का|के)?\s*विवरण\s*[:：]?$').hasMatch(line)) {
-        person = null; personScope = true; personTable = true; continue;
+      final heading = RegExp(r'^(साक्षी|गवाह|अभियुक्त)\s*(?:का|के)?\s*विवरण\s*[:：]?$').firstMatch(line);
+      if (heading != null) {
+        person = null; personScope = true; personTable = true;
+        personKind = heading[1] == 'अभियुक्त' ? 'accused' : 'witness';
+        continue;
       }
       if (line.contains('|')) {
         final cells = line.split('|').map(_clean).toList();
@@ -249,7 +283,7 @@ class CaseTextEntry {
         if (cells.isNotEmpty && cells.last.isEmpty) cells.removeLast();
         if (cells.length == 2) {
           final label = cells.first.toLowerCase().replaceFirst(RegExp(r'[:：]$'),'').trim();
-          final key = _aliases[label];
+          final key = _aliases[SmartParserCore.label(label)] ?? CaseParserLearning.field(label,learned);
           if (key != null) {
             final scoped = personTable || key == 'witness';
             consume(key,cells.last,original);
@@ -257,6 +291,10 @@ class CaseTextEntry {
               personTable = scoped;
               personScope = scoped;
             }
+          } else if (label.isNotEmpty && !_missing(cells.last) &&
+              !RegExp(r'^[-: ]+$').hasMatch(label) &&
+              !const {'विवरण','फ़ील्ड','फील्ड','प्राप्त जानकारी','field','label'}.contains(label)) {
+            remarkLines.add('$label: ${cells.last}');
           }
         }
         continue;
@@ -279,7 +317,17 @@ class CaseTextEntry {
           continue;
         }
         final match = _labelled.firstMatch(part);
-        if (match != null) consume(_aliases[match[1]!.toLowerCase()]!,match[2]!,part);
+        if (match != null) {
+          consume(_aliases[match[1]!.toLowerCase()]!,match[2]!,part);
+        } else {
+          final pair = CaseParserLearning.explicit(part,learned);
+          if (pair != null && !_missing(pair.value)) {
+            final key = _aliases[SmartParserCore.label(pair.label)] ??
+                CaseParserLearning.field(pair.label,learned);
+            if (key != null) consume(key,pair.value,part);
+            else remarkLines.add(part);
+          }
+        }
       }
     }
     if (courtBases.length > 1 || courtNumbers.length > 1) {
@@ -307,7 +355,10 @@ class CaseTextEntry {
     }
     if (times.length == 1) remarkLines.add('पेशी का समय: ' + times.single);
     if (times.length > 1) warnings.add('अलग पेशी समय मिले; स्वयं जाँचें।');
-    if (remarkLines.isNotEmpty) add('remarks',remarkLines.join('\n'),remarkLines.join('\n'));
+    if (remarkLines.isNotEmpty) {
+      final remarks = remarkLines.join('\n');
+      fields['remarks'] = PairviAiValue('remarks',remarks,remarks,0);
+    }
 
     final merged = <String,_PersonText>{};
     for (final p in people) {
@@ -333,7 +384,7 @@ class CaseTextEntry {
         PairviAiPerson(p.kind,PairviAiValue('name',p.name,p.evidence,0),
           List.unmodifiable(p.details.values)),
     ]);
-    return CaseTextResult(proposed,List.unmodifiable(warnings),blocked:blocked);
+    return CaseTextResult(proposed,List.unmodifiable(warnings),blocked:blocked,sourceText:input);
   }
 }
 
