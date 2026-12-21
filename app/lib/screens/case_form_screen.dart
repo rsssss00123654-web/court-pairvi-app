@@ -1244,12 +1244,22 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('केवल चुनी हुई जानकारी फॉर्म में आएगी। यह अभी डेटाबेस में सुरक्षित नहीं होगी। पुराने और नए मान मिलाएँ।'),
-          for (final warning in recognitionWarnings) Text(warning),
+          if (fromText)
+            Text('${fields.length} फ़ील्ड · ${people.where((p) => p.kind == 'accused').length} अभियुक्त · '
+              '${people.where((p) => p.kind == 'witness').length} साक्षी',
+              key: const ValueKey('case.text.review.summary')),
+          for (final warning in recognitionWarnings) Text(warning,
+            style: fromText ? TextStyle(color: Theme.of(ctx).colorScheme.error) : null),
           if (existing != null) const Text('खुले मुकदमे से दस्तावेज का संबंध स्वयं सत्यापित करें।'),
           for (final v in fields) ListTile(dense: true,
             title: Text(PairviAiRegistry.fields[v.key] ?? v.key),
             subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}\n${v.page > 0 ? "पृष्ठ ${v.page}: " : "स्रोत: "}${v.evidence}')),
-          for (final person in people) Text('${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}'),
+          for (final person in people)
+            Text([
+              '${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}',
+              if (fromText && person.value('phone').isNotEmpty) 'मोबाइल: ${person.value('phone')}',
+              if (fromText && person.value('role').isNotEmpty) 'भूमिका: ${person.value('role')}',
+            ].join('\n')),
           if (fields.length != selectedCase.fields.length || people.length != selectedCase.people.length)
             Text(fromText ? 'संरक्षित फ़ील्ड, समान नाम या अमान्य मान छोड़े गए हैं। समान नाम वाले अलग व्यक्ति को स्वयं जाँचकर जोड़ें।' : 'संरक्षित फ़ील्ड / समान पूरी पहचान / अमान्य मान छोड़े गए हैं।'),
         ])),

@@ -74,13 +74,14 @@ void main() {
   test('known dates, scoped generic names and unmatched fields remain reviewable', () {
     final result = CaseTextEntry.parse('CNR संख्या: UPBB012345678901\n'
       'अपराध संख्या: 52/2026\nनियत तिथि: १५/१२/२६\n'
-      'आरोप पत्र दिनांक: 01/11/2026\nन्यायालय संज्ञान दिनांक: 02/11/2026\n'
+      'आरोप पत्र दिनांक: 29/10/2026\nआरोप पत्र प्रेषित दिनांक: 01/11/2026\nन्यायालय संज्ञान दिनांक: 02/11/2026\n'
       'एफआईआर दिनांक: 10/10/2026\nअभियुक्त का विवरण\nनाम: उदाहरण अभियुक्त\n'
       'पिता का नाम: उदाहरण पिता\nसाक्षी का विवरण\nनाम: उदाहरण साक्षी');
     expect(result.proposal.value('next_date'),'2026-12-15');
     expect(result.proposal.value('chargesheet_date'),'2026-11-01');
     expect(result.proposal.value('cognizance_date'),'2026-11-02');
     expect(result.proposal.value('remarks'),contains('एफआईआर दिनांक: 10/10/2026'));
+    expect(result.proposal.value('remarks'),contains('आरोप पत्र दिनांक: 29/10/2026'));
     expect(result.proposal.people,hasLength(2));
     expect(result.proposal.people.first.value('relative_name'),'उदाहरण पिता');
   });

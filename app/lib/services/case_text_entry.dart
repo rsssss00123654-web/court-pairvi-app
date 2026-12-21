@@ -4,6 +4,7 @@ import '../utils/dak_court_match.dart';
 import 'pairvi_ai.dart';
 import 'case_parser_learning.dart';
 import '../utils/smart_parser_core.dart';
+import '../utils/flexible_paste_text.dart';
 
 /// Offline, single-case text entry. The user may paste a Markdown key/value
 /// table or a comma-separated summons. Person-local labels are scoped to the
@@ -48,16 +49,120 @@ class CaseTextEntry {
     'केस स्टेज':'stage','कार्यवाही की स्थिति':'stage','स्टेज':'stage',
     'टिप्पणी':'remarks','पैरवी की टिप्पणी':'remarks','अगली कार्यवाही':'next_action',
     'अभियोजन अधिकारी':'officer','पैरोकार':'officer',
-    'आरोपपत्र दिनांक':'chargesheet_date','आरोप पत्र दिनांक':'chargesheet_date',
+    'आरोपपत्र दिनांक':'review_only','आरोप पत्र दिनांक':'review_only',
+    'आरोप पत्र की तिथि':'review_only','आरोप-पत्र की तिथि':'review_only',
+    'आरोप पत्र की तारीख':'review_only','आरोप-पत्र दिनांक':'review_only',
+    'आरोप पत्र संख्या':'review_only','आरोपपत्र संख्या':'review_only',
+    'आरोप पत्र हस्ताक्षर दिनांक':'review_only','एफआईआर दिनांक':'review_only',
+    'एफआईआर की तिथि':'review_only','घटना दिनांक':'review_only',
+    'घटना की तिथि':'review_only','मुकदमा पंजीकरण दिनांक':'review_only',
+    'आरोप पत्र प्रेषित दिनांक':'chargesheet_date',
+    'आरोप पत्र प्रेषण दिनांक':'chargesheet_date',
+    'आरोपपत्र प्रेषित दिनांक':'chargesheet_date',
     'न्यायालय में आरोप पत्र प्रेषित करने की दिनांक':'chargesheet_date',
+    'न्यायालय में आरोप पत्र प्रेषित करने की तिथि':'chargesheet_date',
+    'chargesheet dispatch date':'chargesheet_date',
+    'charge sheet dispatch date':'chargesheet_date',
     'संज्ञान दिनांक':'cognizance_date','न्यायालय संज्ञान दिनांक':'cognizance_date',
     'आरोप गठन दिनांक':'charge_date','आरोप तय दिनांक':'charge_date',
     'मुख्य परीक्षा':'chief_exam','प्रति परीक्षा':'cross_exam','जिरह':'cross_exam',
     'पुनः परीक्षा':'re_exam','शेष साक्षी':'remaining_witnesses','फाइल श्रेणी':'file_category',
     'मुकदमे के निस्तारण की स्थिति':'disposal_status','निस्तारण विवरण':'disposal_note',
+    'मुकदमा सं':'case_no','मुकदमा सं.':'case_no','मुकदमा सं०':'case_no',
+    'वाद सं':'case_no','वाद सं.':'case_no','केस नं':'case_no','केस नंबर':'case_no',
+    'अपराध सं':'crime_no','अपराध सं.':'crime_no','एफआईआर':'crime_no',
+    'मु०अ०सं०':'crime_no','मु.अ.सं':'crime_no','मु अ सं':'crime_no',
+    'कोर्ट नं':'court_number','कोर्ट नं.':'court_number','कोर्ट':'court',
+    'धाराएं':'sections','u/s':'sections','पीएस':'station','पी.एस.':'station',
+    'आरोपी':'accused','मुल्जिम':'accused','accused':'accused','witness':'witness',
+    'name':'name','पूरा नाम':'name','नाम व पता':'name','नाम एवं पता':'name',
+    'साक्षी का नाम व पता':'witness','गवाह का नाम व पता':'witness',
+    'अभियुक्त का नाम व पता':'accused','नाम व विवरण':'name',
+    'नाम / पद':'name','नाम व पद':'name','नाम एवं पद':'name','full name':'name',
+    'father name':'father',
+    'husband name':'husband','माता':'mother','पिता/पति का नाम':'relative_name',
+    'पिता/पति':'relative_name','संबंध':'relationship','रिश्ता':'relationship',
+    'relative name':'relative_name','relationship':'relationship',
+    'address':'residence','पूरा पता':'residence',
+    'मो.':'phone','मो०':'phone','मोबाइल नं':'phone','मोबाइल नं.':'phone',
+    'mobile':'phone','mobile no':'phone','phone':'phone','पद':'role',
+    'साक्षी क्रम':'role','भूमिका':'role',
+    'पीएनओ':'pno','पी एन ओ':'pno','पी.एन.ओ.':'pno','पीएनओ संख्या':'pno',
+    'पीएनओ नंबर':'pno','pno no':'pno','p.n.o.':'pno',
+    'पेशी':'next_date','पेशी की तारीख':'next_date','पेशी की तिथि':'next_date',
+    'अगली तिथि':'next_date','अगली पेशी की तारीख':'next_date',
+    'अगली पेशी की तिथि':'next_date','next date':'next_date',
+    'hearing date':'next_date','न्यायालय संज्ञान की तिथि':'cognizance_date',
+    'संज्ञान की तिथि':'cognizance_date','आरोप गठन की तिथि':'charge_date',
   };
   static final _labels = _aliases.keys.toList()..sort((a,b) => b.length.compareTo(a.length));
   static final _labelPattern = _labels.map(RegExp.escape).join('|');
+  static final _pasteAliases = <String, String>{
+    for (final e in _aliases.entries) FlexiblePasteText.labelKey(e.key): e.value,
+  };
+  static const _roleHeaders = <String>{
+    'प्रकार', 'व्यक्ति प्रकार', 'व्यक्ति का प्रकार', 'भूमिका', 'पक्ष', 'role', 'type', 'person type',
+  };
+  static final _roleHeading = RegExp(
+    r'^(साक्षी\s*/\s*गवाह|साक्षी(?:गण)?|साक्षियों|गवाह(?:ों)?|अभियुक्त(?:गण|ों)?|आरोपी(?:गण|यों)?|witness(?:es)?|accused)(?:\s+(?:(?:का|के|की)\s+)?(?:विवरण|सूची|नाम|details|list))?\s*[:：–—-]?$', caseSensitive:false);
+  static final _indexedRole = RegExp(
+    r'^(साक्षी|गवाह|अभियुक्त|आरोपी|witness|accused)(?:\s*(?:संख्या|क्रमांक|#|-)\s*|\s+)[0-9०-९]+\s*[:：.)–—-]\s*(.*)$',
+    caseSensitive:false);
+  static final _alternative = RegExp(r'\s+(?:या|अथवा|or)\s+', caseSensitive:false);
+  static bool _uncertain(String value) =>
+      FlexiblePasteText.isUncertain(value) || _alternative.hasMatch(value);
+  static final _numbered = RegExp(r'^\s*(?:[0-9०-९]+[.)]|\([0-9०-९]+\))\s+(.+)$');
+  static final _paragraphDash = RegExp(
+    r'\s+[–—]\s+(?=(?:' + _labelPattern + r')(?=\s|[:：]|$))',
+    caseSensitive:false);
+  static final _inlineExplicit = RegExp(
+    r'(?:^|\s+)(?:' + _labelPattern + r')\s*[:：]',
+    caseSensitive:false);
+  static final _freeTextLabel = RegExp(
+    r'^(?:निर्देश|नोट|टिप्पणी|पैरवी की टिप्पणी|अगली कार्यवाही|note|remarks)\s*[:：]',
+    caseSensitive:false);
+
+  static Iterable<String> _inlineParts(String raw) sync* {
+    final text = raw.trim();
+    if (_freeTextLabel.hasMatch(text)) {
+      yield text;
+      return;
+    }
+    var start = 0;
+    final matches = _inlineExplicit.allMatches(text).toList();
+    // An unrecognised prefix (for example prose notes) is not permission to
+    // lift any case-looking date or court token found farther along that line.
+    if (matches.isEmpty || (matches.first.start != 0 &&
+        !_labelled.hasMatch(text) && !_unsupportedRole.hasMatch(text))) {
+      yield text;
+      return;
+    }
+    for (final match in matches) {
+      if (match.start == 0) continue;
+      final tail = text.substring(match.start).trimLeft();
+      yield text.substring(start,match.start);
+      start = match.start;
+      if (_freeTextLabel.hasMatch(tail)) break;
+    }
+    yield text.substring(start);
+  }
+  static final _sentenceEnd = RegExp(r'[।!](?:\s+|$)|\.\s+(?=(?:' +
+      _labelPattern + r')(?=\s|[:：]|$))', caseSensitive:false);
+  static final _paragraphLead = RegExp(
+    r'^(?:इस\s+मुकदमे\s+में\s+|इस\s+प्रकरण\s+में\s+|इस\s+केस\s+में\s+|उक्त\s+मुकदमे\s+में\s+)',
+    caseSensitive:false);
+  static final _conditionalEnd = RegExp(
+    r'\s+(?:दर्ज(?:\s+है)?|पंजीकृत(?:\s+है)?|स्थित\s+है|नियत\s+है|मुक़र्रर\s+है|को\s+है|है|हैं)\s*$');
+  static String? _roleKind(String raw) {
+    final match = _roleHeading.firstMatch(raw.trim());
+    if (match == null) return null;
+    return RegExp(r'^(?:अभियुक्त|आरोपी|accused)', caseSensitive:false)
+        .hasMatch(match[1]!) ? 'accused' : 'witness';
+  }
+
+  static String? _knownKey(String raw) =>
+      _aliases[SmartParserCore.label(raw)] ??
+      _pasteAliases[FlexiblePasteText.labelKey(raw)];
   // The Case form has no guarantor slot. Still recognize an explicitly
   // labelled role as a boundary so its facts cannot reach a previous person.
   static const _unsupportedRolePattern =
@@ -72,7 +177,7 @@ class CaseTextEntry {
       r'|(?:सरकार|राज्य|state(?: government)?)\s+(?:बनाम|vs\.?)\s+)',
     caseSensitive: false);
   static final _labelled = RegExp(
-    r'^(' + _labelPattern + r')(?:\s*[:：]\s*|\s+)(.+)$', caseSensitive: false);
+    r'^(' + _labelPattern + r')(?:\s*[:：=–—-]\s*|\s+)(.+)$', caseSensitive: false);
   static final _caption = RegExp(
     r'^((?:सरकार|राज्य|state(?: government)?))\s+(?:बनाम|vs\.?)\s+(.+)$',
     caseSensitive: false);
@@ -93,8 +198,9 @@ class CaseTextEntry {
   static String _compact(String value) => PairviAiCase.compact(value);
   static bool _validName(String value) =>
     value.isNotEmpty && value.length <= 120 &&
-    RegExp(r'^[A-Za-z\u0900-\u0963\u0970-\u097F .]+$').hasMatch(value) &&
-    !RegExp(r'(?:सम्मन|समन|निर्देश|निर्धारित तारीख|न्यायालय|उपस्थित|आधार कार्ड|साक्षी का विवरण|पेशी)').hasMatch(value);
+    RegExp(r'^[A-Za-z\u0900-\u0963\u0970-\u097F .]+$')
+        .hasMatch(LegalAliasParser.nameForValidation(value)) &&
+    !RegExp(r'(?:सम्मन|समन|निर्देश|निर्धारित तारीख|न्यायालय|उपस्थित|आधार कार्ड|साक्षी का विवरण|पेशी|अज्ञात|अपठनीय)').hasMatch(value);
 
   static CaseTextResult parse(String input, {Map<String,String> learned = const {}}) {
     if (input.trim().isEmpty || input.length > maxChars) {
@@ -110,22 +216,26 @@ class CaseTextEntry {
     final caseDistricts = <String>{}, times = <String>{}, locations = <String>{};
     final remarkLines = <String>{};
     final unsupportedPersonLines = <String>{};
+    final unfilledLines = <String>{};
     _PersonText? person;
     String? personKind;
     bool personScope = false;
     bool personTable = false;
     bool unsupportedPerson = false;
+    String? personListKind;
 
     const relations = {'father':'पिता','son':'पुत्र','daughter':'पुत्री',
       'husband':'पति','wife':'पत्नी','mother':'माता'};
     const personFields = {
       'residence','person_police_station','person_district','phone','role','pno',
+      'relative_name','relationship',
     };
 
     void add(String key, String raw, String source) {
       if (_missing(raw)) return;
-      final value = key == 'next_date'
-          ? SmartParserCore.isoDate(raw, shortYear:true)
+      final value = _uncertain(raw) ? null :
+          const {'next_date','chargesheet_date','cognizance_date','charge_date'}.contains(key)
+          ? SmartParserCore.isoDate(raw, shortYear:key == 'next_date')
           : (key == 'case_no' || key == 'crime_no')
             ? SmartParserCore.caseNumber(raw)
             : PairviAiRegistry.normalize(key, raw);
@@ -151,16 +261,33 @@ class CaseTextEntry {
       person = null;
       final value = _name(raw);
       if (_missing(value)) return;
-      final identity = LegalAliasParser.parse(value);
-      final name = identity?.name ?? value;
-      if (!_validName(name)) {
+      final pnoMarker = RegExp(r'\s+(?:\(?P\s*\.?\s*N\s*\.?\s*[O0]\.?|\(?पी\s*एन\s*ओ)(?=\s|[:：])',
+          caseSensitive:false).firstMatch(value);
+      final suffix = pnoMarker == null ? '' : value.substring(pnoMarker.start);
+      // Hold an ambiguous PNO without discarding the otherwise clear name.
+      final uncertainPno = _uncertain(suffix);
+      final core = pnoMarker != null && uncertainPno
+          ? value.substring(0,pnoMarker.start).trim()
+          : LegalAliasParser.withoutPno(value);
+      final identity = LegalAliasParser.parse(core);
+      final name = identity?.name ?? core;
+      if (_uncertain(name) || !_validName(name)) {
         warnings.add('अभियुक्त/साक्षी का नाम स्पष्ट नहीं; स्वयं भरें।');
+        if (source.length <= 1000) unfilledLines.add(source.trim());
         return;
       }
       final item = _PersonText(kind,name,source);
       people.add(item);
       person = item;
-      if (kind == 'accused') accusedNames.add(name);
+      if (kind == 'witness') {
+        final pno = LegalAliasParser.pno(value);
+        if (!uncertainPno && pno != null && RegExp(r'^\d{6,12}$').hasMatch(pno)) {
+          item.add('pno',pno,source);
+        } else if (pnoMarker != null) {
+          warnings.add('PNO स्पष्ट नहीं; स्वयं जाँचें।');
+          if (source.length <= 1000) unfilledLines.add(source.trim());
+        }
+      }
       if (identity != null) {
         for (final e in <String,String?>{
           'relationship': identity.relationship,'relative_name':identity.relativeName,
@@ -178,6 +305,7 @@ class CaseTextEntry {
       personScope = false;
       personTable = false;
       unsupportedPerson = false;
+      personListKind = null;
     }
 
     void beginUnsupportedPerson(String source) {
@@ -189,6 +317,25 @@ class CaseTextEntry {
 
     void consume(String key, String raw, String source) {
       final value = _clean(raw);
+      if (key == 'review_only') {
+        newCaseScope();
+        if (!_missing(value)) unfilledLines.add(source.trim());
+        return;
+      }
+      if (key == 'accused' || key == 'witness') {
+        beginPerson(key,value,source);
+        return;
+      }
+      if (key == 'name') {
+        if (personKind != null) {
+          beginPerson(personKind!,value,source);
+        } else if (unsupportedPerson && !_missing(value)) {
+          unsupportedPersonLines.add(source.trim());
+        } else if (!_missing(value)) {
+          warnings.add('नाम का व्यक्ति प्रकार स्पष्ट नहीं; स्वयं जाँचें।');
+        }
+        return;
+      }
       if (_missing(value)) return;
       if (unsupportedPerson &&
           (key == 'name' || key == 'station' || key == 'district' ||
@@ -196,22 +343,21 @@ class CaseTextEntry {
         unsupportedPersonLines.add(source.trim());
         return;
       }
-      if (key == 'name') {
-        if (personKind == null) {
-          warnings.add('नाम का व्यक्ति प्रकार स्पष्ट नहीं; स्वयं जाँचें।');
-        } else { beginPerson(personKind!,value,source); }
-        return;
-      }
-      final explicitKind = RegExp(r'^(?:\|[ ]*)?(अभियुक्त|साक्षी)\s+(?:के पिता|का मोबाइल|का पता)')
+      final explicitKind = RegExp(
+        r'^(?:\|[ ]*)?(अभियुक्त|साक्षी|गवाह|आरोपी)\s+(?:के पिता|का मोबाइल|का पता)')
           .firstMatch(_clean(source));
       if (explicitKind != null && person?.kind !=
-          (explicitKind[1] == 'अभियुक्त' ? 'accused' : 'witness')) {
+          (const {'अभियुक्त','आरोपी'}.contains(explicitKind[1]) ? 'accused' : 'witness')) {
         warnings.add('व्यक्ति का स्पष्ट नाम/प्रकार नहीं मिला; विवरण स्वयं जाँचें।');
-        remarkLines.add(source.trim());
+        unfilledLines.add(source.trim());
         return;
       }
-      if (key == 'witness' || key == 'accused') {
-        beginPerson(key,value,source);
+      if (key != 'remarks' && _uncertain(value)) {
+        if (!personFields.contains(key) && !relations.containsKey(key) &&
+            key != 'station' && key != 'district') newCaseScope();
+        warnings.add((key == 'pno' ? 'PNO' : PairviAiRegistry.label(key)) +
+            ': मान स्पष्ट नहीं, स्वयं जाँचें।');
+        if (source.length <= 1000) unfilledLines.add(source.trim());
         return;
       }
       if (key == 'station' || key == 'district') {
@@ -229,11 +375,12 @@ class CaseTextEntry {
         return;
       }
       if (relations.containsKey(key)) {
-        if (person != null) {
+        if (person != null && _validName(value)) {
           person!.add('relationship',relations[key]!,source);
           person!.add('relative_name',value,source);
         } else {
-          warnings.add('संबंधित व्यक्ति का नाम बिना स्पष्ट व्यक्ति के छोड़ा गया।');
+          warnings.add('संबंधित व्यक्ति या उसका नाम स्पष्ट नहीं; स्वयं जाँचें।');
+          unfilledLines.add(source.trim());
         }
         return;
       }
@@ -242,13 +389,26 @@ class CaseTextEntry {
           warnings.add('व्यक्ति का विवरण बिना स्पष्ट नाम के छोड़ा गया।');
           return;
         }
-        if (key == 'phone') {
-          final digits = PrintedOcrParser.digits(value).replaceAll(RegExp(r'\s+'), '');
-          if (!RegExp(r'^\d{10}$').hasMatch(digits)) {
-            warnings.add('मोबाइल नंबर स्पष्ट नहीं; स्वयं जाँचें।');
+        if (person!.kind == 'accused' && const {'pno','phone','role'}.contains(key)) {
+          unfilledLines.add(person!.name + ' — ' + source.trim());
+          warnings.add('अभियुक्त का मोबाइल, PNO या भूमिका फॉर्म में उपलब्ध नहीं; टिप्पणी जाँचें।');
+          return;
+        }
+        if (key == 'pno' || key == 'phone') {
+          final digits = PrintedOcrParser.digits(value).replaceAll(RegExp(r'[\s-]+'), '');
+          final valid = key == 'pno' ? RegExp(r'^\d{6,12}$') : RegExp(r'^\d{10}$');
+          if (!valid.hasMatch(digits)) {
+            warnings.add((key == 'pno' ? 'PNO' : 'मोबाइल नंबर') + ' स्पष्ट नहीं; स्वयं जाँचें।');
+            unfilledLines.add(source.trim());
             return;
           }
           person!.add(key,digits,source);
+        } else if (key == 'relationship') {
+          if (relations.containsValue(value)) person!.add(key,value,source);
+          else { warnings.add('रिश्ता स्पष्ट नहीं; स्वयं जाँचें।'); unfilledLines.add(source.trim()); }
+        } else if (key == 'relative_name' && !_validName(value)) {
+          warnings.add('संबंधित व्यक्ति का नाम स्पष्ट नहीं; स्वयं जाँचें।');
+          unfilledLines.add(source.trim());
         } else {
           person!.add(key,value,source);
         }
@@ -303,45 +463,215 @@ class CaseTextEntry {
       }
     }
 
-    for (final original in input.split(RegExp(r'\r?\n'))) {
-      final line = _clean(original);
-      if (line.isEmpty) continue;
-      final heading = RegExp(r'^(साक्षी|गवाह|अभियुक्त)\s*(?:का|के)?\s*विवरण\s*[:：]?$').firstMatch(line);
-      if (heading != null) {
-        newCaseScope();
-        person = null; personScope = true; personTable = true;
-        personKind = heading[1] == 'अभियुक्त' ? 'accused' : 'witness';
-        continue;
+    String? fieldKey(String label) {
+      final known = _knownKey(label);
+      if (known != null) return known;
+      final learnedKey = CaseParserLearning.field(label,learned);
+      // This form stores dispatch date, not signature/preparation date. An
+      // old or fuzzy label cannot turn the latter into the former.
+      return learnedKey == 'chargesheet_date' ? 'review_only' : learnedKey;
+    }
+
+    bool personDetail(String? key) =>
+        personFields.contains(key) || relations.containsKey(key) ||
+        key == 'station' || key == 'district';
+
+    void headingScope(String kind) {
+      newCaseScope();
+      personScope = true;
+      personTable = true;
+      personKind = kind;
+      personListKind = kind;
+    }
+
+    void keyValue(String rawLabel, String rawValue, String source) {
+      final label = _clean(rawLabel);
+      if (_unsupportedRole.hasMatch(label)) {
+        beginUnsupportedPerson(rawValue.trim().isEmpty ? label : '$label: $rawValue');
+        return;
       }
-      if (line.contains('|')) {
-        final cells = line.split('|').map(_clean).toList();
-        if (cells.isNotEmpty && cells.first.isEmpty) cells.removeAt(0);
-        if (cells.isNotEmpty && cells.last.isEmpty) cells.removeLast();
-        if (cells.isNotEmpty && _unsupportedRole.hasMatch(cells.first)) {
-          beginUnsupportedPerson(cells.where((cell) => cell.isNotEmpty).join(': '));
+      final kind = _roleKind(label);
+      final key = fieldKey(label);
+      if (kind != null && _missing(rawValue)) {
+        headingScope(kind);
+      } else if (key != null) {
+        final scoped = personTable || key == 'witness';
+        consume(key,rawValue,source);
+        if (key == 'accused' || key == 'witness') {
+          personTable = scoped;
+          personScope = scoped;
+        }
+      } else if (label.isNotEmpty && !_missing(rawValue) &&
+          !RegExp(r'^[-: ]+$').hasMatch(label)) {
+        (unsupportedPerson ? unsupportedPersonLines : unfilledLines).add('$label: $rawValue');
+      }
+    }
+
+    void readTable(PasteTable table) {
+      final headers = table.headers;
+      final headerKeys = headers.map(FlexiblePasteText.labelKey).toList();
+      final keys = headers.map(fieldKey).toList();
+      final keyValueHeader = headers.length == 2 &&
+          const {'विवरण','फ़ील्ड','फील्ड','कॉलम','field','label','प्रविष्टि','detail'}
+              .map(FlexiblePasteText.labelKey).contains(headerKeys.first) &&
+          const {'प्राप्त जानकारी','मान','जानकारी','विवरण','value','detail','details'}
+              .map(FlexiblePasteText.labelKey).contains(headerKeys.last);
+      if (keyValueHeader) {
+        for (var i = 0; i < table.rows.length; i++) {
+          keyValue(table.rows[i][0],table.rows[i][1],table.rowSources[i]);
+        }
+        return;
+      }
+      final inheritedKind = personListKind;
+      final inheritedUnsupported = unsupportedPerson;
+      final explicitNames = <int>[
+        for (var i = 0; i < keys.length; i++)
+          if (keys[i] == 'accused' || keys[i] == 'witness') i,
+      ];
+      final genericNames = <int>[
+        for (var i = 0; i < keys.length; i++) if (keys[i] == 'name') i,
+      ];
+      final unsupportedNames = <int>[
+        for (var i = 0; i < headers.length; i++)
+          if (_unsupportedRole.hasMatch(_clean(headers[i]))) i,
+      ];
+      final roleColumns = <int>[
+        for (var i = 0; i < headers.length; i++)
+          if (_roleHeaders.map(FlexiblePasteText.labelKey).contains(headerKeys[i]) &&
+              table.rows.any((row) => _roleKind(row[i]) != null ||
+                  _unsupportedRole.hasMatch(_clean(row[i])))) i,
+      ];
+      final hasPersonColumns = inheritedKind != null || inheritedUnsupported ||
+          explicitNames.isNotEmpty || genericNames.isNotEmpty ||
+          unsupportedNames.isNotEmpty || roleColumns.isNotEmpty;
+      final rowIndexes = const {'क्र सं','क्र०सं०','क्रम','क्रमांक','क्रम संख्या',
+        's no','sr no','serial','number'}.map(FlexiblePasteText.labelKey).toSet();
+      for (var i = 0; i < table.rows.length; i++) {
+        newCaseScope();
+        final row = table.rows[i];
+        final source = table.rowSources[i];
+        // Case-level fields close any active person block; parse them first so
+        // that visual column order cannot reassign the row's identity details.
+        for (var column = 0; column < keys.length; column++) {
+          final key = keys[column];
+          if (key == null) {
+            if (!_missing(row[column]) && !rowIndexes.contains(headerKeys[column]) &&
+                !roleColumns.contains(column) && !unsupportedNames.contains(column)) {
+              unfilledLines.add(headers[column] + ': ' + row[column]);
+            }
+            continue;
+          }
+          final caseLocation = !hasPersonColumns && (key == 'station' || key == 'district');
+          if (key == 'name' || key == 'witness' || key == 'accused' ||
+              (!caseLocation && personDetail(key))) continue;
+          consume(key,row[column],key == 'review_only' ? headers[column] + ': ' + row[column] : source);
+        }
+        final roleValue = roleColumns.length == 1 ? row[roleColumns.single] : '';
+        final rowKind = _roleKind(roleValue);
+        final genericKind = roleColumns.isEmpty ? inheritedKind : rowKind;
+        final unsupported = inheritedUnsupported ||
+            _unsupportedRole.hasMatch(_clean(roleValue)) ||
+            unsupportedNames.any((index) => !_missing(row[index]));
+        final named = explicitNames.where((index) => !_missing(row[index])).toList();
+        final generic = genericNames.where((index) => !_missing(row[index])).toList();
+        if (unsupported && named.isEmpty) {
+          beginUnsupportedPerson(source);
           continue;
         }
-        if (cells.length == 2) {
-          final label = cells.first.toLowerCase().replaceFirst(RegExp(r'[:：]$'),'').trim();
-          final key = _aliases[SmartParserCore.label(label)] ?? CaseParserLearning.field(label,learned);
-          if (key != null) {
-            final scoped = personTable || key == 'witness';
-            consume(key,cells.last,original);
-            if (key == 'accused' || key == 'witness') {
-              personTable = scoped;
-              personScope = scoped;
+        if (named.length > 1) {
+          for (final index in named) {
+            beginPerson(keys[index]!,row[index],source);
+          }
+        } else if (named.isNotEmpty && !unsupported &&
+            (roleColumns.isEmpty || rowKind == keys[named.single])) {
+          beginPerson(keys[named.single]!,row[named.single],source);
+        } else if (generic.length == 1 && named.isEmpty && !unsupported &&
+            roleColumns.length <= 1 && genericKind != null) {
+          beginPerson(genericKind,row[generic.single],source);
+        }
+        if (person != null && !unsupported && named.length <= 1 &&
+            generic.length + named.length == 1 && roleColumns.length <= 1) {
+          for (var column = 0; column < keys.length; column++) {
+            final key = keys[column];
+            if (key != null && personDetail(key) &&
+                !roleColumns.contains(column)) {
+              final headerScope = RegExp(r'^(अभियुक्त|आरोपी|साक्षी|गवाह)\s+')
+                  .firstMatch(_clean(headers[column]));
+              if (headerScope != null && _roleKind(headerScope[1]!) != person!.kind) {
+                if (!_missing(row[column])) {
+                  warnings.add('तालिका के व्यक्तिगत कॉलम की भूमिका नहीं मिली; स्वयं जाँचें।');
+                  unfilledLines.add(headers[column] + ': ' + row[column]);
+                }
+                continue;
+              }
+              consume(key,row[column],source);
             }
-          } else if (label.isNotEmpty && !_missing(cells.last) &&
-              !RegExp(r'^[-: ]+$').hasMatch(label) &&
-              !const {'विवरण','फ़ील्ड','फील्ड','प्राप्त जानकारी','field','label'}.contains(label)) {
-            (unsupportedPerson ? unsupportedPersonLines : remarkLines)
-                .add('$label: ${cells.last}');
+          }
+        } else {
+          final hasUnscopedDetails = keys.asMap().entries.any((entry) =>
+              personDetail(entry.value) && !roleColumns.contains(entry.key) &&
+              (hasPersonColumns || !const {'station','district'}.contains(entry.value)) &&
+              !_missing(row[entry.key]));
+          if (hasUnscopedDetails || named.isNotEmpty ||
+              generic.isNotEmpty || unsupported) {
+            warnings.add('तालिका में नाम या व्यक्ति की भूमिका स्पष्ट नहीं; विवरण स्वयं जाँचें।');
+            unfilledLines.add(source.trim());
           }
         }
+      }
+      newCaseScope();
+    }
+
+    for (final entry in FlexiblePasteText.scan(input)) {
+      if (entry is PasteTable) {
+        readTable(entry);
         continue;
       }
-      for (final rawPart in line.split(_boundary)) {
-        final part = _clean(rawPart);
+      final original = entry.source;
+      final visible = (entry as PasteLine).text;
+      final line = _clean(visible);
+      if (line.isEmpty) {
+        if (person != null) newCaseScope();
+        continue;
+      }
+      final heading = _roleKind(line);
+      if (heading != null) {
+        headingScope(heading);
+        continue;
+      }
+      if (line.contains('|') || visible.contains('\t')) {
+        final separator = visible.contains('\t') ? '\t' : '|';
+        final cells = visible.split(separator).map(_clean).toList();
+        if (separator == '|') {
+          if (cells.isNotEmpty && cells.first.isEmpty) cells.removeAt(0);
+          if (cells.isNotEmpty && cells.last.isEmpty) cells.removeLast();
+        }
+        if (cells.length == 2 && (_knownKey(cells.first) != null ||
+            _unsupportedRole.hasMatch(cells.first) || personTable)) {
+          keyValue(cells.first,cells.last,original);
+          continue;
+        }
+        // An unknown or uneven row must never attach its values to the
+        // previous witness.
+        newCaseScope();
+        if (original.length <= 1000) unfilledLines.add(original.trim());
+        warnings.add('तालिका की पंक्ति नहीं पढ़ी गई; मूल पाठ से जाँचें।');
+        continue;
+      }
+      if (RegExp(r'^(?:निर्देश|नोट|note)\s*[:：]', caseSensitive:false).hasMatch(line)) {
+        newCaseScope();
+        if (line.length <= 1000) unfilledLines.add(line);
+        continue;
+      }
+      final fragments = _freeTextLabel.hasMatch(line) ? [line] : <String>[
+        for (final sentence in line.split(_sentenceEnd))
+          for (final commaPart in sentence.split(_boundary))
+            for (final dashPart in commaPart.split(_paragraphDash))
+              ..._inlineParts(dashPart.replaceFirst(_paragraphLead,'')),
+      ];
+      for (var i = 0; i < fragments.length; i++) {
+        final candidate = fragments[i];
+        final part = _clean(candidate).replaceFirst(_paragraphLead,'');
         if (part.isEmpty) continue;
         if (_unsupportedRole.hasMatch(part)) {
           beginUnsupportedPerson(part);
@@ -357,26 +687,56 @@ class CaseTextEntry {
         if (caption != null) {
           newCaseScope();
           plaintiffs.add(caption[1]!);
-          beginPerson('accused',caption[2]!,part);
+          beginPerson('accused',caption[2]!.replaceFirst(_conditionalEnd,''),part);
           newCaseScope();
+          continue;
+        }
+        final indexed = _indexedRole.firstMatch(part);
+        if (indexed != null) {
+          beginPerson(_roleKind(indexed[1]!)!,indexed[2]!,part);
           continue;
         }
         final match = _labelled.firstMatch(part);
         if (match != null) {
-          consume(_aliases[match[1]!.toLowerCase()]!,match[2]!,part);
-        } else {
-          final pair = CaseParserLearning.explicit(part,learned);
-          if (pair != null && !_missing(pair.value)) {
-            final key = _aliases[SmartParserCore.label(pair.label)] ??
-                CaseParserLearning.field(pair.label,learned);
-            if (key != null) consume(key,pair.value,part);
-            else (unsupportedPerson ? unsupportedPersonLines : remarkLines).add(part);
-          } else if (unsupportedPerson) {
-            unsupportedPersonLines.add(part);
+          final key = _aliases[match[1]!.toLowerCase()]!;
+          final rawValue = match[2]!;
+          final value = key == 'remarks' || key == 'next_action'
+              ? rawValue : rawValue.replaceFirst(_conditionalEnd,'');
+          consume(key,value,part);
+          continue;
+        }
+        final pair = CaseParserLearning.explicit(part,learned);
+        if (pair != null && !_missing(pair.value)) {
+          final key = fieldKey(pair.label);
+          if (key != null) consume(key,pair.value,part);
+          else (unsupportedPerson ? unsupportedPersonLines : unfilledLines).add(part);
+          continue;
+        }
+        final listed = i == 0 && (_numbered.hasMatch(visible) ||
+            RegExp(r'^\s*[-*+•◦▪‣]\s+').hasMatch(original));
+        if (listed && personListKind != null) {
+          final value = part.replaceFirst(RegExp(r'^\([0-9०-९]+\)\s+'),'')
+              .replaceFirst(RegExp(r'^[0-9०-९]+[.)]\s+'),'');
+          if (LegalAliasParser.parse(value) != null ||
+              value.split(RegExp(r'\s+')).length <= 4) {
+            beginPerson(personListKind!,value,part);
+          } else {
+            person = null;
+            warnings.add('क्रमांकित व्यक्ति का विवरण स्पष्ट नहीं; स्वयं जाँचें।');
+            unfilledLines.add(part);
           }
+        } else if (unsupportedPerson) {
+          unsupportedPersonLines.add(part);
+        } else if (personListKind != null && part.length <= 1000) {
+          person = null;
+          unfilledLines.add(part);
+          warnings.add('व्यक्ति की सूची में अपुष्ट पंक्ति स्वयं जाँचें।');
+        } else if (part.length <= 1000 && RegExp(r'[a-zA-Z\u0900-\u097f]').hasMatch(part)) {
+          unfilledLines.add(part);
         }
       }
     }
+    accusedNames.addAll(people.where((p) => p.kind == 'accused' && !p.conflict).map((p) => p.name));
     if (courtBases.length > 1 || courtNumbers.length > 1) {
       clashes.add('court'); warnings.add('अलग न्यायालय/कोर्ट संख्या मिली; एक मुकदमे का पाठ दें।');
     } else if (courtBases.length == 1) {
@@ -410,6 +770,11 @@ class CaseTextEntry {
             people.any((item) => !item.conflict))) {
       remarkLines.add('जमानतदार/प्रतिभू (स्वयं जाँचें):\n' +
           unsupportedPersonLines.join('\n'));
+    }
+    if (unfilledLines.isNotEmpty &&
+        (fields.keys.any((key) => !clashes.contains(key)) ||
+            people.any((item) => !item.conflict))) {
+      remarkLines.add('अपने आप नहीं भरा (स्वयं जाँचें):\n' + unfilledLines.join('\n'));
     }
     if (remarkLines.isNotEmpty) {
       final remarks = remarkLines.join('\n');

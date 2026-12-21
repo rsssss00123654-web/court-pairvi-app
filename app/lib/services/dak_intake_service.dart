@@ -1,5 +1,6 @@
 import '../models/dak_record.dart';
 import '../utils/dak_ocr_parser.dart';
+import '../utils/dak_paste_text.dart';
 import '../utils/dak_person_identity.dart';
 import '../utils/dak_learning.dart';
 import '../utils/printed_ocr_parser.dart';
@@ -283,24 +284,28 @@ class DakIntakeService {
   }
 
   static List<DakIntakeCandidate> fromText(String text, {DakLearning learning = DakLearning.empty}) {
-    final letters = DakOcrParser.splitLetters(text, learning: learning);
+    if (text.length > PrintedOcrParser.maxTextChars) {
+      throw const FormatException('डाक का पाठ बहुत लंबा है। कम डाक साथ में डालें।');
+    }
+    final letters = DakPasteText.letters(text, learning);
     if (letters.length > maxCandidates) {
       throw const FormatException('एक बार में अधिकतम 100 डाक का पाठ डालें।');
     }
     return List.unmodifiable([
-      for (final letter in letters) _fromTextLetter(letter, learning),
+      for (final letter in letters) _fromTextLetter(letter.text, learning, paste: letter),
     ]);
   }
 
-  static DakIntakeCandidate _fromTextLetter(String text, DakLearning learning) {
+  static DakIntakeCandidate _fromTextLetter(String text, DakLearning learning, {DakPasteLetter? paste}) {
+    final original = paste?.originalText ?? text;
     final parsed = DakOcrParser.parse(text, page: 0, fallbackToOther: true, learning: learning, typed: true);
     final category = parsed.category ?? DakCategory.other;
     if (parsed.requiresDocumentSplit) {
       return DakIntakeCandidate(
         category: category,
         fields: const {},
-        originalText: text,
-        warnings: parsed.warnings,
+        originalText: original,
+        warnings: [...?paste?.warnings, ...parsed.warnings],
         conflictedFields: parsed.conflictedFields,
         requiresDocumentSplit: true,
       );
@@ -314,6 +319,11 @@ class DakIntakeService {
     for (final item in DakOcrParser.labelledValues(text, typed: true)) {
       if (category == DakCategory.application1734 &&
           DakRecord.retired1734Fields.contains(item.key)) continue;
+      if (paste != null && (!DakRecord.fieldLabels.containsKey(item.key) ||
+          item.key == 'witness_phone' ||
+          category == DakCategory.witnessSummons &&
+            (const {'father_name', 'address'}.contains(item.key) ||
+             item.key == 'recipient_name' && DakOcrParser.isPlaintiffLabel(item.label)))) continue;
       if (fields.containsKey(item.key) ||
           parsed.conflictedFields.contains(item.key) ||
           unmappedConflicts.contains(item.key))
@@ -329,18 +339,29 @@ class DakIntakeService {
     if (category == DakCategory.other && !fields.containsKey('subject') &&
         !parsed.conflictedFields.contains('subject')) {
       final heading = _heading(text);
-      if (heading.isNotEmpty) {
+      if (heading.isNotEmpty && DakOcrParser.labelledValues(heading, typed: true).isEmpty) {
         fields['subject'] = heading;
         evidence['subject'] = heading;
+      }
+    }
+    if (paste != null) {
+      for (final key in evidence.keys.toList()) {
+        final source = paste.originalQuote(evidence[key]!);
+        if (source == null) {
+          fields.remove(key);
+          evidence.remove(key);
+        } else {
+          evidence[key] = source;
+        }
       }
     }
     return DakIntakeCandidate(
       category: category,
       fields: fields,
-      originalText: text,
+      originalText: original,
       evidence: evidence,
       unmappedFields: unmapped,
-      warnings: parsed.warnings,
+      warnings: [...?paste?.warnings, ...parsed.warnings],
       conflictedFields: parsed.conflictedFields,
       requiresDocumentSplit: parsed.requiresDocumentSplit || parsed.categories.length > 1,
     );
@@ -609,7 +630,12 @@ class DakIntakeService {
     if (candidates.isEmpty &&
         attachments.isEmpty &&
         originalText.trim().isNotEmpty) {
-      candidates.addAll(fromText(originalText, learning: learning));
+      if (typedLetters.length > maxCandidates) {
+        throw const FormatException('एक बार में अधिकतम 100 डाक का पाठ डालें।');
+      }
+      candidates.addAll([
+        for (final original in typedLetters) _fromTextLetter(original, learning),
+      ]);
     }
     final coveredPages = {
       for (final candidate in candidates)

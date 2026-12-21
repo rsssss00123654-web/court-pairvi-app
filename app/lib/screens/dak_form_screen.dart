@@ -20,6 +20,7 @@ import '../services/ocr_ai_evidence.dart';
 import '../services/pairvi_ai_dispatch.dart';
 import 'ocr_session_access.dart';
 import '../services/dak_reminder_service.dart';
+import '../services/dak_intake_service.dart';
 import '../services/document_vault_storage.dart';
 import '../services/pairvi_ai.dart';
 import '../services/pairvi_ai_scan_upload.dart';
@@ -1232,7 +1233,50 @@ class _DakFormScreenState extends State<DakFormScreen> {
       }
       setState(() => _busy = true);
       try {
-        await _reviewDraft(PrintedOcrParser.parse(text));
+        final learning = await DakLearning.load(store: widget.learningStore);
+        if (!mounted) return;
+        final letters = DakIntakeService.fromText(text, learning: learning);
+        if (letters.isEmpty) return;
+        final selected = letters.length == 1 ? letters.single :
+            await showDialog<DakIntakeCandidate>(
+              context: context,
+              builder: (ctx) => SimpleDialog(
+                title: const Text('इस फॉर्म के लिए एक डाक चुनें'),
+                children: [
+                  for (var i = 0; i < letters.length; i++)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(ctx, letters[i]),
+                      child: Text('${i + 1}. ${DakRecord(
+                        receivedDate: '', category: letters[i].category,
+                        fields: letters[i].fields,
+                      ).letterTypeLabel}'),
+                    ),
+                ],
+              ),
+            );
+        if (!mounted || selected == null) return;
+        if (selected.requiresDocumentSplit) {
+          dakMessage(context, 'एक से अधिक पत्र या अस्पष्ट श्रेणी मिली। एक पत्र का पाठ अलग करके फिर जाँचें।');
+          return;
+        }
+        await _reviewFields(
+          selected.category,
+          selected.fields,
+          sourceText: selected.originalText,
+          evidence: selected.evidence,
+          reviewOnly: {
+            if (selected.category == DakCategory.other &&
+                DakRecord.letterSubjectType(selected.fields['subject'] ?? '') == null &&
+                !RegExp(r'(?:^|[|\t\s])(?:विषय|subject)\s*[:：=|\t]',
+                    caseSensitive: false).hasMatch(selected.evidence['subject'] ?? ''))
+              'subject',
+          },
+          warnings: [
+            ...selected.warnings,
+            if (selected.unmappedFields.isNotEmpty)
+              'कुछ अतिरिक्त जानकारी मूल पाठ में है; उसे स्वतः नहीं भरा गया।',
+          ],
+        );
       } catch (_) {
         if (mounted)
           dakMessage(
@@ -1293,6 +1337,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
     Map<String, String> evidence = const {},
     List<String> warnings = const [],
     Map<String, String> sourceLabels = const {},
+    Set<String> reviewOnly = const {},
     String sourceText = '',
     OcrPagePreview? preview,
   }) async {
@@ -1317,7 +1362,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
     final selected = {
       for (final key in proposed.keys)
-        if (previous(key).trim().isEmpty && !ownerConflicts(key)) key,
+        if (!reviewOnly.contains(key) && previous(key).trim().isEmpty &&
+            !ownerConflicts(key)) key,
     };
     final aiInstruction = PairviAiDispatch.ocrReviewInstruction(sourceText);
     String? confirmed;

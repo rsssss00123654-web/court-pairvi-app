@@ -58,7 +58,7 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
     content: SizedBox(width: 520, child: SingleChildScrollView(
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('टेबल या पैराग्राफ पेस्ट करें। एक ही मुकदमे की जानकारी दें। पहचान फोन पर होगी।'),
+          const Text('टेबल, Excel की कॉपी, सूची या पैराग्राफ पेस्ट करें। एक बार में एक मुकदमा दें। पहचान फोन पर होगी; भरने से पहले नतीजा जाँचें।'),
           const SizedBox(height: 12),
           TextField(
             key: const ValueKey('case-text-input'), controller: _text,

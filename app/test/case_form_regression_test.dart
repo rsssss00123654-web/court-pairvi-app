@@ -77,13 +77,18 @@ void main() {
   testWidgets('pasted text changes the form only after review', (tester) async {
     await pumpForm(tester, CaseFormScreen(readAccess: access()), scale: 1.0);
     final box = find.byKey(const ValueKey('case-text-input'));
-    const sample = 'मुकदमा संख्या: 812/2020\nअपराध संख्या: 52/2019\nधारा: 323 IPC\n'
-      'थाना: उदाहरण प्रथम\nसाक्षी का नाम: नमूना गवाह\nपिता का नाम: नमूना पिता';
+    const sample = '• **मुकदमा सं०**: 812/2020\nअपराध संख्या: 52/2019\nधारा: 323 IPC\n'
+      'थाना: उदाहरण प्रथम\nआरोप पत्र की तिथि: 27/11/2026\n### साक्षियों की सूची\n'
+      'नाम\tपिता\tपता\tpno\tमोबाइल\nनमूना गवाह\tनमूना पिता\tग्राम एक\t000123456\t\n'
+      'दूसरा गवाह\tअलग पिता\tग्राम दो\t\t9000000001';
     await tap(tester, field('text.fill'));
     await tester.enterText(box,sample);
     await tester.tap(find.byKey(const ValueKey('case-text-parse')));
     await tester.pumpAndSettle();
     expect(find.text('टेक्स्ट से मिली जानकारी जाँचें'), findsOneWidget);
+    expect(find.byKey(const ValueKey('case.text.review.summary')),findsOneWidget);
+    expect(find.textContaining('2 साक्षी'),findsOneWidget);
+    expect(find.textContaining('मोबाइल: 9000000001'),findsOneWidget);
     await tester.tap(find.text('रद्द'));
     await tester.pumpAndSettle();
     expect(value(tester,'case_no'),'');
@@ -101,7 +106,10 @@ void main() {
     expect(tester.widget<TextField>(field('witness.0.name')).controller!.text,contains('नमूना गवाह'));
     expect(tester.widget<TextField>(field('witness.0.name')).controller!.text,contains('नमूना पिता'));
     expect(tester.widget<TextField>(field('witness.0.phone')).controller!.text,isEmpty);
-    expect(field('witness.1.name'),findsNothing);
+    expect(tester.widget<TextField>(field('witness.0.name')).controller!.text,contains('000123456'));
+    expect(tester.widget<TextField>(field('witness.1.name')).controller!.text,contains('अलग पिता'));
+    expect(tester.widget<TextField>(field('witness.1.phone')).controller!.text,'9000000001');
+    expect(field('witness.2.name'),findsNothing);
   });
 
   testWidgets('CNR registration requires explicit opt-in even for new cognizance field', (tester) async {

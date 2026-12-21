@@ -591,6 +591,9 @@ class DakOcrParser {
       learned[normalized];
   }
 
+  /// Resolve only an exact registered column name for clipboard tables.
+  static String? typedLabelKey(String label) => _labelKey(label, const {});
+
   static final _fuzzyScalars = <String, String>{
     for (final entry in _aliases.entries)
       if (const {'crime_no','case_no','appeal_no','sections','court_name'}.contains(entry.value))
@@ -727,6 +730,10 @@ class DakOcrParser {
       final lineStart = text.lastIndexOf(RegExp(r'[\r\n,;।]'), match.end - 1) + 1;
       final lineBreak = text.indexOf(RegExp(r'[\r\n,;।]'), match.end);
       final lineText = text.substring(lineStart, lineBreak < 0 ? text.length : lineBreak).trim();
+      if (typed && key == 'surety_name' &&
+          RegExp(r'^जमानत(?:दार)?\s*(?:का\s*)?सत्यापन$').hasMatch(lineText)) {
+        continue;
+      }
       if (!RegExp(r'[:：]').hasMatch(text.substring(match.start,match.end)) &&
           DakRecord.letterSubjectType(lineText) != null &&
           const {'accused_name','recipient_name','applicant_name'}.contains(key)) continue;
@@ -815,7 +822,10 @@ class DakOcrParser {
   /// Separates explicitly entered letters. A blank paragraph or a repeated
   /// heading starts a new letter; blank lines before another field remain in
   /// the same letter. PDF page grouping is deliberately handled separately.
-  static List<String> splitLetters(String text, {DakLearning learning = DakLearning.empty}) {
+  static List<String> splitLetters(String text, {
+    DakLearning learning = DakLearning.empty,
+    bool preserveParagraphs = false,
+  }) {
     if (text.length > PrintedOcrParser.maxTextChars) {
       throw const FormatException(
         'डाक का पाठ बहुत लंबा है। कम डाक साथ में डालें।',
@@ -867,7 +877,7 @@ class DakOcrParser {
           RegExp(r'^[0-9०-९]+[.)]\s*\S').hasMatch(value) &&
           current.any((line) => RegExp(r'^\s*विपक्षीगण\s*[:：]').hasMatch(line));
       if (current.isNotEmpty &&
-          ((paragraphBreak && !isField && !numberedOpponent) ||
+          ((!preserveParagraphs && paragraphBreak && !isField && !numberedOpponent) ||
               (knownHeading && hasFacts(current)))) {
         finish();
       }
@@ -966,6 +976,9 @@ class DakOcrParser {
     return result;
   }
 
+  static bool isPlaintiffLabel(String label) =>
+      const {'वादी', 'वादी का नाम'}.contains(DakLearning.labelKey(label));
+
   static const _roleKeys = {
     'applicant_name', 'recipient_name', 'opponent_name', 'accused_name', 'surety_name',
   };
@@ -973,7 +986,8 @@ class DakOcrParser {
   /// Join adjacent explicitly scoped facts inside ONE reading of ONE letter.
   /// No shared father/address/phone is applied to multiple people.
   static List<DakLabelledValue> _scopedIdentityFacts(List<DakLabelledValue> facts,
-      DakCategory category, String subject, String source, List<String> warnings) {
+      DakCategory category, String subject, String source, List<String> warnings,
+      {bool typed = false}) {
     final result = <DakLabelledValue>[];
     final people = <String, List<DakLabelledValue>>{};
     final contacts = <DakLabelledValue>[];
@@ -1019,11 +1033,24 @@ class DakOcrParser {
       parts.clear();
     }
     final witnessPhones = const {'मोबाइल नंबर','मोबाइल संख्या','मोबाइल नम्बर'};
+    var rejectedTypedPlaintiff = false;
     for (final fact in facts) {
       final key = fact.key;
       if (_roleKeys.contains(key)) {
         finish();
+        if (typed && category == DakCategory.witnessSummons &&
+            key == 'recipient_name' && isPlaintiffLabel(fact.label)) {
+          // The plaintiff is not by itself proof of the witness role.
+          rejectedTypedPlaintiff = true;
+          continue;
+        }
+        rejectedTypedPlaintiff = false;
         current = fact;
+        continue;
+      }
+      if (rejectedTypedPlaintiff &&
+          const {'father_name', 'address', 'opponent_address', 'person_relative',
+            'person_witness_address', 'witness_phone', 'document_details'}.contains(key)) {
         continue;
       }
       final owner = current?.key;
@@ -1275,6 +1302,7 @@ class DakOcrParser {
     final identityFacts = chosen == null ? labelled : _scopedIdentityFacts(
       _roleFacts(labelled, table.scalarText, chosen), chosen,
       values['subject']?.keys.singleOrNull ?? '', table.scalarText, warnings,
+      typed: typed,
     );
     for (final item in [...identityFacts, ...table.facts]) {
       final key = item.key;
