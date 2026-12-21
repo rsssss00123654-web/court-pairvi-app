@@ -210,7 +210,7 @@ class PairviAiRegistry {
       return null;
     }
     if (form == PairviAiForm.dak &&
-        const {'case_no', 'crime_no', 'sections', 'court_name'}.contains(key)) {
+        const {'case_no', 'crime_no', 'sections', 'court_name', 'next_date'}.contains(key)) {
       return DakOcrParser.normalizeField(key, v);
     }
     final d = PrintedOcrParser.digits(v);
@@ -886,7 +886,7 @@ class PairviAiDecoder {
             fields.removeWhere(
               (field) =>
                   field.key != 'dak_category' &&
-                  !proposedCategory.storageFieldKeys.contains(field.key),
+                  !proposedCategory.ocrFieldKeys.contains(field.key),
             );
           }
         }
@@ -1467,7 +1467,7 @@ ${form == PairviAiForm.witness
 ${form == PairviAiForm.task ? 'Each independent task must be a separate record in cases. Do not create or infer reminders; task_due_date is a calendar date only.' : ''}
 ${form == PairviAiForm.hearing ? 'hearing_date is the recorded hearing date; next_date is an explicitly scheduled future hearing, never the same fact. order_note is quoted proceedings, not a legal conclusion.' : ''}
 ${form == PairviAiForm.witnessEvent ? 'Keep each witness observation separate. event_witness_name identifies the subject; event_kind records only the explicit source kind. The receiving form is ${eventKind ?? 'a witness observation'}. Never reinterpret chief/cross/re-examination as each other or infer attendance, completion or summons service; never generate hearing/document IDs or reasons not stated.' : ''}
-${form == PairviAiForm.dak ? 'Receiving form is independent court correspondence. Keep each letter or notice as a separate record, including separate letters on the same PDF page. Never merge letters because they refer to the same case. Propose known dak_category only from an explicit unambiguous heading; quote that heading. When the heading has no available category, use other with the original heading as evidence and subject. Keep explicit facts for review in Other. Category-specific keys: ${jsonEncode({for (final category in DakCategory.values) category.name: category.storageFieldKeys.toList()})}. Return empty people. applicant_name, recipient_name, father_name, accused_name and surety_name are different roles; do not swap them. Do not infer a crime number, sections, court name, due date, case link, serial number, status or reminder. Absent crime_no/sections for surrenderApplication must remain omitted. For application1734 never propose crime_no, case_no or sections. For other, use extra Musanna fields only for an explicit mobile release, decision or progress report subject. Retain labelled item, order date, decision outcome and progress details in document_details, not next_date. court_name is a document field, not the case court key. A generic date, notice issue date or past hearing is not next_date. If source has multiple possible next dates, omit next_date for review.' : ''}
+${form == PairviAiForm.dak ? 'Receiving form is independent court correspondence. Keep each letter or notice as a separate record, including separate letters on the same PDF page. Never merge letters because they refer to the same case. Propose known dak_category only from an explicit unambiguous heading; quote that heading. When the heading has no available category, use other with the original heading as evidence and subject. Keep explicit facts for review in Other. Category-specific keys: ${jsonEncode({for (final category in DakCategory.values) category.name: category.storageFieldKeys.toList()})}. Return empty people. applicant_name, recipient_name, father_name, accused_name and surety_name are different roles; do not swap them. Do not infer a crime number, sections, court name, due date, case link, serial number, status or reminder. Absent crime_no/sections for surrenderApplication must remain omitted. For application1734 never propose crime_no, case_no or sections. For other, keep the actual explicit subject. Use extra fields only for a recognized mobile release, decision, progress report, BW, NBW, arrest warrant, accused summons, plaintiff notice, process fee notice or death report subject. BW and NBW require explicit distinguishing wording; a generic arrest warrant must remain distinct. Do not fill a surety name for a witness summons, or an address for surety verification. Retain labelled item, order date, decision outcome and progress details in document_details, not next_date. court_name is a document field, not the case court key. A generic date, notice issue date or past hearing is not next_date. If source has multiple possible next dates, omit next_date for review.' : ''}
 $recordRules
 Every value needs a short verbatim evidence quote and page number (0 for operator text;
 1-based GLOBAL page across the current attachments in their listed order).

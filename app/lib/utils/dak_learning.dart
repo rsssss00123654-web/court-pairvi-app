@@ -23,6 +23,10 @@ class DakLearning {
   static const _roleLabels = <String, String>{
     'प्रार्थना करने वाले का नाम': 'applicant_name',
     'याची का नाम': 'applicant_name',
+    'निवेदक का नाम': 'applicant_name',
+    'समन प्राप्तकर्ता का नाम': 'recipient_name',
+    'प्रतिवादी का पूरा पता': 'opponent_address',
+    'जमानत दार के नाम': 'surety_name',
     'साक्षीगण के नाम': 'recipient_name',
     'नोटिस प्राप्तकर्ता का नाम': 'recipient_name',
     'प्रतिवादीगण के नाम': 'opponent_name',

@@ -170,7 +170,7 @@ class DakOcrParser {
     ).hasMatch(heading);
     final result = <DakCategory>{};
     if (matches(
-      r'(?:सूचना\s*आत्मसमर्पण|आत्मसमर्पण\s*(?:की\s*)?सूचना|surrender\s+notice)',
+      r'(?:सूचना\s*आत्म\s*समर्प[णन]|आत्म\s*समर्प[णन]\s*(?:की\s*)?सूचना|surrender\s+notice)',
     )) {
       result.add(DakCategory.surrenderNotice);
     }
@@ -195,7 +195,7 @@ class DakOcrParser {
       result.add(DakCategory.suretyVerification);
     }
     if (matches(
-      r'(?:साक्षी\s*(?:समन|सम्मन)|(?:समन|सम्मन)\s*(?:साक्षी|गवाह)|witness\s+summons)',
+      r'(?:(?:साक्षी|साक्शी)\s*(?:समन|सम्मन)|(?:समन|सम्मन)\s*(?:साक्षी|गवाह)|witness\s+summons)',
     )) {
       result.add(DakCategory.witnessSummons);
     }
@@ -546,6 +546,7 @@ class DakOcrParser {
       multiLine: true,
     );
     found.addAll(generic.allMatches(text).where((match) =>
+      _labelKey(match.group(2)!, learned) == null &&
       _fuzzyScalar(match.group(2)!) != null));
 
     if (typed) {
@@ -732,7 +733,7 @@ class DakOcrParser {
       List<DakLabelledValue> facts, String source, DakCategory? category) {
     final result = <DakLabelledValue>[];
     for (final fact in facts) {
-      if (!const {'applicant_name','recipient_name','opponent_name'}.contains(fact.key) ||
+      if (!const {'applicant_name','recipient_name','opponent_name','accused_name','surety_name'}.contains(fact.key) ||
           fact.value.contains('\n')) {
         result.add(fact); continue;
       }
@@ -758,8 +759,10 @@ class DakOcrParser {
           (category == DakCategory.witnessSummons || category == DakCategory.mediation) ||
           fact.key == 'applicant_name' && category == DakCategory.application1734 ||
           fact.key == 'opponent_name' && category == DakCategory.application1734;
-      if (!ownsAddress) { result.add(fact); continue; }
+      // Name-only categories keep their existing columns; the source still
+      // contains the relationship and address for manual review.
       result.add(DakLabelledValue(fact.key, fact.label, identity.name, evidence));
+      if (!ownsAddress) continue;
       final address = [
         if (identity.residence != null) identity.residence!,
         if (identity.policeStation != null) 'थाना ' + identity.policeStation!,
@@ -888,7 +891,7 @@ class DakOcrParser {
     final values = <String, Map<String, String>>{};
     final allowed = requiresDocumentSplit
         ? <String>{}
-        : chosen?.fieldKeys.toSet() ?? <String>{};
+        : chosen?.ocrFieldKeys.toSet() ?? <String>{};
     final detailFacts = <String, Map<String, String>>{};
     // Read explicit labels both in a column and in prose such as
     // "अपराध संख्या 25/2025, धारा 323,504 IPC, आवेदक राम". A comma is

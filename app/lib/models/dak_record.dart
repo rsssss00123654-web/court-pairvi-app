@@ -103,6 +103,14 @@ enum DakCategory {
     other => const ['subject', 'court_name', 'recipient_name', 'next_date'],
   };
 
+  /// Minimal capture allowlist. Do not discard historical/manual fields from
+  /// the storage schema when restricting new OCR/AI proposals.
+  List<String> get ocrFieldKeys => switch (this) {
+    suretyVerification => fieldKeys.where((key) => key != 'address').toList(),
+    witnessSummons => fieldKeys.where((key) => key != 'surety_name').toList(),
+    _ => fieldKeys,
+  };
+
   /// Same legacy category ID; expose only the logical keys relevant to an
   /// explicitly recognised Musanna subject. Generic Other keeps its old form.
   List<String> fieldsForSubject(String subject) {
