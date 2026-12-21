@@ -103,6 +103,48 @@ void main() {
     expect(candidate.fields['address'], isNull);
   });
 
+  test('two scoped witnesses establish a third name-only row', () {
+    final result = DakOcrParser.parse(
+      'साक्षी सम्मन\n'
+      'साक्षी: पहला नाम पुत्र प्रथम संबंधी\nपता: ग्राम पहला\n'
+      'साक्षी: दूसरा नाम पत्नी द्वितीय संबंधी\nपता: ग्राम दूसरा\n'
+      'साक्षी: तीसरा नाम\nसाक्षी का मोबाइल नंबर: 9000000000',
+    );
+    expect(
+      result.fields['recipient_name'],
+      '1. पहला नाम पुत्र प्रथम संबंधी निवासी ग्राम पहला\n'
+      '2. दूसरा नाम पत्नी द्वितीय संबंधी निवासी ग्राम दूसरा\n3. तीसरा नाम',
+    );
+    expect(result.fields['witness_phone'], isNull);
+    expect(result.fields['father_name'], isNull);
+    expect(result.fields['address'], isNull);
+  });
+
+  test('a numbered plural witness list preserves its name-only row', () {
+    final result = DakOcrParser.parse(
+      'साक्षी सम्मन\nसाक्षीगण:\n'
+      '1. पहला नाम पुत्र प्रथम संबंधी निवासी ग्राम पहला\n'
+      '2. दूसरा नाम पत्नी द्वितीय संबंधी निवासी ग्राम दूसरा\n'
+      '3. तीसरा नाम',
+    );
+    expect(
+      result.fields['recipient_name'],
+      '1. पहला नाम पुत्र प्रथम संबंधी निवासी ग्राम पहला\n'
+      '2. दूसरा नाम पत्नी द्वितीय संबंधी निवासी ग्राम दूसरा\n3. तीसरा नाम',
+    );
+    expect(result.fields['father_name'], isNull);
+    expect(result.fields['address'], isNull);
+    expect(result.fields['witness_phone'], isNull);
+  });
+
+  test('repeated bare witness labels are conflicts, not a numbered list', () {
+    final result = DakOcrParser.parse(
+      'साक्षी सम्मन\nसाक्षी: पहला नाम\nसाक्षी: दूसरा नाम',
+    );
+    expect(result.fields['recipient_name'], isNull);
+    expect(result.conflictedFields, contains('recipient_name'));
+  });
+
   test(
     'device number and phone from a different witness role are not imported',
     () {

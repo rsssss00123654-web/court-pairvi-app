@@ -134,9 +134,10 @@ void main() {
       'विपक्षीगण:\n1. राधेलाल, निवासी जैदपुर\n2. सागर, निवासी ग्राम ब\n'
       'तारीख पेशी: 25/12/2026',
     ).single;
-    expect(result.fields['applicant_name'], 'सुरेश कुमार');
+    expect(result.fields['applicant_name'], 'सुरेश कुमार निवासी शाहपुर');
     expect(result.fields['address'], 'शाहपुर');
-    expect(result.fields['opponent_name'], '1. राधेलाल\n2. सागर');
+    expect(result.fields['opponent_name'],
+        '1. राधेलाल निवासी जैदपुर\n2. सागर निवासी ग्राम ब');
     expect(result.fields['opponent_address'], '1. जैदपुर\n2. ग्राम ब');
     expect(result.fields['next_date'], '2026-12-25');
   });

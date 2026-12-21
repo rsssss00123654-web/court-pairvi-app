@@ -163,7 +163,26 @@ class DakPersonIdentity {
       final numbered = _numbered.firstMatch(raw);
       var line = (numbered?[2] ?? raw).replaceFirst(_identityRoles, '').trim();
       final parsed = LegalAliasParser.parse(line);
-      if (parsed != null) line = parsed.name;
+      if (parsed != null) {
+        line = parsed.name;
+      } else {
+        // The combined suffix can be invalid even when the leading name is
+        // explicit: a relative may have a name containing “पिता”, for
+        // example. For name-only output, discard the entire suffix at the
+        // first known identity delimiter rather than interpreting any of it.
+        var boundary = line.length;
+        for (final marker in [_relative, _address]) {
+          final start = marker.firstMatch(line)?.start;
+          if (start != null && start < boundary) boundary = start;
+        }
+        if (boundary < line.length) {
+          line = line
+              .substring(0, boundary)
+              .trimRight()
+              .replaceFirst(RegExp(r'[,;:：।]+$'), '')
+              .trimRight();
+        }
+      }
       if (line.isEmpty ||
           line.length > 120 ||
           hasRelative(line) ||

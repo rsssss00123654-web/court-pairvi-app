@@ -137,6 +137,31 @@ void main() {
     },
   );
 
+  test('name-only export safely strips ambiguous identity suffixes by row', () {
+    const witness = DakRecord(
+      receivedDate: '2026-12-13',
+      category: DakCategory.witnessSummons,
+      fields: {
+        'recipient_name':
+            '1. नमूना पहला पुत्र नमूना पिता निवासी पहला गाँव\n'
+            '2. नमूना दूसरा पति नमूना संबंधी निवासी दूसरा गाँव',
+        'witness_phone': '9000000001',
+      },
+    );
+    expect(
+      DakExportService.value(witness, 'recipient_name'),
+      '1. नमूना पहला\n2. नमूना दूसरा',
+    );
+    expect(
+      DakExportService.value(witness, 'recipient_identity'),
+      contains('नमूना पिता निवासी पहला गाँव'),
+    );
+    final ambiguous = witness.copyWith(
+      fields: const {'recipient_name': 'ग्राम उदाहरण थाना नमूना'},
+    );
+    expect(DakExportService.value(ambiguous, 'recipient_name'), isEmpty);
+  });
+
   test('empty selections and stale unknown column keys fail without broadening selection', () {
     expect(
       () => DakExportService.table(records, columns: []),

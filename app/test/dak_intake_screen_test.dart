@@ -89,7 +89,12 @@ void main() {
         DakCategory.witnessSummons,
       ]);
       expect(batch.drafts.first.record.value('applicant_name'), 'रामू');
-      expect(batch.drafts.last.record.value('recipient_name'), 'हरिशंकर शर्मा');
+      expect(
+        batch.drafts.last.record.value('recipient_name'),
+        'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी',
+      );
+      expect(batch.drafts.first.record.value('recipient_name'), isEmpty);
+      expect(batch.drafts.last.record.value('applicant_name'), isEmpty);
       expect(
         batch.drafts.every((draft) => !draft.saved && !draft.reviewed),
         isTrue,

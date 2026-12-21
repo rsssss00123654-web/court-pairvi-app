@@ -1071,9 +1071,26 @@ class DakOcrParser {
         result.addAll(rows);
         continue;
       }
+      // Repetition alone can be conflicting OCR or typed values for one
+      // name box (e.g. "आवेदक राम, आवेदक श्याम"). Numbered lists are already
+      // kept as a single verbatim fact above. For repeated labels, enough
+      // independent role-scoped detail must establish that this is a list.
+      // Two independently detailed witnesses can establish a third bare-name
+      // witness in the same list; arbitrary bare values alone cannot.
+      final names = rows.map((row) => DakPersonIdentity.namesOnly(row.value)).toSet();
+      final scopedRows = rows.where((row) =>
+          DakPersonIdentity.hasRelative(row.value) || DakPersonIdentity.hasAddress(row.value)).length;
+      final separatelyScoped = scopedRows == rows.length ||
+          (category == DakCategory.witnessSummons && entry.key == 'recipient_name' &&
+              scopedRows >= 2 && scopedRows == rows.length - 1);
+      final separateVehicleRoles = entry.key == 'applicant_name' &&
+          rows.length == 2 &&
+          rows.where((row) => row.value.startsWith('जमानतदार: ')).length == 1;
       if (!declaredRoles.containsKey(entry.key) || rows.length > 25 ||
           rows.any((row) => row.value.contains('\n')) ||
-          rows.map((row) => DakPersonIdentity.namesOnly(row.value)).toSet().length != rows.length) {
+          names.contains('') || names.length != rows.length ||
+          (!separatelyScoped && !separateVehicleRoles)) {
+        result.removeWhere((fact) => category.personLegacyOwner(fact.key, subject) == entry.key);
         result.addAll(rows); // preserve the normal scalar-conflict behavior
         continue;
       }

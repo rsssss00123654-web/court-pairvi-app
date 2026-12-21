@@ -104,6 +104,7 @@ class AppFieldRegistry {
       'प्राप्तकर्ता / साक्षी का नाम',
       AppFieldType.text,
     ),
+    AppFieldSpec('witness_phone', 'मोबाइल नंबर', AppFieldType.phone),
     AppFieldSpec('father_name', 'पिता का नाम', AppFieldType.text),
     AppFieldSpec('address', 'पता', AppFieldType.text),
     AppFieldSpec('accused_name', 'अभियुक्त का नाम', AppFieldType.text),

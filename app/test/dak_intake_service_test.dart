@@ -131,6 +131,7 @@ void main() {
         'तारीख पेशी 31-02-2026।',
       ).single;
       expect(result.fields.containsKey('applicant_name'), isFalse);
+      expect(result.conflictedFields, contains('applicant_name'));
       expect(result.fields.containsKey('next_date'), isFalse);
       expect(result.unmappedFields.containsKey('applicant_name'), isFalse);
       expect(result.originalText, contains('श्याम'));
@@ -155,7 +156,8 @@ void main() {
         );
         expect(result!.cases, hasLength(2));
         expect(result.cases[0].value('applicant_name'), 'रामू');
-        expect(result.cases[1].value('recipient_name'), 'हरिशंकर शर्मा');
+        expect(result.cases[1].value('recipient_name'),
+            'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी');
       },
     );
   });
