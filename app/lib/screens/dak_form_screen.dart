@@ -26,6 +26,7 @@ import '../services/pairvi_ai_scan_upload.dart';
 import '../utils/constants.dart';
 import '../utils/dak_ocr_parser.dart';
 import '../utils/dak_learning.dart';
+import '../utils/dak_auto_learning.dart';
 import '../utils/secure_settings.dart';
 import '../utils/dak_court_match.dart';
 import '../utils/dak_identity.dart';
@@ -435,19 +436,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
       final old = _fields['court_name']!.text;
       if (old.trim().isNotEmpty && old.trim() != chosen &&
           DakLearning.validCourtPair(old, chosen)) {
-        final remember = await confirmDakAction(context, title: 'न्यायालय की वर्तनी याद रखें?',
-          message: 'इस श्रेणी में “$old” को “$chosen” के रूप में पहचानें। रद्द करने पर केवल इस डाक में चयन लागू होगा।',
-          action: 'याद रखें');
-        if (!mounted) return;
-        if (remember) {
-          try {
-            final learning = await DakLearning.load(store: widget.learningStore,
-              requireAvailable: true);
-            await learning.addCourt(_category,old,chosen).save(store: widget.learningStore);
-          } catch (_) {
-            if (mounted) dakMessage(context,'वर्तनी नियम सुरक्षित नहीं हुआ; इस डाक में चयन रहेगा।');
-          }
-        }
+        // The explicit court choice already confirms an equivalent spelling.
+        // Learning is always active; no additional enable/remember dialog.
+        await DakAutoLearning.confirmedCourt(_category, old, chosen, store: widget.learningStore);
       }
       if (mounted && _activeFields.contains('court_name')) _fields['court_name']!.text = chosen;
     } catch (_) {
@@ -1663,6 +1654,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
       if (!mounted) return;
       await _persistence.save(record, List.unmodifiable(_staged));
       _committed = true;
+      if (!widget.draftReview) {
+        await DakAutoLearning.afterSave(record, store: widget.learningStore);
+      }
       _staged.clear();
       _recovered.clear();
       try {

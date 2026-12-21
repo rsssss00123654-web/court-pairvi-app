@@ -83,7 +83,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('OCR के सीखे नियम')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('केवल सामान्य छपे हुए कॉलम-शीर्षक याद रखें। नियम श्रेणी तक सीमित हैं और अगली स्थानीय पहचान में लागू होंगे।'),
+        const Text('स्वतः सीखना हमेशा सक्रिय है। सही जानकारी जाँचकर डाक सुरक्षित करें; सुरक्षित सामान्य नियम अगली ऑफलाइन पहचान में अपने आप लागू होंगे। यहाँ नियम देख, जोड़ या हटा सकते हैं।'),
         if (_busy) const LinearProgressIndicator(),
         DropdownButtonFormField<DakCategory>(
           value: _category, isExpanded: true,

@@ -18,6 +18,7 @@ import '../models/dak_intake.dart';
 import '../models/dak_record.dart';
 import '../services/dak_intake_service.dart';
 import '../utils/dak_learning.dart';
+import '../utils/dak_auto_learning.dart';
 import '../utils/secure_settings.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../services/dak_reminder_service.dart';
@@ -401,7 +402,8 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
           initialAttachments: files, initialOcrMode: mode, initialOcrEvidence: evidence,
           sendInitialInstruction: true, preferAiReview: true,
           onDakPlan: (plan, instruction, attachments) async {
-            proposals = DakIntakeService.fromPlan(plan, attachments: attachments);
+            proposals = DakIntakeService.fromPlan(plan, attachments: attachments,
+              learning: await DakLearning.load(store: widget.learningStore));
           },
         ),
       ));
@@ -583,6 +585,7 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
               plan,
               originalText: instruction,
               attachments: files,
+              learning: await DakLearning.load(store: widget.learningStore),
             );
             await _store.addCandidates(
               id,
@@ -771,6 +774,8 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
         }
         await _store.commit(draft);
         saved++;
+        await DakAutoLearning.afterSave(draft.record, source: draft.candidate.originalText,
+          store: widget.learningStore);
         _changed = true;
         _selected.remove(draft.id);
       } catch (error) {

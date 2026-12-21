@@ -1,0 +1,140 @@
+import '../models/dak_record.dart';
+import 'dak_learning.dart';
+import 'dak_ocr_parser.dart';
+import 'secure_settings.dart';
+import 'smart_parser_core.dart';
+
+/// Always-on, offline learning from a successfully reviewed/saved Dak.
+/// It stores only bounded generic rules, never the source or extracted values.
+/// A correction is reusable only when it has unique explicit source evidence.
+class DakAutoLearning {
+  static Future<void> _pending = Future.value();
+
+  static bool _safeLabel(String raw, String key) {
+    if (!DakLearning.validRule(raw, key)) return false;
+    const scalars = {'crime_no','case_no','appeal_no','sections','court_name'};
+    if (!scalars.contains(key)) {
+      // DakLearning.validRule accepts only its curated generic role labels.
+      return true;
+    }
+    final label = SmartParserCore.label(raw);
+    if (RegExp(r'[0-9०-९]').hasMatch(label)) return false;
+    const words = {
+      'अपराध','अपराधी','मुकदमा','मुकदमे','वाद','अपील','क्रमांक','क्रमांकः',
+      'संख्या','संख्या:' ,'सं','नं','नंबर','नम्बर','क्रम','प्रकरण','केस',
+      'धारा','धाराएं','धाराएँ','अन्तर्गत','अंतर्गत','न्यायालय','न्यायलय',
+      'कोर्ट','का','की','के','नाम','अधिनियम','एफआईआर','मुअसं','मुअस',
+      'crime','fir','case','appeal','no','number','court','section','sections','name',
+    };
+    final tokens = label.split(RegExp(r'[\s.():/_-]+')).where((s) => s.isNotEmpty).toList();
+    if (tokens.isEmpty || !tokens.every(words.contains)) return false;
+    final anchors = switch (key) {
+      'crime_no' => {'अपराध','एफआईआर','मुअसं','मुअस','crime','fir'},
+      'case_no' => {'मुकदमा','मुकदमे','वाद','प्रकरण','केस','case'},
+      'appeal_no' => {'अपील','appeal'},
+      'sections' => {'धारा','धाराएं','धाराएँ','section','sections'},
+      'court_name' => {'न्यायालय','न्यायलय','कोर्ट','court'},
+      _ => <String>{},
+    };
+    return tokens.any(anchors.contains) &&
+        !tokens.any((token) => const {'crime','fir','अपराध','एफआईआर','मुकदमा',
+          'मुकदमे','वाद','case','अपील','appeal','धारा','section','sections',
+          'न्यायालय','न्यायलय','court'}.contains(token) && !anchors.contains(token));
+  }
+
+  static DakLearning infer(DakLearning current, DakRecord record, {String? source}) {
+    final text = (source ?? record.sourceText).trim();
+    if (text.isEmpty || text.length > DakRecord.maxSourceTextLength) return current;
+    final category = record.category;
+    final detected = DakOcrParser.parse(text, learning: current);
+    if (detected.requiresDocumentSplit || detected.categories.length > 1 ||
+        detected.categories.any((type) => type != category)) return current;
+    final reviewed = DakOcrParser.parse(text, category: category, learning: current);
+    if (reviewed.requiresDocumentSplit) return current;
+    final allowed = category.fieldsForSubject(record.value('subject'))
+        .where((key) => DakLearning.allowedFields.contains(key) &&
+            (category == DakCategory.other || category.ocrFieldKeys.contains(key)))
+        .toSet();
+    if (allowed.isEmpty) return current;
+    var next = current;
+    var confirmedLabel = false;
+    final explicit = RegExp(r'^([^:\n：]{2,48})[:：]\s*(.+)$');
+    final entries = <String, List<String>>{};
+    for (final line in text.split(RegExp(r'[\r\n]+'))) {
+      final match = explicit.firstMatch(line.trim());
+      if (match == null) continue;
+      final name = match[1]!.trim();
+      final label = SmartParserCore.label(name);
+      final value = match[2]!.trim();
+      if (value.length > 500 || DakOcrParser.isBuiltInLabel(name)) continue;
+      entries.putIfAbsent(label, () => []).add(value);
+    }
+    for (final entry in entries.entries) {
+      // A repeated label may describe two people; never infer its mapping.
+      if (entry.value.length != 1) continue;
+      final value = entry.value.single;
+      final matching = allowed.where((key) {
+        final normalized = DakOcrParser.normalizeField(key, value);
+        return normalized != null && record.value(key).trim().isNotEmpty &&
+            normalized == DakOcrParser.normalizeField(key, record.value(key));
+      }).toList();
+      if (matching.length != 1) continue;
+      final key = matching.single;
+      if (!_safeLabel(entry.key, key)) continue;
+      final prior = current.forCategory(category)[entry.key];
+      if (prior != null && prior != key) continue;
+      final recognized = DakOcrParser.labelledValues(entry.key + ': ' + value);
+      if (recognized.any((item) => item.key != key)) continue;
+      try {
+        next = next.add(category, entry.key, key);
+        confirmedLabel = true;
+      } on FormatException { /* bounded/conflicting rule */ }
+    }
+    // A confirmed saved category may teach a previously unknown generic
+    // heading, but cannot replace an existing built-in or learned category.
+    final heading = text.split(RegExp(r'[\r\n]+')).first.trim();
+    final confirmedFact = reviewed.fields.entries.any((entry) =>
+        allowed.contains(entry.key) && entry.value.trim().isNotEmpty &&
+        DakOcrParser.normalizeField(entry.key, entry.value) ==
+            DakOcrParser.normalizeField(entry.key, record.value(entry.key))) ||
+        confirmedLabel;
+    if (category != DakCategory.other && confirmedFact &&
+        DakLearning.validHeading(heading) &&
+        DakOcrParser.categoriesIn(heading, learning: current).isEmpty) {
+      try { next = next.addHeading(heading, category); } on FormatException { /* bounded/conflicting rule */ }
+    }
+    final oldCourt = reviewed.fields['court_name'];
+    final newCourt = record.value('court_name');
+    if (oldCourt != null && oldCourt.trim() != newCourt.trim() &&
+        DakLearning.validCourtPair(oldCourt, newCourt)) {
+      try { next = next.addCourt(category, oldCourt, newCourt); } on FormatException { /* preserve old rule */ }
+    }
+    return next;
+  }
+
+  /// Serial read-modify-write. A failed rule write never changes a saved
+  /// record or prevents subsequent entry. No remote service is used.
+  static Future<void> _update(DakLearning Function(DakLearning) transform,
+      {SecureValueStore? store}) async {
+    final job = _pending.then((_) async {
+      try {
+        final latest = await DakLearning.load(store: store, requireAvailable: true);
+        final next = transform(latest);
+        if (next.encode() != latest.encode()) await next.save(store: store);
+      } catch (_) { /* optional storage failure must not block the register */ }
+    });
+    _pending = job;
+    try { await job.timeout(const Duration(seconds: 2)); } catch (_) {}
+  }
+
+  static Future<void> afterSave(DakRecord record, {String? source, SecureValueStore? store}) =>
+      (source ?? record.sourceText).trim().isEmpty
+          ? Future.value()
+          : _update((current) => infer(current, record, source: source), store: store);
+
+  static Future<void> confirmedCourt(DakCategory category, String from, String to,
+      {SecureValueStore? store}) =>
+      !DakLearning.validCourtPair(from, to) || from.trim() == to.trim()
+        ? Future.value()
+        : _update((current) => current.addCourt(category, from, to), store: store);
+}

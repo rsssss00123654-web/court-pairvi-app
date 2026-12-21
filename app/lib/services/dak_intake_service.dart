@@ -354,6 +354,7 @@ class DakIntakeService {
     PairviAiPlan plan, {
     String originalText = '',
     List<PairviAiAttachment> attachments = const [],
+    DakLearning learning = DakLearning.empty,
   }) {
     if (plan.action != PairviAiAction.caseDraft ||
         plan.cases.length > maxCandidates ||
@@ -389,7 +390,7 @@ class DakIntakeService {
       }
     }
     final candidates = <DakIntakeCandidate>[];
-    final typedLetters = DakOcrParser.splitLetters(originalText);
+    final typedLetters = DakOcrParser.splitLetters(originalText, learning: learning);
     for (final record in plan.cases) {
       final categoryValue = record.value('dak_category');
       final category =
@@ -505,7 +506,7 @@ class DakIntakeService {
       final independentTypedSource = pages.isEmpty && attachments.isEmpty &&
           (uniquelyMatchedTypedLetter || typedLetters.length == 1);
       if (raw.trim().isNotEmpty && independentTypedSource) {
-        final local = DakOcrParser.parse(raw, category: category, fallbackToOther: true, typed: true);
+        final local = DakOcrParser.parse(raw, category: category, fallbackToOther: true, typed: true, learning: learning);
         if (local.requiresDocumentSplit) {
           // Do not retain AI-combined facts from an independently ambiguous letter.
           fields.clear();
@@ -552,7 +553,7 @@ class DakIntakeService {
     if (candidates.isEmpty &&
         attachments.isEmpty &&
         originalText.trim().isNotEmpty) {
-      candidates.addAll(fromText(originalText));
+      candidates.addAll(fromText(originalText, learning: learning));
     }
     final coveredPages = {
       for (final candidate in candidates)

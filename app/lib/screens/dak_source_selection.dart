@@ -4,7 +4,6 @@ import '../utils/dak_ocr_parser.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/dak_learning.dart';
 import '../utils/secure_settings.dart';
-import 'dak_widgets.dart';
 
 /// Original evidence is not rewritten; only an explicitly chosen field changes.
 class DakSourceSelection extends StatefulWidget {
@@ -62,24 +61,11 @@ class _DakSourceSelectionState extends State<DakSourceSelection> {
     }
     setState(() { _busy = true; _message = ''; });
     try {
-      final category = widget.category;
       final applied = await widget.onAssign(key, value);
       if (mounted && applied) {
         setState(() => _message = 'मान समीक्षा के लिए भरा गया।');
-        final label = _sourceLabel;
-        if (label != null && category == widget.category && DakLearning.allowedFields.contains(key) &&
-            await confirmDakAction(context, title: 'इस सामान्य लेबल का अर्थ याद रखें?',
-              message: '“$label” → ${DakRecord.fieldLabels[key]}। केवल श्रेणी का लेबल सुरक्षित होगा, चुना व्यक्तिगत मान नहीं।',
-              action: 'याद रखें')) {
-          try {
-            final learning = await DakLearning.load(store: widget.learningStore,
-              requireAvailable: true);
-            await learning.add(category,label,key).save(store: widget.learningStore);
-            if (mounted) setState(() => _message = 'मान भरा गया; लेबल याद रखा गया।');
-          } catch (_) {
-            if (mounted) setState(() => _message = 'मान भरा गया; लेबल सुरक्षित नहीं हुआ।');
-          }
-        }
+        // The reviewed record will automatically teach safe generic labels
+        // after saving; no separate learning confirmation is needed.
       }
     } catch (_) {
       if (mounted) setState(() => _message = 'मान नहीं भरा गया। दोबारा प्रयास करें।');
