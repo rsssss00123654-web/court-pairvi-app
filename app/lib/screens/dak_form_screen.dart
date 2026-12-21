@@ -153,9 +153,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
     _deadline.text = record != null && record.value('next_date').isEmpty
         ? record.effectiveDueDate
         : '';
-    _subjectType = DakRecord.musannaSubjectType(_fields['subject']!.text);
+    _subjectType = DakRecord.letterSubjectType(_fields['subject']!.text);
     _fields['subject']!.addListener(() {
-      final next = DakRecord.musannaSubjectType(_fields['subject']!.text);
+      final next = DakRecord.letterSubjectType(_fields['subject']!.text);
       if (mounted && next != _subjectType) setState(() => _subjectType = next);
     });
     _deadline.addListener(_changed);
@@ -1135,7 +1135,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
       sourceText: page.rawText,
       preview: draft.previews[pageIndex],
       evidence: page.evidence,
-      warnings: [...page.warnings, ...draft.engineNotes.take(40)],
+      warnings: [...page.warnings,
+        if (page.missingReviewKeys.isNotEmpty)
+          'मूल से जाँचें: ' + page.missingReviewKeys.map((key) => DakRecord.fieldLabels[key] ?? key).join(', '),
+        ...draft.engineNotes.take(40)],
       sourceLabels: {
         for (final key in page.fields.keys) key: 'मूल पृष्ठ ${page.page}',
       },
@@ -2246,7 +2249,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   Widget _letterTypeChoices() {
     final choices = _category == DakCategory.vehicleRelease
-        ? DakRecord.vehicleTypes : DakRecord.musannaOtherTypes;
+        ? DakRecord.vehicleTypes : DakRecord.knownOtherTypes;
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _fields['subject']!,
       builder: (context, value, _) => Wrap(
@@ -2256,7 +2259,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
           for (final type in choices)
             ChoiceChip(
               label: Text(type),
-              selected: DakRecord.musannaSubjectType(value.text) == type,
+              selected: DakRecord.letterSubjectType(value.text) == type,
               onSelected: _busy ? null : (selected) {
                 if (selected) _fields['subject']!.text = type;
               },

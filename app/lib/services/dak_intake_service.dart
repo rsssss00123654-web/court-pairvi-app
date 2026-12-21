@@ -206,7 +206,9 @@ class DakIntakeService {
     return [
       for (final local in localPages)
         _localPdfPage(byPage[local], name, originalPages[local - 1], local, photo: photo,
-          engineNotes: draft.engineNotes),
+          engineNotes: draft.engineNotes,
+          continuation: byPage[local - 1] != null && byPage[local] != null &&
+            DakOcrParser.continuationHint(byPage[local - 1]!, byPage[local]!)),
     ];
   }
 
@@ -216,14 +218,32 @@ class DakIntakeService {
       learning: learning, photo: true).single;
 
   static DakIntakeCandidate _localPdfPage(DakOcrResult? page,
-      String name, int original, int local, {required bool photo, List<String> engineNotes = const []}) {
+      String name, int original, int local, {required bool photo, List<String> engineNotes = const [], bool continuation = false}) {
     final text = page?.rawText ?? '';
+    final recovered = <String, String>{};
+    if (page != null && !page.requiresDocumentSplit && page.categories.isEmpty) {
+      final candidates = <String, Set<String>>{};
+      for (final reading in page.readings.isEmpty ? [text] : page.readings) {
+        for (final item in DakOcrParser.labelledValues(reading)) {
+          if (!const {'crime_no','case_no','appeal_no','court_name','sections'}.contains(item.key) ||
+              page.fields.containsKey(item.key) || page.conflictedFields.contains(item.key)) continue;
+          final value = DakOcrParser.normalizeField(item.key, item.value);
+          if (value != null) candidates.putIfAbsent(item.key, () => {}).add(value);
+        }
+      }
+      for (final entry in candidates.entries) {
+        if (entry.value.length == 1) recovered[entry.key] = entry.value.single;
+      }
+    }
     return DakIntakeCandidate(
       category: page?.category ?? DakCategory.other,
       fields: page?.fields ?? const {},
       originalText: text,
       evidence: page?.evidence ?? const {},
+      unmappedFields: recovered,
       warnings: [
+        if (continuation) 'यह पिछले पृष्ठ की संभावित निरंतरता है। मूल जाँचकर ही दोनों जोड़ें।',
+        if (recovered.isNotEmpty) 'कुछ स्पष्ट अलग तथ्य समीक्षा हेतु रखे गए हैं। श्रेणी और मूल पृष्ठ जाँचें।',
         ...?page?.warnings,
         ...engineNotes.take(40),
         if (text.trim().isEmpty)
@@ -433,7 +453,7 @@ class DakIntakeService {
         }
       }
       if (category == DakCategory.vehicleRelease && !fields.containsKey('subject')) {
-        final type = DakRecord.musannaSubjectType(raw);
+        final type = DakRecord.letterSubjectType(raw);
         if (DakRecord.vehicleTypes.contains(type)) {
           fields['subject'] = type!;
           evidence['subject'] = _heading(raw);
@@ -549,8 +569,8 @@ class DakIntakeService {
     final category = categories.firstOrNull ?? DakCategory.other;
     final types = {
       for (final item in candidates)
-        if (DakRecord.musannaSubjectType(item.fields['subject'] ?? '') != null)
-          DakRecord.musannaSubjectType(item.fields['subject'] ?? '')!,
+        if (DakRecord.letterSubjectType(item.fields['subject'] ?? '') != null)
+          DakRecord.letterSubjectType(item.fields['subject'] ?? '')!,
     };
     if (types.length > 1 ||
         types.isNotEmpty && category != DakCategory.other &&

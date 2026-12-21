@@ -1,3 +1,5 @@
+import '../utils/smart_parser_core.dart';
+
 /// Local, fail-closed parser for a single user-opened eCourts result.
 /// No network, OCR, AI, or database writes are performed here.
 class CnrCaseImport {
@@ -37,35 +39,7 @@ class CnrCaseImport {
     required bool manuallyEdited,
   }) => current == null && !existingOrRestored && !manuallyEdited;
 
-  static DateTime? parseDate(String input) {
-    final value = input.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-    final numeric = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$').firstMatch(value);
-    final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
-    final english = RegExp(r'^(\d{1,2})(?:st|nd|rd|th)? ([a-z]+) (\d{4})$').firstMatch(value);
-    const months = ['january', 'february', 'march', 'april', 'may', 'june',
-      'july', 'august', 'september', 'october', 'november', 'december'];
-    int? day, month, year;
-    if (numeric != null) {
-      day = int.parse(numeric[1]!);
-      month = int.parse(numeric[2]!);
-      year = int.parse(numeric[3]!);
-    } else if (iso != null) {
-      year = int.parse(iso[1]!);
-      month = int.parse(iso[2]!);
-      day = int.parse(iso[3]!);
-    } else if (english != null) {
-      day = int.parse(english[1]!);
-      month = months.indexOf(english[2]!) + 1;
-      year = int.parse(english[3]!);
-    }
-    if (year == null || month == null || day == null ||
-        year < 1900 || year > 2100 || month < 1 || month > 12 ||
-        day < 1 || day > 31) {
-      return null;
-    }
-    final date = DateTime(year, month, day);
-    return date.year == year && date.month == month && date.day == day ? date : null;
-  }
+  static DateTime? parseDate(String input) => SmartParserCore.date(input);
 
   static String _ymd(DateTime date) =>
       '${date.year.toString().padLeft(4, '0')}-'

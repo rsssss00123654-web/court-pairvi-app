@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../models/dak_record.dart';
 import 'secure_settings.dart';
 import 'dak_court_match.dart';
+import 'smart_parser_core.dart';
 
 /// Bounded, category-local generic field labels, never extracted field values.
 class DakLearning {
@@ -44,8 +45,7 @@ class DakLearning {
         : _scalarFields.contains(field) && validLabel(key);
   }
 
-  static String labelKey(String value) => value.trim().toLowerCase()
-      .replaceAll(RegExp(r'\s+'), ' ');
+  static String labelKey(String value) => SmartParserCore.label(value);
 
   static bool validLabel(String value) {
     final label = labelKey(value);

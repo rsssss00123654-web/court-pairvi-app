@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'legal_alias_parser.dart';
+import 'smart_parser_core.dart';
 
 part 'ncrb_ocr_parser.dart';
 
@@ -246,25 +247,9 @@ class PrintedOcrParser {
       'दोषमुक्ति': 'दोषमुक्ति (Acquittal)',
     },
   };
-  static String digits(String text) => text.replaceAllMapped(
-    RegExp(r'[०-९]'),
-    (m) => String.fromCharCode(m.group(0)!.codeUnitAt(0) - 0x0966 + 0x30),
-  );
+  static String digits(String text) => SmartParserCore.digits(text);
 
-  static String? date(String input) {
-    final value = digits(input.trim());
-    final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
-    final dmy = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$')
-        .firstMatch(value);
-    if (iso == null && dmy == null) return null;
-    final y = int.parse(iso?.group(1) ?? dmy!.group(3)!);
-    final m = int.parse(iso?.group(2) ?? dmy!.group(2)!);
-    final d = int.parse(iso?.group(3) ?? dmy!.group(1)!);
-    if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
-    final parsed = DateTime(y, m, d);
-    if (parsed.year != y || parsed.month != m || parsed.day != d) return null;
-    return parsed.toIso8601String().substring(0, 10);
-  }
+  static String? date(String input) => SmartParserCore.isoDate(input);
 
   static bool _nameOnly(String value) =>
       value.length <= 120 &&

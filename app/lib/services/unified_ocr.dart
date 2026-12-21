@@ -91,10 +91,7 @@ class UnifiedOcrSession implements OcrRecognitionSession {
     try {
       final pages = DakOcrParser.parseDraft(draft);
       if (pages.length == draft.pageCount &&
-          pages.every((p) => p.category != null && !p.requiresDocumentSplit &&
-              p.conflictedFields.isEmpty && p.fields.length >= 4 &&
-              (p.fields.containsKey('crime_no') || p.fields.containsKey('next_date') ||
-               p.fields.containsKey('case_no')))) return false;
+          pages.every((p) => !p.needsFieldReview)) return false;
     } catch (_) { /* unknown category is not evidence of completeness */ }
     final fields = draft.candidates.where((c) => !c.isPerson && !c.superseded)
         .map((c) => c.key).toSet();

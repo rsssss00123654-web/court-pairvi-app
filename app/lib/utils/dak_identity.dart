@@ -49,8 +49,8 @@ class DakIdentity {
         (a.caseId != null && b.caseId != null && a.caseId != b.caseId) ||
         conflict(text(station(a.sourceText)), text(station(b.sourceText))) ||
         conflict(a.effectiveDueDate, b.effectiveDueDate)) return false;
-    final aType = DakRecord.musannaSubjectType(a.value('subject'));
-    final bType = DakRecord.musannaSubjectType(b.value('subject'));
+    final aType = DakRecord.letterSubjectType(a.value('subject'));
+    final bType = DakRecord.letterSubjectType(b.value('subject'));
     if (aType != null && bType != null && aType != bType) return false;
     const roles = ['recipient_name','applicant_name','accused_name','surety_name',
       'opponent_name','father_name','address','opponent_address','parties'];
@@ -126,7 +126,7 @@ class DakIdentity {
       owner = switch (current.category) {
         DakCategory.witnessSummons || DakCategory.mediation => 'recipient_name',
         DakCategory.application1734 => 'applicant_name',
-        DakCategory.other when DakRecord.musannaSubjectType(current.value('subject')) ==
+        DakCategory.other when DakRecord.letterSubjectType(current.value('subject')) ==
             DakRecord.mobileApplicationType => 'applicant_name',
         _ => null,
       };

@@ -107,7 +107,7 @@ enum DakCategory {
   /// explicitly recognised Musanna subject. Generic Other keeps its old form.
   List<String> fieldsForSubject(String subject) {
     if (this != other) return fieldKeys;
-    final type = DakRecord.musannaSubjectType(subject);
+    final type = DakRecord.letterSubjectType(subject);
     return switch (type) {
       DakRecord.vehicleOrderType || DakRecord.vehicleApplicationType ||
       DakRecord.vehicleUnspecifiedType => DakCategory.vehicleRelease.fieldKeys,
@@ -119,6 +119,13 @@ enum DakCategory {
         'subject', 'court_name', 'case_no', 'crime_no', 'sections',
         'parties', 'accused_name', 'recipient_name', 'document_details', 'next_date',
       ],
+      DakRecord.nbwType || DakRecord.bwType || DakRecord.arrestType ||
+      DakRecord.accusedSummonsType => const [
+        'subject', 'court_name', 'case_no', 'crime_no', 'sections', 'accused_name', 'address', 'next_date',
+      ],
+      DakRecord.plaintiffNoticeType || DakRecord.processFeeType || DakRecord.deathReportType => const [
+        'subject', 'court_name', 'case_no', 'crime_no', 'sections', 'recipient_name', 'address', 'document_details', 'next_date',
+      ],
       _ => fieldKeys,
     };
   }
@@ -129,7 +136,7 @@ enum DakCategory {
   Set<String> get storageFieldKeys => {
     ...fieldKeys,
     if (this == other)
-      for (final type in [...DakRecord.musannaOtherTypes, ...DakRecord.vehicleTypes])
+      for (final type in [...DakRecord.knownOtherTypes, ...DakRecord.vehicleTypes])
         ...fieldsForSubject(type),
   };
 
@@ -265,6 +272,42 @@ class DakRecord {
   static const vehicleTypes = [
     vehicleOrderType, vehicleApplicationType, vehicleUnspecifiedType,
   ];
+
+
+  // Distinct logical letter types using the existing Other storage ID.
+  // They must not be classified or exported as Musanna.
+  static const nbwType = 'NBW वारंट';
+  static const bwType = 'BW वारंट';
+  static const arrestType = 'गिरफ्तारी वारंट';
+  static const accusedSummonsType = 'अभियुक्त सम्मन';
+  static const plaintiffNoticeType = 'वादी नोटिस';
+  static const processFeeType = 'तलवाना नोटिस';
+  static const deathReportType = 'मृत्यु आख्या';
+  static const knownOtherTypes = [
+    ...musannaOtherTypes, nbwType, bwType, arrestType, accusedSummonsType,
+    plaintiffNoticeType, processFeeType, deathReportType,
+  ];
+
+  static String? letterSubjectType(String text) {
+    final musanna = musannaSubjectType(text);
+    if (musanna != null) return musanna;
+    final heading = text.trim()
+        .replaceFirst(RegExp(r'^[0-9०-९]+[.)]\s*'), '')
+        .replaceFirst(RegExp(r'^(?:पत्र का प्रकार|विषय|subject)\s*[:：]\s*',
+            caseSensitive: false), '')
+        .split(RegExp(r'[\r\n,;।]')).first.trim();
+    bool starts(String pattern) => RegExp(
+      '^(?:$pattern)(?=\$|[\\s:：–-])', caseSensitive: false,
+    ).hasMatch(heading);
+    if (starts(r'NBW(?:\s+वारंट)?|N\s*\.\s*B\s*\.\s*W\.?|गैर\s*जमानती\s*(?:वारंट|अधिपत्र)|non[- ]bailable\s+warrant')) return nbwType;
+    if (starts(r'BW(?:\s+वारंट)?|B\s*\.\s*W\.?|जमानती\s*(?:वारंट|अधिपत्र)|bailable\s+warrant')) return bwType;
+    if (starts(r'गिरफ्तारी\s*(?:का\s*)?(?:वारंट|अधिपत्र)|arrest\s+warrant')) return arrestType;
+    if (starts(r'अभियुक्त\s*(?:का\s*)?(?:सम्मन|समन)|(?:सम्मन|समन)\s*अभियुक्त|accused\s+summons')) return accusedSummonsType;
+    if (starts(r'वादी\s*नोटिस|नोटिस\s*वादी')) return plaintiffNoticeType;
+    if (starts(r'तलवाना\s*नोटिस')) return processFeeType;
+    if (starts(r'मृत्यु\s*आख्या|मृत्यु\s*रिपोर्ट')) return deathReportType;
+    return null;
+  }
 
   /// Recognise only explicit headings, not a mention in a party's address
   /// or a narrative. Generic release wording never invents an order.
