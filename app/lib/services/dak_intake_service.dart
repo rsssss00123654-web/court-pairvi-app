@@ -1,5 +1,6 @@
 import '../models/dak_record.dart';
 import '../utils/dak_ocr_parser.dart';
+import '../utils/dak_person_identity.dart';
 import '../utils/dak_learning.dart';
 import '../utils/printed_ocr_parser.dart';
 import 'pairvi_ai.dart';
@@ -427,6 +428,12 @@ class DakIntakeService {
           form: PairviAiForm.dak,
         );
         if (normalized == null) continue;
+        if (value.key == 'witness_phone') {
+          final witness = record.fields.where((fact) => fact.key == 'recipient_name').toList();
+          if (category != DakCategory.witnessSummons || witness.length != 1 ||
+              witness.single.value.contains('\n') || witness.single.page != value.page ||
+              !DakOcrParser.hasFieldRole(value.key, normalized, value.evidence)) continue;
+        }
         fieldValues.putIfAbsent(value.key, () => {}).add(normalized);
         evidence[value.key] = value.evidence;
       }
@@ -503,6 +510,7 @@ class DakIntakeService {
       for (final key in fields.keys.toList()) {
         if (!active.contains(key)) unmapped[key] = fields.remove(key)!;
       }
+      DakOcrResult? verifiedTyped;
       final independentTypedSource = pages.isEmpty && attachments.isEmpty &&
           (uniquelyMatchedTypedLetter || typedLetters.length == 1);
       if (raw.trim().isNotEmpty && independentTypedSource) {
@@ -514,9 +522,18 @@ class DakIntakeService {
           unmapped.clear();
           warnings.add('मूल पाठ में कई पत्र या अस्पष्ट तालिका हैं; अलग करके जाँचें।');
         } else {
+          verifiedTyped = local;
           for (final key in fields.keys.toList()) {
               if (key == 'subject') continue;
               final localValue = local.fields[key];
+              if (localValue != null &&
+                  !local.conflictedFields.contains(key) &&
+                  category.personIdentityLabels(fields['subject'] ?? '').containsKey(key) &&
+                  DakPersonIdentity.isBareNameOf(fields[key]!, localValue)) {
+                fields[key] = localValue;
+                evidence[key] = local.evidence[key] ?? evidence[key] ?? '';
+                continue;
+              }
               if (local.conflictedFields.contains(key) ||
                   localValue != null &&
                       PairviAiCase.compact(localValue) != PairviAiCase.compact(fields[key]!)) {
@@ -532,6 +549,45 @@ class DakIntakeService {
             evidence[entry.key] = local.evidence[entry.key] ?? '';
           }
         }
+      }
+      // A generic relative/address quoted separately by AI is not proof of
+      // ownership. Allow it to enter a combined field only when the original
+      // typed letter or the owner's own role-anchored quote associates it.
+      final subject = fields['subject'] ?? '';
+      for (final key in category.personComponentKeys(subject)) {
+        final part = fields[key];
+        final owner = category.personLegacyOwner(key, subject)!;
+        final ownerValue = fields[owner];
+        if (part == null || ownerValue == null) continue;
+        bool matches(DakOcrResult? source) {
+          if (source == null || source.requiresDocumentSplit ||
+              source.conflictedFields.contains(key) || source.conflictedFields.contains(owner)) return false;
+          final scopedOwner = source.fields[owner];
+          final scopedPart = source.fields[key];
+          return scopedOwner != null && scopedPart != null &&
+              (PairviAiCase.compact(ownerValue) == PairviAiCase.compact(scopedOwner) ||
+                  DakPersonIdentity.isBareNameOf(ownerValue, scopedOwner)) &&
+              PairviAiCase.compact(part) == PairviAiCase.compact(scopedPart);
+        }
+        if (!matches(verifiedTyped)) {
+          final quote = evidence[owner] ?? '';
+          final quoted = quote.isEmpty ? null : DakOcrParser.parse(
+            quote, category: category, fallbackToOther: true, learning: learning);
+          if (!matches(quoted)) {
+            unmapped[key] = fields.remove(key)!;
+            warnings.add('${DakRecord.fieldLabels[key]} किस व्यक्ति का है, स्रोत से स्वयं जाँचें।');
+            continue;
+          }
+          if (quoted != null && DakPersonIdentity.isBareNameOf(ownerValue, quoted.fields[owner]!)) {
+            fields[owner] = quoted.fields[owner]!;
+          }
+        }
+      }
+      if (fields.containsKey('witness_phone') &&
+          ((fields['recipient_name'] ?? '').isEmpty ||
+              fields['recipient_name']!.contains('\n'))) {
+        fields.remove('witness_phone');
+        evidence.remove('witness_phone');
       }
       candidates.add(
         DakIntakeCandidate(
@@ -632,7 +688,10 @@ class DakIntakeService {
       final fields = <String,String>{}, evidence = <String,String>{};
       for (final field in allowed) {
         final a = original.fields[field], b = remote.fields[field];
-        if (a != null && b != null &&
+        final localIdentityContainsBareAiName = a != null && b != null &&
+            category.personIdentityLabels(subject).containsKey(field) &&
+            DakPersonIdentity.isBareNameOf(b, a);
+        if (a != null && b != null && !localIdentityContainsBareAiName &&
             PairviAiCase.compact(a) != PairviAiCase.compact(b)) conflicts.add(field);
         if (conflicts.contains(field)) continue;
         final value = a ?? b;
@@ -640,6 +699,12 @@ class DakIntakeService {
         if (value == null || quote == null || quote.trim().isEmpty) continue;
         fields[field] = value;
         evidence[field] = quote;
+      }
+      if (fields.containsKey('witness_phone') &&
+          ((fields['recipient_name'] ?? '').isEmpty ||
+              fields['recipient_name']!.contains('\n'))) {
+        fields.remove('witness_phone');
+        evidence.remove('witness_phone');
       }
       final unmapped = Map<String,String>.of(original.unmappedFields)
         ..removeWhere((field, value) => conflicts.contains(field) || fields.containsKey(field));

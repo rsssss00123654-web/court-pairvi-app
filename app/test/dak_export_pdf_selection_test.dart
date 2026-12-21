@@ -65,6 +65,40 @@ void main() {
     }
   });
 
+  test(
+    'PDF only shows selected combined identity and not witness mobile',
+    () async {
+      const witness = DakRecord(
+        receivedDate: '2026-12-13',
+        category: DakCategory.witnessSummons,
+        fields: {
+          'recipient_name': 'नमूना साक्षी',
+          'father_name': 'नमूना पिता',
+          'address': 'नमूना ग्राम',
+          'witness_phone': '9000000001',
+        },
+        notes: 'PrivateFixture',
+      );
+      final bytes = await DakExportService.pdf(
+        [witness],
+        columns: ['recipient_identity'],
+      );
+      final document = await PdfDocument.openData(bytes);
+      try {
+        final text = compact(
+          (await document.pages.single.loadText())!.fullText,
+        );
+        for (final part in ['नमूना साक्षी', 'नमूना पिता', 'नमूना ग्राम']) {
+          expect(text, contains(compact(part)));
+        }
+        expect(text, isNot(contains('9000000001')));
+        expect(text, isNot(contains('PrivateFixture')));
+      } finally {
+        await document.dispose();
+      }
+    },
+  );
+
   test('selected long Hindi information spans pages and preserves its ending', () async {
     final information = List.generate(
       90,

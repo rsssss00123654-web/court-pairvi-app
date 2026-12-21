@@ -120,6 +120,44 @@ void main() {
   });
 
 
+  testWidgets('legacy witness identity is one box; unchanged fields and separate mobile survive save', (tester) async {
+    DakRecord? saved;
+    await _openForm(tester, DakFormScreen(
+      learningStore: TestDakLearningStore(),
+      record: const DakRecord(
+        receivedDate: '2026-12-12',
+        category: DakCategory.witnessSummons,
+        fields: {
+          'recipient_name': 'उदाहरण साक्षी',
+          'father_name': 'उदाहरण पिता',
+          'address': 'उदाहरण गांव',
+        },
+      ),
+      persistence: _persistence((record) async { saved = record; return 1; }),
+      onDataChanged: () {},
+    ), (_) {});
+    final identity = find.byKey(const ValueKey('dak-field-recipient_name'));
+    await _reveal(tester, identity);
+    final field = tester.widget<TextFormField>(identity);
+    expect(field.controller!.text, contains('उदाहरण साक्षी'));
+    expect(field.controller!.text, contains('उदाहरण पिता'));
+    expect(field.controller!.text, contains('उदाहरण गांव'));
+    expect(find.byKey(const ValueKey('dak-field-father_name')), findsNothing);
+    expect(find.byKey(const ValueKey('dak-field-address')), findsNothing);
+    final phone = find.byKey(const ValueKey('dak-field-witness_phone'));
+    await _reveal(tester, phone);
+    await tester.enterText(phone, '9876543210');
+    final save = find.byKey(const ValueKey('dak-save'));
+    await _reveal(tester, save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saved!.fields['recipient_name'], 'उदाहरण साक्षी');
+    expect(saved!.fields['father_name'], 'उदाहरण पिता');
+    expect(saved!.fields['address'], 'उदाहरण गांव');
+    expect(saved!.fields['witness_phone'], '9876543210');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('173(4) form omits crime, case and section inputs', (tester) async {
     await _pumpPhone(tester, DakFormScreen(
       learningStore: TestDakLearningStore(),
@@ -130,7 +168,11 @@ void main() {
       onDataChanged: () {},
     ));
     await _reveal(tester, find.byKey(const ValueKey('dak-field-court_name')));
-    await _reveal(tester, find.byKey(const ValueKey('dak-person-edit')));
+    await _reveal(tester, find.byKey(const ValueKey('dak-field-applicant_name')));
+    await _reveal(tester, find.byKey(const ValueKey('dak-field-opponent_name')));
+    expect(find.byKey(const ValueKey('dak-field-father_name')), findsNothing);
+    expect(find.byKey(const ValueKey('dak-field-address')), findsNothing);
+    expect(find.byKey(const ValueKey('dak-field-opponent_address')), findsNothing);
     for (final key in DakRecord.retired1734Fields) {
       expect(find.byKey(ValueKey('dak-field-$key')), findsNothing);
     }
@@ -218,10 +260,6 @@ void main() {
         ),
         (_) {},
       );
-      final roles = find.byKey(const ValueKey('dak-person-fields-application1734'));
-      await _reveal(tester, roles);
-      await tester.tap(find.descendant(of: roles, matching: find.text('भूमिका अनुसार अलग संपादन')));
-      await tester.pumpAndSettle();
       final name = find.byKey(const ValueKey('dak-field-applicant_name'));
       await _reveal(tester, name);
       await tester.enterText(name, 'बदला हुआ उदाहरण नाम');

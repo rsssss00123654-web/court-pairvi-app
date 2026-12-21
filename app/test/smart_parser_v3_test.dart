@@ -59,7 +59,8 @@ void main() {
   test('explicit witness relation and adjacent address retain role scope', () {
     final result = DakOcrParser.parse('साक्षी सम्मन\nसाक्षी: राजेश कुमार पुत्र राम प्रसाद\n'
       'निवासी ग्राम शाहपुर थाना जैदपुर जनपद बाराबंकी\nतारीख पेशी: 15 दिसम्बर 2026');
-    expect(result.fields['recipient_name'], 'राजेश कुमार');
+    expect(result.fields['recipient_name'],
+      'राजेश कुमार पुत्र राम प्रसाद निवासी ग्राम शाहपुर थाना जैदपुर जनपद बाराबंकी');
     expect(result.fields['father_name'], 'राम प्रसाद');
     expect(result.fields['address'], contains('शाहपुर'));
     expect(result.fields['next_date'], '2026-12-15');

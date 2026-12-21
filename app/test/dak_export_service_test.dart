@@ -57,6 +57,86 @@ void main() {
     },
   );
 
+  test('combined role columns preserve distinct parties and do not add mobile or notes', () {
+    const applicant = 'नमूना आवेदक पति नमूना परिजन निवासी पहला गाँव';
+    const opponent = 'नमूना विपक्षी पुत्र नमूना पिता निवासी दूसरा गाँव';
+    const petition = DakRecord(
+      receivedDate: '2026-12-13',
+      category: DakCategory.application1734,
+      fields: {'applicant_name': applicant, 'opponent_name': opponent},
+      notes: 'अचयनित गोपनीय टिप्पणी',
+    );
+    const columns = ['applicant_identity', 'opponent_identity'];
+    final suggested = DakExportService.suggestedColumns([petition]);
+    expect(suggested, containsAll(columns));
+    expect(suggested, isNot(contains('person_details')));
+    expect(suggested, isNot(contains('witness_phone')));
+    final grid = DakExportService.table([petition], columns: columns);
+    expect(grid[1], [applicant, opponent]);
+    final csv = DakExportService.csv([petition], columns: columns);
+    expect(
+      const CsvToListConverter(shouldParseNumbers: false)
+          .convert(csv.substring(1)),
+      grid,
+    );
+    expect(csv, isNot(contains(petition.notes)));
+    final workbook = excel.Excel.decodeBytes(
+      DakExportService.xlsx([petition], columns: columns),
+    );
+    expect(workbook['डाक'].rows[1].map((cell) => cell!.value.toString()), [
+      applicant,
+      opponent,
+    ]);
+  });
+
+  test(
+    'legacy name-only export does not silently include related private fields',
+    () {
+      const witness = DakRecord(
+        receivedDate: '2026-12-13',
+        category: DakCategory.witnessSummons,
+        fields: {
+          'recipient_name': 'नमूना साक्षी',
+          'father_name': 'नमूना पिता',
+          'address': 'नमूना पता',
+          'witness_phone': '9000000001',
+        },
+      );
+      expect(
+        DakExportService.table([witness], columns: ['recipient_name'])[1],
+        ['नमूना साक्षी'],
+      );
+      final combined = DakExportService.table(
+        [witness],
+        columns: ['recipient_identity'],
+      )[1].single;
+      expect(
+        combined,
+        allOf(
+          contains('नमूना साक्षी'),
+          contains('नमूना पिता'),
+          contains('नमूना पता'),
+        ),
+      );
+      expect(combined, isNot(contains('9000000001')));
+      expect(DakExportService.value(witness, 'witness_phone'), '9000000001');
+      final newRecord = witness.copyWith(
+        fields: const {
+          'recipient_name': 'नमूना साक्षी पुत्र नमूना पिता निवासी नमूना पता',
+          'witness_phone': '9000000001',
+        },
+      );
+      expect(
+        DakExportService.value(newRecord, 'recipient_name'),
+        'नमूना साक्षी',
+      );
+      expect(
+        DakExportService.value(newRecord, 'recipient_identity'),
+        contains('निवासी नमूना पता'),
+      );
+    },
+  );
+
   test('empty selections and stale unknown column keys fail without broadening selection', () {
     expect(
       () => DakExportService.table(records, columns: []),
@@ -176,7 +256,7 @@ void main() {
     );
     expect(rows[1][header.indexOf('विषय')], startsWith("'=HYPERLINK"));
     expect(
-      rows[1][header.indexOf('प्राप्तकर्ता / साक्षी का नाम')],
+      rows[1][header.indexOf('साक्षी / प्राप्तकर्ता (नाम एवं पता)')],
       'नाम, परिचय\nपता',
     );
     expect(rows[1][header.indexOf('टिप्पणी')], "' \t+SUM(1,2)");

@@ -1,6 +1,7 @@
 import '../models/dak_record.dart';
 import 'dak_learning.dart';
 import 'dak_ocr_parser.dart';
+import 'dak_person_identity.dart';
 import 'secure_settings.dart';
 import 'smart_parser_core.dart';
 
@@ -75,8 +76,11 @@ class DakAutoLearning {
       final value = entry.value.single;
       final matching = allowed.where((key) {
         final normalized = DakOcrParser.normalizeField(key, value);
-        return normalized != null && record.value(key).trim().isNotEmpty &&
-            normalized == DakOcrParser.normalizeField(key, record.value(key));
+        final saved = record.value(key);
+        return normalized != null && saved.trim().isNotEmpty &&
+            (normalized == DakOcrParser.normalizeField(key, saved) ||
+                category.personIdentityLabels(record.value('subject')).containsKey(key) &&
+                DakPersonIdentity.isBareNameOf(normalized, saved));
       }).toList();
       if (matching.length != 1) continue;
       final key = matching.single;

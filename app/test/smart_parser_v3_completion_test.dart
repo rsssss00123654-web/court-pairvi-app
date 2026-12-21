@@ -65,7 +65,8 @@ void main() {
     final result = DakOcrParser.parse('173(4) BNSS प्रार्थना पत्र\n'
       'प्रार्थी: राम\nपता: ग्राम अ\nविपक्षीगण:\n'
       '1. मोहन, निवासी ग्राम ब\n2. श्याम, निवासी ग्राम स');
-    expect(result.fields['opponent_name'], '1. मोहन\n2. श्याम');
+    expect(result.fields['opponent_name'],
+      '1. मोहन निवासी ग्राम ब\n2. श्याम निवासी ग्राम स');
     expect(result.fields['opponent_address'], '1. ग्राम ब\n2. ग्राम स');
     expect(result.fields['address'], 'ग्राम अ');
     expect(result.fields['crime_no'], isNull);

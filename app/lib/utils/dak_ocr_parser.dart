@@ -3,6 +3,7 @@ import 'printed_ocr_parser.dart';
 import 'dak_learning.dart';
 import 'smart_parser_core.dart';
 import 'legal_alias_parser.dart';
+import 'dak_person_identity.dart';
 
 /// A proposal for one source page, never a saved record. A page is deliberately
 /// not joined to the next page: the operator decides which pages are one letter.
@@ -61,9 +62,9 @@ class DakOcrResult {
     final type = category;
     if (type == null) return const {};
     return switch (type) {
-      DakCategory.application1734 => {'applicant_name','address','opponent_name','opponent_address'},
+      DakCategory.application1734 => {'applicant_name','opponent_name'},
       DakCategory.highCourt => {'appeal_no','parties','next_date'},
-      DakCategory.mediation => {'recipient_name','father_name','address','next_date'},
+      DakCategory.mediation => {'recipient_name','next_date'},
       DakCategory.suretyVerification => {'court_name','crime_no','sections','accused_name','surety_name','next_date'},
       DakCategory.witnessSummons => {'court_name','recipient_name','case_no','next_date'},
       DakCategory.surrenderApplication || DakCategory.anticipatoryBail => {'court_name','applicant_name','next_date'},
@@ -124,20 +125,53 @@ class DakOcrParser {
   /// the proposed value adjacent to its explicit source role; never turn an
   /// applicant's father, recipient or surety into the applicant itself.
   static bool hasFieldRole(String key, String value, String evidence) {
+    if (key == 'witness_phone') {
+      final number = DakPersonIdentity.witnessPhone(value);
+      if (number == null) return false;
+      // AI may not promote an unlabelled number, a device number, or a
+      // generic contact quoted without the witness role.
+      final direct = RegExp(
+        r'(?:साक्षी|गवाह)\s*(?:का\s*)?(?:मोबाइल|फोन)(?:\s*(?:नंबर|नम्बर|संख्या))?\s*[:：]?\s*([+0-9०-९() -]{10,24})',
+        caseSensitive: false,
+      ).allMatches(evidence).toList();
+      return direct.length == 1 &&
+          DakPersonIdentity.witnessPhone(direct.single[1]!) == number;
+    }
     const roles = <String, String>{
       'applicant_name': r'आवेदक|प्रार्थी|applicant|petitioner',
-      'recipient_name': r'प्राप्तकर्ता|साक्षी|गवाह|नोटिस\s*बनाम|recipient|witness|notice\s+to',
+      'recipient_name': r'प्राप्तकर्ता|संबंधित\s*व्यक्ति|साक्षी(?:गण)?|गवाह|वादी|नोटिस\s*बनाम|recipient|witness|notice\s+to',
       'father_name': r'पिता|पुत्री?|father|s/o|d/o',
       'opponent_name': r'विपक्षी(?:गण)?|प्रतिपक्षी|प्रतिवादी|opponent|respondent|opposite\s+party',
-      'accused_name': r'अभियुक्त|accused',
+      'accused_name': r'अभियुक्त(?:गण)?|accused',
       'surety_name': r'जमानतदार|प्रतिभू|surety|guarantor',
     };
     final role = roles[key];
     if (role == null) return true;
+    if (_roleKeys.contains(key) && value.contains('\n')) {
+      final rows = value.trim().split(RegExp(r'\r?\n'));
+      final numbered = RegExp(r'^\s*[0-9०-९]+[.)]\s*\S');
+      if (rows.length > 25 || rows.any((row) => !numbered.hasMatch(row))) return false;
+      final compatibleHeadings = switch (key) {
+        'recipient_name' => r'साक्षीगण|गवाह(?:ों)?|witness(?:es)?',
+        'opponent_name' => r'विपक्षीगण|प्रतिवादीगण|opponents',
+        'accused_name' => r'अभियुक्तगण|accused',
+        'surety_name' => r'जमानतदार(?:ों)?|प्रतिभू|sureties',
+        _ => r'आवेदक(?:गण|ों)?|applicants',
+      };
+      final lines = evidence.split(RegExp(r'\r?\n'));
+      final heading = RegExp(r'^\s*(?:' + compatibleHeadings +
+          r')(?:\s*के\s*नाम)?\s*[:：]?\s*$', caseSensitive: false);
+      final at = lines.indexWhere(heading.hasMatch);
+      if (at < 0 || at + rows.length >= lines.length) return false;
+      for (var i = 0; i < rows.length; i++) {
+        if (lines[at + i + 1].trim() != rows[i].trim()) return false;
+      }
+      return true;
+    }
     String clean(String text) => text.trim().replaceAll(RegExp(r'\s+'), ' ');
     final text = clean(evidence);
     final person = RegExp.escape(clean(value));
-    final marker = '(?:$role)(?:[’\x27]s)?(?:\\s*(?:का\\s*नाम|name))?';
+    final marker = '(?:$role)(?:[’\x27]s)?(?:\\s*(?:का\\s*नाम(?:\\s*एवं\\s*पता)?|name))?';
     final prefix = RegExp(
       '(^|[\\s,;:：।(])$marker\\s*(?:[:：,–-]\\s*)?(?:(?:श्री|श्रीमती|कुमारी|Mr\\.?|Mrs\\.?)\\s+)?$person(?=\$|[\\s,;:：।).])',
       caseSensitive: false,
@@ -343,6 +377,24 @@ class DakOcrParser {
   }
 
   static const _aliases = <String, String>{
+    'आवेदक का नाम एवं पता': 'applicant_name',
+    'साक्षी का नाम एवं पता': 'recipient_name',
+    'संबंधित व्यक्ति': 'recipient_name',
+    'वादी का नाम': 'recipient_name',
+    'वादी': 'recipient_name',
+    'अभियुक्त का नाम एवं पता': 'accused_name',
+    'जमानतदार का नाम एवं पता': 'surety_name',
+    'विपक्षीगण का नाम एवं पता': 'opponent_name',
+    'अभियुक्त का पता': 'person_accused_address',
+    'जमानतदार का पता': 'person_surety_address',
+    'साक्षी का पता': 'person_witness_address',
+    'पति का नाम': 'person_relative',
+    'पत्नी का नाम': 'person_relative',
+    'माता का नाम': 'person_relative',
+    'साक्षी का मोबाइल नंबर': 'witness_phone',
+    'गवाह का मोबाइल नंबर': 'witness_phone',
+    'साक्षी का मोबाइल': 'witness_phone',
+    'गवाह का फोन': 'witness_phone',
     'अपराध संख्या': 'crime_no',
     'अपराध सँख्या': 'crime_no',
     'अपराध संख्या०': 'crime_no',
@@ -842,7 +894,7 @@ class DakOcrParser {
             final identity = LegalAliasParser.parse(value);
             if (identity == null || identity.residence == null) break;
             final number = match[1]!;
-            names.add('$number. ' + identity.name);
+            names.add('$number. $value');
             addresses.add('$number. ' + [
               identity.residence!,
               if (identity.policeStation != null) 'थाना ' + identity.policeStation!,
@@ -867,7 +919,7 @@ class DakOcrParser {
       for (final line in (suffix.split('\n').first.trim().isEmpty
           ? suffix.split('\n').skip(1).take(3) : const <String>[])) {
         final next = line.trim();
-        if (!RegExp(r'^(?:पुत्री?|पिता|पत्नी|निवासी|थाना|जनपद|district|[swd]/o|r/o|p/s)(?=\s|[:：])',
+        if (!RegExp(r'^(?:पुत्री?|पिता|पति|पत्नी|माता|निवासी|थाना|जनपद|district|[swd]/o|r/o|p/s)(?=\s|[:：])',
             caseSensitive: false).hasMatch(next)) break;
         if (next.contains('|') || next.contains('\t')) break;
         block += ' $next';
@@ -904,11 +956,154 @@ class DakOcrParser {
     return result;
   }
 
+  static const _roleKeys = {
+    'applicant_name', 'recipient_name', 'opponent_name', 'accused_name', 'surety_name',
+  };
+
+  /// Join adjacent explicitly scoped facts inside ONE reading of ONE letter.
+  /// No shared father/address/phone is applied to multiple people.
+  static List<DakLabelledValue> _scopedIdentityFacts(List<DakLabelledValue> facts,
+      DakCategory category, String subject, String source, List<String> warnings) {
+    final result = <DakLabelledValue>[];
+    final people = <String, List<DakLabelledValue>>{};
+    final contacts = <DakLabelledValue>[];
+    final declaredRoles = category.personIdentityLabels(subject);
+    DakLabelledValue? current;
+    final parts = <DakLabelledValue>[];
+    String span(Iterable<String> evidence) {
+      final quotes = evidence.toSet().where((value) => value.isNotEmpty).toList();
+      if (quotes.isEmpty) return '';
+      final start = source.indexOf(quotes.first);
+      if (start < 0) return quotes.first;
+      var end = start + quotes.first.length;
+      for (final quote in quotes.skip(1)) {
+        if (source.substring(start, end).contains(quote)) continue;
+        final offset = source.indexOf(quote, end);
+        if (offset < 0 || offset + quote.length - start > 4000) return quotes.first;
+        end = offset + quote.length;
+      }
+      return source.substring(start, end);
+    }
+    void finish() {
+      final person = current;
+      if (person == null) return;
+      current = null;
+      String? one(String key) {
+        final values = parts.where((p) => p.key == key).map((p) => p.value.trim()).toSet();
+        if (values.length > 1) warnings.add('एक व्यक्ति के विवरण में अलग-अलग मान मिले; मूल से जाँचें।');
+        return values.length == 1 ? values.single : null;
+      }
+      final identity = DakPersonIdentity.combine(person.value,
+        relative: one('relative') ?? '', address: one('residence') ?? '');
+      final quote = span([person.evidence, ...parts.map((p) => p.evidence)]);
+      String role = person.key;
+      var text = identity;
+      final type = DakRecord.letterSubjectType(subject);
+      if (role == 'surety_name' &&
+          (category == DakCategory.vehicleRelease || category == DakCategory.other) &&
+          [DakRecord.vehicleOrderType, DakRecord.vehicleUnspecifiedType].contains(type)) {
+        role = 'applicant_name';
+        text = 'जमानतदार: $text';
+      }
+      people.putIfAbsent(role, () => []).add(DakLabelledValue(role, person.label, text, quote));
+      parts.clear();
+    }
+    final witnessPhones = const {'मोबाइल नंबर','मोबाइल संख्या','मोबाइल नम्बर'};
+    for (final fact in facts) {
+      final key = fact.key;
+      if (_roleKeys.contains(key)) {
+        finish();
+        current = fact;
+        continue;
+      }
+      final owner = current?.key;
+      if (category == DakCategory.witnessSummons &&
+          (key == 'witness_phone' || key == 'document_details' && witnessPhones.contains(fact.label))) {
+        if ((key == 'witness_phone' || owner == 'recipient_name') &&
+            DakPersonIdentity.witnessPhone(fact.value) != null) contacts.add(fact);
+        continue;
+      }
+      final explicitAddressRole = const {
+        'person_accused_address': 'accused_name',
+        'person_surety_address': 'surety_name',
+        'person_witness_address': 'recipient_name',
+      }[key];
+      if (key == 'address' || key == 'opponent_address' ||
+          key == 'father_name' || key == 'person_relative' || explicitAddressRole != null) {
+        final explicitOpponent = key == 'opponent_address';
+        final legacyOwner = category.personLegacyOwner(key, subject);
+        final explicitlyApplicant = const {'आवेदक का पता','प्रार्थी का पता'}.contains(fact.label);
+        final ambiguousBailComponent = category == DakCategory.suretyVerification &&
+            explicitAddressRole == null && const {'address','father_name','person_relative'}.contains(key) &&
+            facts.any((item) => item.key == 'accused_name') &&
+            facts.any((item) => item.key == 'surety_name') &&
+            !(current?.value.contains(fact.value) ?? false);
+        final ownerMatches = owner != null && !ambiguousBailComponent &&
+          (explicitAddressRole == null || owner == explicitAddressRole) &&
+          (!explicitOpponent || owner == 'opponent_name') &&
+          (!explicitlyApplicant || owner == 'applicant_name');
+        if (ownerMatches) {
+          final relative = key == 'father_name' || key == 'person_relative';
+          parts.add(DakLabelledValue(relative ? 'relative' : 'residence', fact.label,
+            key == 'person_relative' ? '${fact.label.split(' ').first} ${fact.value}' : fact.value,
+            fact.evidence));
+        }
+        // Keep familiar legacy fields where the owner is defined. Scoped
+        // details for a different role exist only in that role's text.
+        if (key != 'person_relative' && (owner == null || owner == legacyOwner ||
+            explicitlyApplicant && legacyOwner == 'applicant_name')) {
+          result.add(fact);
+        } else if (owner == 'opponent_name' && key == 'address' && !explicitlyApplicant &&
+            category == DakCategory.application1734) {
+          result.add(DakLabelledValue('opponent_address', fact.label, fact.value, fact.evidence));
+        }
+        continue;
+      }
+      finish();
+      result.add(fact);
+    }
+    finish();
+    for (final entry in people.entries) {
+      final rows = <String, DakLabelledValue>{
+        for (final row in entry.value) if (row.value.isNotEmpty) row.value: row,
+      }.values.toList();
+      if (rows.length <= 1) {
+        result.addAll(rows);
+        continue;
+      }
+      if (!declaredRoles.containsKey(entry.key) || rows.length > 25 ||
+          rows.any((row) => row.value.contains('\n')) ||
+          rows.map((row) => DakPersonIdentity.namesOnly(row.value)).toSet().length != rows.length) {
+        result.addAll(rows); // preserve the normal scalar-conflict behavior
+        continue;
+      }
+      final text = [for (var i = 0; i < rows.length; i++) '${i + 1}. ${rows[i].value}'].join('\n');
+      if (text.length > DakPersonIdentity.maxLength) {
+        result.addAll(rows);
+        continue;
+      }
+      result.add(DakLabelledValue(entry.key, rows.first.label, text,
+        span(rows.map((row) => row.evidence))));
+      // A role-local legacy component must not be shared by distinct people.
+      result.removeWhere((fact) => category.personLegacyOwner(fact.key, subject) == entry.key);
+    }
+    final witnesses = people['recipient_name'] ?? const <DakLabelledValue>[];
+    final numbers = contacts.map((c) => DakPersonIdentity.witnessPhone(c.value)!).toSet();
+    if (category == DakCategory.witnessSummons && witnesses.length == 1 &&
+        !witnesses.single.value.contains('\n') && numbers.length == 1) {
+      result.add(DakLabelledValue('witness_phone', contacts.first.label, numbers.single, contacts.first.evidence));
+    } else if (contacts.isNotEmpty) {
+      warnings.add('साक्षी का एक स्पष्ट मोबाइल नंबर नहीं मिला; स्वयं सत्यापित करें।');
+    }
+    return result;
+  }
+
   static String? normalizeField(String key, String raw) => _normalize(key, raw);
 
   static String? _normalize(String key, String raw) {
     final value = raw.trim();
-    final maxLength = const {'address','opponent_address','recipient_name','opponent_name','document_details'}.contains(key) ? 2000 : 500;
+    final maxLength = DakRecord.personFieldKeys.contains(key) ||
+        key == 'document_details' ? DakPersonIdentity.maxLength : 500;
     if (value.isEmpty ||
         value.length > maxLength ||
         const {
@@ -921,6 +1116,7 @@ class DakOcrParser {
         }.contains(value.toLowerCase())) {
       return null;
     }
+    if (key == 'witness_phone') return DakPersonIdentity.witnessPhone(value);
     if (key == 'next_date') {
       final date = SmartParserCore.isoDate(value, shortYear: true);
       return date != null && DakRecord.validDate(date) ? date : null;
@@ -1019,18 +1215,6 @@ class DakOcrParser {
     // separated sections, names and addresses stay intact. Evidence remains
     // a verbatim slice of the source rather than a rewritten synthetic line.
     final labelled = labelledValues(table.scalarText, learned: learned, typed: typed);
-    final roleFacts = _roleFacts(labelled, table.scalarText, chosen);
-    if (chosen == DakCategory.application1734) {
-      String? owner;
-      for (var i = 0; i < roleFacts.length; i++) {
-        final item = roleFacts[i];
-        if (const {'applicant_name','opponent_name','accused_name','recipient_name','surety_name'}.contains(item.key)) owner = item.key;
-        if (item.key == 'address' && owner == 'opponent_name' &&
-            const {'पता','निवासी','address'}.contains(item.label)) {
-          roleFacts[i] = DakLabelledValue('opponent_address', item.label, item.value, item.evidence);
-        }
-      }
-    }
     // The heading is direct evidence for the existing subject field. When
     // multiple distinct headings occur, leave all fields for manual review.
     if (allowed.contains('subject')) {
@@ -1061,17 +1245,16 @@ class DakOcrParser {
         allowed.clear();
       }
     }
-    for (final item in [...roleFacts, ...table.facts]) {
+    final identityFacts = chosen == null ? labelled : _scopedIdentityFacts(
+      _roleFacts(labelled, table.scalarText, chosen), chosen,
+      values['subject']?.keys.singleOrNull ?? '', table.scalarText, warnings,
+    );
+    for (final item in [...identityFacts, ...table.facts]) {
       final key = item.key;
       if (!allowed.contains(key) || _procedural1734(chosen, key, item.value) ||
           _bailHeadingSection(chosen, key, item.evidence, text)) continue;
       if (key == 'subject' && chosen == DakCategory.vehicleRelease &&
           !DakRecord.isVehicleMusannaSubject(item.value)) continue;
-      if ((item.label == 'प्रार्थी का पता' || item.label == 'आवेदक का पता') &&
-          chosen != DakCategory.application1734 &&
-          !(chosen == DakCategory.other &&
-              values['subject']?.keys.singleOrNull == DakRecord.mobileApplicationType))
-        continue;
       if (key == 'document_details') {
         final fact = _normalize(key, item.value);
         if (fact != null) {

@@ -18,6 +18,7 @@ import '../models/dak_intake.dart';
 import '../models/dak_record.dart';
 import '../services/dak_intake_service.dart';
 import '../utils/dak_learning.dart';
+import '../utils/dak_person_identity.dart';
 import '../utils/dak_auto_learning.dart';
 import '../utils/secure_settings.dart';
 import '../utils/printed_ocr_parser.dart';
@@ -1110,8 +1111,23 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
                         _selected.remove(draft.id);
                     }),
             ),
-          for (final entry in draft.record.fields.entries.where(
-              (entry) => draft.record.activeFieldKeys.contains(entry.key)))
+          for (final entry in draft.record.category
+              .personIdentityLabels(draft.record.value('subject')).entries)
+            if (draft.record.personIdentity(entry.key).isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('${entry.value}: ${draft.record.personIdentity(entry.key)}'),
+              ),
+          for (final entry in draft.record.fields.entries.where((entry) {
+            final record = draft.record;
+            final subject = record.value('subject');
+            final owner = record.category.personLegacyOwner(entry.key, subject);
+            return record.activeFieldKeys.contains(entry.key) &&
+                !record.category.personIdentityLabels(subject).containsKey(entry.key) &&
+                (owner == null || !DakPersonIdentity.containsPart(
+                  record.personIdentity(owner), entry.value,
+                ));
+          }))
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(

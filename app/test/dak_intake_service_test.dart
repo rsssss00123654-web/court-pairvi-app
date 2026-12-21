@@ -47,7 +47,7 @@ void main() {
           'crime_no': '11/2024',
           'sections': '506 ipc',
           'parties': 'राम सिंह',
-          'recipient_name': 'हरिशंकर शर्मा',
+          'recipient_name': 'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी',
           'father_name': 'रामलाल',
           'address': 'निवासी शाहपुर थाना जैदपुर बाराबंकी',
           'next_date': '2026-12-25',
@@ -68,7 +68,7 @@ void main() {
       final result = DakIntakeService.fromText('1. $surrender\n2) $summons');
       expect(result, hasLength(2));
       expect(result[0].fields['applicant_name'], 'रामू');
-      expect(result[1].fields['recipient_name'], 'हरिशंकर शर्मा');
+      expect(result[1].fields['recipient_name'], 'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी');
     });
 
     test(
@@ -77,7 +77,7 @@ void main() {
         final result = DakIntakeService.fromText('$surrender $summons');
         expect(result, hasLength(2));
         expect(result[0].fields['applicant_name'], 'रामू');
-        expect(result[1].fields['recipient_name'], 'हरिशंकर शर्मा');
+        expect(result[1].fields['recipient_name'], 'हरिशंकर शर्मा पिता रामलाल निवासी शाहपुर थाना जैदपुर बाराबंकी');
       },
     );
 
