@@ -35,6 +35,10 @@ class CaseParserLearning {
   static String? genericPersonRole(String label) =>
       _personRoleLabels[SmartParserCore.label(label)];
 
+  // Tokenization must preserve these complete headings even before teaching.
+  // Exposing the labels does not make them autofill aliases.
+  static Iterable<String> get genericPersonLabels => _personRoleLabels.keys;
+
   static const _labelWords = {
     'तिथि','दिनांक','तारीख','पेशी','सुनवाई','दिवस','दिन','दिनांकित','नियत',
     'अगली','अगला','अग्रिम','अदालत','कोर्ट','न्यायालय','थाना','पुलिस','स्टेशन','पंजीकृत',
