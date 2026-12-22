@@ -215,7 +215,7 @@ class DakIdentity {
         if (dak.activeFieldKeys.contains(entry.key) &&
             dak.value(entry.key).trim().isEmpty &&
             entry.value.trim().isNotEmpty &&
-            entry.value.length <= 500)
+            entry.value.length <= (DakRecord.personFieldKeys.contains(entry.key) ? DakRecord.fieldValueLimit(entry.key) : 500))
           entry.key: entry.value.trim(),
     };
   }
@@ -265,7 +265,7 @@ class DakIdentity {
           text(item.value(owner)) != text(current.value(owner)))
         continue;
       final value = item.value(key).trim();
-      if (value.isEmpty || value.length > 2000 || !seen.add(text(value)))
+      if (value.isEmpty || value.length > DakRecord.fieldValueLimit(key) || !seen.add(text(value)))
         continue;
       result.add(value);
       if (result.length == 12) break;

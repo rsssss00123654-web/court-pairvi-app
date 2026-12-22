@@ -39,7 +39,7 @@ class DakIntakeDraft {
           ? candidate.originalText : '')) return true;
     final initial = {
       for (final entry in candidate.fields.entries)
-        if (candidate.category.fieldsForSubject(candidate.fields['subject'] ?? '').contains(entry.key) && entry.value.length <= 2000 &&
+        if (candidate.category.fieldsForSubject(candidate.fields['subject'] ?? '').contains(entry.key) && entry.value.length <= DakRecord.fieldValueLimit(entry.key) &&
             (entry.key != 'next_date' || DakRecord.validDate(entry.value)))
           entry.key: entry.value,
     };

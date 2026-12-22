@@ -30,7 +30,7 @@ abstract final class _DakIdentityEngine {
     if (_roleKeys.contains(key) && value.contains('\n')) {
       final rows = value.trim().split(RegExp(r'\r?\n'));
       final numbered = RegExp(r'^\s*[0-9०-९]+[.)]\s*\S');
-      if (rows.length > 25 || rows.any((row) => !numbered.hasMatch(row))) return false;
+      if (rows.length > DakPersonIdentity.maxPeople || rows.any((row) => !numbered.hasMatch(row))) return false;
       final compatibleHeadings = switch (key) {
         'recipient_name' => r'साक्षीगण|गवाह(?:ों)?|witness(?:es)?',
         'opponent_name' => r'विपक्षीगण|प्रतिवादीगण|opponents',
@@ -169,6 +169,9 @@ abstract final class _DakIdentityEngine {
     final people = <String, List<DakLabelledValue>>{};
     final contacts = <DakLabelledValue>[];
     final opponentAddresses = <String, String>{};
+    final ordinals = <DakLabelledValue, int>{};
+    final usedOrdinals = <String, Set<int>>{};
+    int? pendingOrdinal, activeOrdinal;
     int? declaredWitnessCount;
     String? waitingForIndexedRole;
     final declaredRoles = category.personIdentityLabels(subject);
@@ -183,7 +186,7 @@ abstract final class _DakIdentityEngine {
       for (final quote in quotes.skip(1)) {
         if (source.substring(start, end).contains(quote)) continue;
         final offset = source.indexOf(quote, end);
-        if (offset < 0 || offset + quote.length - start > 4000) return quotes.first;
+        if (offset < 0 || offset + quote.length - start > DakRecord.maxInformationLength) return quotes.first;
         end = offset + quote.length;
       }
       return source.substring(start, end);
@@ -204,8 +207,13 @@ abstract final class _DakIdentityEngine {
           !RegExp(r'^(?:निवासी|पता|थाना|जनपद|r/o|district|p/s)(?=\s|[:：])',
             caseSensitive: false).hasMatch(address)
           ? 'निवासी $address' : address;
-      final identity = DakPersonIdentity.combine(person.value,
-        relative: one('relative') ?? '', address: location);
+      final permanent = one('permanent') ?? '';
+      final pno = one('pno') ?? '';
+      final addresses = [if (location.isNotEmpty) location,
+        if (permanent.isNotEmpty) 'स्थायी पता: $permanent'].join('; ');
+      final name = pno.isEmpty ? person.value : LegalAliasParser.withPno(person.value, pno);
+      final identity = DakPersonIdentity.combine(name,
+        relative: one('relative') ?? '', address: addresses);
       if (person.key == 'opponent_name' && address.isNotEmpty) {
         opponentAddresses[identity] = address;
       }
@@ -219,21 +227,30 @@ abstract final class _DakIdentityEngine {
         role = 'applicant_name';
         text = 'जमानतदार: $text';
       }
-      people.putIfAbsent(role, () => []).add(DakLabelledValue(role, person.label, text, quote));
+      final row = DakLabelledValue(role, person.label, text, quote);
+      people.putIfAbsent(role, () => []).add(row);
+      if (activeOrdinal != null) ordinals[row] = activeOrdinal!;
+      activeOrdinal = null;
       parts.clear();
     }
     final witnessPhones = const {'मोबाइल नंबर','मोबाइल संख्या','मोबाइल नम्बर'};
     var rejectedTypedPlaintiff = false;
     for (final fact in facts) {
       final key = fact.key;
-      if (const {'witness_number', 'opponent_number', 'witness_total'}.contains(key)) {
+      if (const {'witness_number', 'opponent_number', 'accused_number', 'witness_total'}.contains(key)) {
         finish();
         rejectedTypedPlaintiff = false;
         waitingForIndexedRole = switch (key) {
           'witness_number' => 'recipient_name',
           'opponent_number' => 'opponent_name',
+          'accused_number' => 'accused_name',
           _ => null,
         };
+        pendingOrdinal = waitingForIndexedRole == null ? null : ParserPersonMatch.ordinal(fact.value);
+        if (pendingOrdinal != null) {
+          final seen = usedOrdinals.putIfAbsent(waitingForIndexedRole!, () => <int>{});
+          if (!seen.add(pendingOrdinal!)) warnings.add('व्यक्ति क्रमांक $pendingOrdinal दो बार मिला। मूल पाठ जाँचें।');
+        }
         if (key == 'witness_total') {
           final count = int.tryParse(SmartParserCore.digits(fact.value));
           if (count != null && count > 0) declaredWitnessCount = count;
@@ -251,6 +268,8 @@ abstract final class _DakIdentityEngine {
         if (waitingForIndexedRole != null && key != waitingForIndexedRole) {
           warnings.add('क्रमांक के बाद अपेक्षित व्यक्ति का नाम नहीं मिला; मूल पाठ जाँचें।');
         }
+        activeOrdinal = key == waitingForIndexedRole ? pendingOrdinal : null;
+        pendingOrdinal = null;
         waitingForIndexedRole = null;
         rejectedTypedPlaintiff = false;
         current = fact;
@@ -262,6 +281,19 @@ abstract final class _DakIdentityEngine {
         continue;
       }
       final owner = current?.key;
+      if (const {'person_pno','person_permanent_address'}.contains(key)) {
+        if (owner != null && !rejectedTypedPlaintiff && waitingForIndexedRole == null) {
+          final number = SmartParserCore.digits(fact.value).replaceAll(RegExp(r'[ -]+'), '');
+          if (key == 'person_permanent_address') {
+            parts.add(DakLabelledValue('permanent', fact.label, fact.value, fact.evidence));
+          } else if (RegExp(r'^\d{6,12}$').hasMatch(number)) {
+            parts.add(DakLabelledValue('pno', fact.label, number, fact.evidence));
+          } else {
+            warnings.add('PNO अस्पष्ट है; मूल पाठ जाँचें।');
+          }
+        }
+        continue;
+      }
       if (category == DakCategory.witnessSummons &&
           (key == 'witness_phone' || key == 'document_details' && witnessPhones.contains(fact.label))) {
         if ((key == 'witness_phone' || owner == 'recipient_name') &&
@@ -310,7 +342,7 @@ abstract final class _DakIdentityEngine {
     finish();
     for (final entry in people.entries) {
       final rows = <String, DakLabelledValue>{
-        for (final row in entry.value) if (row.value.isNotEmpty) row.value: row,
+        for (final row in entry.value) if (row.value.isNotEmpty) '${ordinals[row] ?? ''}|${row.value}': row,
       }.values.toList();
       if (rows.length <= 1) {
         result.addAll(rows);
@@ -328,19 +360,23 @@ abstract final class _DakIdentityEngine {
       final separatelyScoped = scopedRows == rows.length ||
           (category == DakCategory.witnessSummons && entry.key == 'recipient_name' &&
               scopedRows >= 2 && scopedRows == rows.length - 1);
+      final explicitOrdinals = rows.map((row) => ordinals[row]).toList();
+      final independentlyNumbered = explicitOrdinals.every((n) => n != null) &&
+          explicitOrdinals.toSet().length == rows.length;
       final separateVehicleRoles = entry.key == 'applicant_name' &&
           rows.length == 2 &&
           rows.where((row) => row.value.startsWith('जमानतदार: ')).length == 1;
-      if (!declaredRoles.containsKey(entry.key) || rows.length > 25 ||
+      if (!declaredRoles.containsKey(entry.key) || rows.length > DakPersonIdentity.maxPeople ||
           rows.any((row) => row.value.contains('\n')) ||
-          names.contains('') || names.length != rows.length ||
-          (!separatelyScoped && !separateVehicleRoles)) {
+          names.contains('') || (!independentlyNumbered && names.length != rows.length) ||
+          (!independentlyNumbered && !separatelyScoped && !separateVehicleRoles)) {
         result.removeWhere((fact) => category.personLegacyOwner(fact.key, subject) == entry.key);
         result.addAll(rows); // preserve the normal scalar-conflict behavior
         continue;
       }
-      final text = [for (var i = 0; i < rows.length; i++) '${i + 1}. ${rows[i].value}'].join('\n');
+      final text = [for (var i = 0; i < rows.length; i++) '${independentlyNumbered ? explicitOrdinals[i] : i + 1}. ${rows[i].value}'].join('\n');
       if (text.length > DakPersonIdentity.maxLength) {
+        warnings.add('व्यक्तियों का विवरण सीमा से अधिक है; मूल पाठ सुरक्षित है। स्वयं भरें।');
         result.addAll(rows);
         continue;
       }
@@ -355,8 +391,27 @@ abstract final class _DakIdentityEngine {
         // no shared applicant/last address is inferred for another person.
         result.add(DakLabelledValue('opponent_address', rows.first.label,
           [for (var i = 0; i < rows.length; i++)
-            '${i + 1}. ${opponentAddresses[rows[i].value]}'].join('\n'),
+            '${independentlyNumbered ? explicitOrdinals[i] : i + 1}. ${opponentAddresses[rows[i].value]}'].join('\n'),
           span(rows.map((row) => row.evidence))));
+      }
+    }
+    for (final numbers in usedOrdinals.values) {
+      final ordered = numbers.toList()..sort();
+      if (ordered.length > 1 && ordered.last - ordered.first + 1 != ordered.length) {
+        warnings.add('व्यक्ति क्रमांक में अंतर है; मूल पाठ जाँचें।');
+      }
+    }
+    // Explicit plaintiff and accused establish a caption, never a witness.
+    if (typed && category == DakCategory.witnessSummons &&
+        !facts.any((f) => f.key == 'parties')) {
+      final plaintiffs = facts.where((f) => f.key == 'recipient_name' && isPlaintiffLabel(f.label)).toList();
+      final accused = facts.where((f) => f.key == 'accused_name').toList();
+      if (plaintiffs.length == 1 && accused.length == 1 &&
+          !plaintiffs.single.value.contains('\n') && !accused.single.value.contains('\n')) {
+        final quotes = [plaintiffs.single.evidence, accused.single.evidence]
+          ..sort((a,b) => source.indexOf(a).compareTo(source.indexOf(b)));
+        result.add(DakLabelledValue('parties', 'वादी बनाम',
+          '${plaintiffs.single.value} बनाम ${DakPersonIdentity.namesOnly(accused.single.value)}', span(quotes)));
       }
     }
     final witnesses = people['recipient_name'] ?? const <DakLabelledValue>[];

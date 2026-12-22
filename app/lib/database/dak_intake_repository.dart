@@ -379,8 +379,20 @@ class DakIntakeRepository implements DakIntakeStore {
           throw StateError('सुधारी हुई डाक को बदलना सुरक्षित नहीं है। फॉर्म में नई पहचान की समीक्षा करें।');
         }
       }
+      final previousTyped = <String>{};
+      if (replacingDraft == null && candidates.any((c) => c.isTypedPaste)) {
+        final prior = await txn.query(tableDrafts, columns: ['candidate_json'],
+            where: 'batch_id = ?', whereArgs: [batchId]);
+        for (final row in prior) {
+          final data = jsonDecode(row['candidate_json'] as String);
+          if (data is Map && data['isTypedPaste'] == true && data['originalText'] is String) {
+            previousTyped.add(_typedSourceKey(data['originalText'] as String));
+          }
+        }
+      }
       var replacementFound = false, keepPrevious = false;
       for (final candidate in candidates) {
+        if (candidate.isTypedPaste && previousTyped.contains(_typedSourceKey(candidate.originalText))) continue;
         final mapping = <int, List<int>>{};
         for (final page in candidate.sourcePages) {
           if (page.attachmentIndex < 0 ||
@@ -395,7 +407,7 @@ class DakIntakeRepository implements DakIntakeStore {
         final normalizedFields = <String, String>{};
         for (final entry in candidate.fields.entries) {
           if (!candidate.category.fieldsForSubject(candidate.fields['subject'] ?? '').contains(entry.key) ||
-              entry.value.length > 2000)
+              entry.value.length > DakRecord.fieldValueLimit(entry.key))
             continue;
           if (entry.key == 'next_date' && !DakRecord.validDate(entry.value))
             continue;
@@ -459,6 +471,8 @@ class DakIntakeRepository implements DakIntakeStore {
       );
     });
   }
+
+  static String _typedSourceKey(String text) => text.trim().replaceAll(RegExp(r'\s+'), ' ');
 
   static String _pagesJson(Map<int, List<int>> pages) =>
       jsonEncode({for (final e in pages.entries) '${e.key}': e.value});

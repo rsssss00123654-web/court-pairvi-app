@@ -1,3 +1,4 @@
+import 'parser_person_match.dart';
 import '../models/dak_record.dart';
 import 'dak_learning.dart';
 import 'dak_ocr_parser.dart';
@@ -89,6 +90,7 @@ class DakPasteText {
     'person_accused_address',
     'person_surety_address',
     'person_witness_address',
+    'person_pno', 'person_permanent_address',
   };
   static const _categories = {
     'श्रेणी',
@@ -127,7 +129,7 @@ class DakPasteText {
     'details',
     'information',
   };
-  static const _recordNumberLabels = {'डाक संख्या', 'डाक क्रमांक', 'dak number', 'dak no'};
+  static const _recordNumberLabels = {'डाक संख्या', 'डाक क्रमांक', 'dak number', 'dak no', 'डाक नं', 'डाक नंबर', 'dak no.'};
   static const _contextLabels = {
     'उच्च न्यायालय', 'पत्र दिनांक', 'पत्र संख्या', 'प्रार्थना पत्र दिनांक',
     'वापसी तिथि', 'वापसी का समय', 'पेशी का समय', 'पेशी का उद्देश्य',
@@ -310,6 +312,11 @@ class DakPasteText {
     var blockDependents = false;
     var pendingWarning = false;
     var explicitRecord = false;
+    final seenRecords = <int>{};
+    int? previousNumber;
+    final recordWarnings = <String>[];
+    DakCategory? cachedScope;
+    var headingCount = 0;
 
     void keep(String source) {
       if (source.isEmpty || timeline.lastOrNull != source) timeline.add(source);
@@ -319,6 +326,10 @@ class DakPasteText {
       keep(source);
       if (text.isEmpty && lines.lastOrNull?.text.isEmpty == true) return;
       lines.add((text: text, source: source));
+      if (text.trim().isNotEmpty && headingCount < 14) {
+        headingCount++;
+        cachedScope = null;
+      }
     }
 
     void skip(String source) {
@@ -374,13 +385,14 @@ class DakPasteText {
         result.add(
           DakPasteLetter(piece, original.join('\n').trim(), parseLines, [
             if (pendingWarning) _skipWarning,
+            ...recordWarnings,
           ]),
         );
       }
       if (pieces.isEmpty && (unresolved.isNotEmpty ||
           explicitRecord && timeline.any((entry) => entry.trim().isNotEmpty))) {
         result.add(
-          DakPasteLetter('', timeline.join('\n').trim(), const [], [_skipWarning]),
+          DakPasteLetter('', timeline.join('\n').trim(), const [], [_skipWarning, ...recordWarnings]),
         );
       }
       lines.clear();
@@ -389,6 +401,9 @@ class DakPasteText {
       pendingWarning = false;
       blockDependents = false;
       explicitRecord = false;
+      recordWarnings.clear();
+      cachedScope = null;
+      headingCount = 0;
     }
 
     void field(_Column column, String value, String source) {
@@ -417,22 +432,23 @@ class DakPasteText {
     }
 
     DakCategory? scope() {
+      if (cachedScope != null && headingCount >= 14) return cachedScope;
       final categories = DakOcrParser.categoriesIn(
-        lines.map((line) => line.text).join('\n'),
+        lines.where((line) => line.text.trim().isNotEmpty).take(14).map((line) => line.text).join('\n'),
         learning: learning,
       );
-      return categories.isEmpty ? DakCategory.other : categories.singleOrNull;
+      return cachedScope = categories.isEmpty ? DakCategory.other : categories.singleOrNull;
     }
 
     _Column? columnFor(String label, DakCategory? category) {
       if (category == DakCategory.highCourt &&
-          _has(const {'वाद संख्या', 'वाद क्रमांक', 'वाद नंबर'}, label)) {
+          _has(const {'वाद संख्या', 'वाद क्रमांक', 'वाद नंबर','प्रकरण संख्या','case number','case no','criminal misc no','criminal misc. no.'}, label)) {
         return (key: 'appeal_no', label: 'अपील संख्या');
       }
       final builtin = _column(label);
       if (builtin != null || category == null) return builtin;
       final key = learning.forTypedCategory(category, subject: DakLearning.sourceSubject(
-        category, lines.map((line) => line.text).join('\n')),
+        category, lines.where((line) => line.text.trim().isNotEmpty).take(14).map((line) => line.text).join('\n')),
       )[DakLearning.labelKey(label)];
       return key == null ? null : (key: key, label: label.trim());
     }
@@ -455,6 +471,14 @@ class DakPasteText {
             RegExp(r'^[0-9०-९]{1,6}$').hasMatch(data)) {
           finish();
           explicitRecord = true;
+          final number = ParserPersonMatch.ordinal(data);
+          if (number != null) {
+            if (!seenRecords.add(number)) recordWarnings.add('डाक क्रमांक $number दो बार मिला।');
+            if (previousNumber != null && number > previousNumber! + 1) {
+              recordWarnings.add('डाक क्रमांक ${previousNumber! + 1} से ${number - 1} तक छूटा है।');
+            }
+            previousNumber = number;
+          }
           keep(part.source);
           return;
         }
@@ -750,7 +774,7 @@ class DakPasteText {
           if ((details['witness_phone'] ?? '').isNotEmpty)
             pendingWarning = true;
         }
-        if (ambiguous || people.length > 25) {
+        if (ambiguous || people.length > DakPersonIdentity.maxPeople) {
           skip(table.source);
         } else if (people.isNotEmpty) {
           add('साक्षीगण:', table.source.split('\n').first);
@@ -768,6 +792,8 @@ class DakPasteText {
             lines.where((l) => l.text.trim().isNotEmpty).length == 1) {
           lines.clear();
           timeline.clear();
+          headingCount = 0;
+          cachedScope = null;
         } else {
           finish();
         }

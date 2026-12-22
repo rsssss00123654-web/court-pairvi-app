@@ -492,6 +492,9 @@ class DakRecord {
     'opponent_address',
   ];
 
+  static int fieldValueLimit(String key) => personFieldKeys.contains(key)
+      ? DakPersonIdentity.maxLength : 2000;
+
   List<String> get personIdentityKeys =>
       List.unmodifiable(category.personIdentityLabels(value('subject')).keys);
 
@@ -603,7 +606,7 @@ class DakRecord {
         jsonEncode(fields).length > maxEncodedFieldsLength ||
         fields.keys.any((key) => !category.storageFieldKeys.contains(key) &&
             !(category == DakCategory.application1734 && retired1734Fields.contains(key))) ||
-        fields.values.any((value) => value.length > DakPersonIdentity.maxLength) ||
+        fields.entries.any((entry) => entry.value.length > fieldValueLimit(entry.key)) ||
         (value('witness_phone').isNotEmpty &&
             DakPersonIdentity.witnessPhone(value('witness_phone')) == null)) {
       throw const FormatException(

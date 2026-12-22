@@ -44,6 +44,10 @@ class DakLearning {
     'अभियुक्तगण के नाम': 'accused_name',
     'प्रतिभू का नाम': 'surety_name',
     'पिता श्री का नाम': 'father_name',
+    'आवेदिका का पूरा नाम': 'applicant_name',
+    'साक्षी का पूर्ण नाम': 'recipient_name',
+    'नोटिस प्राप्तकर्ता का पूरा नाम': 'recipient_name',
+    'अभियुक्त का पूर्ण नाम': 'accused_name',
     'पूर्ण निवास पता': 'address',
     'स्थायी निवास का पता': 'address',
   };

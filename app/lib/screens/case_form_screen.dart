@@ -1,3 +1,4 @@
+import '../utils/parser_person_match.dart';
 import '../services/ocr_workflow_error.dart';
 import '../services/cloud_vision_ocr.dart' show OcrRecognitionSession;
 import 'dart:async';
@@ -1175,19 +1176,77 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       final pno = person.value('pno');
       return details.combined(LegalAliasParser.withPno(person.name.value, pno.isEmpty ? null : pno));
     }
-    final existingNames = <String>{
-      for (final a in _accusedDrafts)
-        if (a.nameCtrl.text.trim().isNotEmpty) 'accused|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(a.nameCtrl.text)))}',
-      for (final w in _witnessDrafts)
-        if (w.nameCtrl.text.trim().isNotEmpty) 'witness|${_ocrNameKey(LegalAliasParser.withoutPno(_personName(w.nameCtrl.text)))}',
-    };
-    final people = selectedCase.people.where((person) =>
-        (person.kind == 'accused' || person.kind == 'witness') &&
-        (!fromText || existingNames.add('${person.kind}|${_ocrNameKey(person.name.value)}')) &&
-        identities.add('${person.kind}|${_ocrNameKey(personIdentity(person))}')).toList();
+    final updates = <PairviAiPerson, Object>{};
+    final personWarnings = <String>[];
+    final people = <PairviAiPerson>[];
+    const identifying = ['relative_name','residence','person_police_station','person_district','pno','phone'];
+    Map<String,String> incoming(PairviAiPerson p) =>
+      {for (final d in p.details) d.key: d.value};
+    Map<String,String> oldDetails(Object draft) {
+      final text = draft is _WitnessDraft ? draft.nameCtrl.text : (draft as _AccusedDraft).nameCtrl.text;
+      return {..._personDetails(text).toMap(),
+        'pno': LegalAliasParser.pno(text) ?? '',
+        if (draft is _WitnessDraft) 'phone': draft.phoneCtrl.text.trim(),
+        if (draft is _WitnessDraft) 'role': draft.roleCtrl.text.trim()};
+    }
+    String oldName(Object draft) => LegalAliasParser.withoutPno(_personName(
+      draft is _WitnessDraft ? draft.nameCtrl.text : (draft as _AccusedDraft).nameCtrl.text));
+    final claimed = <Object>{};
+    final seenTyped = <String>{};
+    final nameCounts = <String,int>{};
+    for (final p in selectedCase.people) {
+      final key = '${p.kind}|${_ocrNameKey(p.name.value)}';
+      nameCounts[key] = (nameCounts[key] ?? 0) + 1;
+    }
+    for (final p in selectedCase.people) {
+      if (p.kind != 'accused' && p.kind != 'witness') continue;
+      if (!fromText) {
+        if (identities.add('${p.kind}|${_ocrNameKey(personIdentity(p))}')) people.add(p);
+        continue;
+      }
+      final scope = '${p.kind}|${_ocrNameKey(p.name.value)}';
+      final ordinal = RegExp(r'साक्षी संख्या:\s*([0-9०-९]+)').firstMatch(p.value('role'))?[1] ?? '';
+      final fingerprint = '${p.kind}|${_ocrNameKey(personIdentity(p))}|$ordinal|${p.value('phone')}';
+      if (!seenTyped.add(fingerprint)) continue;
+      final candidates = <Object>[
+        if (p.kind == 'witness') ..._witnessDrafts else ..._accusedDrafts,
+      ].where((draft) => _ocrNameKey(oldName(draft)) == _ocrNameKey(p.name.value)).toList();
+      final values = incoming(p);
+      final pnoConflict = candidates.any((draft) =>
+          ParserPersonMatch.corroborates(oldDetails(draft), values, const ['pno']) &&
+          ParserPersonMatch.contradicts(oldDetails(draft), values, identifying));
+      if (pnoConflict) {
+        personWarnings.add('एक ही PNO पर अलग विवरण मिले; स्वयं जाँचें।');
+        continue;
+      }
+      final compatible = candidates.where((draft) =>
+        !claimed.contains(draft) && !ParserPersonMatch.contradicts(oldDetails(draft),values,identifying)).toList();
+      final proven = compatible.where((draft) =>
+        ParserPersonMatch.corroborates(oldDetails(draft), values, identifying) ||
+        ordinal.isNotEmpty && draft is _WitnessDraft &&
+          RegExp(r'साक्षी संख्या:\s*([0-9०-९]+)').firstMatch(draft.roleCtrl.text)?[1] == ordinal).toList();
+      final target = proven.length == 1 ? proven.single :
+        proven.isEmpty && compatible.length == 1 && candidates.length == 1 &&
+        nameCounts[scope] == 1 ? compatible.single : null;
+      if (target != null) {
+        claimed.add(target);
+        final before = oldDetails(target);
+        final after = ParserPersonMatch.fillMissing(before, values);
+        if (after.entries.any((e) => e.value.trim().isNotEmpty && (before[e.key] ?? '').trim().isEmpty)) {
+          updates[p] = target;
+          people.add(p);
+        }
+        continue;
+      }
+      if (compatible.isNotEmpty) {
+        personWarnings.add('${p.name.value}: समान नाम की एक से अधिक सम्भावित पहचान; स्वयं जाँचें।');
+        continue;
+      }
+      people.add(p);
+    }
     if (fields.isEmpty && people.isEmpty) {
       if (selectedCase.fields.isNotEmpty || selectedCase.people.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('कोई सुरक्षित नया फ़ील्ड नहीं मिला। समान पहचान या संरक्षित फ़ील्ड स्वयं जाँचें।')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(['कोई सुरक्षित नया फ़ील्ड नहीं मिला। समान पहचान या संरक्षित फ़ील्ड स्वयं जाँचें।', ...personWarnings].join('\n'))));
       }
       return;
     }
@@ -1200,7 +1259,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             Text('${fields.length} फ़ील्ड · ${people.where((p) => p.kind == 'accused').length} अभियुक्त · '
               '${people.where((p) => p.kind == 'witness').length} साक्षी',
               key: const ValueKey('case.text.review.summary')),
-          for (final warning in recognitionWarnings) Text(warning,
+          for (final warning in [...recognitionWarnings, ...personWarnings]) Text(warning,
             style: fromText ? TextStyle(color: Theme.of(ctx).colorScheme.error) : null),
           if (existing != null) const Text('खुले मुकदमे से दस्तावेज का संबंध स्वयं सत्यापित करें।'),
           for (final v in fields) ListTile(dense: true,
@@ -1208,7 +1267,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
             subtitle: Text('${_aiCurrent(v.key).isEmpty ? "खाली" : _aiCurrent(v.key)} → ${v.value}\n${v.page > 0 ? "पृष्ठ ${v.page}: " : "स्रोत: "}${v.evidence}')),
           for (final person in people)
             Text([
-              '${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}',
+              '${person.kind == "accused" ? "अभियुक्त" : "साक्षी"}: ${personIdentity(person)}${updates.containsKey(person) ? " (केवल खाली विवरण भरें)" : ""}',
               if (fromText && person.value('phone').isNotEmpty) 'मोबाइल: ${person.value('phone')}',
               if (fromText && person.value('role').isNotEmpty) 'भूमिका: ${person.value('role')}',
             ].join('\n')),
@@ -1265,6 +1324,22 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         for (final a in empty) { _accusedDrafts.remove(a); _retireControllers([a.nameCtrl]); }
       }
       for (final p in people) {
+        final target = updates[p];
+        if (target != null) {
+          final values = ParserPersonMatch.fillMissing(oldDetails(target), incoming(p));
+          final details = PersonDetails.fromMap(values);
+          final name = LegalAliasParser.withPno(oldName(target), values['pno']);
+          if (target is _WitnessDraft) {
+            target.details = details;
+            target.nameCtrl.text = details.combined(name);
+            target.phoneCtrl.text = values['phone'] ?? '';
+            target.roleCtrl.text = values['role'] ?? '';
+          } else if (target is _AccusedDraft) {
+            target.details = details;
+            target.nameCtrl.text = details.combined(name);
+          }
+          continue;
+        }
         final details = PersonDetails.fromMap({for (final v in p.details) v.key: v.value});
         if (p.kind == 'accused') {
           _accusedDrafts.add(_AccusedDraft(name: p.name.value, details: details));

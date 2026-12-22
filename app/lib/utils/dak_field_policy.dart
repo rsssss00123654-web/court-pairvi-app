@@ -6,7 +6,7 @@ abstract final class _DakFieldPolicy {
   static String? _normalize(String key, String raw) {
     final value = raw.trim();
     final maxLength = DakRecord.personFieldKeys.contains(key) ||
-        key == 'document_details' ? DakPersonIdentity.maxLength : 500;
+        key == 'document_details' ? DakRecord.fieldValueLimit(key) : 500;
     if (value.isEmpty ||
         value.length > maxLength ||
         const {

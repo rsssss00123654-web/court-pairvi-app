@@ -514,7 +514,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
       }
       if (!mounted || _caseId != id || _category != category ||
           !_activeFields.contains(key)) return;
-      final options = values.where((v) => v.trim().isNotEmpty && v.length <= 2000).toList();
+      final options = values.where((v) => v.trim().isNotEmpty && v.length <= DakRecord.fieldValueLimit(key)).toList();
       if (options.isEmpty) {
         dakMessage(context,'जुड़े मुकदमे में इस जानकारी का स्पष्ट सुझाव नहीं है। मूल से स्वयं भरें।');
         return;
@@ -2391,10 +2391,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
                                 : null,
                           ),
                           maxLength:
-                              key.contains('address') ||
-                                  key == 'opponent_name' ||
-                                  key == 'recipient_name' || key == 'document_details'
-                              ? 2000
+                              DakRecord.personFieldKeys.contains(key) || key == 'document_details'
+                              ? DakRecord.fieldValueLimit(key)
                               : 500,
                           minLines:
                               key.contains('address') ||
@@ -2410,7 +2408,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                               : 2,
                           validator: (value) {
                             final text = value?.trim() ?? '';
-                            if (text.length > 2000) return 'जानकारी बहुत लंबी है।';
+                            if (text.length > DakRecord.fieldValueLimit(key)) return 'जानकारी बहुत लंबी है।';
                             if (text.isEmpty || text == widget.record?.value(key)) return null;
                             if (key == 'witness_phone' && DakPersonIdentity.witnessPhone(text) == null) {
                               return 'मान्य 10 अंकों का मोबाइल नंबर लिखें।';

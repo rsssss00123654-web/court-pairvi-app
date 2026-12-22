@@ -61,7 +61,7 @@ class LegalAliasParser {
   /// Markers inside these brackets belong to the quoted address, not the
   /// outer person's independently labelled police station or district.
   static String formatResidence(String value) =>
-      _markers.hasMatch(value) || value.contains('स्थायी पता:')
+      _markers.hasMatch(value) || value.contains('स्थायी पता:') || value.length > 350
           ? '【$value】' : value;
 
   static String _clean(String text) =>
@@ -84,7 +84,8 @@ class LegalAliasParser {
 
   static LegalPersonIdentity? parse(String text) {
     final input = text.trim();
-    if (input.length > 500 ||
+    if (input.length > 3000 ||
+        input.length > 500 && !RegExp(r'निवासी\s+【[^】]+】').hasMatch(input) ||
         input.contains('\n') ||
         input.contains('|') ||
         input.contains('\t'))
