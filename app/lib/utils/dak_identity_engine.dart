@@ -249,7 +249,7 @@ abstract final class _DakIdentityEngine {
         pendingOrdinal = waitingForIndexedRole == null ? null : ParserPersonMatch.ordinal(fact.value);
         if (pendingOrdinal != null) {
           final seen = usedOrdinals.putIfAbsent(waitingForIndexedRole!, () => <int>{});
-          if (!seen.add(pendingOrdinal!)) warnings.add('व्यक्ति क्रमांक $pendingOrdinal दो बार मिला। मूल पाठ जाँचें।');
+          if (!seen.add(pendingOrdinal)) warnings.add('व्यक्ति क्रमांक $pendingOrdinal दो बार मिला। मूल पाठ जाँचें।');
         }
         if (key == 'witness_total') {
           final count = int.tryParse(SmartParserCore.digits(fact.value));
