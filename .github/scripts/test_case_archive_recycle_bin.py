@@ -204,7 +204,8 @@ for column in witness_columns:
     assert f"tableWitnesses, '{column}'" in upgrade, (
         f"schema upgrade is missing witness column {column}"
     )
-create_witness_table = db_code.split("CREATE TABLE $tableWitnesses", 1)[1].split(
+schema_source = (ROOT / "app/lib/database/related_record_schema.dart").read_text(encoding="utf-8")
+create_witness_table = schema_source.split("CREATE TABLE $ifMissing${DatabaseHelper.tableWitnesses}", 1)[1].split(
     "''');", 1
 )[0]
 for column in witness_columns:

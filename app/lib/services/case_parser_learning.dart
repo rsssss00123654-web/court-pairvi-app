@@ -46,6 +46,7 @@ class CaseParserLearning {
   /// incidental matching number. A user may explicitly teach other generic
   /// labels in the review dialog, subject to the existing validation.
   static String? semanticTarget(String label) {
+    if (UniversalParserLabels.historicalHearingLabel(label)) return null;
     final text = SmartParserCore.label(label);
     final targets = <String>{};
     bool has(String pattern) => RegExp(pattern, caseSensitive: false).hasMatch(text);
@@ -148,6 +149,7 @@ class CaseParserLearning {
   }
 
   static String? pasteField(String raw, Map<String,String> learned) {
+    if (UniversalParserLabels.historicalHearingLabel(raw)) return null;
     final wanted = FlexiblePasteText.labelKey(raw);
     final exact = labels[SmartParserCore.label(raw)];
     if (exact != null && exact != 'chargesheet_date') return exact;
@@ -175,6 +177,7 @@ class CaseParserLearning {
   // Explicit, bounded labels only. Never infer a key from a value.
   static String? field(String raw, [Map<String,String> learned = const {}]) {
     final label = SmartParserCore.label(raw);
+    if (UniversalParserLabels.historicalHearingLabel(label)) return null;
     if (UniversalParserLabels.isDispatchDateLabel(label)) return 'chargesheet_date';
     if (!RegExp(r'^[a-z\u0900-\u0963\u0970-\u097f ]{5,48}$').hasMatch(label)) return null;
     final key = SmartParserCore.uniqueLabel(label, labels);

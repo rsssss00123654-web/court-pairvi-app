@@ -551,6 +551,7 @@ class CaseTextEntry {
     }
 
     String? fieldKey(String label) {
+      if (UniversalParserLabels.historicalHearingLabel(label)) return 'review_only';
       if (UniversalParserLabels.isDispatchDateLabel(label)) return 'chargesheet_date';
       final known = _knownKey(label);
       if (known != null) return known;

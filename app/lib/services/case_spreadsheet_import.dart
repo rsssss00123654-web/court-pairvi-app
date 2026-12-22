@@ -255,6 +255,7 @@ class CaseSpreadsheetImport {
 
   static String? detectColumn(String label) {
     if (UniversalParserLabels.isDispatchDateLabel(label)) return 'chargesheet_date';
+    if (UniversalParserLabels.historicalHearingLabel(label)) return null;
     final exact = _keys[_header(label)];
     if (exact != null) return exact;
     // Shared exact aliases are safe for explicitly identified roles, but

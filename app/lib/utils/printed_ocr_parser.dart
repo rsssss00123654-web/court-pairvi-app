@@ -800,7 +800,7 @@ class PrintedOcrParser {
       'sections': r'अधिनियम\s*और\s*धाराएँ|धारा(?:एँ|एं|यें)?|धाराएँ|u/s|sections?',
       'parties': r'पक्षकार|parties',
       'court': r'न्यायालय|court(?:\s*name)?',
-      'next_date': r'अगली\s*पेशी\s*की\s*तारीख|अग्रिम\s*(?:तिथि|तारीख)|अगली\s*(?:तिथि|तारीख)|(?:तारीख|दिनांक)\s*पेशी|पेशी\s*(?:तिथि|तारीख|दिनांक)|next\s*(?:hearing\s*)?date',
+      'next_date': UniversalParserLabels.explicitNextHeadingPattern,
       'officer': r'अभियोजन\s*अधिकारी(?:\s*/\s*पैरोकार)?|पैरोकार|prosecution\s*officer',
       'chargesheet_date': UniversalParserLabels.dispatchDatePattern,
       'cognizance_date': r'संज्ञान\s*(?:दिनांक|तिथि|की\s*तारीख)|cognizance\s*date',

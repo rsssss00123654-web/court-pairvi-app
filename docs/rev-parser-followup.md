@@ -13,3 +13,18 @@ Existing Smart Text entry points remain connected to DakIntakeService and CaseTe
 - REV-31–35: targeted extraction of shared functions, not wholesale restructuring of the database, large screens or AI/Parser classes.
 - REV-36/37: direct feature push CI trigger and source hygiene check (duplicate windows are advisory, unresolved imports fail).
 - Device checks deferred. Flutter CI remains authoritative for Dart analysis/tests and APK build.
+
+
+## Third follow-up
+- REV-03/05/06: shared date-role evidence between Dak, Case AI and printed OCR;
+  historical/cancelled hearing headings cannot enter the case date via learning,
+  typed input or spreadsheet mapping. Explicit multilingual next-date headings
+  are also recognized by printed OCR.
+- REV-29/31: one related-record schema creator for fresh and recovery paths.
+  Required defaults differ only where they did before. SQLite parity checks
+  cover all four tables, including idempotent recovery, in CI.
+- REV-32–35: split case draft models, Dak case picker, AI decoder and Dak OCR
+  result into separate library parts; public API, storage and UI entry points
+  remain unchanged. Further monolithic-method splitting is not a prerequisite
+  for the parser fixes.
+- New cross-adapter regression tests cover prior vs upcoming hearing dates.

@@ -1,6 +1,39 @@
+import 'smart_parser_core.dart';
+
 /// Explicit multilingual court vocabulary shared by Case and Dak.
 /// Only headings are aliases: values, names and identifiers are unchanged.
 abstract final class UniversalParserLabels {
+  static final _historicalHearing = RegExp(
+    r'पिछल|(?:पूर्व|गत|बीती)\s*(?:(?:तारीख|दिनांक)\s*)?(?:पेशी|सुनवाई|तिथि)|निरस्त|रद्द|नहीं|\b(?:previous|last|prior|old|cancelled|canceled|not|vacated)\b',
+    caseSensitive: false,
+  );
+
+  static bool historicalHearingLabel(String raw) =>
+      _historicalHearing.hasMatch(raw.replaceAll('_', ' '));
+
+  static const hearingHeadingPattern = r'(?:next hearing|date of next hearing|next listing date|scheduled hearing date|अगली सुनवाई का दिनांक|अगली सुनवाई की दिनांक|पेशी के लिए निर्धारित तिथि|tarikh peshi|agli peshi|peshi date|नियत\s*(?:तिथि|दिनांक)|तारीख\s*पेशी|दिनांक\s*पेशी|अग्रिम\s*पेशी|पेशी(?:\s*(?:की\s*तारीख|तिथि|दिनांक))?|अगली\s*(?:सुनवाई|तारीख|तिथि)|अग्रिम\s*(?:तिथि|तारीख)|next[_\s]+(?:hearing\s+)?date|hearing\s+date|date\s+of\s+(?:hearing|appearance)|appearance\s+date|उपस्थित(?:ि)?\s*(?:होने\s*)?(?:की\s*)?(?:तिथि|तारीख))';
+
+  static const explicitNextHeadingPattern =
+      r'अगली\s*पेशी(?:\s*की\s*(?:तारीख|तिथि))?|अगली\s*सुनवाई(?:\s*(?:का|की)\s*(?:दिनांक|तिथि|तारीख))?|अग्रिम\s*(?:तिथि|तारीख|पेशी)|अगली\s*(?:तिथि|तारीख)|नियत\s*(?:तिथि|दिनांक)|(?:तारीख|दिनांक)\s*पेशी|पेशी\s*(?:तिथि|तारीख|दिनांक|की\s*तारीख)|next\s*(?:hearing\s*)?date|date of next hearing|next listing date|scheduled hearing date|पेशी के लिए निर्धारित तिथि|tarikh peshi|agli peshi|peshi date';
+
+  static bool hasHearingDateRole(String evidence, {String? expectedDate}) {
+    final text = SmartParserCore.digits(evidence).replaceAll('／', '/');
+    final matches = RegExp(
+      hearingHeadingPattern + r'\s*[:：.\-–]?\s*(?:को\s*)?(\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{4}|\d{2})|\d{1,2}(?:st|nd|rd|th)?[ -]+[a-z\u0900-\u097f]+\.?[ -]+\d{4})(?!\d)',
+      caseSensitive: false,
+    ).allMatches(text);
+    for (final match in matches) {
+      final date = SmartParserCore.isoDate(match.group(1)!, shortYear: true);
+      if (date == null || (expectedDate != null && date != expectedDate)) continue;
+      final lineStart = text.lastIndexOf('\n', match.start);
+      final lineEnd = text.indexOf('\n', match.end);
+      final line = text.substring(lineStart < 0 ? 0 : lineStart + 1,
+          lineEnd < 0 ? text.length : lineEnd);
+      if (!historicalHearingLabel(line)) return true;
+    }
+    return false;
+  }
+
   /// A reusable hearing heading cannot describe an old, cancelled,
   /// issue or judgment date. Restrict every token to generic vocabulary.
   static bool safeHearingLabel(String raw) {

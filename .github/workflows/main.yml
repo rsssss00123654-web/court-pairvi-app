@@ -405,6 +405,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/test_case_archive_recycle_bin.py
+          python3 .github/scripts/test_related_record_schema.py
 
       - name: Test duplicate case detection safeguards
         shell: bash

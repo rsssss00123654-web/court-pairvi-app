@@ -29,6 +29,8 @@ import 'dak_repository.dart';
 import 'gd_repository.dart';
 import 'dak_intake_repository.dart';
 
+part 'related_record_schema.dart';
+
 class DashboardSummary {
   final int totalCount;
   final int todayCount;
@@ -464,63 +466,7 @@ class DatabaseHelper {
       )
     ''');
 
-    await db.execute('''
-      CREATE TABLE $tableHistory (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        hearing_date TEXT NOT NULL,
-        stage TEXT NOT NULL,
-        order_note TEXT NOT NULL,
-        next_date TEXT DEFAULT ''
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE $tableWitnesses (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        role TEXT NOT NULL,
-        phone TEXT DEFAULT '',
-        summon_status TEXT DEFAULT 'लंबित',
-        exam_status TEXT DEFAULT 'अपरीक्षित',
-        archived_at_utc TEXT,
-        event_history_json TEXT NOT NULL DEFAULT '[]',
-        testimony_date TEXT NOT NULL DEFAULT '',
-        reminder_offsets TEXT NOT NULL DEFAULT '',
-        relationship TEXT NOT NULL DEFAULT '',
-        relative_name TEXT NOT NULL DEFAULT '',
-        residence TEXT NOT NULL DEFAULT '',
-        person_police_station TEXT NOT NULL DEFAULT '',
-        person_district TEXT NOT NULL DEFAULT ''
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE $tableAccused (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        custody_status TEXT DEFAULT 'ज़मानत पर',
-        relationship TEXT NOT NULL DEFAULT '',
-        relative_name TEXT NOT NULL DEFAULT '',
-        residence TEXT NOT NULL DEFAULT '',
-        person_police_station TEXT NOT NULL DEFAULT '',
-        person_district TEXT NOT NULL DEFAULT ''
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE $tableAttachments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        file_name TEXT NOT NULL,
-        file_path TEXT NOT NULL,
-        file_type TEXT DEFAULT 'image',
-        storage_kind TEXT NOT NULL DEFAULT 'legacy',
-        vault_id TEXT DEFAULT ''
-      )
-    ''');
+    await _RelatedRecordSchema.create(db, recovery: false);
     await _createAttachmentFileJournal(db);
     await _createAttachmentWriteJournal(db);
     await _createPairviTasksTable(db);
@@ -551,60 +497,7 @@ class DatabaseHelper {
   }
 
   Future<void> _createMissingRelatedTables(DatabaseExecutor db) async {
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $tableHistory (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        hearing_date TEXT NOT NULL DEFAULT '',
-        stage TEXT NOT NULL DEFAULT '',
-        order_note TEXT NOT NULL DEFAULT '',
-        next_date TEXT DEFAULT ''
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $tableWitnesses (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        role TEXT NOT NULL DEFAULT '',
-        phone TEXT DEFAULT '',
-        summon_status TEXT DEFAULT 'लंबित',
-        exam_status TEXT DEFAULT 'अपरीक्षित',
-        archived_at_utc TEXT,
-        event_history_json TEXT NOT NULL DEFAULT '[]',
-        testimony_date TEXT NOT NULL DEFAULT '',
-        reminder_offsets TEXT NOT NULL DEFAULT '',
-        relationship TEXT NOT NULL DEFAULT '',
-        relative_name TEXT NOT NULL DEFAULT '',
-        residence TEXT NOT NULL DEFAULT '',
-        person_police_station TEXT NOT NULL DEFAULT '',
-        person_district TEXT NOT NULL DEFAULT ''
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $tableAccused (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        custody_status TEXT DEFAULT 'ज़मानत पर',
-        relationship TEXT NOT NULL DEFAULT '',
-        relative_name TEXT NOT NULL DEFAULT '',
-        residence TEXT NOT NULL DEFAULT '',
-        person_police_station TEXT NOT NULL DEFAULT '',
-        person_district TEXT NOT NULL DEFAULT ''
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $tableAttachments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        file_name TEXT NOT NULL DEFAULT '',
-        file_path TEXT NOT NULL DEFAULT '',
-        file_type TEXT DEFAULT 'image',
-        storage_kind TEXT NOT NULL DEFAULT 'legacy',
-        vault_id TEXT DEFAULT ''
-      )
-    ''');
+    await _RelatedRecordSchema.create(db, recovery: true);
     await _createAttachmentFileJournal(db);
   }
 
