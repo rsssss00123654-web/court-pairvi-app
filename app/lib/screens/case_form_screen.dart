@@ -932,8 +932,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       if (result.requestAi) {
         // Existing AI review requires explicit provider/send confirmation.
         // The pasted text never goes to a provider automatically.
-        await _openPairviAiReview(
-          initialInstruction: PairviAiDispatch.ocrReviewInstruction(result.sourceText));
+        final instruction = PairviAiDispatch.ocrReviewInstruction(result.sourceText);
+        if (instruction != null) {
+          await _openPairviAiReview(initialInstruction: instruction);
+        }
         return;
       }
       if (!result.canFill) return;
