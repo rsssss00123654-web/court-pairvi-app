@@ -36,6 +36,22 @@ void main() {
     expect(await CaseParserLearning.teachReviewedRole('अभियुक्त का पूरा नाम', 'नमूना कुमार',
       ['नमूना कुमार','नमूना कुमार'], store:store), isFalse);
   });
+  test('IMP unlearned generic role heading never creates a spurious person', () {
+    final result = CaseTextEntry.parse('गवाह का पूर्ण नाम: नमूना कुमार');
+    expect(result.proposal.people, isEmpty);
+    expect(result.warnings, isNotEmpty);
+  });
+  test('IMP learned inline role headings preserve distinct names and details', () {
+    final result = CaseTextEntry.parse(
+      'गवाह का पूर्ण नाम: पहला कुमार पिता का नाम: प्रथम लाल '
+      'गवाह का पूर्ण नाम: दूसरा कुमार पिता का नाम: द्वितीय लाल',
+      learned: const {'गवाह का पूर्ण नाम':'witness'},
+    );
+    expect(result.proposal.people.map((p) => p.name.value),
+        ['पहला कुमार','दूसरा कुमार']);
+    expect(result.proposal.people.map((p) => p.value('relative_name')),
+        ['प्रथम लाल','द्वितीय लाल']);
+  });
   test('IMP independently detailed same-name witnesses stay separate', () {
     final result = CaseTextEntry.parse('साक्षी का नाम: नमूना कुमार\nपिता का नाम: प्रथम लाल\nपता: ग्राम प्रथम\n'
         'साक्षी का नाम: नमूना कुमार\nपिता का नाम: द्वितीय लाल\nपता: ग्राम द्वितीय');
