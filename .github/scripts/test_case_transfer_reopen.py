@@ -72,10 +72,12 @@ for forbidden in ("'next_date'", "'case_stage'", "tableHistory", "pairvi_done_da
     if forbidden in reopen:
         raise SystemExit(f"Reopen must not reset independent hearing state: {forbidden}")
 
+guard = section(database, "void _validateCaseEdit(", "Future<int> updateCase(", "shared edit guard")
 for source, label in ((update, "updateCase"), (save, "saveCaseWithRelatedData")):
-    require("currentCourt.trim() != item.courtName.trim()", source, f"{label} cannot bypass transfer workflow")
-    require("item.disposalStatus != currentDisposal", source, f"{label} cannot bypass reopen workflow")
-    require("item.disposalNote.trim() != currentDisposalNote.trim()", source, f"{label} cannot rewrite disposed outcome")
+    require("_validateCaseEdit(current, item)", source, f"{label} invokes shared edit guard")
+require("currentCourt.trim() != item.courtName.trim()", guard, "cannot bypass transfer workflow")
+require("item.disposalStatus != currentDisposal", guard, "cannot bypass reopen workflow")
+require("item.disposalNote.trim() != currentDisposalNote.trim()", guard, "cannot rewrite disposed outcome")
 
 audit_query = section(database, "Future<List<Map<String, Object?>>> getCaseAuditEvents(", "Future<Database> _openEncrypted", "case audit query")
 require("'case.transferred', 'case.reopened'", audit_query, "case timeline query includes C04 events")

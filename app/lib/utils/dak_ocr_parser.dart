@@ -1235,7 +1235,10 @@ class DakOcrParser {
             : fallbackToOther && categories.isEmpty
             ? DakCategory.other
             : null);
-    final learned = chosen == null ? const <String,String>{} : allowPasteRules ? learning.forTypedCategory(chosen) : learning.forCategory(chosen);
+    final learningSubject = chosen == null ? '' : DakLearning.sourceSubject(chosen, text);
+    final learned = chosen == null ? const <String,String>{} : allowPasteRules
+        ? learning.forTypedCategory(chosen, subject: learningSubject)
+        : learning.forCategory(chosen, subject: learningSubject);
     final table = _explicitTable(text, learned);
     final multipleHeadings = _hasMultipleHeadings(text, learning);
     var requiresDocumentSplit = multipleHeadings || table.ambiguous;

@@ -411,8 +411,8 @@ class DakPasteText {
     _Column? columnFor(String label, DakCategory? category) {
       final builtin = _column(label);
       if (builtin != null || category == null) return builtin;
-      final key = learning.forTypedCategory(
-        category,
+      final key = learning.forTypedCategory(category, subject: DakLearning.sourceSubject(
+        category, lines.map((line) => line.text).join('\n')),
       )[DakLearning.labelKey(label)];
       return key == null ? null : (key: key, label: label.trim());
     }
@@ -556,8 +556,8 @@ class DakPasteText {
           _has(_values, second);
       final headerIsPair =
           columns.length == 2 && columns.first != null && columns.last == null &&
-          !DakCategory.values.any((category) =>
-              learning.forTypedCategory(category).containsKey(DakLearning.labelKey(second)));
+          ![...learning.rules.values, ...learning.typedRules.values].any(
+              (rules) => rules.containsKey(DakLearning.labelKey(second)));
       if (genericPairs || headerIsPair) {
         final tableLines = table.source.split('\n');
         for (final header in tableLines.take(

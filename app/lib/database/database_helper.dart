@@ -1067,6 +1067,24 @@ class DatabaseHelper {
     });
   }
 
+  void _validateCaseEdit(Map<String, Object?> current, CaseModel item) {
+    if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
+      throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
+    }
+    final currentCourt = (current['court_name'] ?? '').toString();
+    final currentDisposal = (current['disposal_status'] ?? '').toString();
+    final currentDisposalNote = (current['disposal_note'] ?? '').toString();
+    if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
+      throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
+    }
+    if (AppConstants.disposalOptions.contains(currentDisposal) &&
+        currentDisposal != 'लंबित' &&
+        (item.disposalStatus != currentDisposal ||
+            item.disposalNote.trim() != currentDisposalNote.trim())) {
+      throw StateError('पूर्व निस्तारण बदलने के लिए पहले कारण सहित मुकदमा फिर खोलें।');
+    }
+  }
+
   Future<int> updateCase(CaseModel item) async {
     final caseId = item.id;
     if (caseId == null) throw ArgumentError('मुकदमा ID आवश्यक है।');
@@ -1081,21 +1099,7 @@ class DatabaseHelper {
       );
       if (currentRows.isEmpty) return 0;
       final current = currentRows.first;
-      if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
-        throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
-      }
-      final currentCourt = (current['court_name'] ?? '').toString();
-      final currentDisposal = (current['disposal_status'] ?? '').toString();
-      final currentDisposalNote = (current['disposal_note'] ?? '').toString();
-      if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
-        throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
-      }
-      if (AppConstants.disposalOptions.contains(currentDisposal) &&
-          currentDisposal != 'लंबित' &&
-          (item.disposalStatus != currentDisposal ||
-              item.disposalNote.trim() != currentDisposalNote.trim())) {
-        throw StateError('पूर्व निस्तारण बदलने के लिए पहले कारण सहित मुकदमा फिर खोलें।');
-      }
+      _validateCaseEdit(current, item);
       await _rejectDuplicate(txn, item);
       final changed = await txn.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [caseId]);
       if (changed > 0) {
@@ -1277,21 +1281,7 @@ class DatabaseHelper {
           throw StateError('मुकदमे में दूसरे बदलाव हो चुके हैं। फॉर्म दोबारा खोलें।');
         }
         previousCase = current;
-        if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
-          throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
-        }
-        final currentCourt = (current['court_name'] ?? '').toString();
-        final currentDisposal = (current['disposal_status'] ?? '').toString();
-        final currentDisposalNote = (current['disposal_note'] ?? '').toString();
-        if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
-          throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
-        }
-        if (AppConstants.disposalOptions.contains(currentDisposal) &&
-            currentDisposal != 'लंबित' &&
-            (item.disposalStatus != currentDisposal ||
-                item.disposalNote.trim() != currentDisposalNote.trim())) {
-          throw StateError('पूर्व निस्तारण बदलने के लिए पहले कारण सहित मुकदमा फिर खोलें।');
-        }
+        _validateCaseEdit(current, item);
       }
       await _rejectDuplicate(txn, item);
       final values = item.toMap()..remove('id');

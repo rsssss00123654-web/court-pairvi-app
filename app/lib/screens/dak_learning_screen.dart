@@ -17,6 +17,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
   final _label = TextEditingController();
   final _heading = TextEditingController();
   String? _field;
+  String _subject = '';
   bool _busy = true;
   @override
   void initState() {
@@ -54,11 +55,11 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
     if (DakOcrParser.isBuiltInLabel(label)) {
       throw const FormatException('यह लेबल पहले से पहचान में है; उसका नियम नहीं बदला जाएगा।');
     }
-    _rules.add(_category, label, field);
+    _rules.add(_category, label, field, subject: _subject);
     if (!await confirmDakAction(context, title: 'इस लेबल का अर्थ याद रखें?',
       message: '${_category.label} में “${label.trim()}” का अर्थ ${DakRecord.fieldLabels[field]} रहेगा। व्यक्तिगत नाम, पता या वास्तविक संख्या सुरक्षित न करें।',
       action: 'याद रखें')) return;
-    await _replace((latest) => latest.add(_category, label, field));
+    await _replace((latest) => latest.add(_category, label, field, subject: _subject));
     if (mounted) _label.clear();
   });
   Future<void> _addHeading() => _run(() async {
@@ -78,7 +79,9 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final fields = _category.storageFieldKeys.where(DakLearning.allowedFields.contains).toList();
+    final fields = (_subject.isEmpty ? _category.storageFieldKeys : _category.fieldsForSubject(_subject)).where(DakLearning.allowedFields.contains).toList();
+    final scope = DakLearning.scopeKey(_category, _subject);
+    final scopedRules = {...?_rules.typedRules[scope], ...?_rules.rules[scope]};
     return Scaffold(
       appBar: AppBar(title: const Text('OCR के सीखे नियम')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -90,8 +93,16 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
           items: [for (final c in DakCategory.values)
             DropdownMenuItem(value: c, child: Text(c.label, overflow: TextOverflow.ellipsis))],
           onChanged: _busy ? null : (c) {
-            if (c != null) setState(() { _category = c; _field = null; });
+            if (c != null) setState(() { _category = c; _field = null; _subject = ''; });
           }),
+        if (DakLearning.subjectTypes(_category).isNotEmpty)
+          DropdownButtonFormField<String>(
+            value: _subject, isExpanded: true,
+            decoration: const InputDecoration(labelText: 'पत्र प्रकार (सीखे नियम)'),
+            items: [const DropdownMenuItem(value: '', child: Text('सामान्य श्रेणी')),
+              for (final type in DakLearning.subjectTypes(_category))
+                DropdownMenuItem(value: type, child: Text(type, overflow: TextOverflow.ellipsis))],
+            onChanged: _busy ? null : (value) => setState(() { _subject = value ?? ''; _field = null; })),
         TextField(controller: _label, enabled: !_busy, maxLength: 48,
           decoration: const InputDecoration(labelText: 'अलग छपा सामान्य लेबल')),
         DropdownButtonFormField<String>(
@@ -103,10 +114,10 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
           onChanged: _busy ? null : (v) => setState(() => _field = v)),
         FilledButton(onPressed: _busy ? null : _add, child: const Text('लेबल याद रखें')),
         const Divider(),
-        for (final entry in _rules.forTypedCategory(_category).entries)
+        for (final entry in scopedRules.entries)
           ListTile(title: Text(entry.key), subtitle: Text(DakRecord.fieldLabels[entry.value]!),
             trailing: IconButton(tooltip: 'नियम हटाएँ', icon: const Icon(Icons.delete_outline),
-              onPressed: _busy ? null : () => _run(() => _replace((latest) => latest.remove(_category, entry.key))))),
+              onPressed: _busy ? null : () => _run(() => _replace((latest) => latest.remove(_category, entry.key, subject: _subject))))),
         if (_rules.courtsFor(_category).isNotEmpty) ...[
           const Divider(),
           const Text('सीखे न्यायालय नाम'),
@@ -129,7 +140,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
               }))),
         Wrap(spacing: 8, children: [
           OutlinedButton(onPressed: _busy ? null : () => _run(() async {
-            await _rules.backup();
+            await (await DakLearning.load(requireAvailable: true)).backup();
             if (mounted) dakMessage(context, 'इसी डिवाइस पर नियमों की प्रति सुरक्षित हुई।');
           }), child: const Text('नियमों की स्थानीय प्रति')),
           OutlinedButton(onPressed: _busy ? null : () => _run(() async {

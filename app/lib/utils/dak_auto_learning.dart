@@ -93,12 +93,12 @@ class DakAutoLearning {
       if (matching.length != 1) continue;
       final key = matching.single;
       if (!_safeLabel(entry.key, key)) continue;
-      final prior = current.forCategory(category)[entry.key];
+      final prior = current.forCategory(category, subject: record.value('subject'))[entry.key];
       if (prior != null && prior != key) continue;
       final recognized = DakOcrParser.labelledValues(entry.key + ': ' + value);
       if (recognized.any((item) => item.key != key)) continue;
       try {
-        next = next.add(category, entry.key, key);
+        next = next.add(category, entry.key, key, subject: record.value('subject'));
         confirmedLabel = true;
       } on FormatException { /* bounded/conflicting rule */ }
     }
@@ -165,10 +165,10 @@ class DakAutoLearning {
       if (matching.length != 1 || matching.single.value.length != 1) continue;
       final label = matching.single.key;
       if (DakPasteText.isKnownColumn(label) || !_safeLabel(label, key, typed: true)) continue;
-      final prior = current.forTypedCategory(category)[label];
+      final prior = current.forTypedCategory(category, subject: record.value('subject'))[label];
       if (prior != null && prior != key) continue;
       try {
-        next = next.addTyped(category, label, key);
+        next = next.addTyped(category, label, key, subject: record.value('subject'));
       } on FormatException { /* bounded and category-local */ }
     }
     return next;

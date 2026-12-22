@@ -51,6 +51,15 @@ void main() {
         isNot(GdSentenceTemplates.key(record('NBW'))));
   });
 
+  test('learned labels are isolated by base warrant subtype', () {
+    final rules = DakLearning.empty.add(DakCategory.other,
+        'अपराध क्रमांक', 'crime_no', subject: 'BW-5000');
+    final restored = DakLearning.decode(rules.encode());
+    expect(restored.forCategory(DakCategory.other, subject: 'BW-25000'),
+        containsPair('अपराध क्रमांक', 'crime_no'));
+    expect(restored.forCategory(DakCategory.other, subject: 'NBW'), isEmpty);
+  });
+
   test('simultaneous learning mutations preserve both generic rules', () async {
     final store = TestDakLearningStore();
     await Future.wait([
