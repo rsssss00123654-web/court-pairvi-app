@@ -139,8 +139,14 @@ class CaseTextEntry {
   static final _paragraphDash = RegExp(
     r'\s+[–—]\s+(?=(?:' + _labelPattern + r')(?=\s|[:：]|$))',
     caseSensitive:false);
+  // A generic role heading may contain a shorter built-in alias (नाम).
+  // Match the longest whole heading first so it reaches the reviewed-role
+  // resolver intact rather than producing a second, spurious person.
+  static final _inlineLabels = <String>{
+    ..._labels, ...CaseParserLearning.genericPersonLabels,
+  }.toList()..sort((a,b) => b.length.compareTo(a.length));
   static final _inlineExplicit = RegExp(
-    r'(?:^|\s+)(?:' + _labelPattern + r')\s*[:：]',
+    r'(?:^|\s+)(?:' + _inlineLabels.map(RegExp.escape).join('|') + r')\s*[:：]',
     caseSensitive:false);
   static final _freeTextLabel = RegExp(
     r'^(?:निर्देश|नोट|टिप्पणी|पैरवी की टिप्पणी|अगली कार्यवाही|note|remarks)\s*[:：]',
