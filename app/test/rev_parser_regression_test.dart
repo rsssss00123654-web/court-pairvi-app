@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:court_pairvi_register/utils/dak_search.dart';
+import 'package:court_pairvi_register/utils/smart_parser_core.dart';
 import 'package:court_pairvi_register/services/case_text_entry.dart';
 import 'package:court_pairvi_register/utils/universal_parser_labels.dart';
 import 'package:court_pairvi_register/models/dak_record.dart';
@@ -13,6 +15,13 @@ import 'package:court_pairvi_register/utils/printed_ocr_parser.dart';
 import 'support/dak_learning_store.dart';
 
 void main() {
+  test('mixed digit scripts normalize identically for search and parser', () {
+    expect(SmartParserCore.digits('१٢۳４'), '1234');
+    expect(DakSearch.variants('CJM １٨'), ['cjm18', 'सीजेएम18']);
+    expect(SmartParserCore.validTableValue('sections', '３２３ IPC'), isTrue);
+    expect(SmartParserCore.uniqueLabel('crime １', {'crime 2': 'crime_no'}), isNull);
+  });
+
   test('historical hearing never maps to next hearing across adapters', () {
     const old = 'Previous hearing date: 10/12/2026';
     const upcoming = 'Date of next hearing: 15/12/2026';

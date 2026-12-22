@@ -27,3 +27,21 @@ with sqlite3.connect(':memory:') as fresh, sqlite3.connect(':memory:') as recove
                     'case_attachments': {'file_name','file_path'}}
         assert required == expected[table], (table, required)
 print('Related record schema parity passed.')
+
+# Validate real case search SQL nesting with all supported digit alphabets.
+core = (root / 'app/lib/utils/smart_parser_core.dart').read_text()
+alphabets = re.search(r'digitAlphabets\s*=\s*\[(.*?)\]', core, re.S).group(1)
+alphabets = re.findall(r"'([^']+)'", alphabets)
+assert len(alphabets) == 4 and all(len(x) == 10 for x in alphabets)
+expr = "lower(" + " || char(31) || ".join(["COALESCE(?, '')"] * 9) + ")"
+for character in [' ', '\u200b', '\u200c', '\u200d']:
+    expr = f"replace({expr}, '{character}', '')"
+for code in [9, 10, 13]:
+    expr = f"replace({expr}, char({code}), '')"
+for alphabet in alphabets:
+    for digit, character in enumerate(alphabet):
+        expr = f"replace({expr}, '{character}', '{digit}')"
+with sqlite3.connect(':memory:') as db:
+    assert db.execute('SELECT instr(' + expr + ', ?)',
+                      ['१٢۳４'] + [''] * 8 + ['1234']).fetchone() == (1,)
+print('Mixed-script SQLite search passed.')

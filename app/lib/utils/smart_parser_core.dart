@@ -4,6 +4,8 @@ import 'universal_parser_labels.dart';
 /// Normalization is for matching labels only. Original names, evidence and
 /// document text are never rewritten by fuzzy matching.
 class SmartParserCore {
+  static const digitAlphabets = ['०१२३४५६७८९', '٠١٢٣٤٥٦٧٨٩',
+    '۰۱۲۳۴۵۶۷۸۹', '０１２３４５６７８９'];
   static String digits(String value) => value.replaceAllMapped(
     RegExp(r'[०-९٠-٩۰-۹０-９]'),
     (m) {
@@ -50,10 +52,10 @@ class SmartParserCore {
     final key = label(raw);
     if (dictionary.containsKey(key)) return dictionary[key];
     // Numeric/procedural identifiers are never fuzzy-matched.
-    if (RegExp(r'[0-9०-९]').hasMatch(key) || key.length > 48) return null;
+    if (RegExp(r'[0-9]').hasMatch(digits(key)) || key.length > 48) return null;
     final matches = <String>{};
     for (final entry in dictionary.entries) {
-      if (!RegExp(r'[0-9०-९]').hasMatch(entry.key) &&
+      if (!RegExp(r'[0-9]').hasMatch(digits(entry.key)) &&
           nearLabel(key, entry.key)) matches.add(entry.value);
       if (matches.length > 1) return null;
     }
@@ -154,7 +156,7 @@ class SmartParserCore {
     if (value.isEmpty || value.length > 500 || tableField(value) != null) return false;
     if (const {'case_no','crime_no','appeal_no'}.contains(key)) return caseNumber(value) != null;
     if (key == 'next_date') return date(value, shortYear: true) != null;
-    if (key == 'sections') return RegExp(r'[0-9०-९]').hasMatch(value);
+    if (key == 'sections') return RegExp(r'[0-9]').hasMatch(digits(value));
     if (const {'applicant_name','accused_name','surety_name','recipient_name','father_name','opponent_name'}.contains(key)) {
       return RegExp(r'^[A-Za-z\u0900-\u0963\u0970-\u097f .]+$').hasMatch(value) &&
           value.length <= 120;
