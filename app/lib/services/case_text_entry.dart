@@ -12,10 +12,11 @@ import '../utils/secure_settings.dart';
 /// table or a comma-separated summons. Person-local labels are scoped to the
 /// current person. No network, inferred identity, or persisted new fields.
 class CaseTextResult {
-  const CaseTextResult(this.proposal, this.warnings, {this.blocked = false, this.sourceText = '', this.teachable = const []});
+  const CaseTextResult(this.proposal, this.warnings, {this.blocked = false, this.sourceText = '', this.teachable = const [], this.requestAi = false});
   final PairviAiCase proposal;
   final List<String> warnings;
   final bool blocked;
+  final bool requestAi;
   final String sourceText;
   final List<({String label, String value})> teachable;
   bool get canFill => !blocked &&
@@ -245,6 +246,28 @@ class CaseTextEntry {
         await teach(item.label,item.value,item.key,store:store);
       }
     }
+  }
+
+  /// Split only complete, explicitly titled Case blocks. No guessed break
+  /// at a blank line or at a person's list, and no auto-save of any block.
+  static List<String> splitRecords(String input, {Map<String,String> learned = const {}}) {
+    if (input.length > maxChars) return [input];
+    final heading = RegExp(
+      r'^(?:\s*#{1,6}\s*)?(?:[0-9०-९]+[.)]\s*)?(?:मुकदमे का विवरण|मुकदमा विवरण|case details|case summary|मुकदमा\s+[0-9०-९]+|case\s+[0-9]+)\s*[:：]?\s*$',
+      caseSensitive:false, multiLine:true);
+    final matches = heading.allMatches(input).toList();
+    if (matches.length < 2 || matches.length > 100 ||
+        input.substring(0,matches.first.start).trim().isNotEmpty) return [input];
+    final records = <String>[
+      for (var i = 0; i < matches.length; i++)
+        input.substring(matches[i].start, i + 1 < matches.length ? matches[i+1].start : input.length).trim(),
+    ];
+    for (final record in records) {
+      final result = parse(record,learned:learned);
+      if (!result.canFill || !{'case_no','crime_no','cnr'}.any(
+          (key) => result.proposal.value(key).isNotEmpty)) return [input];
+    }
+    return List.unmodifiable(records);
   }
 
   static CaseTextResult parse(String input, {Map<String,String> learned = const {}}) {

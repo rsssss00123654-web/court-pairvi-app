@@ -22,10 +22,26 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
   }
   Future<void> _read({bool forcePreview = false}) async {
     if (_reading) return;
-    final source = _text.text;
+    var source = _text.text;
     setState(() => _reading = true);
     final learned = await CaseParserLearning.readPaste(store: widget.learningStore);
     if (!mounted) return;
+    final records = CaseTextEntry.splitRecords(source, learned:learned);
+    if (records.length > 1) {
+      final selected = await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(
+        title: const Text('कौन-सा मुकदमा भरना है?'),
+        children:[
+          for (var i = 0; i < records.length; i++)
+            SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,records[i]),
+              child:Text('${i+1}. ${records[i].split('\n').take(3).join(' • ')}')),
+          SimpleDialogOption(onPressed:()=>Navigator.pop(ctx),child:const Text('रद्द')),
+        ],
+      ));
+      if (!mounted) return;
+      if (selected == null) { setState(()=>_reading=false); return; }
+      source = selected;
+      _text.text = selected;
+    }
     final result = CaseTextEntry.parse(source, learned:learned);
     if (result.canFill && result.teachable.isEmpty && !forcePreview) {
       Navigator.pop(context,result);
@@ -120,6 +136,11 @@ class _CaseTextEntryDialogState extends State<CaseTextEntryDialog> {
     )),
     actions: [
       TextButton(onPressed: () => Navigator.pop(context), child: const Text('रद्द')),
+      if (_preview != null && _preview!.sourceText.isNotEmpty && !_preview!.blocked)
+        TextButton(onPressed: _reading ? null : () => Navigator.pop(context,
+          CaseTextResult(_preview!.proposal,_preview!.warnings,
+            sourceText:_preview!.sourceText,requestAi:true)),
+          child: const Text('AI से समीक्षा करें')),
       if (_preview?.canFill == true)
         FilledButton(key:const ValueKey('case-text-review-learned'),
           onPressed:_reading ? null : () => Navigator.pop(context,_preview),

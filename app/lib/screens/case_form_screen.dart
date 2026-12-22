@@ -928,7 +928,15 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     try {
       final result = await showDialog<CaseTextResult>(context: context,
         builder: (_) => CaseTextEntryDialog(learningStore: widget.readAccess?.learningStore));
-      if (!mounted || result == null || !result.canFill) return;
+      if (!mounted || result == null) return;
+      if (result.requestAi) {
+        // Existing AI review requires explicit provider/send confirmation.
+        // The pasted text never goes to a provider automatically.
+        await _openPairviAiReview(
+          initialInstruction: PairviAiDispatch.ocrReviewInstruction(result.sourceText));
+        return;
+      }
+      if (!result.canFill) return;
       final original = result.proposal;
       // Existing remarks are not overwritten; append explicit new lines.
       final old = _remarksCtrl.text.trim();

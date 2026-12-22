@@ -78,6 +78,17 @@ void main() {
     expect(edited.personIdentity('opponent_name'), '1. पहला नाम\n2. दूसरा नाम');
   });
 
+  test('explicitly titled multiple Case blocks are selectable and never mixed', () {
+    const source = 'मुकदमा विवरण\nमुकदमा संख्या: 11/2026\n'
+        'साक्षी: पहला व्यक्ति\nमुकदमा विवरण\nमुकदमा संख्या: 22/2026\n'
+        'साक्षी: दूसरा व्यक्ति';
+    final records = CaseTextEntry.splitRecords(source);
+    expect(records,hasLength(2));
+    expect(CaseTextEntry.parse(records[0]).proposal.value('case_no'),'11/2026');
+    expect(CaseTextEntry.parse(records[1]).proposal.value('case_no'),'22/2026');
+    expect(CaseTextEntry.splitRecords('मुकदमा संख्या: 11/2026\nमुकदमा संख्या: 22/2026'),hasLength(1));
+  });
+
   test('vehicle and mobile applications both retain applicant identity', () {
     for (final title in [DakRecord.vehicleApplicationType, DakRecord.mobileApplicationType]) {
       final result = DakIntakeService.fromText('$title\nआवेदक: श्याम सिंह पुत्र राममिलन निवासी शाहपुर\nअपराध संख्या: 35/2026').single;
