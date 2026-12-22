@@ -1,4 +1,5 @@
 import '../services/ocr_workflow_error.dart';
+import '../services/cloud_vision_ocr.dart' show OcrRecognitionSession;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
