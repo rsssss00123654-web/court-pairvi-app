@@ -194,7 +194,7 @@ active_register_query = database[filtered_start:filtered_end]
 if "db.query(\n      tableCases," not in active_register_query or "tableCaseDrafts" in active_register_query:
     raise SystemExit("Incomplete drafts must not leak into the active register query")
 
-dashboard_sql = database[database.find("Future<DashboardSummary> getDashboardSummary"):]
+dashboard_sql = (root / "app/lib/database/case_report_queries.dart").read_text(encoding="utf-8")
 if "FROM $tableCases" not in dashboard_sql or "FROM $tableCaseDrafts" in dashboard_sql:
     raise SystemExit("Drafts must remain excluded from dashboard case aggregates")
 

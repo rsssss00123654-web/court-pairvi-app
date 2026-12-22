@@ -1,3 +1,4 @@
+import '../utils/parser_learning_queue.dart';
 import 'dart:developer' as developer;
 import 'dart:convert';
 
@@ -172,7 +173,7 @@ class CaseParserLearning {
     'cognizance date':'cognizance_date', 'आरोप गठन दिनांक':'charge_date',
     'charge frame date':'charge_date',
   };
-  static final _writes = Expando<Future<void>>();
+  static final _writes = ParserLearningQueue();
 
   // Explicit, bounded labels only. Never infer a key from a value.
   static String? field(String raw, [Map<String,String> learned = const {}]) {
@@ -317,13 +318,8 @@ class CaseParserLearning {
     });
   }
 
-  static Future<void> _enqueue(SecureValueStore target, Future<void> Function() work) async {
-    final previous = _writes[target];
-    final job = previous == null ? work() : previous.catchError((Object _) {}).then((_) => work());
-    _writes[target] = job;
-    try { await job; }
-    finally { if (identical(_writes[target], job)) _writes[target] = null; }
-  }
+  static Future<void> _enqueue(SecureValueStore target, Future<void> Function() work) =>
+      _writes.run(target, work);
 
   /// Fallback candidates are review-only, preserve page and line evidence,
   /// and only supplement fields absent in the original OCR parser.

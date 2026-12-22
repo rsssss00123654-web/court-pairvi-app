@@ -114,16 +114,8 @@ class PairviAiDecoder {
       return PairviAiValue(key, normalized, evidence, page);
     }
 
-    List<PairviAiValue> unique(List<PairviAiValue> values) {
-      final groups = <String, List<PairviAiValue>>{};
-      for (final v in values) {
-        groups.putIfAbsent(v.key, () => []).add(v);
-      }
-      return [
-        for (final group in groups.values)
-          if (group.map((v) => v.value).toSet().length == 1) group.first,
-      ];
-    }
+    List<PairviAiValue> unique(List<PairviAiValue> values) =>
+        ParserConflicts.uniqueByField(values, (v) => v.key, (v) => v.value);
 
     final cases = <PairviAiCase>[];
     for (final raw in records) {

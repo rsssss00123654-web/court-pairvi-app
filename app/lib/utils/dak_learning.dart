@@ -1,3 +1,4 @@
+import 'parser_learning_queue.dart';
 import 'universal_parser_labels.dart';
 import 'dart:convert';
 import '../models/dak_record.dart';
@@ -15,7 +16,7 @@ class DakLearning {
   static const empty = DakLearning({});
   static const maxRules = 256;
   static const maxEncodedLength = 64000;
-  static final _writes = Expando<Future<void>>();
+  static final _writes = ParserLearningQueue();
   static const storageKey = 'dak_learned_labels_v1';
   static const backupKey = 'dak_learned_labels_backup_v1';
   static const _courtKey = '_confirmed_court_aliases';
@@ -383,11 +384,8 @@ class DakLearning {
         await result.save(store: target).timeout(const Duration(seconds: 2));
       }
     }
-    final prior = _writes[target];
-    final job = prior == null ? work() : prior.then<void>((_) => work(), onError: (Object _, StackTrace __) => work());
-    _writes[target] = job;
-    try { await job; return result; }
-    finally { if (identical(_writes[target], job)) _writes[target] = null; }
+    await _writes.run(target, work);
+    return result;
   }
 
   Future<void> save({SecureValueStore? store}) =>

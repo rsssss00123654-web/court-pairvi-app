@@ -1,3 +1,4 @@
+import '../services/ocr_workflow_error.dart';
 import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
@@ -13,8 +14,6 @@ import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../models/dak_record.dart';
 import '../services/attachment_vault_service.dart';
-import '../services/cloud_vision_ocr.dart';
-import '../services/local_ocr.dart';
 import '../services/unified_ocr.dart';
 import '../services/ocr_ai_evidence.dart';
 import '../services/pairvi_ai_dispatch.dart';
@@ -53,6 +52,8 @@ import 'pairvi_ai_form.dart';
 
 
 part 'dak_case_picker.dart';
+part 'dak_form_mapping.dart';
+part 'dak_document_card.dart';
 
 /// Keeps the receiving form's save lifecycle testable without substituting its
 /// validation/review UI. Production still uses the shared encrypted repository.
@@ -966,21 +967,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
         return;
       }
       await _reviewDraft(draft);
-    } on OcrScanCancelled {
-      if (mounted)
-        dakMessage(context, 'पहचान रद्द हुई। दस्तावेज़ सुरक्षित है।');
-    } on LocalOcrException catch (error) {
-      if (mounted) dakMessage(context, error.message);
-    } on CloudOcrException catch (error) {
-      if (mounted) dakMessage(context, error.message);
-    } on PdfOcrException catch (error) {
-      if (mounted) dakMessage(context, error.message);
-    } catch (_) {
-      if (mounted)
-        dakMessage(
-          context,
-          'दस्तावेज़ की पहचान पूरी नहीं हुई। मूल फ़ाइल सुरक्षित है; दोबारा प्रयास करें या स्वयं भरें।',
-        );
+    } catch (error) {
+      final message = OcrWorkflowError.message(error,
+        cancelledMessage: 'पहचान रद्द हुई। दस्तावेज़ सुरक्षित है।',
+        fallback: 'दस्तावेज़ की पहचान पूरी नहीं हुई। मूल फ़ाइल सुरक्षित है; दोबारा प्रयास करें या स्वयं भरें।');
+      if (mounted && message != null) dakMessage(context, message);
     } finally {
       try {
         await preview?.dispose();
@@ -1663,20 +1654,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   DakRecord _draftRecord() {
     final original = widget.record;
-    final values = {
-      if (_category == DakCategory.application1734 &&
-          original != null && original.category == DakCategory.application1734)
-        for (final key in DakRecord.retired1734Fields)
-          if (original.fields.containsKey(key)) key: original.fields[key]!,
-      if (_category == DakCategory.other &&
-          (original?.category == DakCategory.other || original == null))
-        for (final key in _category.storageFieldKeys)
-          if (!_activeFields.contains(key) && _fields[key]!.text.trim().isNotEmpty)
-            key: _fields[key]!.text.trim(),
-      for (final key in _activeFields)
-        if (_fields[key]!.text.trim().isNotEmpty)
-          key: _fields[key]!.text.trim(),
-    };
+    final values = _DakFormMapping.fields(original, _category,
+        _activeFields, (key) => _fields[key]!.text);
     return DakRecord(
       id: original?.id,
       serialNumber: original?.serialNumber ?? '',
@@ -1684,11 +1663,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
       category: _category,
       status: _status,
       fields: values,
-      dueDate:
-          _activeFields.contains('next_date') &&
-              _fields['next_date']!.text.trim().isNotEmpty
-          ? _fields['next_date']!.text.trim()
-          : _deadline.text.trim(),
+      dueDate: _DakFormMapping.dueDate(
+          _activeFields, (key) => _fields[key]!.text, _deadline.text),
       caseId: _caseId,
       notes: _notes.text.trim(),
       informationText: _information.text,
@@ -2474,68 +2450,17 @@ class _DakFormScreenState extends State<DakFormScreen> {
             : 'मान्य तारीख चुनें।',
       );
 
-  Widget _documentCard(
-    String name,
-    String path,
-    String type, {
-    AttachmentItem? staged,
-  }) => Card(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ListTile(
-          title: Text(name),
-          subtitle: Text(
-            staged == null
-                ? 'पहले से सुरक्षित'
-                : 'नई फ़ाइल — डाक सुरक्षित करना बाकी',
-          ),
-          leading: Icon(type == 'pdf' ? Icons.picture_as_pdf : Icons.image),
-          onTap: _busy
-              ? null
-              : () => showDakAttachment(
-                  context,
-                  filePath: path,
-                  fileName: name,
-                  fileType: type,
-                ),
-        ),
-        Wrap(
-          spacing: 8,
-          children: [
-            TextButton(
-              onPressed: _busy ? null : () => _scan(path, name, type),
-              child: const Text('साझा OCR से पढ़ें'),
-            ),
-            TextButton(
-              onPressed: _busy ? null : () => _scan(path, name, type, useCloud: true),
-              child: const Text('Cloud OCR (वैकल्पिक)'),
-            ),
-            TextButton(
-              onPressed: _busy
-                  ? null
-                  : () => _aiFromAttachment(path, name, type),
-              child: const Text('AI से पढ़ें'),
-            ),
-            if (type == 'pdf')
-              TextButton(
-                onPressed: _busy ? null : () => _readPdfText(path, name),
-                child: const Text('PDF पाठ पढ़ें'),
-              ),
-            if (staged != null) ...[
-              TextButton(
-                onPressed: _busy ? null : () => _renameStaged(staged),
-                child: const Text('नाम बदलें'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : () => _discardFile(staged),
-                child: const Text('हटाएँ'),
-              ),
-            ],
-          ],
-        ),
-      ],
-    ),
-  );
+  Widget _documentCard(String name, String path, String type, {AttachmentItem? staged}) =>
+      _DakDocumentCard(name: name, type: type, staged: staged != null,
+        onOpen: _busy ? null : () => showDakAttachment(context,
+            filePath: path, fileName: name, fileType: type),
+        onScan: _busy ? null : () => _scan(path, name, type),
+        onCloudScan: _busy ? null : () => _scan(path, name, type, useCloud: true),
+        onAi: _busy ? null : () => _aiFromAttachment(path, name, type),
+        onReadPdf: _busy ? null : () => _readPdfText(path, name),
+        onRename: _busy || staged == null ? null : () => _renameStaged(staged),
+        onDiscard: _busy || staged == null ? null : () => _discardFile(staged),
+      );
+
 }
 

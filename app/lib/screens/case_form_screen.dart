@@ -1,3 +1,4 @@
+import '../services/ocr_workflow_error.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -17,14 +18,12 @@ import '../models/case_register_tools.dart';
 import '../models/case_draft.dart';
 import '../utils/constants.dart';
 import '../utils/ocr_helper.dart';
-import '../services/cloud_vision_ocr.dart';
 import '../services/local_ocr.dart';
 import '../services/unified_ocr.dart';
 import '../services/ocr_ai_evidence.dart';
 import '../services/pairvi_ai_dispatch.dart';
 import 'ocr_session_access.dart';
 import 'cloud_ocr_settings_screen.dart';
-import '../utils/pdf_ocr_document.dart';
 import 'pairvi_ai_screen.dart';
 import 'case_text_entry_dialog.dart';
 import '../services/case_text_entry.dart';
@@ -45,6 +44,8 @@ import '../ui/app_actions.dart';
 
 
 part 'case_form_drafts.dart';
+part 'case_form_mapping.dart';
+part 'case_date_tile.dart';
 
 class CaseFormScreen extends StatefulWidget {
   final CaseModel? existingCase;
@@ -888,17 +889,8 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       }
       if (!result.canFill) return;
       final original = result.proposal;
-      // Existing remarks are not overwritten; append explicit new lines.
-      final old = _remarksCtrl.text.trim();
-      final fields = [
-        for (final v in original.fields)
-          if (v.key == 'remarks' && old.isNotEmpty)
-            PairviAiValue(v.key, [...old.split('\n'),
-              ...v.value.split('\n').where((line) => !old.split('\n').contains(line))].join('\n'),
-              v.evidence,0)
-          else v,
-      ];
-      await _applyPairviAi(PairviAiSelection(original, PairviAiCase(fields,original.people),
+      final selected = _CaseFormMapping.appendRemarks(original, _remarksCtrl.text);
+      await _applyPairviAi(PairviAiSelection(original, selected,
         cloud:false), fromText:true, recognitionWarnings:result.warnings, learningSource:result.sourceText);
     } finally {
       if (mounted) setState(() => _scanning = false);
@@ -1682,23 +1674,11 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('OCR जानकारी फॉर्म में भरी गई। जाँचकर ही सुरक्षित करें।')),
       );
-    } on OcrScanCancelled {
-      // The scanner releases its files and returns without applying any fields.
-    } on LocalOcrException catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
-    } on CloudOcrException catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
-    } on PdfOcrException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('OCR सफल नहीं हुआ। अधिकतम 20 पृष्ठ / 20 MB प्रति फाइल। दोबारा स्कैन करें या मैन्युअल जानकारी भरें।')),
-        );
+    } catch (error) {
+      final message = OcrWorkflowError.message(error,
+        fallback: 'OCR सफल नहीं हुआ। अधिकतम 20 पृष्ठ / 20 MB प्रति फाइल। दोबारा स्कैन करें या मैन्युअल जानकारी भरें।');
+      if (mounted && message != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
       if (mounted) setState(() {
@@ -2270,14 +2250,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       // Learning runs only after the transaction succeeds and cannot turn a
       // committed record into a failed save if local storage is unavailable.
       try {
-        final savedLearningFields = <String,String>{
-          'case_no': model.mukadmaNo, 'crime_no': model.crimeNo,
-          'year': model.year.toString(), 'cnr': model.cnrNo,
-          'sections': model.sections, 'next_date': model.nextDate,
-          'chargesheet_date': model.chargesheetDate,
-          'cognizance_date': model.cognizanceDate, 'charge_date': model.chargeFrameDate,
-          'court': model.courtName, 'thana': model.thana,
-        };
+        final savedLearningFields = _CaseFormMapping.learningFields(model);
         await CaseParserLearning.remember(_caseLearningSources, savedLearningFields,
             store: widget.readAccess?.learningStore).timeout(const Duration(seconds:3));
         await CaseTextEntry.learnReviewed(_typedLearningSources, savedLearningFields,
@@ -3016,25 +2989,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     );
   }
 
-  Widget _dateTile(String id, String label, TextEditingController ctrl) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          ListTile(
-            key: ValueKey('case.$id'),
-            shape: RoundedRectangleBorder(side: BorderSide(color: Theme.of(context).colorScheme.outline), borderRadius: BorderRadius.circular(12)),
-            title: Text(label),
-            subtitle: Text(ctrl.text.isEmpty ? 'तारीख़ चुनें' : AppConstants.formatDisplayDate(ctrl.text)),
-            trailing: const Icon(Icons.calendar_today),
-            onTap: _saving || _scanning ? null : () => _pickProformaDate(ctrl),
-          ),
-          if (ctrl.text.isNotEmpty)
-            Align(alignment: Alignment.centerRight, child: TextButton(
-              key: ValueKey('case.$id.clear'),
-              onPressed: _saving || _scanning ? null : () => setState(ctrl.clear),
-              child: const Text('तारीख हटाएँ'),
-            )),
-        ]),
-      );
+  Widget _dateTile(String id, String label, TextEditingController ctrl) =>
+      _CaseDateTile(id: id, label: label, ctrl: ctrl,
+        onPick: _saving || _scanning ? null : () => _pickProformaDate(ctrl),
+        onClear: _saving || _scanning ? null : () => setState(ctrl.clear));
 
   Widget _drop(
     String id,

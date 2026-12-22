@@ -1,3 +1,4 @@
+import '../utils/parser_conflicts.dart';
 import '../utils/universal_parser_labels.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/legal_alias_parser.dart';
@@ -7,6 +8,8 @@ import 'case_parser_learning.dart';
 import '../utils/smart_parser_core.dart';
 import '../utils/flexible_paste_text.dart';
 import '../utils/secure_settings.dart';
+part 'case_text_scalar_fields.dart';
+part 'case_text_learning_labels.dart';
 
 /// Offline, single-case text entry. The user may paste a Markdown key/value
 /// table or a comma-separated summons. Person-local labels are scoped to the
@@ -286,24 +289,8 @@ class CaseTextEntry {
     final unsupportedPersonLines = <String>{};
     final unfilledLines = <String>{};
     final teachable = <String, ({String label, String value})>{};
-    final conflictedLabels = <String>{};
-    void offerLabel(String label, String value) {
-      if (teachable.length >= 12 || _missing(value) || _uncertain(value) ||
-          !CaseParserLearning.safePasteLabel(label,value) ||
-          _knownKey(label) != null || _roleKind(label) != null ||
-          _unsupportedRole.hasMatch(label) ||
-          !CaseParserLearning.pasteFields.keys.any((key) =>
-              CaseParserLearning.validPasteTarget(label,value,key))) return;
-      final id = FlexiblePasteText.labelKey(label);
-      if (conflictedLabels.contains(id)) return;
-      final previous = teachable[id];
-      if (previous != null && previous.value != value) {
-        teachable.remove(id);
-        conflictedLabels.add(id);
-        return;
-      }
-      teachable[id] = (label:label,value:value);
-    }
+    final reviewLabels = _CaseTeachableLabels(teachable);
+    void offerLabel(String label, String value) => reviewLabels.offerLabel(label, value);
     _PersonText? person;
     String? personKind;
     bool personScope = false;
@@ -318,28 +305,8 @@ class CaseTextEntry {
       'relative_name','relationship',
     };
 
-    void add(String key, String raw, String source) {
-      if (_missing(raw)) return;
-      final value = _uncertain(raw) ? null :
-          const {'next_date','chargesheet_date','cognizance_date','charge_date'}.contains(key)
-          ? SmartParserCore.isoDate(raw, shortYear:key == 'next_date')
-          : (key == 'case_no' || key == 'crime_no')
-            ? SmartParserCore.caseNumber(raw)
-            : PairviAiRegistry.normalize(key, raw);
-      if (value == null) {
-        if (source.length <= 1000) remarkLines.add(source.trim());
-        warnings.add(PairviAiRegistry.label(key) + ': मान स्पष्ट नहीं, स्वयं जाँचें।');
-        return;
-      }
-      final old = fields[key];
-      if (old != null && _compact(old.value) != _compact(value)) {
-        clashes.add(key);
-        warnings.add(PairviAiRegistry.label(key) + ': अलग मान मिले (' + old.value +
-          ' / ' + value + ')।');
-      } else {
-        fields.putIfAbsent(key, () => PairviAiValue(key,value,source,0));
-      }
-    }
+    final scalars = _CaseScalarFields(fields, clashes, warnings, remarkLines);
+    void add(String key, String raw, String source) => scalars.add(key, raw, source);
 
     void beginPerson(String kind, String raw, String source) {
       unsupportedPerson = false;

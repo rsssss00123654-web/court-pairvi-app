@@ -1,4 +1,6 @@
 import 'universal_parser_labels.dart';
+part 'parser_date_engine.dart';
+part 'parser_number_engine.dart';
 
 /// Pure, offline parsing primitives shared by source-specific adapters.
 /// Normalization is for matching labels only. Original names, evidence and
@@ -62,71 +64,14 @@ class SmartParserCore {
     return matches.singleOrNull;
   }
 
-  static const months = <String, int>{
-    'january':1, 'february':2, 'march':3, 'april':4, 'may':5, 'june':6,
-    'july':7, 'august':8, 'september':9, 'october':10, 'november':11, 'december':12,
-    'jan':1, 'feb':2, 'mar':3, 'apr':4, 'jun':6, 'jul':7, 'aug':8,
-    'sep':9, 'sept':9, 'oct':10, 'nov':11, 'dec':12,
-    'जनवरी':1, 'फरवरी':2, 'फ़रवरी':2, 'मार्च':3, 'अप्रैल':4, 'मई':5, 'जून':6,
-    'जुलाई':7, 'अगस्त':8, 'सितंबर':9, 'सितम्बर':9, 'अक्टूबर':10,
-    'नवंबर':11, 'नवम्बर':11, 'दिसंबर':12, 'दिसम्बर':12,
-  };
-
-  /// Short modern years are supported only by callers opting in to the
-  /// explicit 2000–2049 policy. Older/ambiguous years require four digits.
-  static DateTime? date(String input, {bool shortYear = false}) {
-    final value = label(digits(input)).replaceAll('／', '/');
-    final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
-    final numeric = RegExp(r'^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$').firstMatch(value);
-    final named = RegExp(r'^(\d{1,2})(?:st|nd|rd|th)?[ -]+([a-z\u0900-\u097f]+)\.?[ -]+(\d{4})$').firstMatch(value);
-    int? day, month, year;
-    if (iso != null) {
-      year = int.parse(iso[1]!); month = int.parse(iso[2]!); day = int.parse(iso[3]!);
-    } else if (numeric != null) {
-      day = int.parse(numeric[1]!); month = int.parse(numeric[2]!);
-      year = int.parse(numeric[3]!);
-      if (numeric[3]!.length == 2) {
-        if (!shortYear || year > 49) return null;
-        year += 2000;
-      }
-    } else if (named != null) {
-      day = int.parse(named[1]!); month = months[named[2]!]; year = int.parse(named[3]!);
-    }
-    if (year == null || month == null || day == null ||
-        year < 1900 || year > 2100 || month < 1 || month > 12 ||
-        day < 1 || day > 31) return null;
-    final result = DateTime(year, month, day);
-    return result.year == year && result.month == month && result.day == day ? result : null;
-  }
-
+  static const months = _ParserDateEngine.months;
+  static DateTime? date(String input, {bool shortYear = false}) =>
+      _ParserDateEngine.date(input, shortYear: shortYear);
   static String? isoDate(String value, {bool shortYear = false}) =>
-      date(value, shortYear: shortYear)?.toIso8601String().substring(0, 10);
-
-  static String? cnr(String raw) {
-    final value = digits(raw).replaceAll(RegExp(r'\s+'), '').toUpperCase();
-    return RegExp(r'^[A-Z]{4}\d{12}$').hasMatch(value) ? value : null;
-  }
-
-  /// Leading zeroes are presentation only for an exact numeric serial.
-  /// Do not infer a missing or abbreviated year.
-  static String? canonicalNumber(String raw) {
-    final number = caseNumber(raw);
-    if (number == null) return null;
-    final parts = number.split('/');
-    return int.parse(parts.first).toString() +
-        (parts.length == 2 ? '/${parts.last}' : '');
-  }
-
-  static String? caseNumber(String value) {
-    final raw = digits(value).replaceAll('／', '/').replaceAll(RegExp(r'\s+'), '');
-    final match = RegExp(r'^(\d{1,12})(?:/(\d{2}|\d{4}))?$').firstMatch(raw);
-    if (match == null || (int.tryParse(match[1]!) ?? 0) <= 0) return null;
-    final year = match[2];
-    if (year != null && year.length == 4 &&
-        ((int.tryParse(year) ?? 0) < 1900 || (int.tryParse(year) ?? 0) > 2100)) return null;
-    return raw;
-  }
-
+      _ParserDateEngine.isoDate(value, shortYear: shortYear);
+  static String? cnr(String raw) => _ParserNumberEngine.cnr(raw);
+  static String? canonicalNumber(String raw) => _ParserNumberEngine.canonicalNumber(raw);
+  static String? caseNumber(String value) => _ParserNumberEngine.caseNumber(value);
 
   /// Exact generic header registry for positioned court tables shared by the
   /// layout and text parsers. Never fuzzy-match cell contents.

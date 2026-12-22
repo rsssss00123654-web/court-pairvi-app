@@ -13,6 +13,8 @@ import 'case_import_people.dart';
 import 'case_import_document.dart';
 import 'cnr_case_import.dart';
 import 'case_parser_learning.dart';
+part 'case_spreadsheet_source.dart';
+part 'case_spreadsheet_headers.dart';
 
 class CaseImportRow {
   const CaseImportRow(this.location, this.item, this.notes, {this.people = const [], this.sourceFields = const {}, this.targetCaseId, this.approvedPrevious = const {}, this.saveAsDraft = false, this.sourceTable = '', this.retainUnresolved = false, this.approvedSeparate, this.sourceEvidence = const {}});
@@ -281,164 +283,8 @@ class CaseSpreadsheetImport {
     return SmartParserCore.isoDate(raw, shortYear: true) ?? '';
   }
 
-  static String _ymd(int year, int month, int day) =>
-      '${year.toString().padLeft(4, '0')}-'
-      '${month.toString().padLeft(2, '0')}-'
-      '${day.toString().padLeft(2, '0')}';
-
-  static String _cell(excel.CellValue? value) {
-    if (value == null) return '';
-    if (value is excel.DateCellValue) {
-      return _ymd(value.year, value.month, value.day);
-    }
-    if (value is excel.DateTimeCellValue) {
-      return _ymd(value.year, value.month, value.day);
-    }
-    if (value is excel.FormulaCellValue) {
-      // Do not evaluate formulas or fetch external workbook links.
-      return value.cachedValue == null
-          ? '[सूत्र का सुरक्षित परिणाम उपलब्ध नहीं]'
-          : value.cachedValue!;
-    }
-    if (value is excel.DoubleCellValue) {
-      final number = value.value;
-      if (number.isFinite &&
-          number == number.truncateToDouble() &&
-          number.abs() < 9007199254740992)
-        return number.toInt().toString();
-    }
-    return value.toString();
-  }
-
-  static CaseImportPreview decode(List<int> bytes, String extension) {
-    if (bytes.isEmpty || bytes.length > maxBytes) {
-      throw const FormatException('फ़ाइल खाली है या 8 MB से बड़ी है।');
-    }
-    final format = extension.toLowerCase();
-    if (format == 'csv') {
-      var text = _decodeCsvText(bytes);
-      if (text.startsWith('\uFEFF')) text = text.substring(1);
-      text = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-      final rows = CsvToListConverter(
-        fieldDelimiter: _csvSeparator(text),
-        eol: '\n',
-        shouldParseNumbers: false,
-        allowInvalid: false,
-      ).convert(text);
-      return fromSheets({
-        'CSV': [
-          for (final row in rows) row.map((value) => value.toString()).toList(),
-        ],
-      });
-    }
-    if (format == 'docx') {
-      final tables = CaseImportDocument.wordTables(bytes);
-      return fromSheets(tables.sheets, merges: tables.merges);
-    }
-    if (!const {'xls', 'xlsx', 'xl'}.contains(format)) {
-      throw const FormatException('CSV, XLS, XLSX या DOCX फ़ाइल चुनें।');
-    }
-    final isZip=bytes.length>=4&&bytes[0]==0x50&&bytes[1]==0x4b;
-    final merges = format == 'xlsx'||isZip ? CaseImportDocument.xlsxMerges(bytes) : const <String,List<ImportCellMerge>>{};
-    final workbook = excel.Excel.decodeBytes(bytes);
-    final sheets = <String, List<List<String>>>{};
-    var count = 0;
-    for (final entry in workbook.tables.entries) {
-      final sheet = entry.value;
-      if (sheet.maxColumns > maxColumns ||
-          sheet.maxRows > maxRows ||
-          count + sheet.maxRows > maxRows) {
-        throw const FormatException(
-          'Excel में बहुत अधिक पंक्तियाँ या कॉलम हैं।',
-        );
-      }
-      count += sheet.maxRows;
-      sheets[entry.key] = [
-        for (final row in sheet.rows)
-          [for (final cell in row) _cell(cell?.value)],
-      ];
-    }
-    return fromSheets(sheets, merges: merges);
-  }
-
-  static String _decodeCsvText(List<int> bytes) {
-    if (bytes.length >= 2 &&
-        ((bytes[0] == 255 && bytes[1] == 254) || (bytes[0] == 254 && bytes[1] == 255))) {
-      if (bytes.length.isOdd) throw const FormatException('UTF-16 CSV अधूरी है।');
-      final little = bytes[0] == 255;
-      return String.fromCharCodes([
-        for (var i = 2; i < bytes.length; i += 2)
-          little ? bytes[i] | (bytes[i+1] << 8) : (bytes[i] << 8) | bytes[i+1],
-      ]);
-    }
-    return utf8.decode(bytes);
-  }
-
-  static String _csvSeparator(String text) {
-    final scores = <String, int>{',': 0, ';': 0, '\t': 0};
-    var quoted = false;
-    var lines = 0;
-    for (var i = 0; i < text.length && lines < 30; i++) {
-      final ch = text[i];
-      if (ch == '"') {
-        if (quoted && i + 1 < text.length && text[i+1] == '"') {
-          i++;
-        } else {
-          quoted = !quoted;
-        }
-      } else if (!quoted) {
-        if (ch == '\n') lines++;
-        if (scores.containsKey(ch)) scores[ch] = scores[ch]! + 1;
-      }
-    }
-    return scores.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
-  }
-
-  static bool _headerCandidate(List<String?> keys) {
-    final set = keys.whereType<String>().toSet();
-    return (set.contains('crime_no') && set.length >= 2) ||
-        (set.contains('cnr_no') && set.length >= 2) ||
-        (set.contains('mukadma_no') && set.contains('court_name') && set.length>=3);
-  }
-
-  static List<String> _combinedHeader(List<String> top, List<String> bottom) {
-    final n = top.length > bottom.length ? top.length : bottom.length;
-    return [
-      for (var i = 0; i < n; i++)
-        if (i < bottom.length && bottom[i].trim().isNotEmpty &&
-            _keys.containsKey(_header(bottom[i])))
-          bottom[i]
-        else if (i < top.length && top[i].trim().isNotEmpty &&
-            _keys.containsKey(_header(top[i])))
-          top[i]
-        else if (i < bottom.length && bottom[i].trim().isNotEmpty)
-          [if (i < top.length && top[i].trim().isNotEmpty) top[i], bottom[i]].join(' ')
-        else if (i < top.length)
-          top[i]
-        else ''
-    ];
-  }
-
-  static ({int row,List<String> labels})? _detectHeader(List<List<String>> rows,int i) {
-    final direct=rows[i];
-    final directKeys=direct.map(detectColumn).toList();
-    final directCount=directKeys.whereType<String>().toSet().length;
-    // Combining two rows requires evidence that both rows contain labels.
-    // A title alone or an ordinary data row must never eat the next record.
-    if(i+1<rows.length && directCount>=1){
-      final next=rows[i+1];
-      final nextCount=next.map(detectColumn).whereType<String>().toSet().length;
-      final combined=_combinedHeader(direct,next);
-      final keys=combined.map(detectColumn).toList();
-      if(nextCount>=2 && _headerCandidate(keys) &&
-          keys.whereType<String>().toSet().length>directCount &&
-          keys.whereType<String>().toSet().length>nextCount &&
-          !direct.any((v)=>RegExp(r'^\s*\d+\s*/\s*\d{2,4}\s*$').hasMatch(v))){
-        return (row:i+1,labels:combined);
-      }
-    }
-    return _headerCandidate(directKeys)?(row:i,labels:direct):null;
-  }
+  static CaseImportPreview decode(List<int> bytes, String extension) =>
+      _CaseSpreadsheetSource.decode(bytes, extension);
 
   static CaseImportPreview fromSheets(Map<String, List<List<String>>> sheets, {
     Map<String,List<ImportCellMerge>> merges = const {},
@@ -471,7 +317,7 @@ class CaseSpreadsheetImport {
         headers=headerIndex<0 ? List.generate(rows.fold<int>(0,(n,r)=>r.length>n?r.length:n),(i)=>'कॉलम ${i+1}') : rows[headerIndex];
       }else{
         for(var i=0;i<rows.length;i++){
-          final header=_detectHeader(rows,i);
+          final header=_CaseSpreadsheetHeaders._detectHeader(rows,i);
           if(header==null)continue;
           headerIndex=header.row;
           headers=header.labels;
@@ -507,7 +353,7 @@ class CaseSpreadsheetImport {
         (start:headerIndex,header:headerIndex,labels:headers,keys:keys),
       ];
       for(var i=headerIndex+1;i<rows.length;i++){
-        final header=_detectHeader(rows,i);
+        final header=_CaseSpreadsheetHeaders._detectHeader(rows,i);
         if(header==null)continue;
         blocks.add((start:i,header:header.row,labels:header.labels,keys:keysFor(header.labels)));
         i=header.row;
