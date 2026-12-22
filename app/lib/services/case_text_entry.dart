@@ -252,8 +252,7 @@ class CaseTextEntry {
       if (preview.blocked) continue;
       // Only an exact, independently saved person name can confirm a
       // generic role heading. Conflicting/multiple matching names never teach.
-      for (final line in source.split(RegExp(r'[
-]+'))) {
+      for (final line in source.split(RegExp(r'[\r\n]+'))) {
         final pair = CaseParserLearning.explicit(line,learned);
         if (pair == null) continue;
         final role = CaseParserLearning.genericPersonRole(pair.label);
