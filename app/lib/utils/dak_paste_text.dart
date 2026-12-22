@@ -385,6 +385,8 @@ class DakPasteText {
         result.add(
           DakPasteLetter(piece, original.join('\n').trim(), parseLines, [
             if (pendingWarning) _skipWarning,
+            if (pieces.length == 1 && unresolved.isNotEmpty)
+              'स्वतः नहीं भरे गए ${unresolved.length} अंश: ${unresolved.take(8).map((line) => line.length > 150 ? line.substring(0,150) : line).join(' | ')}',
             ...recordWarnings,
           ]),
         );

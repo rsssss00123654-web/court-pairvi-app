@@ -1,5 +1,7 @@
 import 'package:court_pairvi_register/models/dak_record.dart';
 import 'package:court_pairvi_register/services/case_text_entry.dart';
+import 'package:court_pairvi_register/services/case_parser_learning.dart';
+import 'package:court_pairvi_register/utils/secure_settings.dart';
 import 'package:court_pairvi_register/services/dak_intake_service.dart';
 import 'package:court_pairvi_register/utils/dak_learning.dart';
 import 'package:court_pairvi_register/utils/parser_person_match.dart';
@@ -11,7 +13,34 @@ String notice(int n, {int? code}) =>
     'न्यायालय का नाम: CJM-18\nवाद संख्या: Criminal Misc. No. ${code ?? 10000+n}(528)/2026\n'
     'वाद शीर्षक: नमूना वादी बनाम राज्य\nअग्रिम तिथि: 23/12/2026';
 
+class _MemoryStore implements SecureValueStore {
+  final values = <String,String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key,String value) async { values[key] = value; }
+}
+
 void main() {
+  test('IMP case learns only confirmed generic role labels, not names', () async {
+    final store = _MemoryStore();
+    await CaseTextEntry.learnReviewed(['गवाह का पूर्ण नाम: नमूना कुमार'], {},
+      savedPeople: {'witness':['नमूना कुमार']}, store:store);
+    final learned = await CaseParserLearning.readPaste(store:store);
+    expect(learned['गवाह का पूर्ण नाम'], 'witness');
+    expect(store.values.values.join(' '), isNot(contains('नमूना कुमार')));
+    final result = CaseTextEntry.parse('गवाह का पूर्ण नाम: दूसरा कुमार', learned:learned);
+    expect(result.proposal.people.single.name.value, 'दूसरा कुमार');
+    expect(await CaseParserLearning.teachReviewedRole('निजी नाम', 'नमूना कुमार',
+      ['नमूना कुमार'], store:store), isFalse);
+    expect(await CaseParserLearning.teachReviewedRole('अभियुक्त का पूरा नाम', 'नमूना कुमार',
+      ['नमूना कुमार','नमूना कुमार'], store:store), isFalse);
+  });
+  test('IMP independently detailed same-name witnesses stay separate', () {
+    final result = CaseTextEntry.parse('साक्षी का नाम: नमूना कुमार\nपिता का नाम: प्रथम लाल\nपता: ग्राम प्रथम\n'
+        'साक्षी का नाम: नमूना कुमार\nपिता का नाम: द्वितीय लाल\nपता: ग्राम द्वितीय');
+    expect(result.proposal.people, hasLength(2));
+  });
   for (final count in [1,5,10,20,50,100]) {
     test('IMP numbered Dak batch $count preserves every record and date', () {
       final parsed = DakIntakeService.fromText(

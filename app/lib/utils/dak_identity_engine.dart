@@ -363,12 +363,18 @@ abstract final class _DakIdentityEngine {
       final explicitOrdinals = rows.map((row) => ordinals[row]).toList();
       final independentlyNumbered = explicitOrdinals.every((n) => n != null) &&
           explicitOrdinals.toSet().length == rows.length;
+      // Identical bare names are ambiguous unless independently numbered.
+      // In typed text, independently complete and distinct identities are
+      // sufficient evidence even if their names happen to be identical.
+      final distinctComplete = typed && rows.map((row) => row.value).toSet().length == rows.length &&
+          rows.every((row) => DakPersonIdentity.hasRelative(row.value) &&
+              DakPersonIdentity.hasAddress(row.value));
       final separateVehicleRoles = entry.key == 'applicant_name' &&
           rows.length == 2 &&
           rows.where((row) => row.value.startsWith('जमानतदार: ')).length == 1;
       if (!declaredRoles.containsKey(entry.key) || rows.length > DakPersonIdentity.maxPeople ||
           rows.any((row) => row.value.contains('\n')) ||
-          names.contains('') || (!independentlyNumbered && names.length != rows.length) ||
+          names.contains('') || (!independentlyNumbered && !distinctComplete && names.length != rows.length) ||
           (!independentlyNumbered && !separatelyScoped && !separateVehicleRoles)) {
         result.removeWhere((fact) => category.personLegacyOwner(fact.key, subject) == entry.key);
         result.addAll(rows); // preserve the normal scalar-conflict behavior

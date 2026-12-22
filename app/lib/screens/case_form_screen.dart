@@ -2330,6 +2330,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         await CaseParserLearning.remember(_caseLearningSources, savedLearningFields,
             store: widget.readAccess?.learningStore).timeout(const Duration(seconds:3));
         await CaseTextEntry.learnReviewed(_typedLearningSources, savedLearningFields,
+            savedPeople: {
+              'witness': validWitnesses.map((w) => LegalAliasParser.withoutPno(_personName(w.nameCtrl.text))).toList(),
+              'accused': validAccused.map((a) => LegalAliasParser.withoutPno(_personName(a.nameCtrl.text))).toList(),
+            },
             store: widget.readAccess?.learningStore).timeout(const Duration(seconds:3));
       } catch (_) { /* Best effort, never roll back saved data. */ }
       if (!mounted) return;

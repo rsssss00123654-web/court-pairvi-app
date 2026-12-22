@@ -240,15 +240,30 @@ class CaseTextEntry {
   /// The source is re-parsed with the same person/conflict boundaries; no
   /// sample value or original source is persisted in learning storage.
   static Future<void> learnReviewed(
-    Iterable<String> sources, Map<String,String> saved, {SecureValueStore? store}
+    Iterable<String> sources, Map<String,String> saved, {SecureValueStore? store,
+      Map<String,List<String>> savedPeople = const {}}
   ) async {
     final learned = await CaseParserLearning.readPaste(store:store);
     final candidates = <String, ({String label, String value, String key})>{};
     final conflicts = <String>{};
+    final taughtRoles = <String>{};
     for (final source in sources.take(20)) {
       if (source.length > maxChars) continue;
       final preview = parse(source, learned: learned);
       if (preview.blocked) continue;
+      // Only an exact, independently saved person name can confirm a
+      // generic role heading. Conflicting/multiple matching names never teach.
+      for (final line in source.split(RegExp(r'[
+]+'))) {
+        final pair = CaseParserLearning.explicit(line,learned);
+        if (pair == null) continue;
+        final role = CaseParserLearning.genericPersonRole(pair.label);
+        if (role == null || !_validName(pair.value) || _uncertain(pair.value)) continue;
+        final label = SmartParserCore.label(pair.label);
+        if (learned[label] != null || taughtRoles.contains(label) || taughtRoles.length >= 12) continue;
+        if (await CaseParserLearning.teachReviewedRole(pair.label, pair.value,
+            savedPeople[role] ?? const [], store:store)) taughtRoles.add(label);
+      }
       for (final item in preview.teachable) {
         final key = CaseParserLearning.semanticTarget(item.label);
         if (key == null || !CaseParserLearning.validPasteTarget(item.label,item.value,key)) continue;
@@ -832,13 +847,19 @@ class CaseTextEntry {
         // A colon can delimit a genuinely new, longer heading even when
         // the heading starts with a shorter, known field name.
         if (pair != null && !_missing(pair.value) && _knownKey(pair.label) == null &&
-            CaseParserLearning.safePasteLabel(pair.label,pair.value)) {
+            (CaseParserLearning.safePasteLabel(pair.label,pair.value) ||
+             CaseParserLearning.genericPersonRole(pair.label) != null)) {
           final learnedKey = fieldKey(pair.label);
           if (learnedKey != null) {
             consume(learnedKey,pair.value.replaceFirst(_conditionalEnd,''),part);
           } else {
             unfilledLines.add(part);
-            if (!personScope && !unsupportedPerson) offerLabel(pair.label,pair.value);
+            if (CaseParserLearning.genericPersonRole(pair.label) != null) {
+              newCaseScope();
+              warnings.add('नई व्यक्ति-भूमिका का लेबल मिला; नाम और विवरण स्वयं जाँचें।');
+            } else if (!personScope && !unsupportedPerson) {
+              offerLabel(pair.label,pair.value);
+            }
           }
           continue;
         }
@@ -970,9 +991,21 @@ class CaseTextEntry {
     for (final p in people) {
       final ordinal = p.details['witness_number']?.value;
       final pno = p.details['pno']?.value;
-      final key = p.kind + '|' + _compact(p.name) +
+      var key = p.kind + '|' + _compact(p.name) +
           (ordinal != null ? '|number:$ordinal' : pno != null ? '|pno:$pno' : '');
-      final old = merged[key];
+      var old = merged[key];
+      if (old != null && ordinal == null && pno == null) {
+        final a = {for (final e in old.details.entries) e.key:e.value.value};
+        final b = {for (final e in p.details.entries) e.key:e.value.value};
+        if (ParserPersonMatch.contradicts(a,b,const ['relative_name']) &&
+            ParserPersonMatch.contradicts(a,b,const ['residence','person_police_station','person_district'])) {
+          key += '|complete:' + ParserPersonMatch.key(b['relative_name'] ?? '') +
+              '|' + ParserPersonMatch.key(b['residence'] ?? '') +
+              '|' + ParserPersonMatch.key(b['person_police_station'] ?? '') +
+              '|' + ParserPersonMatch.key(b['person_district'] ?? '');
+          old = merged[key];
+        }
+      }
       if (old == null) {
         merged[key] = p;
       } else {
