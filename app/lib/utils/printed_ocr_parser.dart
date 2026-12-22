@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'legal_alias_parser.dart';
 import 'smart_parser_core.dart';
+import 'universal_parser_labels.dart';
 
 part 'ncrb_ocr_parser.dart';
 
@@ -801,7 +802,7 @@ class PrintedOcrParser {
       'court': r'न्यायालय|court(?:\s*name)?',
       'next_date': r'अगली\s*पेशी\s*की\s*तारीख|अग्रिम\s*(?:तिथि|तारीख)|अगली\s*(?:तिथि|तारीख)|(?:तारीख|दिनांक)\s*पेशी|पेशी\s*(?:तिथि|तारीख|दिनांक)|next\s*(?:hearing\s*)?date',
       'officer': r'अभियोजन\s*अधिकारी(?:\s*/\s*पैरोकार)?|पैरोकार|prosecution\s*officer',
-      'chargesheet_date': r'आरोप\s*पत्र\s*(?:दिनांक|तिथि|भेजने\s*की\s*तारीख)|charge\s*sheet\s*date',
+      'chargesheet_date': UniversalParserLabels.dispatchDatePattern,
       'cognizance_date': r'संज्ञान\s*(?:दिनांक|तिथि|की\s*तारीख)|cognizance\s*date',
       'charge_date':
           r'आरोप\s*(?:गठन\s*(?:दिनांक|तिथि)|तय\s*होने\s*की\s*तारीख)|charge\s*fram(?:e|ing)\s*date',

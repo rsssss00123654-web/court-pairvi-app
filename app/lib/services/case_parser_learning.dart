@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:convert';
 
 import '../utils/secure_settings.dart';
@@ -12,7 +13,7 @@ import 'pairvi_ai.dart';
 /// names, source documents or case identities. A saved record is the teacher.
 class CaseParserLearning {
   static const storageKey = 'case_learned_labels_v1';
-  static const maxRules = 128;
+  static const maxRules = 256;
   static const pasteStorageKey = 'case_explicit_paste_labels_v1';
   // Identity of people, contacts, prose, and dispatch/cognizance dates are
   // deliberately not teachable by an arbitrary heading.
@@ -87,7 +88,7 @@ class CaseParserLearning {
   }
 
   static Map<String,String> _pasteRules(String? raw) {
-    if (raw == null || raw.length > 16000) return {};
+    if (raw == null || raw.length > 64000) return {};
     try {
       final entries = jsonDecode(raw);
       if (entries is! Map) return {};
@@ -148,11 +149,12 @@ class CaseParserLearning {
 
   static String? pasteField(String raw, Map<String,String> learned) {
     final wanted = FlexiblePasteText.labelKey(raw);
-    for (final e in learned.entries) {
+    final exact = labels[SmartParserCore.label(raw)];
+    if (exact != null && exact != 'chargesheet_date') return exact;
+    final matches = {for (final e in learned.entries)
       if (pasteFields.containsKey(e.value) && FlexiblePasteText.labelKey(e.key) == wanted &&
-          safePasteLabel(e.key,'0')) return e.value;
-    }
-    return field(raw,learned);
+          safePasteLabel(e.key,'0')) e.value};
+    return matches.length > 1 ? null : matches.singleOrNull ?? field(raw,learned);
   }
   static const labels = <String,String>{
     ...UniversalParserLabels.commonFields,
@@ -162,8 +164,8 @@ class CaseParserLearning {
     'धाराएँ':'sections', 'sections':'sections',
     'तारीख पेशी':'next_date', 'अग्रिम तिथि':'next_date', 'नियत तिथि':'next_date',
     'अगली पेशी':'next_date', 'next hearing date':'next_date',
-    'आरोप पत्र दिनांक':'chargesheet_date', 'आरोपपत्र दिनांक':'chargesheet_date',
-    'charge sheet date':'chargesheet_date',
+    'आरोप पत्र प्रेषित दिनांक':'chargesheet_date', 'आरोपपत्र प्रेषित दिनांक':'chargesheet_date',
+    'charge sheet dispatch date':'chargesheet_date',
     'न्यायालय संज्ञान दिनांक':'cognizance_date', 'संज्ञान दिनांक':'cognizance_date',
     'cognizance date':'cognizance_date', 'आरोप गठन दिनांक':'charge_date',
     'charge frame date':'charge_date',
@@ -173,8 +175,10 @@ class CaseParserLearning {
   // Explicit, bounded labels only. Never infer a key from a value.
   static String? field(String raw, [Map<String,String> learned = const {}]) {
     final label = SmartParserCore.label(raw);
+    if (UniversalParserLabels.isDispatchDateLabel(label)) return 'chargesheet_date';
     if (!RegExp(r'^[a-z\u0900-\u0963\u0970-\u097f ]{5,48}$').hasMatch(label)) return null;
     final key = SmartParserCore.uniqueLabel(label, labels);
+    if (key == 'chargesheet_date') return null;
     if (key == null) return null;
     return learned[label] == key ? learned[label] : key;
   }
@@ -214,7 +218,7 @@ class CaseParserLearning {
   }
 
   static Map<String,String> decode(String? raw) {
-    if (raw == null || raw.length > 16000) return {};
+    if (raw == null || raw.length > 64000) return {};
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return {};
@@ -306,7 +310,7 @@ class CaseParserLearning {
         current.addAll(additions);
         while (current.length > maxRules) { current.remove(current.keys.first); }
         await target.write(storageKey,jsonEncode(current)).timeout(const Duration(seconds:1));
-      } catch (_) { /* A storage failure must not affect a saved case. */ }
+      } catch (_) { developer.log('CASE_LEARNING_WRITE_FAILED', name: 'pairvi.parser'); }
     });
   }
 

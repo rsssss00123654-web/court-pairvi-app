@@ -152,7 +152,7 @@ class CaseSpreadsheetImport {
     ],
     'chargesheet_date': [
       'आरोपपत्र प्रेषित दिनांक',
-      'आरोप पत्र प्रेषित का दिनांक', 'chargesheet date', 'charge sheet date', 'आरोपपत्र दिनांक',
+      'आरोप पत्र प्रेषित का दिनांक', 'charge sheet dispatch date', 'date of charge sheet dispatch',
     ],
     'remaining_witnesses': ['परीक्षण हेतु शेष गवाहों की सं0', 'शेष गवाह', 'अपरीक्षित गवाह', 'अपरीक्षित साक्षी', 'परीक्षण शेष साक्षी की संख्या', 'परिक्षण शेष साक्षियो कि संख्या'],
     'total_witness_source': ['कुल गवाह', 'कुल गवाहों की संख्या', 'कुल साक्षी की संख्या', 'कुल साक्षियो कि संख्या'],
@@ -254,6 +254,7 @@ class CaseSpreadsheetImport {
   };
 
   static String? detectColumn(String label) {
+    if (UniversalParserLabels.isDispatchDateLabel(label)) return 'chargesheet_date';
     final exact = _keys[_header(label)];
     if (exact != null) return exact;
     // Shared exact aliases are safe for explicitly identified roles, but
@@ -638,12 +639,7 @@ class CaseSpreadsheetImport {
         } else if (cnr.isNotEmpty) {
           data['cnr_no'] = CnrCaseImport.normalizeCnr(cnr)!;
         }
-        final policeReport = get('police_report_source');
-        if (_blank(get('chargesheet_date')) &&
-            RegExp(r'(?:\bCS\b|आरोप\s*पत्र)', caseSensitive: false).hasMatch(policeReport)) {
-          final dates = RegExp(r'\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})(?!\d)').allMatches(policeReport).toList();
-          if (dates.length == 1) data['chargesheet_date'] = dates.single[0]!;
-        }
+        // Police report/signature dates are not court dispatch dates.
         if (!_blank(get('case_stage'))) {
           final rawStage = get('case_stage');
           final stage = rawStage.toLowerCase().replaceAll(' ', '');

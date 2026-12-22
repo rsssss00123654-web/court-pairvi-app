@@ -78,10 +78,6 @@ class _NcrbParser {
     r'^IN\s+THE\s+COURT\s+OF\s*[:：\-–]\s*(.+)$',
     caseSensitive: false,
   );
-  static final _date = RegExp(
-    r'^Date\s*(?:\([^)]*\))?\s*[:：\-–]\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})',
-    caseSensitive: false,
-  );
   static final _cnr = RegExp(
     r'^(?:CNR\s*[:：\-–]?\s*)?([A-Z]{4}\s*(?:\d\s*){12})$',
     caseSensitive: false,
@@ -358,7 +354,6 @@ class _NcrbParser {
     final offenceRaw = <String>[];
     var offenceStart = 0;
     var offenceTable = false;
-    var chargeDateContext = false;
     var unresolved = 0;
     final personTableLines = <int>{};
     var headingLines = <int>{};
@@ -545,27 +540,7 @@ class _NcrbParser {
           district != null ||
           court != null)
         continue;
-      if (columns == null &&
-          kind == 'charge_sheet' &&
-          RegExp(
-            r'final\s+report\s*/\s*charge\s*sheet\s*no|charge\s*sheet\s*no',
-            caseSensitive: false,
-          ).hasMatch(line)) {
-        chargeDateContext = true;
-        continue;
-      }
-      if (chargeDateContext) {
-        final d = _date.firstMatch(line);
-        if (d != null) {
-          final parsed = PrintedOcrParser.date(
-            d.group(1)!.replaceAll('.', '/'),
-          );
-          if (parsed != null) add('chargesheet_date', parsed, raw, i + 1);
-          chargeDateContext = false;
-          continue;
-        }
-        chargeDateContext = false;
-      }
+      // A charge-sheet number/signature date is not proof of court dispatch.
       if (RegExp(r'(?:acts|अधिनियम)', caseSensitive: false).hasMatch(line) &&
           RegExp(r'(?:sections|धारा)', caseSensitive: false).hasMatch(line)) {
         offenceTable = true;

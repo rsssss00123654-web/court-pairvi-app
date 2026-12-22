@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'tink_file_channel.dart';
 
 /// Vetted native Google Tink Streaming AEAD bridge used only for portable
 /// backup payload streams. The per-backup keyset is never persisted: it is
@@ -42,12 +43,9 @@ class MethodChannelBackupStreamingCrypto implements BackupStreamingCrypto {
     required String keyset,
     required String associatedData,
   }) async {
-    await _channel.invokeMethod<void>('encryptFile', {
-      'sourcePath': sourcePath,
-      'destinationPath': destinationPath,
-      'keyset': keyset,
-      'associatedData': associatedData,
-    });
+    await TinkFileChannel.crypt(_channel, encrypt: true,
+      sourcePath: sourcePath, destinationPath: destinationPath,
+      keyset: keyset, associatedData: associatedData);
   }
 
   @override
@@ -57,11 +55,8 @@ class MethodChannelBackupStreamingCrypto implements BackupStreamingCrypto {
     required String keyset,
     required String associatedData,
   }) async {
-    await _channel.invokeMethod<void>('decryptFile', {
-      'sourcePath': sourcePath,
-      'destinationPath': destinationPath,
-      'keyset': keyset,
-      'associatedData': associatedData,
-    });
+    await TinkFileChannel.crypt(_channel, encrypt: false,
+      sourcePath: sourcePath, destinationPath: destinationPath,
+      keyset: keyset, associatedData: associatedData);
   }
 }

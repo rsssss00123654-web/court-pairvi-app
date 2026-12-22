@@ -1,10 +1,9 @@
+import 'smart_parser_core.dart';
+
 /// Search normalization only; never used to merge records.
 class DakSearch {
   static String normalize(String text) {
-    var value = text.trim().toLowerCase();
-    for (var i = 0; i < 10; i++) {
-      value = value.replaceAll('०१२३४५६७८९'[i], '$i');
-    }
+    final value = SmartParserCore.digits(text.trim().toLowerCase());
     return value.replaceAll(RegExp(r'[\s\u200b\u200c\u200d]+'), '');
   }
 

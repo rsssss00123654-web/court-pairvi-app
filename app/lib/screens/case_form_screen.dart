@@ -2013,19 +2013,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
 
   Future<void> _openSavedAttachment(AttachmentItem attachment) async {
     try {
-      var openPath = attachment.filePath;
-      if (attachment.storageKind == 'vault') {
-        final preview = await AttachmentVaultService.instance.createPreview(
-          vaultPath: attachment.filePath,
-          originalFileName: attachment.fileName,
-        );
-        // External viewers may continue reading after OpenFilex returns. Keep
-        // the private preview until the next startup cleanup instead.
-        openPath = preview.file.path;
-      } else if (!await File(openPath).exists()) {
-        throw Exception('यह फ़ाइल फ़ोन में उपलब्ध नहीं है');
-      }
-      final result = await OpenFilex.open(openPath);
+      final result = await AttachmentVaultService.instance.openAttachment(attachment);
       if (!mounted) return;
       if (result.type != ResultType.done) {
         ScaffoldMessenger.of(context).showSnackBar(

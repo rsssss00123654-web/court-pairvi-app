@@ -43,8 +43,8 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
     catch (_) { if (mounted) dakMessage(context, 'नियम सुरक्षित नहीं हो सके।'); }
     finally { if (mounted) setState(() => _busy = false); }
   }
-  Future<void> _replace(DakLearning next) async {
-    await next.save();
+  Future<void> _replace(DakLearning Function(DakLearning) transform) async {
+    final next = await DakLearning.mutate(transform);
     if (mounted) setState(() => _rules = next);
   }
   Future<void> _add() => _run(() async {
@@ -54,11 +54,11 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
     if (DakOcrParser.isBuiltInLabel(label)) {
       throw const FormatException('यह लेबल पहले से पहचान में है; उसका नियम नहीं बदला जाएगा।');
     }
-    final next = _rules.add(_category, label, field);
+    _rules.add(_category, label, field);
     if (!await confirmDakAction(context, title: 'इस लेबल का अर्थ याद रखें?',
       message: '${_category.label} में “${label.trim()}” का अर्थ ${DakRecord.fieldLabels[field]} रहेगा। व्यक्तिगत नाम, पता या वास्तविक संख्या सुरक्षित न करें।',
       action: 'याद रखें')) return;
-    await _replace(next);
+    await _replace((latest) => latest.add(_category, label, field));
     if (mounted) _label.clear();
   });
   Future<void> _addHeading() => _run(() async {
@@ -72,8 +72,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
       message: 'इस छपे हुए शीर्षक की सटीक पहचान चुनी श्रेणी में होगी। अन्य श्रेणी से विरोध होने पर ऐप समीक्षा मांगेगा।',
       action: 'याद रखें')) return;
     // Reload to avoid overwriting changes from a different learning screen.
-    final latest = await DakLearning.load(requireAvailable: true);
-    await _replace(latest.addHeading(heading, _category));
+    await _replace((latest) => latest.addHeading(heading, _category));
     if (mounted) _heading.clear();
   });
 
@@ -107,14 +106,14 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
         for (final entry in _rules.forTypedCategory(_category).entries)
           ListTile(title: Text(entry.key), subtitle: Text(DakRecord.fieldLabels[entry.value]!),
             trailing: IconButton(tooltip: 'नियम हटाएँ', icon: const Icon(Icons.delete_outline),
-              onPressed: _busy ? null : () => _run(() => _replace(_rules.remove(_category, entry.key))))),
+              onPressed: _busy ? null : () => _run(() => _replace((latest) => latest.remove(_category, entry.key))))),
         if (_rules.courtsFor(_category).isNotEmpty) ...[
           const Divider(),
           const Text('सीखे न्यायालय नाम'),
           for (final entry in _rules.courtsFor(_category).entries)
             ListTile(title: Text(entry.key), subtitle: Text(entry.value),
               trailing: IconButton(tooltip: 'न्यायालय नियम हटाएँ', icon: const Icon(Icons.delete_outline),
-                onPressed: _busy ? null : () => _run(() => _replace(_rules.removeCourt(_category, entry.key))))),
+                onPressed: _busy ? null : () => _run(() => _replace((latest) => latest.removeCourt(_category, entry.key))))),
         ],
         const Divider(),
         const Text('दस्तावेज़ शीर्षक की पहचान'),
@@ -126,8 +125,7 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
           ListTile(title: Text(entry.key), subtitle: Text(_category.label),
             trailing: IconButton(tooltip: 'शीर्षक नियम हटाएँ', icon: const Icon(Icons.delete_outline),
               onPressed: _busy ? null : () => _run(() async {
-                final latest = await DakLearning.load(requireAvailable: true);
-                await _replace(latest.removeHeading(entry.key));
+                await _replace((latest) => latest.removeHeading(entry.key));
               }))),
         Wrap(spacing: 8, children: [
           OutlinedButton(onPressed: _busy ? null : () => _run(() async {
@@ -140,12 +138,12 @@ class _DakLearningScreenState extends State<DakLearningScreen> {
             if (previous == null) { dakMessage(context, 'कोई स्थानीय प्रति नहीं है।'); return; }
             if (await confirmDakAction(context, title: 'सीखे नियम वापस लाएँ?',
               message: 'मौजूदा सीखे लेबल स्थानीय प्रति से बदलेंगे; डाक रिकॉर्ड नहीं बदलेंगे।',
-              action: 'वापस लाएँ')) await _replace(previous);
+              action: 'वापस लाएँ')) await _replace((_) => previous);
           }), child: const Text('प्रति से वापस लाएँ')),
           TextButton(onPressed: _busy ? null : () => _run(() async {
             if (await confirmDakAction(context, title: 'सभी सीखे लेबल हटाएँ?',
               message: 'मूल OCR नियम और डाक रिकॉर्ड सुरक्षित रहेंगे।', action: 'रीसेट'))
-              await _replace(DakLearning.empty);
+              await _replace((_) => DakLearning.empty);
           }), child: const Text('सीखे नियम रीसेट करें')),
         ]),
       ]),

@@ -551,6 +551,7 @@ class CaseTextEntry {
     }
 
     String? fieldKey(String label) {
+      if (UniversalParserLabels.isDispatchDateLabel(label)) return 'chargesheet_date';
       final known = _knownKey(label);
       if (known != null) return known;
       final learnedKey = CaseParserLearning.pasteField(label,learned);

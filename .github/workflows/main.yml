@@ -8,7 +8,7 @@ on:
         required: false
         type: string
   push:
-    branches: [main, master, 'feat/unified-smart-parser-v3']
+    branches: [main, master, 'feat/unified-smart-parser-v3', 'feat/advanced-universal-parser-v4']
   pull_request:
     branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery', 'feat/dak-register']
 
@@ -479,6 +479,7 @@ jobs:
           set -euo pipefail
           cd app
           flutter pub get
+          python3 ../.github/scripts/check_source_hygiene.py
           flutter analyze --no-fatal-infos
           flutter test
           flutter build apk --release --split-per-abi

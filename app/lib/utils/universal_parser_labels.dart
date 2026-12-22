@@ -14,6 +14,14 @@ abstract final class UniversalParserLabels {
         tokens.any(dateWords.contains) && tokens.any(hearing.contains);
   }
 
+  // Dispatch/transmission wording is distinct from preparation or signature.
+  static const dispatchDatePattern =
+      r'(?:(?:न्यायालय\s+में\s+)?आरोप\s*[- ]?पत्र\s*(?:प्रेषित(?:\s+करने)?|प्रेषण|भेजने)\s*(?:(?:का|की)\s*)?(?:दिनांक|तिथि|तारीख)|(?:date\s+of\s+)?charge\s*sheet\s+dispatch(?:\s+date)?)';
+
+  static bool isDispatchDateLabel(String raw) => RegExp(
+    '^$dispatchDatePattern' + r'$', caseSensitive: false,
+  ).hasMatch(raw.trim());
+
   static const commonFields = <String, String>{
     'fir number': 'crime_no',
     'fir reference number': 'crime_no',

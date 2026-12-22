@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../utils/dak_person_identity.dart';
+import '../utils/smart_parser_core.dart';
 
 /// Stable IDs are persisted; Hindi labels may change independently.
 enum DakCategory {
@@ -362,7 +363,7 @@ class DakRecord {
     bool starts(String pattern) => RegExp(
       '^(?:$pattern)(?=\$|[\\s:：–—₹-])', caseSensitive: false,
     ).hasMatch(heading);
-    if (starts(r'NBW(?:\s+वारंट)?|N\s*\.\s*B\s*\.\s*W\.?|गैर\s*जमानती\s*(?:वारंट|अधिपत्र)|non[- ]bailable\s+warrant')) return nbwType;
+    if (starts(r'NBW(?:\s+वारंट)?|N\s*\.\s*B\s*\.\s*W\.?|गैर[\s–-]*जमानती\s*(?:वारंट|अधिपत्र)|non[- ]bailable\s+warrant')) return nbwType;
     if (starts(_bwHeadingPattern)) return bwType;
     if (starts(r'गिरफ्तारी\s*(?:का\s*)?(?:वारंट|अधिपत्र)|arrest\s+warrant')) return arrestType;
     if (starts(r'अभियुक्त\s*(?:का\s*)?(?:सम्मन|समन)|(?:सम्मन|समन)\s*अभियुक्त|accused\s+summons')) return accusedSummonsType;
@@ -377,12 +378,10 @@ class DakRecord {
   static String? letterSubjectValue(String text) {
     final type = letterSubjectType(text);
     if (type != bwType) return type;
-    final heading = text.trim()
+    final heading = SmartParserCore.digits(text.trim()
         .replaceFirst(RegExp(r'^[0-9०-९]+[.)]\s*'), '')
         .replaceFirst(RegExp(r'^(?:पत्र का प्रकार|विषय|subject)\s*[:：]\s*',
-            caseSensitive: false), '')
-        .replaceAllMapped(RegExp(r'[०-९]'),
-            (m) => (m[0]!.codeUnitAt(0) - 0x0966).toString());
+            caseSensitive: false), ''));
     final match = RegExp(
       '^(?:$_bwHeadingPattern)' +
       r'[ \t]*(?:[-–—:：][ \t]*)?(?:₹|रु\.?|Rs\.?)?[ \t]*'
@@ -393,6 +392,21 @@ class DakRecord {
     ).firstMatch(heading);
     final amount = int.tryParse(match?.group(1)?.replaceAll(',', '') ?? '');
     return amount != null && amount > 0 ? 'BW-$amount' : bwType;
+  }
+
+  /// Explicit separate amount labels only; never a case number or date.
+  static Map<String, String> bwLabelledAmounts(String text) {
+    final amounts = <String, String>{};
+    for (final raw in text.split(RegExp(r'[\r\n]+'))) {
+      final line = SmartParserCore.digits(raw.trim());
+      final match = RegExp(
+        r'^(?:जमानत(?:ी)?\s*(?:की\s*)?(?:राशि|धनराशि|रकम)|(?:बॉण्ड|बांड)\s*राशि|(?:bail|bond)\s+amount)\s*[:：–-]?\s*(?:₹|रु\.?|Rs\.?)?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\s*(?:/-|रुपये|रुपए|रु\.?))?\s*[।.]?$',
+        caseSensitive: false,
+      ).firstMatch(line);
+      final amount = int.tryParse(match?.group(1)?.replaceAll(',', '') ?? '');
+      if (amount != null && amount > 0) amounts['BW-$amount'] = raw.trim();
+    }
+    return amounts;
   }
 
   static String? warrantGroup(String text) => switch (letterSubjectType(text)) {

@@ -1307,6 +1307,17 @@ class DakOcrParser {
           headings[DakRecord.letterSubjectValue(item.value)!] = item.evidence;
         }
       }
+      if (headings.isNotEmpty &&
+          headings.keys.every((key) => DakRecord.letterSubjectType(key) == DakRecord.bwType)) {
+        final amounts = DakRecord.bwLabelledAmounts(text);
+        final bareEvidence = headings[DakRecord.bwType];
+        if (amounts.isNotEmpty || headings.keys.any((key) => key != DakRecord.bwType)) {
+          headings.remove(DakRecord.bwType);
+          for (final entry in amounts.entries) {
+            headings[entry.key] = [if (bareEvidence != null) bareEvidence, entry.value].join('\n');
+          }
+        }
+      }
       if (headings.length == 1) {
         values['subject'] = headings;
         allowed.addAll(chosen!.fieldsForSubject(headings.keys.single));
@@ -1338,6 +1349,9 @@ class DakOcrParser {
           (chosen == DakCategory.vehicleRelease || chosen == DakCategory.other)
           ? DakRecord.letterSubjectValue(item.value) ?? _normalize(key, item.value)
           : _normalize(key, item.value);
+      // A bare BW label is not contrary evidence to an explicitly sourced amount.
+      if (key == 'subject' && parsedValue == DakRecord.bwType &&
+          (values['subject']?.keys.singleOrNull?.startsWith('BW-') ?? false)) continue;
       final value = parsedValue != null && key == 'court_name' && chosen != null
         ? learning.courtValue(chosen, parsedValue) : parsedValue;
       if (value == null ||

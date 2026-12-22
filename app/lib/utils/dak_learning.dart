@@ -13,6 +13,9 @@ class DakLearning {
   final Map<String, String> headingRules;
   final Map<String, Map<String, String>> typedRules;
   static const empty = DakLearning({});
+  static const maxRules = 256;
+  static const maxEncodedLength = 64000;
+  static final _writes = Expando<Future<void>>();
   static const storageKey = 'dak_learned_labels_v1';
   static const backupKey = 'dak_learned_labels_backup_v1';
   static const _courtKey = '_confirmed_court_aliases';
@@ -74,7 +77,7 @@ class DakLearning {
       {...?typedRules[category.name], ...forCategory(category)};
 
   static DakLearning decode(String? raw) {
-    if (raw == null || raw.length > 16000) return empty;
+    if (raw == null || raw.length > maxEncodedLength) return empty;
     try {
       final data = jsonDecode(raw);
       if (data is! Map) return empty;
@@ -89,7 +92,7 @@ class DakLearning {
           final field = entry.value;
           if (key is String && field is String && validRule(key, field) &&
               allowedFields.contains(field) && category.storageFieldKeys.contains(field) &&
-              count < 80) {
+              count < maxRules) {
             aliases[labelKey(key)] = field;
             count++;
           }
@@ -140,7 +143,7 @@ class DakLearning {
             if (label is String && field is String && validRule(label, field) &&
                 allowedFields.contains(field) && category.storageFieldKeys.contains(field) &&
                 !((result[category.name] ?? const <String, String>{}).containsKey(labelKey(label))) &&
-                count < 80) {
+                count < maxRules) {
               scoped[labelKey(label)] = field;
               count++;
             }
@@ -271,10 +274,12 @@ class DakLearning {
     };
     next.putIfAbsent(category.name, () => {})[key] = field;
     if (next.values.fold<int>(0, (n, m) => n + m.length) +
-        typedRules.values.fold<int>(0, (n, m) => n + m.length) > 80) {
-      throw const FormatException('अधिकतम 80 सीखने के नियम रख सकते हैं।');
+        typedRules.values.fold<int>(0, (n, m) => n + m.length) > maxRules) {
+      throw const FormatException('अधिकतम 256 सीखने के नियम रख सकते हैं।');
     }
-    return DakLearning.decode(jsonEncode({...next, _typedKey: typedRules, _courtKey:courtAliases, _headingKey: headingRules}));
+    final encoded = jsonEncode({...next, _typedKey: typedRules, _courtKey:courtAliases, _headingKey: headingRules});
+    if (encoded.length > maxEncodedLength) throw const FormatException('सीखने के नियमों की सीमा पूरी है।');
+    return DakLearning.decode(encoded);
   }
 
   DakLearning addTyped(DakCategory category, String label, String field) {
@@ -293,12 +298,12 @@ class DakLearning {
     };
     next.putIfAbsent(category.name, () => {})[key] = field;
     if (next.values.fold<int>(0, (n, m) => n + m.length) +
-        rules.values.fold<int>(0, (n, m) => n + m.length) > 80) {
-      throw const FormatException('अधिकतम 80 सीखने के नियम रख सकते हैं।');
+        rules.values.fold<int>(0, (n, m) => n + m.length) > maxRules) {
+      throw const FormatException('अधिकतम 256 सीखने के नियम रख सकते हैं।');
     }
     final encoded = jsonEncode({...rules, _typedKey: next,
       _courtKey: courtAliases, _headingKey: headingRules});
-    if (encoded.length > 16000) {
+    if (encoded.length > maxEncodedLength) {
       throw const FormatException('सीखने के नियमों की सीमा पूरी है।');
     }
     return DakLearning.decode(encoded);
@@ -329,6 +334,25 @@ class DakLearning {
       if (requireAvailable) rethrow;
       return empty;
     }
+  }
+
+  /// One serialized read-modify-write path for automatic and manual edits.
+  static Future<DakLearning> mutate(DakLearning Function(DakLearning) transform,
+      {SecureValueStore? store}) async {
+    final target = store ?? SecureSettings.valueStore;
+    late DakLearning result;
+    Future<void> work() async {
+      final current = await load(store: target, requireAvailable: true);
+      result = transform(current);
+      if (result.encode() != current.encode()) {
+        await result.save(store: target).timeout(const Duration(seconds: 2));
+      }
+    }
+    final prior = _writes[target];
+    final job = prior == null ? work() : prior.then<void>((_) => work(), onError: (Object _, StackTrace __) => work());
+    _writes[target] = job;
+    try { await job; return result; }
+    finally { if (identical(_writes[target], job)) _writes[target] = null; }
   }
 
   Future<void> save({SecureValueStore? store}) =>

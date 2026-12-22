@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import '../models/dak_record.dart';
 import 'dak_learning.dart';
 import 'dak_ocr_parser.dart';
@@ -11,7 +12,6 @@ import 'smart_parser_core.dart';
 /// It stores only bounded generic rules, never the source or extracted values.
 /// A correction is reusable only when it has unique explicit source evidence.
 class DakAutoLearning {
-  static final _pending = Expando<Future<void>>();
 
   static bool _safeLabel(String raw, String key, {bool typed = false}) {
     if (!DakLearning.validRule(raw, key)) return false;
@@ -178,21 +178,12 @@ class DakAutoLearning {
   /// record or prevents subsequent entry. No remote service is used.
   static Future<void> _update(DakLearning Function(DakLearning) transform,
       {SecureValueStore? store}) async {
-    final target = store ?? SecureSettings.valueStore;
-    Future<void> update() async {
-      try {
-        final latest = await DakLearning.load(store: target, requireAvailable: true);
-        final next = transform(latest);
-        if (next.encode() != latest.encode()) {
-          await next.save(store: target).timeout(const Duration(seconds: 2));
-        }
-      } catch (_) { /* optional storage failure must not block the register */ }
+    try {
+      await DakLearning.mutate(transform, store: store);
+    } catch (_) {
+      // Fixed diagnostic identifier only; never include a document or exception.
+      developer.log('DAK_LEARNING_WRITE_FAILED', name: 'pairvi.parser');
     }
-    final previous = _pending[target];
-    final job = previous == null ? update() : previous.then((_) => update());
-    _pending[target] = job;
-    try { await job; }
-    finally { if (identical(_pending[target], job)) _pending[target] = null; }
   }
 
   static Future<void> afterSave(DakRecord record, {String? source, SecureValueStore? store}) =>

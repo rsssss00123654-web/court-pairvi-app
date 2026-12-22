@@ -1590,6 +1590,15 @@ class DatabaseHelper {
     }
   }
 
+  static String _validateAttachmentName(String fileName) {
+    final cleanName = fileName.trim();
+    if (cleanName.isEmpty || cleanName.length > 255 ||
+        cleanName.contains('/') || cleanName.contains(r'\')) {
+      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
+    }
+    return cleanName;
+  }
+
   /// Write-ahead attachment staging: commit the intent before encrypted I/O.
   Future<AttachmentItem> stageVaultAttachment({
     required String sourcePath,
@@ -1597,11 +1606,7 @@ class DatabaseHelper {
     required String fileType,
     int? caseId,
   }) async {
-    final cleanName = fileName.trim();
-    if (cleanName.isEmpty || cleanName.length > 255 ||
-        cleanName.contains('/') || cleanName.contains(r'\')) {
-      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
-    }
+    final cleanName = _validateAttachmentName(fileName);
     if (fileType != 'image' && fileType != 'pdf') {
       throw ArgumentError('अटैचमेंट का प्रकार अमान्य है।');
     }
@@ -1658,11 +1663,7 @@ class DatabaseHelper {
     required String fileType,
   }) async {
     if (bytes.isEmpty) throw const FormatException('अटैचमेंट डेटा खाली है।');
-    final cleanName = fileName.trim();
-    if (cleanName.isEmpty || cleanName.length > 255 ||
-        cleanName.contains('/') || cleanName.contains(r'\')) {
-      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
-    }
+    final cleanName = _validateAttachmentName(fileName);
     if (fileType != 'image' && fileType != 'pdf') {
       throw ArgumentError('अटैचमेंट का प्रकार अमान्य है।');
     }
@@ -1733,11 +1734,7 @@ class DatabaseHelper {
     if (!_isValidVaultId(vaultId)) {
       throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
     }
-    final cleanName = fileName.trim();
-    if (cleanName.isEmpty || cleanName.length > 255 ||
-        cleanName.contains('/') || cleanName.contains(r'\')) {
-      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
-    }
+    final cleanName = _validateAttachmentName(fileName);
     final db = await database;
     await db.transaction((txn) async {
       final changed = await txn.update(
@@ -3210,16 +3207,7 @@ class DatabaseHelper {
     });
   }
 
-  Future<int> addPairviTask({
-    required String title,
-    required String priority,
-    required String dueDate,
-    String? reminderAtUtc,
-  }) async {
-    final cleanTitle = title.trim();
-    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
-      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
-    }
+  void _validateTaskSchedule(String priority, String dueDate, String? reminderAtUtc) {
     if (!const {'high', 'normal', 'low'}.contains(priority)) {
       throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
     }
@@ -3231,6 +3219,19 @@ class DatabaseHelper {
             !DateTime.parse(reminderAtUtc).isUtc)) {
       throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
     }
+  }
+
+  Future<int> addPairviTask({
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    _validateTaskSchedule(priority, dueDate, reminderAtUtc);
 
     final db = await database;
     final now = DateTime.now().toUtc().toIso8601String();
@@ -3266,17 +3267,7 @@ class DatabaseHelper {
     if (id <= 0 || cleanTitle.isEmpty || cleanTitle.length > 120) {
       throw ArgumentError('कार्य विवरण अमान्य है।');
     }
-    if (!const {'high', 'normal', 'low'}.contains(priority)) {
-      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
-    }
-    if (!_isValidYmd(dueDate)) {
-      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
-    }
-    if (reminderAtUtc != null &&
-        (DateTime.tryParse(reminderAtUtc) == null ||
-            !DateTime.parse(reminderAtUtc).isUtc)) {
-      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
-    }
+    _validateTaskSchedule(priority, dueDate, reminderAtUtc);
 
     final db = await database;
     return db.transaction((txn) async {

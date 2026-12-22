@@ -1,3 +1,4 @@
+import '../utils/universal_parser_labels.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -799,6 +800,7 @@ class PairviAiDecoder {
       // requires review. Reject values absent from the quote where exact
       // matching is meaningful; dates can have a normalized representation.
       if (key.endsWith('_date')) {
+        if (key == 'chargesheet_date' && !RegExp(UniversalParserLabels.dispatchDatePattern, caseSensitive: false).hasMatch(evidence)) return null;
         if (form == PairviAiForm.dak &&
             key == 'next_date' &&
             !DakOcrParser.hasHearingDateRole(evidence, expectedDate: normalized))
