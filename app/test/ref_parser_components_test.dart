@@ -58,7 +58,8 @@ void main() {
   test('case text, printed OCR and sheet headings use same number/date policy', () {
     const text = 'अपराध संख्या: ३५/२०२६\nनियत तिथि: १५/१२/२०२६';
     final typed = CaseTextEntry.parse(text);
-    expect(typed.proposal.value('crime_no'), '35/2026');
+    expect(typed.proposal.value('crime_no'), '35');
+    expect(typed.proposal.value('year'), '2026');
     expect(typed.proposal.value('next_date'), '2026-12-15');
     final printed = PrintedOcrParser.parse(text);
     expect(printed.candidates.where((v) => v.key == 'crime_no').map((v) => v.value), contains('35/2026'));
