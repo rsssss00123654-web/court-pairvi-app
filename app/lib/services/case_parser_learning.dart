@@ -40,6 +40,36 @@ class CaseParserLearning {
         r'\b(?:witness|name|accused|phone|mobile|address|pno|surety)\b',
         caseSensitive:false).hasMatch(label);
 
+  /// Automatic teaching requires a single semantic field, not just an
+  /// incidental matching number. A user may explicitly teach other generic
+  /// labels in the review dialog, subject to the existing validation.
+  static String? semanticTarget(String label) {
+    final text = SmartParserCore.label(label);
+    final targets = <String>{};
+    bool has(String pattern) => RegExp(pattern, caseSensitive: false).hasMatch(text);
+    if (has(r'थाना|पुलिस\s*स्टेशन|\bpolice station\b')) targets.add('thana');
+    if (has(r'न्यायालय|अदालत|कोर्ट|\bcourt\b')) targets.add('court');
+    if (has(r'धारा|अधिनियम|\b(?:section|sections|statute|act)\b')) targets.add('sections');
+    if (has(r'वर्ष|साल|\byear\b')) targets.add('year');
+    final crime = has(r'अपराध|एफ\s*आई\s*आर|\b(?:crime|fir)\b');
+    final caseNo = has(r'मुकदमा|मुकदमे|वाद|केस|\b(?:case|docket)\b');
+    final date = has(r'तिथि|दिनांक|तारीख|दिवस|दिन|\b(?:date|day)\b');
+    final hearing = has(r'पेशी|सुनवाई|अगली|अग्रिम|नियत|\b(?:hearing|listing|next|scheduled)\b');
+    if (date && hearing) targets.add('next_date');
+    if (!date && !targets.contains('year') && !targets.contains('court') &&
+        !targets.contains('thana') && !targets.contains('sections')) {
+      if (crime) targets.add('crime_no');
+      if (caseNo) targets.add('case_no');
+    }
+    return targets.length == 1 ? targets.single : null;
+  }
+
+  static bool confirmsSaved(String key, String raw, Map<String,String> saved) {
+    final value = normalize(key, raw);
+    return value != null && (saved[key]?.trim().isNotEmpty ?? false) &&
+        _matchesSaved(key, value, saved);
+  }
+
   static bool validPasteTarget(String label, String sample, String key) {
     if (!pasteFields.containsKey(key) || !safePasteLabel(label,sample) ||
         field(label) != null ||
@@ -68,6 +98,17 @@ class CaseParserLearning {
             SmartParserCore.label(e.key as String): e.value as String,
       };
     } catch (_) { return {}; }
+  }
+
+  static bool validPortableRules(String key, String raw) {
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is! Map) return false;
+      final valid = key == pasteStorageKey ? _pasteRules(raw)
+          : key == storageKey ? decode(raw) : const <String,String>{};
+      return parsed.length == valid.length &&
+          parsed.entries.every((entry) => valid[entry.key] == entry.value);
+    } catch (_) { return false; }
   }
 
   static Future<Map<String,String>> readPaste({SecureValueStore? store}) async {

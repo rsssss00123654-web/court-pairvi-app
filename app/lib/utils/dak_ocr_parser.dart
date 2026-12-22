@@ -1,3 +1,4 @@
+import 'universal_parser_labels.dart';
 import '../models/dak_record.dart';
 import 'printed_ocr_parser.dart';
 import 'dak_learning.dart';
@@ -97,9 +98,9 @@ class DakOcrParser {
   );
 
   static bool hasHearingDateRole(String evidence, {String? expectedDate}) {
-    final text = PrintedOcrParser.digits(evidence);
+    final text = SmartParserCore.digits(evidence).replaceAll('／', '/');
     final matches = RegExp(
-      r'(?:नियत\s*(?:तिथि|दिनांक)|तारीख\s*पेशी|दिनांक\s*पेशी|अग्रिम\s*पेशी|पेशी(?:\s*(?:की\s*तारीख|तिथि|दिनांक))?|अगली\s*(?:सुनवाई|तारीख|तिथि)|अग्रिम\s*(?:तिथि|तारीख)|next[_\s]+(?:hearing\s+)?date|hearing\s+date|date\s+of\s+(?:hearing|appearance)|appearance\s+date|उपस्थित(?:ि)?\s*(?:होने\s*)?(?:की\s*)?(?:तिथि|तारीख))\s*[:：.\-–]?\s*(?:को\s*)?(\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{4}|\d{2})|\d{1,2}\s+[a-z\u0900-\u097f]+\s+\d{4})(?!\d)',
+      r'(?:next hearing|date of next hearing|next listing date|scheduled hearing date|अगली सुनवाई का दिनांक|अगली सुनवाई की दिनांक|पेशी के लिए निर्धारित तिथि|tarikh peshi|agli peshi|peshi date|नियत\s*(?:तिथि|दिनांक)|तारीख\s*पेशी|दिनांक\s*पेशी|अग्रिम\s*पेशी|पेशी(?:\s*(?:की\s*तारीख|तिथि|दिनांक))?|अगली\s*(?:सुनवाई|तारीख|तिथि)|अग्रिम\s*(?:तिथि|तारीख)|next[_\s]+(?:hearing\s+)?date|hearing\s+date|date\s+of\s+(?:hearing|appearance)|appearance\s+date|उपस्थित(?:ि)?\s*(?:होने\s*)?(?:की\s*)?(?:तिथि|तारीख))\s*[:：.\-–]?\s*(?:को\s*)?(\d{4}-\d{2}-\d{2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{4}|\d{2})|\d{1,2}(?:st|nd|rd|th)?[ -]+[a-z\u0900-\u097f]+\.?[ -]+\d{4})(?!\d)',
       caseSensitive: false,
     ).allMatches(text);
     for (final match in matches) {
@@ -387,6 +388,8 @@ class DakOcrParser {
   }
 
   static const _aliases = <String, String>{
+    ...UniversalParserLabels.commonFields,
+    ...UniversalParserLabels.dakFields,
     'आवेदक का नाम एवं पता': 'applicant_name',
     'साक्षी का नाम एवं पता': 'recipient_name',
     'संबंधित व्यक्ति': 'recipient_name',
@@ -1172,7 +1175,10 @@ class DakOcrParser {
     }
     if (key == 'witness_phone') return DakPersonIdentity.witnessPhone(value);
     if (key == 'next_date') {
-      final date = SmartParserCore.isoDate(value, shortYear: true);
+      final explicit = value.replaceFirst(
+          RegExp(r'\s+(?:को\s+)?(?:नियत|निर्धारित|मुक़र्रर)\s+है[।.]?$|\s+को\s+है[।.]?$'),
+          '').trim();
+      final date = SmartParserCore.isoDate(explicit, shortYear: true);
       return date != null && DakRecord.validDate(date) ? date : null;
     }
     if (key == 'crime_no' || key == 'case_no') {
@@ -1336,7 +1342,8 @@ class DakOcrParser {
         ? learning.courtValue(chosen, parsedValue) : parsedValue;
       if (value == null ||
           (key == 'next_date' &&
-              !hasHearingDateRole(table.facts.contains(item) ? '${item.label}: ${item.value}' : item.evidence, expectedDate: value)))
+              !hasHearingDateRole(table.facts.contains(item) ? '${item.label}: ${item.value}' : item.evidence, expectedDate: value) &&
+              !(learned[item.label] == 'next_date' && UniversalParserLabels.safeHearingLabel(item.label))))
         continue;
       values.putIfAbsent(key, () => {})[value] = item.evidence;
     }

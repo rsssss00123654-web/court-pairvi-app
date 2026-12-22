@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import '../models/officer_report_columns.dart';
 import 'secure_settings.dart';
+import '../services/case_parser_learning.dart';
+import 'dak_learning.dart';
+import 'dak_auto_learning.dart';
 
 /// Explicit, backwards-compatible allowlist. Credentials, operator identity,
 /// device permissions and cloud activation must never migrate silently.
@@ -10,14 +13,26 @@ class PortablePreferences {
     'ui_theme_mode_v1', 'ui_text_size_v1', 'case_register_view_v2',
     'dak_register_view_v2', 'officer_report_columns_v1',
     'dak_gd_sentence_templates_v1',
+    CaseParserLearning.storageKey, CaseParserLearning.pasteStorageKey,
+    DakLearning.storageKey,
   };
 
   static bool valid(String key, Object? value) {
     if (!keys.contains(key) || value is! String || value.length > 100000) return false;
     if (key == 'ui_theme_mode_v1') return const {'system','light','dark'}.contains(value);
     if (key == 'ui_text_size_v1') return const {'small','normal','large','extraLarge'}.contains(value);
+    if (key == CaseParserLearning.storageKey || key == CaseParserLearning.pasteStorageKey) {
+      return CaseParserLearning.validPortableRules(key, value);
+    }
     try {
       final decoded = jsonDecode(value);
+      if (key == DakLearning.storageKey) {
+        final learned = DakLearning.decode(value);
+        if (!_sameJson(decoded, jsonDecode(learned.encode()))) return false;
+        return [...learned.rules.values, ...learned.typedRules.values].every(
+          (rules) => rules.entries.every(
+            (entry) => DakAutoLearning.safePortableLabel(entry.key, entry.value)));
+      }
       if (key == 'officer_report_columns_v1') {
         return decoded is List && decoded.length <= OfficerReportColumn.values.length &&
             decoded.every((v) => OfficerReportColumn.values.any((c) => c.name == v));
@@ -36,6 +51,21 @@ class PortablePreferences {
               e.value is num && (e.value as num).isFinite) &&
           decoded['frozen'] is String && (decoded['frozen'] as String).length <= 64;
     } catch (_) { return false; }
+  }
+
+  static bool _sameJson(Object? left, Object? right) {
+    if (left is Map && right is Map) {
+      return left.length == right.length && left.entries.every(
+        (entry) => right.containsKey(entry.key) && _sameJson(entry.value, right[entry.key]));
+    }
+    if (left is List && right is List) {
+      if (left.length != right.length) return false;
+      for (var i = 0; i < left.length; i++) {
+        if (!_sameJson(left[i], right[i])) return false;
+      }
+      return true;
+    }
+    return left == right;
   }
 
   static bool validMap(Object? raw) => raw is Map && raw.length <= keys.length &&

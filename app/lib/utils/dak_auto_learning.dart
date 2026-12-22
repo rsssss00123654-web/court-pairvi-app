@@ -46,6 +46,11 @@ class DakAutoLearning {
           'न्यायालय','न्यायलय','court'}.contains(token) && !anchors.contains(token));
   }
 
+  /// Portable backups may contain only the same generic label vocabulary
+  /// as automatic learning, never arbitrary text from manually added rules.
+  static bool safePortableLabel(String label, String key) =>
+      _safeLabel(label, key, typed: true);
+
   static DakLearning infer(DakLearning current, DakRecord record, {String? source}) {
     final text = (source ?? record.sourceText).trim();
     if (text.isEmpty || text.length > DakRecord.maxSourceTextLength) return current;

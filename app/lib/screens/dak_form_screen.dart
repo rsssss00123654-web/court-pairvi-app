@@ -2328,7 +2328,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                 children: [
                   for (final key in legacy)
                     if (record.value(key).trim().isNotEmpty &&
-                        !DakPersonIdentity.containsPart(
+                        !DakPersonIdentity.coversLegacyComponent(
                           record.personIdentity(
                             _category.personLegacyOwner(key, subject) ?? '',
                           ), record.value(key),

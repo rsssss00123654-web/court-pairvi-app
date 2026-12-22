@@ -1,3 +1,4 @@
+import '../utils/universal_parser_labels.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/legal_alias_parser.dart';
 import '../utils/dak_court_match.dart';
@@ -24,6 +25,8 @@ class CaseTextResult {
 class CaseTextEntry {
   static const maxChars = 30000;
   static const _aliases = <String, String>{
+    ...UniversalParserLabels.commonFields,
+    ...UniversalParserLabels.caseFields,
     'मुकदमा संख्या':'case_no','वाद संख्या':'case_no','case no':'case_no',
     'case number':'case_no','मुकदमा नंबर':'case_no','मुकदमा नं.':'case_no','अपराध संख्या':'crime_no','अपराध संख्या (fir)':'crime_no',
     'मु0अ0सं0':'crime_no','मुअसं':'crime_no','मु.अ.सं.':'crime_no','अपराध सं०':'crime_no','अपराध नंबर':'crime_no','fir no':'crime_no','fir':'crime_no',
@@ -211,6 +214,37 @@ class CaseTextEntry {
     if (_knownKey(label) != null || _unsupportedRole.hasMatch(label) ||
         _roleKind(label) != null) return Future.value(false);
     return CaseParserLearning.teachPaste(label,value,key,store:store);
+  }
+
+  /// Learn unknown, generic headings only after a reviewed Case is saved.
+  /// The source is re-parsed with the same person/conflict boundaries; no
+  /// sample value or original source is persisted in learning storage.
+  static Future<void> learnReviewed(
+    Iterable<String> sources, Map<String,String> saved, {SecureValueStore? store}
+  ) async {
+    final learned = await CaseParserLearning.readPaste(store:store);
+    final candidates = <String, ({String label, String value, String key})>{};
+    final conflicts = <String>{};
+    for (final source in sources.take(20)) {
+      if (source.length > maxChars) continue;
+      final preview = parse(source, learned: learned);
+      if (preview.blocked) continue;
+      for (final item in preview.teachable) {
+        final key = CaseParserLearning.semanticTarget(item.label);
+        if (key == null || !CaseParserLearning.validPasteTarget(item.label,item.value,key)) continue;
+        final id = FlexiblePasteText.labelKey(item.label);
+        final old = candidates[id];
+        if (old != null && (old.key != key || old.value != item.value)) conflicts.add(id);
+        candidates[id] = (label:item.label,value:item.value,key:key);
+      }
+    }
+    for (final entry in candidates.entries.take(12)) {
+      final item = entry.value;
+      if (!conflicts.contains(entry.key) &&
+          CaseParserLearning.confirmsSaved(item.key,item.value,saved)) {
+        await teach(item.label,item.value,item.key,store:store);
+      }
+    }
   }
 
   static CaseTextResult parse(String input, {Map<String,String> learned = const {}}) {

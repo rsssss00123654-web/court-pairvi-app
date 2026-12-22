@@ -153,10 +153,10 @@ enum DakCategory {
 
   /// Labels for the visible combined identities; persisted keys do not move.
   Map<String, String> personIdentityLabels([String subject = '']) => switch (this) {
-    witnessSummons => const {'recipient_name': 'साक्षी का नाम एवं पता'},
+    witnessSummons => const {'recipient_name': 'साक्षी का नाम एवं पता', 'accused_name': 'अभियुक्त का नाम', 'surety_name': 'जमानतदार का नाम'},
     mediation => const {'recipient_name': 'संबंधित व्यक्ति'},
     surrenderApplication || anticipatoryBail => const {'applicant_name': 'आवेदक'},
-    surrenderNotice => const {'accused_name': 'अभियुक्त'},
+    surrenderNotice => const {'accused_name': 'अभियुक्त', 'surety_name': 'जमानतदार', 'applicant_name': 'आवेदक'},
     suretyVerification => const {'accused_name': 'अभियुक्त', 'surety_name': 'जमानतदार'},
     application1734 => const {'applicant_name': 'आवेदक', 'opponent_name': 'विपक्षीगण'},
     highCourt => const {'opponent_name': 'विपक्षी'},
@@ -189,6 +189,7 @@ enum DakCategory {
       return null;
     }
     if (this == application1734) return 'applicant_name';
+    if (this == witnessSummons || this == mediation) return 'recipient_name';
     final roles = personIdentityLabels(subject);
     return roles.length == 1 ? roles.keys.single : null;
   }

@@ -1,3 +1,6 @@
+import 'smart_parser_core.dart';
+import 'universal_parser_labels.dart';
+
 /// A local, loss-preserving reader for text copied from chats or spreadsheets.
 /// It identifies structure only; callers decide which fields may be filled.
 sealed class PastePart {
@@ -93,11 +96,41 @@ abstract final class FlexiblePasteText {
       final line = _withoutEmphasis(
         cleaned.replaceFirst(_listMarker, '').replaceFirst(_headingMarker, ''),
       ).trim();
+      // Some PDF/WhatsApp clipboard formats put a scalar heading and its
+      // value on successive lines. Require an exact, typed scalar; never
+      // join a person's name, a generic heading, or a free-text description.
+      if (index + 1 < lines.length) {
+        final label = line.replaceFirst(RegExp(r'[:：=]\s*$'), '').trim();
+        final key = _verticalScalar(label);
+        final following = _visible(lines[index + 1]).trim();
+        if (key != null && _validVertical(key, following)) {
+          result.add(PasteLine('$source\n${lines[index + 1]}', '$label: $following'));
+          index += 2;
+          continue;
+        }
+      }
       // Retain blank lines: they are useful role/block boundaries.
       result.add(PasteLine(source, line));
       index++;
     }
     return List.unmodifiable(result);
+  }
+
+  static String? _verticalScalar(String label) {
+    final key = SmartParserCore.tableField(label) ??
+        UniversalParserLabels.commonFields[SmartParserCore.label(label)];
+    return const {'crime_no', 'case_no', 'appeal_no', 'next_date', 'sections'}
+        .contains(key) ? key : null;
+  }
+
+  static bool _validVertical(String key, String raw) {
+    if (raw.isEmpty || raw.length > 120 || isUncertain(raw)) return false;
+    if (key == 'next_date') return SmartParserCore.date(raw, shortYear: true) != null;
+    if (key == 'sections') {
+      return RegExp(r'^[0-9०-९０-９][0-9०-९０-९A-Za-z(), ./&-]*(?:आईपीसी|बीएनएस|सीआरपीसी|बीएनएसएस)?$', caseSensitive: false)
+          .hasMatch(raw);
+    }
+    return SmartParserCore.caseNumber(raw) != null;
   }
 
   static (PasteTable, int)? _readTable(
@@ -112,6 +145,8 @@ abstract final class FlexiblePasteText {
         ? '\t'
         : trimmed.contains('|')
         ? '|'
+        : trimmed.contains(';')
+        ? ';'
         : trimmed.contains(',')
         ? ','
         : null;
@@ -174,6 +209,9 @@ abstract final class FlexiblePasteText {
       row.where((cell) => headers.contains(labelKey(cell))).length >= 2;
 
   static final _knownHeadings = <String>{
+    ...UniversalParserLabels.commonFields.keys.map(labelKey),
+    ...UniversalParserLabels.caseFields.keys.map(labelKey),
+    ...UniversalParserLabels.dakFields.keys.map(labelKey),
     for (final label in [
       'क्र सं',
       'क्र०सं०',

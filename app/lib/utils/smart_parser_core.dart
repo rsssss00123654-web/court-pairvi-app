@@ -3,8 +3,14 @@
 /// document text are never rewritten by fuzzy matching.
 class SmartParserCore {
   static String digits(String value) => value.replaceAllMapped(
-    RegExp(r'[०-९]'),
-    (m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0x0966 + 0x30),
+    RegExp(r'[०-९٠-٩۰-۹０-９]'),
+    (m) {
+      final code = m[0]!.codeUnitAt(0);
+      final zero = code >= 0xFF10 ? 0xFF10 :
+          code >= 0x0966 ? 0x0966 :
+          code >= 0x06F0 ? 0x06F0 : 0x0660;
+      return String.fromCharCode(code - zero + 0x30);
+    },
   );
 
   static String label(String value) => value.toLowerCase()
@@ -26,6 +32,12 @@ class SmartParserCore {
     while (i < a.length && j < b.length) {
       if (a[i] == b[j]) { i++; j++; continue; }
       if (++edits > 1) return false;
+      if (a.length == b.length && i + 1 < a.length && j + 1 < b.length &&
+          a[i] == b[j + 1] && a[i + 1] == b[j]) {
+        i += 2;
+        j += 2;
+        continue;
+      }
       if (a.length >= b.length) i++;
       if (b.length >= a.length) j++;
     }
@@ -49,6 +61,8 @@ class SmartParserCore {
   static const months = <String, int>{
     'january':1, 'february':2, 'march':3, 'april':4, 'may':5, 'june':6,
     'july':7, 'august':8, 'september':9, 'october':10, 'november':11, 'december':12,
+    'jan':1, 'feb':2, 'mar':3, 'apr':4, 'jun':6, 'jul':7, 'aug':8,
+    'sep':9, 'sept':9, 'oct':10, 'nov':11, 'dec':12,
     'जनवरी':1, 'फरवरी':2, 'फ़रवरी':2, 'मार्च':3, 'अप्रैल':4, 'मई':5, 'जून':6,
     'जुलाई':7, 'अगस्त':8, 'सितंबर':9, 'सितम्बर':9, 'अक्टूबर':10,
     'नवंबर':11, 'नवम्बर':11, 'दिसंबर':12, 'दिसम्बर':12,
@@ -57,10 +71,10 @@ class SmartParserCore {
   /// Short modern years are supported only by callers opting in to the
   /// explicit 2000–2049 policy. Older/ambiguous years require four digits.
   static DateTime? date(String input, {bool shortYear = false}) {
-    final value = label(digits(input));
+    final value = label(digits(input)).replaceAll('／', '/');
     final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
     final numeric = RegExp(r'^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$').firstMatch(value);
-    final named = RegExp(r'^(\d{1,2})(?:st|nd|rd|th)? ([a-z\u0900-\u097f]+) (\d{4})$').firstMatch(value);
+    final named = RegExp(r'^(\d{1,2})(?:st|nd|rd|th)?[ -]+([a-z\u0900-\u097f]+)\.?[ -]+(\d{4})$').firstMatch(value);
     int? day, month, year;
     if (iso != null) {
       year = int.parse(iso[1]!); month = int.parse(iso[2]!); day = int.parse(iso[3]!);
@@ -100,7 +114,7 @@ class SmartParserCore {
   }
 
   static String? caseNumber(String value) {
-    final raw = digits(value).replaceAll(RegExp(r'\s+'), '');
+    final raw = digits(value).replaceAll('／', '/').replaceAll(RegExp(r'\s+'), '');
     final match = RegExp(r'^(\d{1,12})(?:/(\d{2}|\d{4}))?$').firstMatch(raw);
     if (match == null || (int.tryParse(match[1]!) ?? 0) <= 0) return null;
     final year = match[2];

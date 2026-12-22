@@ -179,6 +179,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
   final _ocrSources = <String, OcrSourceSelection>{};
   // Memory only; persisted learning contains generic label mappings only.
   final _caseLearningSources = <String>[];
+  final _typedLearningSources = <String>[];
   final _recognizedSources = <String, ({String kind, String value, String evidence, int page})>{};
   void _markRecognized(String key, String kind, String value, String evidence, int page) {
     if (OcrFieldAudit.caseColumns.containsKey(key) && value.isNotEmpty) {
@@ -1269,7 +1270,13 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       ],
     ));
     if (!mounted || approved != true || _saving) return;
-    if (fromText) _rememberCaseSource(learningSource);
+    if (fromText) {
+      _rememberCaseSource(learningSource);
+      if (learningSource.isNotEmpty && !_typedLearningSources.contains(learningSource)) {
+        if (_typedLearningSources.length >= 20) _typedLearningSources.removeAt(0);
+        _typedLearningSources.add(learningSource);
+      }
+    }
     else {
       for (final field in fields) { _rememberCaseSource(field.evidence); }
     }
@@ -2317,13 +2324,18 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
       // Learning runs only after the transaction succeeds and cannot turn a
       // committed record into a failed save if local storage is unavailable.
       try {
-        await CaseParserLearning.remember(_caseLearningSources, {
+        final savedLearningFields = <String,String>{
           'case_no': model.mukadmaNo, 'crime_no': model.crimeNo,
           'year': model.year.toString(), 'cnr': model.cnrNo,
           'sections': model.sections, 'next_date': model.nextDate,
           'chargesheet_date': model.chargesheetDate,
           'cognizance_date': model.cognizanceDate, 'charge_date': model.chargeFrameDate,
-        }).timeout(const Duration(seconds:3));
+          'court': model.courtName, 'thana': model.thana,
+        };
+        await CaseParserLearning.remember(_caseLearningSources, savedLearningFields,
+            store: widget.readAccess?.learningStore).timeout(const Duration(seconds:3));
+        await CaseTextEntry.learnReviewed(_typedLearningSources, savedLearningFields,
+            store: widget.readAccess?.learningStore).timeout(const Duration(seconds:3));
       } catch (_) { /* Best effort, never roll back saved data. */ }
       if (!mounted) return;
       Navigator.pop(context, _currentDraftId == null ? true : 'activated');

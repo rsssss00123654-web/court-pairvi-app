@@ -1,3 +1,4 @@
+import 'universal_parser_labels.dart';
 import 'dart:convert';
 import '../models/dak_record.dart';
 import 'secure_settings.dart';
@@ -18,7 +19,7 @@ class DakLearning {
   static const _headingKey = '_confirmed_document_headings';
   static const _typedKey = '_typed_paste_labels';
   static const allowedFields = {
-    'crime_no', 'case_no', 'appeal_no', 'sections', 'court_name',
+    'crime_no', 'case_no', 'appeal_no', 'sections', 'court_name', 'next_date',
     'applicant_name', 'recipient_name', 'opponent_name',
     'accused_name', 'surety_name', 'father_name', 'address', 'opponent_address',
   };
@@ -48,6 +49,8 @@ class DakLearning {
 
   static bool validRule(String label, String field) {
     final key = labelKey(label);
+    if (field == 'next_date') return UniversalParserLabels.safeHearingLabel(key);
+    if (UniversalParserLabels.safeHearingLabel(key)) return false;
     final role = _roleLabels[key];
     return role != null ? role == field
         : _scalarFields.contains(field) && validLabel(key);
