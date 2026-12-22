@@ -1,11 +1,10 @@
+import 'smart_parser_core.dart';
+
 /// Only spelling equivalence for common court designations, used to rank
 /// existing suggestions. It never changes the source's stored spelling.
 class DakCourtMatch {
   static String key(String value) {
-    var text = value.toLowerCase().trim().replaceAll(RegExp(r'[\s._-]+'), '');
-    for (var i = 0; i < 10; i++) {
-      text = text.replaceAll('०१२३४५६७८९'[i], '$i');
-    }
+    final text = SmartParserCore.digits(value.toLowerCase().trim().replaceAll(RegExp(r'[\s._-]+'), ''));
     return text.replaceAll('एसीजेएम', 'acjm')
       .replaceAll('सीजेएम', 'cjm')
       .replaceAll('एडीजे', 'adj')

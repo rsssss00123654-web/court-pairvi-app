@@ -29,6 +29,9 @@ import 'dak_repository.dart';
 import 'gd_repository.dart';
 import 'dak_intake_repository.dart';
 
+part 'related_record_schema.dart';
+part 'case_report_queries.dart';
+
 class DashboardSummary {
   final int totalCount;
   final int todayCount;
@@ -464,63 +467,7 @@ class DatabaseHelper {
       )
     ''');
 
-    await db.execute('''
-      CREATE TABLE $tableHistory (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        hearing_date TEXT NOT NULL,
-        stage TEXT NOT NULL,
-        order_note TEXT NOT NULL,
-        next_date TEXT DEFAULT ''
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE $tableWitnesses (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        role TEXT NOT NULL,
-        phone TEXT DEFAULT '',
-        summon_status TEXT DEFAULT 'लंबित',
-        exam_status TEXT DEFAULT 'अपरीक्षित',
-        archived_at_utc TEXT,
-        event_history_json TEXT NOT NULL DEFAULT '[]',
-        testimony_date TEXT NOT NULL DEFAULT '',
-        reminder_offsets TEXT NOT NULL DEFAULT '',
-        relationship TEXT NOT NULL DEFAULT '',
-        relative_name TEXT NOT NULL DEFAULT '',
-        residence TEXT NOT NULL DEFAULT '',
-        person_police_station TEXT NOT NULL DEFAULT '',
-        person_district TEXT NOT NULL DEFAULT ''
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE $tableAccused (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        custody_status TEXT DEFAULT 'ज़मानत पर',
-        relationship TEXT NOT NULL DEFAULT '',
-        relative_name TEXT NOT NULL DEFAULT '',
-        residence TEXT NOT NULL DEFAULT '',
-        person_police_station TEXT NOT NULL DEFAULT '',
-        person_district TEXT NOT NULL DEFAULT ''
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE $tableAttachments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        file_name TEXT NOT NULL,
-        file_path TEXT NOT NULL,
-        file_type TEXT DEFAULT 'image',
-        storage_kind TEXT NOT NULL DEFAULT 'legacy',
-        vault_id TEXT DEFAULT ''
-      )
-    ''');
+    await _RelatedRecordSchema.create(db, recovery: false);
     await _createAttachmentFileJournal(db);
     await _createAttachmentWriteJournal(db);
     await _createPairviTasksTable(db);
@@ -551,60 +498,7 @@ class DatabaseHelper {
   }
 
   Future<void> _createMissingRelatedTables(DatabaseExecutor db) async {
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $tableHistory (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        hearing_date TEXT NOT NULL DEFAULT '',
-        stage TEXT NOT NULL DEFAULT '',
-        order_note TEXT NOT NULL DEFAULT '',
-        next_date TEXT DEFAULT ''
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $tableWitnesses (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        role TEXT NOT NULL DEFAULT '',
-        phone TEXT DEFAULT '',
-        summon_status TEXT DEFAULT 'लंबित',
-        exam_status TEXT DEFAULT 'अपरीक्षित',
-        archived_at_utc TEXT,
-        event_history_json TEXT NOT NULL DEFAULT '[]',
-        testimony_date TEXT NOT NULL DEFAULT '',
-        reminder_offsets TEXT NOT NULL DEFAULT '',
-        relationship TEXT NOT NULL DEFAULT '',
-        relative_name TEXT NOT NULL DEFAULT '',
-        residence TEXT NOT NULL DEFAULT '',
-        person_police_station TEXT NOT NULL DEFAULT '',
-        person_district TEXT NOT NULL DEFAULT ''
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $tableAccused (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        custody_status TEXT DEFAULT 'ज़मानत पर',
-        relationship TEXT NOT NULL DEFAULT '',
-        relative_name TEXT NOT NULL DEFAULT '',
-        residence TEXT NOT NULL DEFAULT '',
-        person_police_station TEXT NOT NULL DEFAULT '',
-        person_district TEXT NOT NULL DEFAULT ''
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $tableAttachments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        case_id INTEGER NOT NULL,
-        file_name TEXT NOT NULL DEFAULT '',
-        file_path TEXT NOT NULL DEFAULT '',
-        file_type TEXT DEFAULT 'image',
-        storage_kind TEXT NOT NULL DEFAULT 'legacy',
-        vault_id TEXT DEFAULT ''
-      )
-    ''');
+    await _RelatedRecordSchema.create(db, recovery: true);
     await _createAttachmentFileJournal(db);
   }
 
@@ -1067,6 +961,24 @@ class DatabaseHelper {
     });
   }
 
+  void _validateCaseEdit(Map<String, Object?> current, CaseModel item) {
+    if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
+      throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
+    }
+    final currentCourt = (current['court_name'] ?? '').toString();
+    final currentDisposal = (current['disposal_status'] ?? '').toString();
+    final currentDisposalNote = (current['disposal_note'] ?? '').toString();
+    if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
+      throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
+    }
+    if (AppConstants.disposalOptions.contains(currentDisposal) &&
+        currentDisposal != 'लंबित' &&
+        (item.disposalStatus != currentDisposal ||
+            item.disposalNote.trim() != currentDisposalNote.trim())) {
+      throw StateError('पूर्व निस्तारण बदलने के लिए पहले कारण सहित मुकदमा फिर खोलें।');
+    }
+  }
+
   Future<int> updateCase(CaseModel item) async {
     final caseId = item.id;
     if (caseId == null) throw ArgumentError('मुकदमा ID आवश्यक है।');
@@ -1081,21 +993,7 @@ class DatabaseHelper {
       );
       if (currentRows.isEmpty) return 0;
       final current = currentRows.first;
-      if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
-        throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
-      }
-      final currentCourt = (current['court_name'] ?? '').toString();
-      final currentDisposal = (current['disposal_status'] ?? '').toString();
-      final currentDisposalNote = (current['disposal_note'] ?? '').toString();
-      if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
-        throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
-      }
-      if (AppConstants.disposalOptions.contains(currentDisposal) &&
-          currentDisposal != 'लंबित' &&
-          (item.disposalStatus != currentDisposal ||
-              item.disposalNote.trim() != currentDisposalNote.trim())) {
-        throw StateError('पूर्व निस्तारण बदलने के लिए पहले कारण सहित मुकदमा फिर खोलें।');
-      }
+      _validateCaseEdit(current, item);
       await _rejectDuplicate(txn, item);
       final changed = await txn.update(tableCases, item.toMap(), where: 'id = ?', whereArgs: [caseId]);
       if (changed > 0) {
@@ -1277,21 +1175,7 @@ class DatabaseHelper {
           throw StateError('मुकदमे में दूसरे बदलाव हो चुके हैं। फॉर्म दोबारा खोलें।');
         }
         previousCase = current;
-        if (current['deleted_at_utc'] != null || current['archived_at_utc'] != null) {
-          throw StateError('आर्काइव या रीसायकल बिन के मुकदमे में सीधे बदलाव नहीं किया जा सकता।');
-        }
-        final currentCourt = (current['court_name'] ?? '').toString();
-        final currentDisposal = (current['disposal_status'] ?? '').toString();
-        final currentDisposalNote = (current['disposal_note'] ?? '').toString();
-        if (currentCourt.trim().isNotEmpty && currentCourt.trim() != item.courtName.trim()) {
-          throw StateError('न्यायालय बदलने के लिए मुकदमे के इतिहास में स्थानांतरण दर्ज करें।');
-        }
-        if (AppConstants.disposalOptions.contains(currentDisposal) &&
-            currentDisposal != 'लंबित' &&
-            (item.disposalStatus != currentDisposal ||
-                item.disposalNote.trim() != currentDisposalNote.trim())) {
-          throw StateError('पूर्व निस्तारण बदलने के लिए पहले कारण सहित मुकदमा फिर खोलें।');
-        }
+        _validateCaseEdit(current, item);
       }
       await _rejectDuplicate(txn, item);
       final values = item.toMap()..remove('id');
@@ -1590,6 +1474,15 @@ class DatabaseHelper {
     }
   }
 
+  static String _validateAttachmentName(String fileName) {
+    final cleanName = fileName.trim();
+    if (cleanName.isEmpty || cleanName.length > 255 ||
+        cleanName.contains('/') || cleanName.contains(r'\')) {
+      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
+    }
+    return cleanName;
+  }
+
   /// Write-ahead attachment staging: commit the intent before encrypted I/O.
   Future<AttachmentItem> stageVaultAttachment({
     required String sourcePath,
@@ -1597,11 +1490,7 @@ class DatabaseHelper {
     required String fileType,
     int? caseId,
   }) async {
-    final cleanName = fileName.trim();
-    if (cleanName.isEmpty || cleanName.length > 255 ||
-        cleanName.contains('/') || cleanName.contains(r'\')) {
-      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
-    }
+    final cleanName = _validateAttachmentName(fileName);
     if (fileType != 'image' && fileType != 'pdf') {
       throw ArgumentError('अटैचमेंट का प्रकार अमान्य है।');
     }
@@ -1658,11 +1547,7 @@ class DatabaseHelper {
     required String fileType,
   }) async {
     if (bytes.isEmpty) throw const FormatException('अटैचमेंट डेटा खाली है।');
-    final cleanName = fileName.trim();
-    if (cleanName.isEmpty || cleanName.length > 255 ||
-        cleanName.contains('/') || cleanName.contains(r'\')) {
-      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
-    }
+    final cleanName = _validateAttachmentName(fileName);
     if (fileType != 'image' && fileType != 'pdf') {
       throw ArgumentError('अटैचमेंट का प्रकार अमान्य है।');
     }
@@ -1733,11 +1618,7 @@ class DatabaseHelper {
     if (!_isValidVaultId(vaultId)) {
       throw ArgumentError('अटैचमेंट पहचान अमान्य है।');
     }
-    final cleanName = fileName.trim();
-    if (cleanName.isEmpty || cleanName.length > 255 ||
-        cleanName.contains('/') || cleanName.contains(r'\')) {
-      throw ArgumentError('अटैचमेंट का फ़ाइल नाम अमान्य है।');
-    }
+    final cleanName = _validateAttachmentName(fileName);
     final db = await database;
     await db.transaction((txn) async {
       final changed = await txn.update(
@@ -3210,16 +3091,7 @@ class DatabaseHelper {
     });
   }
 
-  Future<int> addPairviTask({
-    required String title,
-    required String priority,
-    required String dueDate,
-    String? reminderAtUtc,
-  }) async {
-    final cleanTitle = title.trim();
-    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
-      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
-    }
+  void _validateTaskSchedule(String priority, String dueDate, String? reminderAtUtc) {
     if (!const {'high', 'normal', 'low'}.contains(priority)) {
       throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
     }
@@ -3231,6 +3103,19 @@ class DatabaseHelper {
             !DateTime.parse(reminderAtUtc).isUtc)) {
       throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
     }
+  }
+
+  Future<int> addPairviTask({
+    required String title,
+    required String priority,
+    required String dueDate,
+    String? reminderAtUtc,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty || cleanTitle.length > 120) {
+      throw ArgumentError('कार्य का नाम 1 से 120 अक्षरों के बीच होना चाहिए।');
+    }
+    _validateTaskSchedule(priority, dueDate, reminderAtUtc);
 
     final db = await database;
     final now = DateTime.now().toUtc().toIso8601String();
@@ -3266,17 +3151,7 @@ class DatabaseHelper {
     if (id <= 0 || cleanTitle.isEmpty || cleanTitle.length > 120) {
       throw ArgumentError('कार्य विवरण अमान्य है।');
     }
-    if (!const {'high', 'normal', 'low'}.contains(priority)) {
-      throw ArgumentError('कार्य की प्राथमिकता अमान्य है।');
-    }
-    if (!_isValidYmd(dueDate)) {
-      throw ArgumentError('कार्य की नियत तारीख़ अमान्य है।');
-    }
-    if (reminderAtUtc != null &&
-        (DateTime.tryParse(reminderAtUtc) == null ||
-            !DateTime.parse(reminderAtUtc).isUtc)) {
-      throw ArgumentError('रिमाइंडर का समय UTC प्रारूप में होना चाहिए।');
-    }
+    _validateTaskSchedule(priority, dueDate, reminderAtUtc);
 
     final db = await database;
     return db.transaction((txn) async {
@@ -3371,96 +3246,14 @@ class DatabaseHelper {
     return parsed != null && AppConstants.toYmd(parsed) == value;
   }
 
-  Future<DashboardSummary> getDashboardSummary() async {
-    final db = await database;
-    final today = AppConstants.todayYmd();
-    final weekEnd = AppConstants.addDaysYmd(7);
+  Future<DashboardSummary> getDashboardSummary() async =>
+      _CaseReportQueries.getDashboardSummary(await database);
 
-    // Keep all dashboard headline counts in one aggregate query so the
-    // displayed totals use the same database snapshot and predicates.
-    final aggregate = await db.rawQuery('''
-      SELECT
-        COUNT(*) AS total_count,
-        SUM(CASE
-          WHEN ${CaseRegisterTools.hearingReviewSql()}
-            AND date(next_date) = next_date
-            AND next_date < ?
-            AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date
-          THEN 1 ELSE 0 END) AS overdue_count,
-        SUM(CASE
-          WHEN disposal_status NOT IN ('लंबित', 'सज़ा (Conviction)', 'दोषमुक्ति (Acquittal)', 'अन्य निस्तारण')
-            OR disposal_status IS NULL OR TRIM(disposal_status) = ''
-          THEN 1 ELSE 0 END) AS unknown_status_count,
-        SUM(CASE
-          WHEN next_date IS NULL OR TRIM(next_date) = ''
-            OR date(next_date) IS NULL OR date(next_date) != next_date
-          THEN 1 ELSE 0 END) AS unknown_date_count,
-        SUM(CASE
-          WHEN ${CaseRegisterTools.hearingReviewSql()} AND date(next_date) = next_date AND next_date = ?
-          THEN 1 ELSE 0 END) AS today_count,
-        SUM(CASE
-          WHEN ${CaseRegisterTools.hearingReviewSql()} AND date(next_date) = next_date AND next_date > ? AND next_date <= ?
-          THEN 1 ELSE 0 END) AS next7_count
-      FROM $tableCases
-      WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
-    ''', [today, today, today, weekEnd]);
-    final counts = aggregate.single;
+  Future<List<StatItem>> getGroupedCounts(String column) =>
+      _CaseReportQueries.getGroupedCounts(() => database, column);
 
-    final todayRows = await db.query(
-      tableCases,
-      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date = ? AND ${CaseRegisterTools.hearingReviewSql()}",
-      whereArgs: [today],
-      orderBy: 'court_name ASC, id DESC',
-    );
-    final upcomingRows = await db.query(
-      tableCases,
-      where: "archived_at_utc IS NULL AND deleted_at_utc IS NULL AND date(next_date) = next_date AND next_date > ? AND next_date <= ? AND ${CaseRegisterTools.hearingReviewSql()}",
-      whereArgs: [today, weekEnd],
-      orderBy: 'next_date ASC, court_name ASC, id DESC',
-    );
-
-    int count(String key) => (counts[key] as num?)?.toInt() ?? 0;
-    return DashboardSummary(
-      totalCount: count('total_count'),
-      todayCount: count('today_count'),
-      next7DaysCount: count('next7_count'),
-      overdueCount: count('overdue_count'),
-      unknownStatusCount: count('unknown_status_count'),
-      unknownDateCount: count('unknown_date_count'),
-      todayCases: todayRows.map(CaseModel.fromMap).toList(),
-      upcomingCases: upcomingRows.map(CaseModel.fromMap).toList(),
-    );
-  }
-
-  Future<List<StatItem>> getGroupedCounts(String column) async {
-    const allowed = {
-      'court_name', 'year', 'case_stage', 'file_category',
-      'disposal_status', 'custody_status', 'summon_status',
-      'prosecution_officer', 'suchna_tag',
-    };
-    if (!allowed.contains(column)) return [];
-    try {
-      final db = await database;
-      final labelExpr = column == 'year'
-          ? 'CAST(year AS TEXT)'
-          : "COALESCE(NULLIF(TRIM($column), ''), 'अनिर्दिष्ट')";
-      final orderBy = column == 'year' ? 'year DESC' : 'total DESC';
-      final rows = await db.rawQuery(
-        'SELECT $labelExpr AS label, COUNT(*) AS total FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL GROUP BY $labelExpr ORDER BY $orderBy',
-      );
-      return rows
-          .map((r) => StatItem(label: '${r['label'] ?? 'अनिर्दिष्ट'}', count: (r['total'] as int?) ?? 0))
-          .toList();
-    } catch (_) {
-      return [];
-    }
-  }
-
-  Future<List<int>> getDistinctYears() async {
-    final db = await database;
-    final rows = await db.rawQuery('SELECT DISTINCT year FROM $tableCases WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL ORDER BY year DESC');
-    return rows.map((r) => (r['year'] as int?) ?? 0).where((y) => y > 0).toList();
-  }
+  Future<List<int>> getDistinctYears() async =>
+      _CaseReportQueries.getDistinctYears(await database);
 
   Future<void> insertSampleCases() async {
     final today = AppConstants.todayYmd();

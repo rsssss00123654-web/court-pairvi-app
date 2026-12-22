@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import '../models/dak_record.dart';
 import 'dak_learning.dart';
 import 'dak_ocr_parser.dart';
@@ -11,7 +12,6 @@ import 'smart_parser_core.dart';
 /// It stores only bounded generic rules, never the source or extracted values.
 /// A correction is reusable only when it has unique explicit source evidence.
 class DakAutoLearning {
-  static final _pending = Expando<Future<void>>();
 
   static bool _safeLabel(String raw, String key, {bool typed = false}) {
     if (!DakLearning.validRule(raw, key)) return false;
@@ -45,6 +45,11 @@ class DakAutoLearning {
           'मुकदमे','वाद','case','अपील','appeal','धारा','section','sections',
           'न्यायालय','न्यायलय','court'}.contains(token) && !anchors.contains(token));
   }
+
+  /// Portable backups may contain only the same generic label vocabulary
+  /// as automatic learning, never arbitrary text from manually added rules.
+  static bool safePortableLabel(String label, String key) =>
+      _safeLabel(label, key, typed: true);
 
   static DakLearning infer(DakLearning current, DakRecord record, {String? source}) {
     final text = (source ?? record.sourceText).trim();
@@ -88,12 +93,12 @@ class DakAutoLearning {
       if (matching.length != 1) continue;
       final key = matching.single;
       if (!_safeLabel(entry.key, key)) continue;
-      final prior = current.forCategory(category)[entry.key];
+      final prior = current.forCategory(category, subject: record.value('subject'))[entry.key];
       if (prior != null && prior != key) continue;
       final recognized = DakOcrParser.labelledValues(entry.key + ': ' + value);
       if (recognized.any((item) => item.key != key)) continue;
       try {
-        next = next.add(category, entry.key, key);
+        next = next.add(category, entry.key, key, subject: record.value('subject'));
         confirmedLabel = true;
       } on FormatException { /* bounded/conflicting rule */ }
     }
@@ -160,10 +165,10 @@ class DakAutoLearning {
       if (matching.length != 1 || matching.single.value.length != 1) continue;
       final label = matching.single.key;
       if (DakPasteText.isKnownColumn(label) || !_safeLabel(label, key, typed: true)) continue;
-      final prior = current.forTypedCategory(category)[label];
+      final prior = current.forTypedCategory(category, subject: record.value('subject'))[label];
       if (prior != null && prior != key) continue;
       try {
-        next = next.addTyped(category, label, key);
+        next = next.addTyped(category, label, key, subject: record.value('subject'));
       } on FormatException { /* bounded and category-local */ }
     }
     return next;
@@ -173,21 +178,12 @@ class DakAutoLearning {
   /// record or prevents subsequent entry. No remote service is used.
   static Future<void> _update(DakLearning Function(DakLearning) transform,
       {SecureValueStore? store}) async {
-    final target = store ?? SecureSettings.valueStore;
-    Future<void> update() async {
-      try {
-        final latest = await DakLearning.load(store: target, requireAvailable: true);
-        final next = transform(latest);
-        if (next.encode() != latest.encode()) {
-          await next.save(store: target).timeout(const Duration(seconds: 2));
-        }
-      } catch (_) { /* optional storage failure must not block the register */ }
+    try {
+      await DakLearning.mutate(transform, store: store);
+    } catch (_) {
+      // Fixed diagnostic identifier only; never include a document or exception.
+      developer.log('DAK_LEARNING_WRITE_FAILED', name: 'pairvi.parser');
     }
-    final previous = _pending[target];
-    final job = previous == null ? update() : previous.then((_) => update());
-    _pending[target] = job;
-    try { await job; }
-    finally { if (identical(_pending[target], job)) _pending[target] = null; }
   }
 
   static Future<void> afterSave(DakRecord record, {String? source, SecureValueStore? store}) =>

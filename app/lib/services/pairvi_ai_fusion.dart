@@ -1,3 +1,4 @@
+import '../utils/parser_conflicts.dart';
 import 'dart:convert';
 
 import 'pairvi_ai.dart';
@@ -374,13 +375,11 @@ class PairviAiFusion {
       final fields = <String, List<PairviFieldAlternative>>{};
       final keys = {for (final source in group) ...source.item.fields.map((f) => f.key)};
       for (final key in keys) {
-        final variants = <String, List<({PairviAiProvider provider, PairviAiValue value})>>{};
-        for (final source in group) {
-          for (final field in source.item.fields.where((f) => f.key == key)) {
-            variants.putIfAbsent(PairviAiCase.compact(field.value), () => [])
-                .add((provider: source.provider, value: field));
-          }
-        }
+        final variants = ParserConflicts.group([
+          for (final source in group)
+            for (final field in source.item.fields.where((f) => f.key == key))
+              (provider: source.provider, value: field),
+        ], (value) => PairviAiCase.compact(value.value.value));
         fields[key] = [
           for (final variant in variants.values)
             PairviFieldAlternative(variant.first.value, variant.map((v) => v.provider).toSet()),

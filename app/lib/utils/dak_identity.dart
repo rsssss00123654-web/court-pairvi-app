@@ -121,6 +121,8 @@ class DakIdentity {
     final aType = DakRecord.letterSubjectType(a.value('subject'));
     final bType = DakRecord.letterSubjectType(b.value('subject'));
     if (aType != null && bType != null && aType != bType) return false;
+    if (aType == DakRecord.bwType && bType == DakRecord.bwType &&
+        a.letterTypeLabel != b.letterTypeLabel) return false;
     for (final role in _personRoles) {
       if (a.value(role).trim().isNotEmpty &&
           b.value(role).trim().isNotEmpty &&

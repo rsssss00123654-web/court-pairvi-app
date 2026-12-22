@@ -6,6 +6,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:crypto/crypto.dart' as digest;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart' show DatabaseExecutor;
 
 import '../database/database_helper.dart';
 import '../database/dak_repository.dart';
@@ -23,6 +24,31 @@ import 'backup_manifest.dart';
 /// Password-protected, authenticated backup. Restore is intentionally limited
 /// to an empty register so an accidental import cannot overwrite live records.
 class FullBackup {
+  static Future<void> _verifyExportPreflight(DatabaseExecutor db) async {
+    final unresolvedWrites = await db.query(
+      DatabaseHelper.tableAttachmentWriteJournal,
+      columns: ['vault_id', 'status'],
+    );
+    if (unresolvedWrites.isNotEmpty) {
+      throw StateError(
+        'अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।',
+      );
+    }
+    if (!await AuditTrailService.verifyDatabase(db)) {
+      throw StateError(
+        'Audit trail integrity check failed; backup export was stopped.',
+      );
+    }
+  }
+  static Future<void> _verifySnapshotWrites(DatabaseExecutor txn) async {
+    final pendingWrites = await txn.query(
+      DatabaseHelper.tableAttachmentWriteJournal,
+      columns: ['vault_id', 'status'],
+    );
+    if (pendingWrites.isNotEmpty) {
+      throw StateError('अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।');
+    }
+  }
   static const _tables = [
     'cases',
     'case_related_cases',
@@ -82,20 +108,7 @@ class FullBackup {
     if (!validId) throw ArgumentError('Backup ID अमान्य है।');
 
     final db = await DatabaseHelper.instance.database;
-    final unresolvedWrites = await db.query(
-      DatabaseHelper.tableAttachmentWriteJournal,
-      columns: ['vault_id', 'status'],
-    );
-    if (unresolvedWrites.isNotEmpty) {
-      throw StateError(
-        'अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।',
-      );
-    }
-    if (!await AuditTrailService.verifyDatabase(db)) {
-      throw StateError(
-        'Audit trail integrity check failed; backup export was stopped.',
-      );
-    }
+    await _verifyExportPreflight(db);
 
     final temporaryDirectory = await getTemporaryDirectory();
     final tableDirectory = Directory(
@@ -114,15 +127,7 @@ class FullBackup {
       final auditKey = AuditTrailService.exportKey();
 
       await db.transaction((txn) async {
-        final pendingWrites = await txn.query(
-          DatabaseHelper.tableAttachmentWriteJournal,
-          columns: ['vault_id', 'status'],
-        );
-        if (pendingWrites.isNotEmpty) {
-          throw StateError(
-            'अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।',
-          );
-        }
+        await _verifySnapshotWrites(txn);
 
         await AuditTrailService.append(
           txn,
@@ -308,31 +313,10 @@ class FullBackup {
       throw ArgumentError('पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।');
     }
     final db = await DatabaseHelper.instance.database;
-    final unresolvedWrites = await db.query(
-      DatabaseHelper.tableAttachmentWriteJournal,
-      columns: ['vault_id', 'status'],
-    );
-    if (unresolvedWrites.isNotEmpty) {
-      throw StateError(
-        'अधूरी attachment recovery को पहले पूरा करें; उसके बाद backup बनाएँ।',
-      );
-    }
-    if (!await AuditTrailService.verifyDatabase(db)) {
-      throw StateError(
-        'Audit trail integrity check failed; backup export was stopped.',
-      );
-    }
+    await _verifyExportPreflight(db);
     var attachmentBytes = 0;
     final tables = await db.transaction((txn) async {
-      final pendingWrites = await txn.query(
-        DatabaseHelper.tableAttachmentWriteJournal,
-        columns: ['vault_id', 'status'],
-      );
-      if (pendingWrites.isNotEmpty) {
-        throw StateError(
-          'अधूरी attachment recovery के दौरान backup नहीं बनाया जा सकता।',
-        );
-      }
+      await _verifySnapshotWrites(txn);
       await AuditTrailService.append(
         txn,
         eventType: 'backup.export',

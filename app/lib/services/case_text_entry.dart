@@ -1,3 +1,5 @@
+import '../utils/parser_conflicts.dart';
+import '../utils/universal_parser_labels.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/legal_alias_parser.dart';
 import '../utils/dak_court_match.dart';
@@ -6,15 +8,18 @@ import 'case_parser_learning.dart';
 import '../utils/smart_parser_core.dart';
 import '../utils/flexible_paste_text.dart';
 import '../utils/secure_settings.dart';
+part 'case_text_scalar_fields.dart';
+part 'case_text_learning_labels.dart';
 
 /// Offline, single-case text entry. The user may paste a Markdown key/value
 /// table or a comma-separated summons. Person-local labels are scoped to the
 /// current person. No network, inferred identity, or persisted new fields.
 class CaseTextResult {
-  const CaseTextResult(this.proposal, this.warnings, {this.blocked = false, this.sourceText = '', this.teachable = const []});
+  const CaseTextResult(this.proposal, this.warnings, {this.blocked = false, this.sourceText = '', this.teachable = const [], this.requestAi = false});
   final PairviAiCase proposal;
   final List<String> warnings;
   final bool blocked;
+  final bool requestAi;
   final String sourceText;
   final List<({String label, String value})> teachable;
   bool get canFill => !blocked &&
@@ -24,6 +29,8 @@ class CaseTextResult {
 class CaseTextEntry {
   static const maxChars = 30000;
   static const _aliases = <String, String>{
+    ...UniversalParserLabels.commonFields,
+    ...UniversalParserLabels.caseFields,
     'मुकदमा संख्या':'case_no','वाद संख्या':'case_no','case no':'case_no',
     'case number':'case_no','मुकदमा नंबर':'case_no','मुकदमा नं.':'case_no','अपराध संख्या':'crime_no','अपराध संख्या (fir)':'crime_no',
     'मु0अ0सं0':'crime_no','मुअसं':'crime_no','मु.अ.सं.':'crime_no','अपराध सं०':'crime_no','अपराध नंबर':'crime_no','fir no':'crime_no','fir':'crime_no',
@@ -213,6 +220,59 @@ class CaseTextEntry {
     return CaseParserLearning.teachPaste(label,value,key,store:store);
   }
 
+  /// Learn unknown, generic headings only after a reviewed Case is saved.
+  /// The source is re-parsed with the same person/conflict boundaries; no
+  /// sample value or original source is persisted in learning storage.
+  static Future<void> learnReviewed(
+    Iterable<String> sources, Map<String,String> saved, {SecureValueStore? store}
+  ) async {
+    final learned = await CaseParserLearning.readPaste(store:store);
+    final candidates = <String, ({String label, String value, String key})>{};
+    final conflicts = <String>{};
+    for (final source in sources.take(20)) {
+      if (source.length > maxChars) continue;
+      final preview = parse(source, learned: learned);
+      if (preview.blocked) continue;
+      for (final item in preview.teachable) {
+        final key = CaseParserLearning.semanticTarget(item.label);
+        if (key == null || !CaseParserLearning.validPasteTarget(item.label,item.value,key)) continue;
+        final id = FlexiblePasteText.labelKey(item.label);
+        final old = candidates[id];
+        if (old != null && (old.key != key || old.value != item.value)) conflicts.add(id);
+        candidates[id] = (label:item.label,value:item.value,key:key);
+      }
+    }
+    for (final entry in candidates.entries.take(12)) {
+      final item = entry.value;
+      if (!conflicts.contains(entry.key) &&
+          CaseParserLearning.confirmsSaved(item.key,item.value,saved)) {
+        await teach(item.label,item.value,item.key,store:store);
+      }
+    }
+  }
+
+  /// Split only complete, explicitly titled Case blocks. No guessed break
+  /// at a blank line or at a person's list, and no auto-save of any block.
+  static List<String> splitRecords(String input, {Map<String,String> learned = const {}}) {
+    if (input.length > maxChars) return [input];
+    final heading = RegExp(
+      r'^(?:\s*#{1,6}\s*)?(?:[0-9०-९]+[.)]\s*)?(?:मुकदमे का विवरण|मुकदमा विवरण|case details|case summary|मुकदमा\s+[0-9०-९]+|case\s+[0-9]+)\s*[:：]?\s*$',
+      caseSensitive:false, multiLine:true);
+    final matches = heading.allMatches(input).toList();
+    if (matches.length < 2 || matches.length > 100 ||
+        input.substring(0,matches.first.start).trim().isNotEmpty) return [input];
+    final records = <String>[
+      for (var i = 0; i < matches.length; i++)
+        input.substring(matches[i].start, i + 1 < matches.length ? matches[i+1].start : input.length).trim(),
+    ];
+    for (final record in records) {
+      final result = parse(record,learned:learned);
+      if (!result.canFill || !{'case_no','crime_no','cnr'}.any(
+          (key) => result.proposal.value(key).isNotEmpty)) return [input];
+    }
+    return List.unmodifiable(records);
+  }
+
   static CaseTextResult parse(String input, {Map<String,String> learned = const {}}) {
     if (input.trim().isEmpty || input.length > maxChars) {
       return const CaseTextResult(PairviAiCase([],[]),
@@ -229,24 +289,8 @@ class CaseTextEntry {
     final unsupportedPersonLines = <String>{};
     final unfilledLines = <String>{};
     final teachable = <String, ({String label, String value})>{};
-    final conflictedLabels = <String>{};
-    void offerLabel(String label, String value) {
-      if (teachable.length >= 12 || _missing(value) || _uncertain(value) ||
-          !CaseParserLearning.safePasteLabel(label,value) ||
-          _knownKey(label) != null || _roleKind(label) != null ||
-          _unsupportedRole.hasMatch(label) ||
-          !CaseParserLearning.pasteFields.keys.any((key) =>
-              CaseParserLearning.validPasteTarget(label,value,key))) return;
-      final id = FlexiblePasteText.labelKey(label);
-      if (conflictedLabels.contains(id)) return;
-      final previous = teachable[id];
-      if (previous != null && previous.value != value) {
-        teachable.remove(id);
-        conflictedLabels.add(id);
-        return;
-      }
-      teachable[id] = (label:label,value:value);
-    }
+    final reviewLabels = _CaseTeachableLabels(teachable);
+    void offerLabel(String label, String value) => reviewLabels.offerLabel(label, value);
     _PersonText? person;
     String? personKind;
     bool personScope = false;
@@ -261,28 +305,8 @@ class CaseTextEntry {
       'relative_name','relationship',
     };
 
-    void add(String key, String raw, String source) {
-      if (_missing(raw)) return;
-      final value = _uncertain(raw) ? null :
-          const {'next_date','chargesheet_date','cognizance_date','charge_date'}.contains(key)
-          ? SmartParserCore.isoDate(raw, shortYear:key == 'next_date')
-          : (key == 'case_no' || key == 'crime_no')
-            ? SmartParserCore.caseNumber(raw)
-            : PairviAiRegistry.normalize(key, raw);
-      if (value == null) {
-        if (source.length <= 1000) remarkLines.add(source.trim());
-        warnings.add(PairviAiRegistry.label(key) + ': मान स्पष्ट नहीं, स्वयं जाँचें।');
-        return;
-      }
-      final old = fields[key];
-      if (old != null && _compact(old.value) != _compact(value)) {
-        clashes.add(key);
-        warnings.add(PairviAiRegistry.label(key) + ': अलग मान मिले (' + old.value +
-          ' / ' + value + ')।');
-      } else {
-        fields.putIfAbsent(key, () => PairviAiValue(key,value,source,0));
-      }
-    }
+    final scalars = _CaseScalarFields(fields, clashes, warnings, remarkLines);
+    void add(String key, String raw, String source) => scalars.add(key, raw, source);
 
     void beginPerson(String kind, String raw, String source) {
       unsupportedPerson = false;
@@ -494,6 +518,8 @@ class CaseTextEntry {
     }
 
     String? fieldKey(String label) {
+      if (UniversalParserLabels.historicalHearingLabel(label)) return 'review_only';
+      if (UniversalParserLabels.isDispatchDateLabel(label)) return 'chargesheet_date';
       final known = _knownKey(label);
       if (known != null) return known;
       final learnedKey = CaseParserLearning.pasteField(label,learned);

@@ -14,7 +14,7 @@ class GdSentenceTemplates {
   static final _slot = RegExp(r'\{([a-z_]+)\}');
 
   static String key(DakRecord record) {
-    final type = DakRecord.musannaSubjectType(record.value('subject'));
+    final type = DakRecord.letterSubjectType(record.value('subject'));
     return type == null ? record.category.name : '${record.category.name}:$type';
   }
 

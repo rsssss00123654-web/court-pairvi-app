@@ -351,6 +351,7 @@ class DakRepository {
     String query = '',
     DakCategory? category,
     bool musannaOnly = false,
+    String? warrantGroup,
     DakStatus? status,
     bool openOnly = false,
     bool? gdEntered,
@@ -380,6 +381,10 @@ class DakRepository {
       where.add(gdEntered ? enteredGdExists : 'NOT ($enteredGdExists)');
     }
     if (category != null) add('category = ?', category.name);
+    if (warrantGroup != null) {
+      if (!const {'NBW', 'BW'}.contains(warrantGroup)) throw ArgumentError('Unknown warrant group');
+      add('category = ?', DakCategory.other.name);
+    }
     if (musannaOnly) {
       where.add("category IN ('surrenderApplication','surrenderNotice','anticipatoryBail','application1734','vehicleRelease','other')");
     }
@@ -403,7 +408,7 @@ class DakRepository {
       limit: count,
       offset: skip,
     );
-    if (!musannaOnly) {
+    if (!musannaOnly && warrantGroup == null) {
       final rows = await readPage(start, pageLimit);
       return rows.map(DakRecord.fromMap).toList();
     }
@@ -417,7 +422,7 @@ class DakRepository {
       final rows = await readPage(scanned, batchSize);
       for (final row in rows) {
         final record = DakRecord.fromMap(row);
-        if (record.mainCategoryLabel != 'मुसन्ना') continue;
+        if (record.mainCategoryLabel != (warrantGroup ?? 'मुसन्ना')) continue;
         if (matched++ < start) continue;
         result.add(record);
         if (result.length == pageLimit) break;

@@ -40,6 +40,7 @@ class _DakScreenState extends State<DakScreen> {
   List<DakRecord> _records = [];
   DakCategory? _category;
   bool _musannaOnly = false;
+  String? _warrantGroup;
   DakStatus? _status;
   String? _from, _to, _due;
   bool _busy = true, _failed = false, _more = false, _exporting = false;
@@ -74,7 +75,7 @@ class _DakScreenState extends State<DakScreen> {
 
   void _showReconciliation(bool? entered) {
     _search.clear();
-    _category = null; _musannaOnly = false; _status = null; _openOnly = false;
+    _category = null; _musannaOnly = false; _warrantGroup = null; _status = null; _openOnly = false;
     _from = _to = _reconciliationDay; _due = null;
     _gdEntered = entered;
     _load();
@@ -86,7 +87,7 @@ class _DakScreenState extends State<DakScreen> {
         final today = AppConstants.todayYmd();
         final relativeToday = _from == today && _to == today;
         await SecureSettings.write(_filterKey, jsonEncode({
-          'category': _category?.name, 'musanna': _musannaOnly, 'status': _status?.name,
+          'category': _category?.name, 'musanna': _musannaOnly, 'warrantGroup': _warrantGroup, 'status': _status?.name,
           'open': _openOnly, 'today': relativeToday,
           'from': relativeToday ? null : _from,
           'to': relativeToday ? null : _to,
@@ -115,7 +116,8 @@ class _DakScreenState extends State<DakScreen> {
         final today = AppConstants.todayYmd();
         _search.clear();
         setState(() {
-          _category = category; _musannaOnly = category == null && data['musanna'] == true; _status = status; _openOnly = data['open'] == true;
+          _category = category; _musannaOnly = category == null && data['musanna'] == true;
+          _warrantGroup = category == null && !_musannaOnly && const {'NBW','BW'}.contains(data['warrantGroup']) ? data['warrantGroup'] as String : null; _status = status; _openOnly = data['open'] == true;
           _from = data['today'] == true ? today : date('from');
           _to = data['today'] == true ? today : date('to');
           _due = data['dueToday'] == true ? today : date('due');
@@ -275,6 +277,7 @@ class _DakScreenState extends State<DakScreen> {
     _search.clear();
     _category = null;
     _musannaOnly = false;
+    _warrantGroup = null;
     _status = status;
     _openOnly = openOnly;
     _gdEntered = null;
@@ -304,6 +307,7 @@ class _DakScreenState extends State<DakScreen> {
           query: _search.text,
           category: _category,
           musannaOnly: _musannaOnly,
+           warrantGroup: _warrantGroup,
           status: _status,
           openOnly: _openOnly,
           gdEntered: _gdEntered,
@@ -401,6 +405,7 @@ class _DakScreenState extends State<DakScreen> {
     final query = _search.text;
     final category = _category;
     final musannaOnly = _musannaOnly;
+    final warrantGroup = _warrantGroup;
     final status = _status;
     final openOnly = _openOnly;
     final gdEntered = _gdEntered;
@@ -418,6 +423,7 @@ class _DakScreenState extends State<DakScreen> {
           query: query,
           category: category,
           musannaOnly: musannaOnly,
+           warrantGroup: warrantGroup,
           status: status,
           openOnly: openOnly,
           gdEntered: gdEntered,
@@ -464,6 +470,7 @@ class _DakScreenState extends State<DakScreen> {
     final summary = _summary;
     final applied = <String>[
       if (_musannaOnly) 'मुसन्ना',
+      if (_warrantGroup != null) _warrantGroup!,
       if (_category != null) _category!.label,
       if (_openOnly) 'लंबित / प्राप्त',
       if (_gdEntered != null) _gdEntered! ? 'GD में दर्ज' : 'GD में दर्ज होना बाकी',
@@ -615,11 +622,22 @@ class _DakScreenState extends State<DakScreen> {
                   onSelected: (selected) {
                     setState(() {
                       _musannaOnly = selected;
-                      if (selected) _category = null;
+                      if (selected) { _category = null; _warrantGroup = null; }
                     });
                     _load();
                   },
                 ),
+                Wrap(spacing: 8, children: [
+                  for (final group in const ['NBW', 'BW'])
+                    FilterChip(label: Text(group), selected: _warrantGroup == group,
+                      onSelected: (selected) {
+                        setState(() {
+                          _warrantGroup = selected ? group : null;
+                          if (selected) { _category = null; _musannaOnly = false; }
+                        });
+                        _load();
+                      }),
+                ]),
                 DropdownButtonFormField<DakCategory?>(
                   key: ValueKey(_category),
                   value: _category,
@@ -641,7 +659,7 @@ class _DakScreenState extends State<DakScreen> {
                       ),
                   ],
                   onChanged: (value) {
-                    setState(() { _category = value; _musannaOnly = false; });
+                    setState(() { _category = value; _musannaOnly = false; _warrantGroup = null; });
                     _load();
                   },
                 ),

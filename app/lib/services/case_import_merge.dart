@@ -12,8 +12,7 @@ import 'case_import_people.dart';
 class CaseImportMerge {
   static String _text(Object? value) => (value ?? '').toString().trim();
   static String _number(Object? value) {
-    final v = CaseIdentity.normalize(value).replaceAllMapped(
-        RegExp(r'[०-९]'), (m) => '${m[0]!.codeUnitAt(0) - 0x0966}');
+    final v = SmartParserCore.digits(CaseIdentity.normalize(value));
     return RegExp(r'^\d+$').hasMatch(v) ? v.replaceFirst(RegExp(r'^0+(?=\d)'), '') : v;
   }
   static int _fullYear(String value) {

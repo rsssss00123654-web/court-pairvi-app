@@ -1,3 +1,4 @@
+import '../services/ocr_workflow_error.dart';
 import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
@@ -13,8 +14,6 @@ import '../database/database_helper.dart';
 import '../models/case_model.dart';
 import '../models/dak_record.dart';
 import '../services/attachment_vault_service.dart';
-import '../services/cloud_vision_ocr.dart';
-import '../services/local_ocr.dart';
 import '../services/unified_ocr.dart';
 import '../services/ocr_ai_evidence.dart';
 import '../services/pairvi_ai_dispatch.dart';
@@ -50,6 +49,11 @@ import 'dak_person_editor.dart';
 import 'dak_smart_preview.dart';
 import 'ocr_photo_review.dart';
 import 'pairvi_ai_form.dart';
+
+
+part 'dak_case_picker.dart';
+part 'dak_form_mapping.dart';
+part 'dak_document_card.dart';
 
 /// Keeps the receiving form's save lifecycle testable without substituting its
 /// validation/review UI. Production still uses the shared encrypted repository.
@@ -963,21 +967,11 @@ class _DakFormScreenState extends State<DakFormScreen> {
         return;
       }
       await _reviewDraft(draft);
-    } on OcrScanCancelled {
-      if (mounted)
-        dakMessage(context, 'पहचान रद्द हुई। दस्तावेज़ सुरक्षित है।');
-    } on LocalOcrException catch (error) {
-      if (mounted) dakMessage(context, error.message);
-    } on CloudOcrException catch (error) {
-      if (mounted) dakMessage(context, error.message);
-    } on PdfOcrException catch (error) {
-      if (mounted) dakMessage(context, error.message);
-    } catch (_) {
-      if (mounted)
-        dakMessage(
-          context,
-          'दस्तावेज़ की पहचान पूरी नहीं हुई। मूल फ़ाइल सुरक्षित है; दोबारा प्रयास करें या स्वयं भरें।',
-        );
+    } catch (error) {
+      final message = OcrWorkflowError.message(error,
+        cancelledMessage: 'पहचान रद्द हुई। दस्तावेज़ सुरक्षित है।',
+        fallback: 'दस्तावेज़ की पहचान पूरी नहीं हुई। मूल फ़ाइल सुरक्षित है; दोबारा प्रयास करें या स्वयं भरें।');
+      if (mounted && message != null) dakMessage(context, message);
     } finally {
       try {
         await preview?.dispose();
@@ -1660,20 +1654,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   DakRecord _draftRecord() {
     final original = widget.record;
-    final values = {
-      if (_category == DakCategory.application1734 &&
-          original != null && original.category == DakCategory.application1734)
-        for (final key in DakRecord.retired1734Fields)
-          if (original.fields.containsKey(key)) key: original.fields[key]!,
-      if (_category == DakCategory.other &&
-          (original?.category == DakCategory.other || original == null))
-        for (final key in _category.storageFieldKeys)
-          if (!_activeFields.contains(key) && _fields[key]!.text.trim().isNotEmpty)
-            key: _fields[key]!.text.trim(),
-      for (final key in _activeFields)
-        if (_fields[key]!.text.trim().isNotEmpty)
-          key: _fields[key]!.text.trim(),
-    };
+    final values = _DakFormMapping.fields(original, _category,
+        _activeFields, (key) => _fields[key]!.text);
     return DakRecord(
       id: original?.id,
       serialNumber: original?.serialNumber ?? '',
@@ -1681,11 +1663,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
       category: _category,
       status: _status,
       fields: values,
-      dueDate:
-          _activeFields.contains('next_date') &&
-              _fields['next_date']!.text.trim().isNotEmpty
-          ? _fields['next_date']!.text.trim()
-          : _deadline.text.trim(),
+      dueDate: _DakFormMapping.dueDate(
+          _activeFields, (key) => _fields[key]!.text, _deadline.text),
       caseId: _caseId,
       notes: _notes.text.trim(),
       informationText: _information.text,
@@ -2328,7 +2307,7 @@ class _DakFormScreenState extends State<DakFormScreen> {
                 children: [
                   for (final key in legacy)
                     if (record.value(key).trim().isNotEmpty &&
-                        !DakPersonIdentity.containsPart(
+                        !DakPersonIdentity.coversLegacyComponent(
                           record.personIdentity(
                             _category.personLegacyOwner(key, subject) ?? '',
                           ), record.value(key),
@@ -2353,7 +2332,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   Widget _letterTypeChoices() {
     final choices = _category == DakCategory.vehicleRelease
-        ? DakRecord.vehicleTypes : DakRecord.knownOtherTypes;
+        ? DakRecord.vehicleTypes
+        : [...DakRecord.knownOtherTypes, ...DakRecord.bwAmountChoices];
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _fields['subject']!,
       builder: (context, value, _) => Wrap(
@@ -2363,7 +2343,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
           for (final type in choices)
             ChoiceChip(
               label: Text(type),
-              selected: DakRecord.letterSubjectType(value.text) == type,
+              selected: DakRecord.letterSubjectValue(value.text) == type ||
+                   type == DakRecord.bwType &&
+                   DakRecord.letterSubjectType(value.text) == DakRecord.bwType &&
+                   !DakRecord.bwAmountChoices.contains(DakRecord.letterSubjectValue(value.text)),
               onSelected: _busy ? null : (selected) {
                 if (selected) _fields['subject']!.text = type;
               },
@@ -2467,175 +2450,17 @@ class _DakFormScreenState extends State<DakFormScreen> {
             : 'मान्य तारीख चुनें।',
       );
 
-  Widget _documentCard(
-    String name,
-    String path,
-    String type, {
-    AttachmentItem? staged,
-  }) => Card(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ListTile(
-          title: Text(name),
-          subtitle: Text(
-            staged == null
-                ? 'पहले से सुरक्षित'
-                : 'नई फ़ाइल — डाक सुरक्षित करना बाकी',
-          ),
-          leading: Icon(type == 'pdf' ? Icons.picture_as_pdf : Icons.image),
-          onTap: _busy
-              ? null
-              : () => showDakAttachment(
-                  context,
-                  filePath: path,
-                  fileName: name,
-                  fileType: type,
-                ),
-        ),
-        Wrap(
-          spacing: 8,
-          children: [
-            TextButton(
-              onPressed: _busy ? null : () => _scan(path, name, type),
-              child: const Text('साझा OCR से पढ़ें'),
-            ),
-            TextButton(
-              onPressed: _busy ? null : () => _scan(path, name, type, useCloud: true),
-              child: const Text('Cloud OCR (वैकल्पिक)'),
-            ),
-            TextButton(
-              onPressed: _busy
-                  ? null
-                  : () => _aiFromAttachment(path, name, type),
-              child: const Text('AI से पढ़ें'),
-            ),
-            if (type == 'pdf')
-              TextButton(
-                onPressed: _busy ? null : () => _readPdfText(path, name),
-                child: const Text('PDF पाठ पढ़ें'),
-              ),
-            if (staged != null) ...[
-              TextButton(
-                onPressed: _busy ? null : () => _renameStaged(staged),
-                child: const Text('नाम बदलें'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : () => _discardFile(staged),
-                child: const Text('हटाएँ'),
-              ),
-            ],
-          ],
-        ),
-      ],
-    ),
-  );
-}
-
-class _DakCasePicker extends StatefulWidget {
-  const _DakCasePicker({required this.dak});
-  final DakRecord dak;
-  @override
-  State<_DakCasePicker> createState() => _DakCasePickerState();
-}
-
-class _DakCasePickerState extends State<_DakCasePicker> {
-  final _query = TextEditingController();
-  List<CaseModel> _cases = [];
-  bool _busy = false, _failed = false;
-  int _request = 0;
-  @override
-  void initState() {
-    super.initState();
-    _search();
-  }
-
-  @override
-  void dispose() {
-    _query.dispose();
-    super.dispose();
-  }
-
-  Future<void> _search() async {
-    final request = ++_request;
-    setState(() {
-      _busy = true;
-      _failed = false;
-    });
-    try {
-      final cases = await DatabaseHelper.instance.getFilteredCases(
-        query: _query.text,
-        smartSearch: true,
+  Widget _documentCard(String name, String path, String type, {AttachmentItem? staged}) =>
+      _DakDocumentCard(name: name, type: type, staged: staged != null,
+        onOpen: _busy ? null : () => showDakAttachment(context,
+            filePath: path, fileName: name, fileType: type),
+        onScan: _busy ? null : () => _scan(path, name, type),
+        onCloudScan: _busy ? null : () => _scan(path, name, type, useCloud: true),
+        onAi: _busy ? null : () => _aiFromAttachment(path, name, type),
+        onReadPdf: _busy ? null : () => _readPdfText(path, name),
+        onRename: _busy || staged == null ? null : () => _renameStaged(staged),
+        onDiscard: _busy || staged == null ? null : () => _discardFile(staged),
       );
-      final ranked = [...cases];
-      ranked.sort((a, b) {
-        final score = DakIdentity.caseScore(widget.dak, b).compareTo(DakIdentity.caseScore(widget.dak, a));
-        return score != 0 ? score : a.nextDate.compareTo(b.nextDate);
-      });
-      if (mounted && request == _request)
-        setState(() {
-          _cases = ranked;
-          _busy = false;
-        });
-    } catch (_) {
-      if (mounted && request == _request)
-        setState(() {
-          _busy = false;
-          _failed = true;
-        });
-    }
-  }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('मुकदमा चुनें')),
-    body: Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: TextField(
-            controller: _query,
-            decoration: InputDecoration(
-              labelText: 'मुकदमा / अपराध संख्या या नाम',
-              suffixIcon: IconButton(
-                tooltip: 'खोजें',
-                onPressed: _search,
-                icon: const Icon(Icons.search),
-              ),
-            ),
-            onSubmitted: (_) => _search(),
-          ),
-        ),
-        if (_busy) const LinearProgressIndicator(),
-        if (_failed)
-          TextButton(
-            onPressed: _search,
-            child: const Text('खोज नहीं हुई। दोबारा प्रयास करें'),
-          ),
-        if (!_busy && !_failed && _cases.isEmpty)
-          const Text('कोई सक्रिय मुकदमा नहीं मिला।'),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _cases.length,
-            itemBuilder: (ctx, index) {
-              final item = _cases[index];
-              return ListTile(
-                title: Text('${item.mukadmaNo} • ${item.parties}'),
-                subtitle: Text(
-                  '${item.courtName} • अपराध ${DakIdentity.caseCrime(item).isEmpty ? item.crimeNo : DakIdentity.caseCrime(item)}'
-                  '${item.thana.isEmpty ? '' : ' • थाना ${item.thana}'}'
-                  '${DakIdentity.caseScore(widget.dak,item) > 0 ? '\nसंभावित मिलान — जाँचें' : ''}',
-                ),
-                onTap: () async {
-                  if (await confirmDakAction(context, title: 'इस मुकदमे से लिंक करें?',
-                    message: '${item.mukadmaNo} • ${item.parties}\n${item.courtName} • ${item.thana}\nकेवल लिंक बनेगा; मुकदमे की जानकारी या तारीख नहीं बदलेगी।',
-                    action: 'लिंक करें') && context.mounted) Navigator.pop(context, item);
-                },
-              );
-            },
-          ),
-        ),
-      ],
-    ),
-  );
 }
+

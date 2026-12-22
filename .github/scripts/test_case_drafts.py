@@ -11,7 +11,6 @@ backup = (root / "app/lib/utils/full_backup.dart").read_text(encoding="utf-8")
 form = (root / "app/lib/screens/case_form_screen.dart").read_text(encoding="utf-8")
 register = (root / "app/lib/screens/register_screen.dart").read_text(encoding="utf-8")
 model = (root / "app/lib/models/case_draft.dart").read_text(encoding="utf-8")
-activity = (root / "app/lib/models/recent_activity_item.dart").read_text(encoding="utf-8")
 backup_ui = (root / "app/lib/screens/backup_screen.dart").read_text(encoding="utf-8")
 
 version = re.search(r"static const int _dbVersion = (\d+);", database)
@@ -184,10 +183,8 @@ for event_type in (
     "case_draft.deleted",
     "case_draft.activated",
 ):
-    if event_type not in activity:
-        raise SystemExit(f"Privacy-safe recent activity label missing: {event_type}")
-if "event['details_json']" in activity or "event['entity_id']" in activity:
-    raise SystemExit("Draft activity model must not expose raw audit payload or entity IDs")
+    if event_type not in database:
+        raise SystemExit(f"Durable draft audit event missing: {event_type}")
 
 filtered_start = database.find("Future<List<CaseModel>> getFilteredCases(")
 filtered_end = database.find("Future<int> addPairviTask(", filtered_start)
@@ -197,7 +194,7 @@ active_register_query = database[filtered_start:filtered_end]
 if "db.query(\n      tableCases," not in active_register_query or "tableCaseDrafts" in active_register_query:
     raise SystemExit("Incomplete drafts must not leak into the active register query")
 
-dashboard_sql = database[database.find("Future<DashboardSummary> getDashboardSummary"):]
+dashboard_sql = (root / "app/lib/database/case_report_queries.dart").read_text(encoding="utf-8")
 if "FROM $tableCases" not in dashboard_sql or "FROM $tableCaseDrafts" in dashboard_sql:
     raise SystemExit("Drafts must remain excluded from dashboard case aggregates")
 

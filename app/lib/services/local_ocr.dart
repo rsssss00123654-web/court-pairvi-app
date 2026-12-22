@@ -60,9 +60,7 @@ class LocalOcrService {
   static Future<({String recognized, bool passed})> selfTest() async {
     final result = decode(await _invoke('selfTest'));
     final text = result.rawText;
-    final normalized = text.toUpperCase()
-      .replaceAllMapped(RegExp(r'[०-९]'),
-        (match) => (match[0]!.codeUnitAt(0) - 0x0966).toString())
+    final normalized = PrintedOcrParser.digits(text.toUpperCase())
       .replaceAll(RegExp(r'\s+'), '');
     return (recognized: text,
       passed: normalized.contains('अपराधसंख्या') &&

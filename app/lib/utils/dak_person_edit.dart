@@ -24,8 +24,8 @@ class DakPersonEdit {
       for (final key in record.category.personComponentKeys(subject))
         if (record.category.personLegacyOwner(key, subject) == role &&
             record.value(key).trim().isNotEmpty &&
-            DakPersonIdentity.containsPart(previous, record.value(key)) &&
-            !DakPersonIdentity.containsPart(value, record.value(key)))
+            DakPersonIdentity.coversLegacyComponent(previous, record.value(key)) &&
+            !DakPersonIdentity.coversLegacyComponent(value, record.value(key)))
           key: '',
     };
   }

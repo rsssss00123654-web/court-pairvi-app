@@ -153,6 +153,8 @@ class GdTextBuilder {
         final otherType = DakRecord.musannaSubjectType(value('subject'));
         if (otherType != null) {
           parts.add(otherType);
+        } else if (DakRecord.warrantGroup(value('subject')) != null) {
+          parts.add(record.letterTypeLabel);
         } else {
           parts.add('अन्य डाक');
           add('विषय', 'subject');

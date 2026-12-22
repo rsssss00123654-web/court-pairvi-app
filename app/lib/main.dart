@@ -113,20 +113,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
     valueListenable: AppAppearance.instance.mode,
-    builder: (context, mode, _) => MaterialApp(
-      debugShowCheckedModeBanner: false,
-      locale: const Locale('hi'),
-      supportedLocales: const [Locale('hi'), Locale('en')],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
-      themeMode: mode,
-      builder: (context, child) =>
-          AppTextPreference(child: child ?? const SizedBox.shrink()),
+    builder: (context, mode, _) => _pairviMaterialApp(mode: mode,
       home: Scaffold(
         body: SafeArea(
           child: Center(
@@ -163,13 +150,8 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
   );
 }
 
-class CourtPairviApp extends StatelessWidget {
-  const CourtPairviApp({super.key});
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
-    valueListenable: AppAppearance.instance.mode,
-    builder: (context, mode, _) => MaterialApp(
-      title: 'कोर्ट पैरवी रजिस्टर',
+Widget _pairviMaterialApp({required ThemeMode mode, required Widget home, String title = ''}) =>
+    MaterialApp(title: title,
       debugShowCheckedModeBanner: false,
       locale: const Locale('hi'),
       supportedLocales: const [Locale('hi'), Locale('en')],
@@ -183,6 +165,16 @@ class CourtPairviApp extends StatelessWidget {
       themeMode: mode,
       builder: (context, child) =>
           AppTextPreference(child: child ?? const SizedBox.shrink()),
+      home: home,
+    );
+
+class CourtPairviApp extends StatelessWidget {
+  const CourtPairviApp({super.key});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
+    valueListenable: AppAppearance.instance.mode,
+    builder: (context, mode, _) => _pairviMaterialApp(mode: mode,
+      title: 'कोर्ट पैरवी रजिस्टर',
       home: const MainShell(),
     ),
   );

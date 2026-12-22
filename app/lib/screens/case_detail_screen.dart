@@ -481,19 +481,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
 
   Future<void> _openAttachment(AttachmentItem attachment) async {
     try {
-      var openPath = attachment.filePath;
-      if (attachment.storageKind == 'vault') {
-        final preview = await AttachmentVaultService.instance.createPreview(
-          vaultPath: attachment.filePath,
-          originalFileName: attachment.fileName,
-        );
-        // Do not delete immediately: an external viewer can still be reading.
-        // Startup cleanup removes stale previews on the next app launch.
-        openPath = preview.file.path;
-      } else if (!await File(openPath).exists()) {
-        throw Exception('यह फ़ाइल फ़ोन में उपलब्ध नहीं है');
-      }
-      final result = await OpenFilex.open(openPath);
+      final result = await AttachmentVaultService.instance.openAttachment(attachment);
       if (!mounted) return;
       if (result.type != ResultType.done) {
         ScaffoldMessenger.of(context).showSnackBar(

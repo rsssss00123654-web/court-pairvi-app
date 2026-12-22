@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:open_filex/open_filex.dart';
+import '../models/case_model.dart';
 
 import 'document_vault_storage.dart';
 
@@ -32,6 +34,19 @@ class AttachmentVaultService {
         vaultPath: vaultPath,
         originalFileName: originalFileName,
       );
+
+  /// A private preview lives until startup cleanup so the viewer can read it.
+  Future<OpenResult> openAttachment(AttachmentItem attachment) async {
+    var path = attachment.filePath;
+    if (attachment.storageKind == 'vault') {
+      final preview = await createPreview(
+        vaultPath: path, originalFileName: attachment.fileName);
+      path = preview.file.path;
+    } else if (!await File(path).exists()) {
+      throw Exception('यह फ़ाइल फ़ोन में उपलब्ध नहीं है');
+    }
+    return OpenFilex.open(path);
+  }
 
   Future<bool> isAvailableVaultFile(String vaultPath) =>
       _storage.isAvailableVaultFile(vaultPath);

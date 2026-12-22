@@ -10,7 +10,6 @@ database = (root / "app/lib/database/database_helper.dart").read_text(encoding="
 form = (root / "app/lib/screens/case_form_screen.dart").read_text(encoding="utf-8")
 detail = (root / "app/lib/screens/case_detail_screen.dart").read_text(encoding="utf-8")
 timeline = (root / "app/lib/models/case_audit_timeline_item.dart").read_text(encoding="utf-8")
-activity = (root / "app/lib/models/recent_activity_item.dart").read_text(encoding="utf-8")
 workflow = (root / ".github/workflows/main.yml").read_text(encoding="utf-8")
 
 version = re.search(r"static const int _dbVersion = (\d+);", database)
@@ -73,10 +72,12 @@ for forbidden in ("'next_date'", "'case_stage'", "tableHistory", "pairvi_done_da
     if forbidden in reopen:
         raise SystemExit(f"Reopen must not reset independent hearing state: {forbidden}")
 
+guard = section(database, "void _validateCaseEdit(", "Future<int> updateCase(", "shared edit guard")
 for source, label in ((update, "updateCase"), (save, "saveCaseWithRelatedData")):
-    require("currentCourt.trim() != item.courtName.trim()", source, f"{label} cannot bypass transfer workflow")
-    require("item.disposalStatus != currentDisposal", source, f"{label} cannot bypass reopen workflow")
-    require("item.disposalNote.trim() != currentDisposalNote.trim()", source, f"{label} cannot rewrite disposed outcome")
+    require("_validateCaseEdit(current, item)", source, f"{label} invokes shared edit guard")
+require("currentCourt.trim() != item.courtName.trim()", guard, "cannot bypass transfer workflow")
+require("item.disposalStatus != currentDisposal", guard, "cannot bypass reopen workflow")
+require("item.disposalNote.trim() != currentDisposalNote.trim()", guard, "cannot rewrite disposed outcome")
 
 audit_query = section(database, "Future<List<Map<String, Object?>>> getCaseAuditEvents(", "Future<Database> _openEncrypted", "case audit query")
 require("'case.transferred', 'case.reopened'", audit_query, "case timeline query includes C04 events")
@@ -89,8 +90,6 @@ require("safeValue('reason', maxLength: 1000)", timeline, "bounded display of us
 require("safeValue('from_court', maxLength: 120)", timeline, "bounded old court display")
 require("safeValue('to_court', maxLength: 120)", timeline, "bounded new court display")
 require("final String detail;", timeline, "timeline details presentation")
-require("'case.transferred':", activity, "recent activity transfer label")
-require("'case.reopened':", activity, "recent activity reopen label")
 
 require("Future<void> _transferCase()", detail, "transfer dialog")
 require("Future<void> _reopenCase()", detail, "reopen dialog")

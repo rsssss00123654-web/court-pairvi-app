@@ -453,12 +453,18 @@ class DakIntakeService {
                 DakRecord.retired1734Fields.contains(value.key) ||
             !DakRecord.fieldLabels.containsKey(value.key))
           continue;
-        final normalized = PairviAiRegistry.normalize(
+        var normalized = PairviAiRegistry.normalize(
           value.key,
           value.value,
           form: PairviAiForm.dak,
         );
         if (normalized == null) continue;
+        if (value.key == 'subject' && category == DakCategory.other &&
+            DakRecord.warrantGroup(normalized) != null) {
+          final sourceType = DakRecord.letterSubjectType(value.evidence);
+          if (sourceType != DakRecord.letterSubjectType(normalized)) continue;
+          normalized = DakRecord.letterSubjectValue(value.evidence)!;
+        }
         if (value.key == 'witness_phone') {
           final witness = record.fields.where((fact) => fact.key == 'recipient_name').toList();
           if (category != DakCategory.witnessSummons || witness.length != 1 ||
@@ -530,7 +536,7 @@ class DakIntakeService {
       if (category == DakCategory.other && !fields.containsKey('subject')) {
         final heading = _heading(raw);
         if (heading.isNotEmpty) {
-          fields['subject'] = heading;
+          fields['subject'] = DakRecord.letterSubjectValue(heading) ?? heading;
           evidence['subject'] = heading;
         }
       }
@@ -554,6 +560,13 @@ class DakIntakeService {
           warnings.add('मूल पाठ में कई पत्र या अस्पष्ट तालिका हैं; अलग करके जाँचें।');
         } else {
           verifiedTyped = local;
+          final localSubject = local.fields['subject'];
+          if (category == DakCategory.other && localSubject != null &&
+              DakRecord.warrantGroup(localSubject) != null) {
+            // The original typed heading is stronger than an AI paraphrase.
+            fields['subject'] = localSubject;
+            evidence['subject'] = local.evidence['subject'] ?? '';
+          }
           for (final key in fields.keys.toList()) {
               if (key == 'subject') continue;
               final localValue = local.fields[key];
@@ -718,7 +731,18 @@ class DakIntakeService {
       }
       final category = unknownLocal ? remote.category : original.category;
       final conflicts = {...original.conflictedFields, ...remote.conflictedFields};
-      final subject = original.fields['subject'] ?? remote.fields['subject'] ?? '';
+      final localSubject = original.fields['subject'];
+      final remoteSubject = remote.fields['subject'];
+      if (localType == DakRecord.bwType && remoteType == DakRecord.bwType &&
+          localSubject != null && remoteSubject != null &&
+          localSubject.startsWith('BW-') && remoteSubject.startsWith('BW-') &&
+          localSubject != remoteSubject) {
+        result.add(original.copyWith(fields: const {}, evidence: const {},
+          unmappedFields: const {}, conflictedFields: {...conflicts, 'subject'},
+          warnings: [...original.warnings, 'BW की राशि OCR और AI में अलग है; मूल पत्र से जाँचें।'].take(100).toList()));
+        continue;
+      }
+      final subject = localSubject ?? remoteSubject ?? '';
       final allowed = category.fieldsForSubject(subject).toSet()
         ..removeWhere((key) => category != DakCategory.other && !category.ocrFieldKeys.contains(key));
       final fields = <String,String>{}, evidence = <String,String>{};

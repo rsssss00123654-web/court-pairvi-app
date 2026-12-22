@@ -1,6 +1,9 @@
+import '../utils/parser_learning_queue.dart';
+import 'dart:developer' as developer;
 import 'dart:convert';
 
 import '../utils/secure_settings.dart';
+import '../utils/universal_parser_labels.dart';
 import '../utils/flexible_paste_text.dart';
 import '../utils/paste_learning_label.dart';
 import '../utils/smart_parser_core.dart';
@@ -11,7 +14,7 @@ import 'pairvi_ai.dart';
 /// names, source documents or case identities. A saved record is the teacher.
 class CaseParserLearning {
   static const storageKey = 'case_learned_labels_v1';
-  static const maxRules = 128;
+  static const maxRules = 256;
   static const pasteStorageKey = 'case_explicit_paste_labels_v1';
   // Identity of people, contacts, prose, and dispatch/cognizance dates are
   // deliberately not teachable by an arbitrary heading.
@@ -40,6 +43,37 @@ class CaseParserLearning {
         r'\b(?:witness|name|accused|phone|mobile|address|pno|surety)\b',
         caseSensitive:false).hasMatch(label);
 
+  /// Automatic teaching requires a single semantic field, not just an
+  /// incidental matching number. A user may explicitly teach other generic
+  /// labels in the review dialog, subject to the existing validation.
+  static String? semanticTarget(String label) {
+    if (UniversalParserLabels.historicalHearingLabel(label)) return null;
+    final text = SmartParserCore.label(label);
+    final targets = <String>{};
+    bool has(String pattern) => RegExp(pattern, caseSensitive: false).hasMatch(text);
+    if (has(r'थाना|पुलिस\s*स्टेशन|\bpolice station\b')) targets.add('thana');
+    if (has(r'न्यायालय|अदालत|कोर्ट|\bcourt\b')) targets.add('court');
+    if (has(r'धारा|अधिनियम|\b(?:section|sections|statute|act)\b')) targets.add('sections');
+    if (has(r'वर्ष|साल|\byear\b')) targets.add('year');
+    final crime = has(r'अपराध|एफ\s*आई\s*आर|\b(?:crime|fir)\b');
+    final caseNo = has(r'मुकदमा|मुकदमे|वाद|केस|\b(?:case|docket)\b');
+    final date = has(r'तिथि|दिनांक|तारीख|दिवस|दिन|\b(?:date|day)\b');
+    final hearing = has(r'पेशी|सुनवाई|अगली|अग्रिम|नियत|\b(?:hearing|listing|next|scheduled)\b');
+    if (date && hearing) targets.add('next_date');
+    if (!date && !targets.contains('year') && !targets.contains('court') &&
+        !targets.contains('thana') && !targets.contains('sections')) {
+      if (crime) targets.add('crime_no');
+      if (caseNo) targets.add('case_no');
+    }
+    return targets.length == 1 ? targets.single : null;
+  }
+
+  static bool confirmsSaved(String key, String raw, Map<String,String> saved) {
+    final value = normalize(key, raw);
+    return value != null && (saved[key]?.trim().isNotEmpty ?? false) &&
+        _matchesSaved(key, value, saved);
+  }
+
   static bool validPasteTarget(String label, String sample, String key) {
     if (!pasteFields.containsKey(key) || !safePasteLabel(label,sample) ||
         field(label) != null ||
@@ -56,7 +90,7 @@ class CaseParserLearning {
   }
 
   static Map<String,String> _pasteRules(String? raw) {
-    if (raw == null || raw.length > 16000) return {};
+    if (raw == null || raw.length > 64000) return {};
     try {
       final entries = jsonDecode(raw);
       if (entries is! Map) return {};
@@ -68,6 +102,17 @@ class CaseParserLearning {
             SmartParserCore.label(e.key as String): e.value as String,
       };
     } catch (_) { return {}; }
+  }
+
+  static bool validPortableRules(String key, String raw) {
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is! Map) return false;
+      final valid = key == pasteStorageKey ? _pasteRules(raw)
+          : key == storageKey ? decode(raw) : const <String,String>{};
+      return parsed.length == valid.length &&
+          parsed.entries.every((entry) => valid[entry.key] == entry.value);
+    } catch (_) { return false; }
   }
 
   static Future<Map<String,String>> readPaste({SecureValueStore? store}) async {
@@ -105,33 +150,39 @@ class CaseParserLearning {
   }
 
   static String? pasteField(String raw, Map<String,String> learned) {
+    if (UniversalParserLabels.historicalHearingLabel(raw)) return null;
     final wanted = FlexiblePasteText.labelKey(raw);
-    for (final e in learned.entries) {
+    final exact = labels[SmartParserCore.label(raw)];
+    if (exact != null && exact != 'chargesheet_date') return exact;
+    final matches = {for (final e in learned.entries)
       if (pasteFields.containsKey(e.value) && FlexiblePasteText.labelKey(e.key) == wanted &&
-          safePasteLabel(e.key,'0')) return e.value;
-    }
-    return field(raw,learned);
+          safePasteLabel(e.key,'0')) e.value};
+    return matches.length > 1 ? null : matches.singleOrNull ?? field(raw,learned);
   }
   static const labels = <String,String>{
+    ...UniversalParserLabels.commonFields,
     'मुकदमा संख्या':'case_no', 'वाद संख्या':'case_no', 'case number':'case_no',
-    'अपराध संख्या':'crime_no', 'crime number':'crime_no', 'fir number':'crime_no',
+    'अपराध संख्या':'crime_no', 'crime number':'crime_no',
     'अपराध वर्ष':'year', 'cnr संख्या':'cnr', 'cnr नंबर':'cnr',
     'धाराएँ':'sections', 'sections':'sections',
     'तारीख पेशी':'next_date', 'अग्रिम तिथि':'next_date', 'नियत तिथि':'next_date',
     'अगली पेशी':'next_date', 'next hearing date':'next_date',
-    'आरोप पत्र दिनांक':'chargesheet_date', 'आरोपपत्र दिनांक':'chargesheet_date',
-    'charge sheet date':'chargesheet_date',
+    'आरोप पत्र प्रेषित दिनांक':'chargesheet_date', 'आरोपपत्र प्रेषित दिनांक':'chargesheet_date',
+    'charge sheet dispatch date':'chargesheet_date',
     'न्यायालय संज्ञान दिनांक':'cognizance_date', 'संज्ञान दिनांक':'cognizance_date',
     'cognizance date':'cognizance_date', 'आरोप गठन दिनांक':'charge_date',
     'charge frame date':'charge_date',
   };
-  static final _writes = Expando<Future<void>>();
+  static final _writes = ParserLearningQueue();
 
   // Explicit, bounded labels only. Never infer a key from a value.
   static String? field(String raw, [Map<String,String> learned = const {}]) {
     final label = SmartParserCore.label(raw);
+    if (UniversalParserLabels.historicalHearingLabel(label)) return null;
+    if (UniversalParserLabels.isDispatchDateLabel(label)) return 'chargesheet_date';
     if (!RegExp(r'^[a-z\u0900-\u0963\u0970-\u097f ]{5,48}$').hasMatch(label)) return null;
     final key = SmartParserCore.uniqueLabel(label, labels);
+    if (key == 'chargesheet_date') return null;
     if (key == null) return null;
     return learned[label] == key ? learned[label] : key;
   }
@@ -171,7 +222,7 @@ class CaseParserLearning {
   }
 
   static Map<String,String> decode(String? raw) {
-    if (raw == null || raw.length > 16000) return {};
+    if (raw == null || raw.length > 64000) return {};
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return {};
@@ -263,17 +314,12 @@ class CaseParserLearning {
         current.addAll(additions);
         while (current.length > maxRules) { current.remove(current.keys.first); }
         await target.write(storageKey,jsonEncode(current)).timeout(const Duration(seconds:1));
-      } catch (_) { /* A storage failure must not affect a saved case. */ }
+      } catch (_) { developer.log('CASE_LEARNING_WRITE_FAILED', name: 'pairvi.parser'); }
     });
   }
 
-  static Future<void> _enqueue(SecureValueStore target, Future<void> Function() work) async {
-    final previous = _writes[target];
-    final job = previous == null ? work() : previous.catchError((Object _) {}).then((_) => work());
-    _writes[target] = job;
-    try { await job; }
-    finally { if (identical(_writes[target], job)) _writes[target] = null; }
-  }
+  static Future<void> _enqueue(SecureValueStore target, Future<void> Function() work) =>
+      _writes.run(target, work);
 
   /// Fallback candidates are review-only, preserve page and line evidence,
   /// and only supplement fields absent in the original OCR parser.

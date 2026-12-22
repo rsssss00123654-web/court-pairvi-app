@@ -37,7 +37,7 @@ const cnrDomScript = r'''
   const headingTags = /^(H[1-6]|CAPTION|LEGEND)$/;
   const labelTags = /^(DIV|SPAN|P|B|STRONG|CENTER|LABEL|FONT|TD|TH)$/;
   const party = () => active && /^(petitioner and advocate|respondent and advocate)$/.test(active.heading);
-  const numberPrefix = /^[0-9०-९]+\s*[.)]\s*.+/;
+  const numberPrefix = /^[0-9०-९٠-٩۰-۹０-９]+\s*[.)]\s*.+/;
   const counselLabel = /^(?:advocates?|counsel|lawyers?)(?:$|[ :–—-])/i;
   const partyLines = text => {
     const names = [];
@@ -47,7 +47,12 @@ const cnrDomScript = r'''
     }
     return names;
   };
-  const digits = s => s.replace(/[०-९]/g, c => String(c.charCodeAt(0) - 0x0966));
+  const digits = s => s.replace(/[०-९٠-٩۰-۹０-９]/g, c => {
+    const code = c.charCodeAt(0);
+    const zero = code >= 0xFF10 ? 0xFF10 : code >= 0x0966 ? 0x0966 :
+      code >= 0x06F0 ? 0x06F0 : 0x0660;
+    return String(code - zero);
+  });
   const valueLabel = s => /^(first hearing date|next hearing date|case stage|court number and judge|decision date|disposal date|nature of disposal|case status)$/.test(key(s));
   const dateValue = s => /^(?:\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}(?:st|nd|rd|th)? [A-Za-z\u0900-\u097f]+ \d{4})$/i.test(digits(s));
   const courtValue = s => /^\d+\s*-\s*\S/.test(digits(s));

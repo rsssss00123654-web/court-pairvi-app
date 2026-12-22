@@ -19,15 +19,16 @@ def resolve_sql(sql):
     return sql.replace("$tableCases", "cases").replace("${CaseRegisterTools.hearingReviewSql()}", hearing_predicate)
 
 aggregate_marker = "final aggregate = await db.rawQuery('''"
-aggregate_start = database_source.find(aggregate_marker)
+report_source = (root / "app/lib/database/case_report_queries.dart").read_text(encoding="utf-8")
+aggregate_start = report_source.find(aggregate_marker)
 if aggregate_start < 0:
     raise SystemExit("Dashboard aggregate SQL block was not found")
 sql_start = aggregate_start + len(aggregate_marker)
 aggregate_end_marker = "''', [today, today, today, weekEnd]);"
-aggregate_end = database_source.find(aggregate_end_marker, sql_start)
+aggregate_end = report_source.find(aggregate_end_marker, sql_start)
 if aggregate_end < 0:
     raise SystemExit("Dashboard aggregate SQL terminator was not found")
-aggregate_sql = resolve_sql(database_source[sql_start:aggregate_end])
+aggregate_sql = resolve_sql(report_source[sql_start:aggregate_end])
 
 overdue_start = database_source.find("if (overdueOnly) {")
 if overdue_start < 0:

@@ -1,10 +1,9 @@
+import 'smart_parser_core.dart';
+
 /// Search normalization only; never used to merge records.
 class DakSearch {
   static String normalize(String text) {
-    var value = text.trim().toLowerCase();
-    for (var i = 0; i < 10; i++) {
-      value = value.replaceAll('०१२३४५६७८९'[i], '$i');
-    }
+    final value = SmartParserCore.digits(text.trim().toLowerCase());
     return value.replaceAll(RegExp(r'[\s\u200b\u200c\u200d]+'), '');
   }
 
@@ -31,7 +30,7 @@ class DakSearch {
     if (exact.isEmpty) return [];
     final tokens = query.trim().toLowerCase().split(RegExp(r'\s+'));
     if (tokens.every((token) =>
-        _roman.containsKey(token) || RegExp(r'^[0-9०-९/.-]+$').hasMatch(token))) {
+        _roman.containsKey(token) || RegExp(r'^[0-9/.-]+$').hasMatch(SmartParserCore.digits(token)))) {
       final hindi = normalize(
         tokens.map((token) => _roman[token] ?? token).join(' '),
       );
@@ -49,9 +48,10 @@ class DakSearch {
     for (final code in [9, 10, 13]) {
       result = "replace($result, char($code), '')";
     }
-    for (var i = 0; i < 10; i++) {
-      final digit = '०१२३४५६७८९'[i];
-      result = "replace($result, '$digit', '$i')";
+    for (final alphabet in SmartParserCore.digitAlphabets) {
+      for (var i = 0; i < 10; i++) {
+        result = "replace($result, '${alphabet[i]}', '$i')";
+      }
     }
     return result;
   }

@@ -131,7 +131,7 @@ class DakExportService {
   static String value(DakRecord record, String key) => switch (key) {
     'serial_number' => record.serialNumber,
     'received_date' => record.receivedDate,
-    'category' => record.category.label,
+    'category' => record.letterTypeLabel,
     'main_category' => record.mainCategoryLabel,
     'letter_type' => record.letterTypeLabel,
     'person_details' => record.personDetails,

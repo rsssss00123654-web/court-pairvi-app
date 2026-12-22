@@ -104,8 +104,7 @@ class ImportedCasePerson {
     final chosen = <RegExpMatch>[];
     var expected = 1;
     for (final mark in marks) {
-      final n = int.tryParse(mark[1]!.replaceAllMapped(
-        RegExp(r'[०-९]'), (m) => '${m[0]!.codeUnitAt(0)-0x0966}'));
+      final n = int.tryParse(SmartParserCore.digits(mark[1]!));
       if (n == expected) { chosen.add(mark); expected++; }
     }
     if (chosen.length >= 2 && chosen.first.start == 0) {

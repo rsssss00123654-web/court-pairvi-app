@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
+import '../utils/tink_file_channel.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -54,12 +55,9 @@ class _PlatformVaultCryptoBridge implements VaultCryptoBridge {
     required String keyset,
     required String associatedData,
   }) async {
-    await _channel.invokeMethod<void>('encryptFile', {
-      'sourcePath': sourcePath,
-      'destinationPath': destinationPath,
-      'keyset': keyset,
-      'associatedData': associatedData,
-    });
+    await TinkFileChannel.crypt(_channel, encrypt: true,
+      sourcePath: sourcePath, destinationPath: destinationPath,
+      keyset: keyset, associatedData: associatedData);
   }
 
   @override
@@ -69,12 +67,9 @@ class _PlatformVaultCryptoBridge implements VaultCryptoBridge {
     required String keyset,
     required String associatedData,
   }) async {
-    await _channel.invokeMethod<void>('decryptFile', {
-      'sourcePath': sourcePath,
-      'destinationPath': destinationPath,
-      'keyset': keyset,
-      'associatedData': associatedData,
-    });
+    await TinkFileChannel.crypt(_channel, encrypt: false,
+      sourcePath: sourcePath, destinationPath: destinationPath,
+      keyset: keyset, associatedData: associatedData);
   }
 
   @override

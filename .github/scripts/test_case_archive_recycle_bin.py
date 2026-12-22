@@ -59,7 +59,8 @@ assert "processPendingAttachmentFileDeletions()" in purge
 # Ordinary register and dashboard queries exclude archived and recycle-bin entries.
 filtered = db_code.split("Future<List<CaseModel>> getFilteredCases(", 1)[1].split("Future<int> addPairviTask(", 1)[0]
 assert "archived_at_utc IS NULL" in filtered and "deleted_at_utc IS NULL" in filtered
-dashboard = db_code.split("Future<DashboardSummary> getDashboardSummary(", 1)[1].split("Future<List<StatItem>> getGroupedCounts(", 1)[0]
+report_source = (ROOT / "app/lib/database/case_report_queries.dart").read_text(encoding="utf-8")
+dashboard = report_source.split("Future<DashboardSummary> getDashboardSummary(", 1)[1].split("Future<List<StatItem>> getGroupedCounts(", 1)[0]
 assert "WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL" in dashboard
 
 # SQLite lifecycle fixture: old ID/children survive soft-delete/restore; conflicts block restore;
@@ -204,7 +205,8 @@ for column in witness_columns:
     assert f"tableWitnesses, '{column}'" in upgrade, (
         f"schema upgrade is missing witness column {column}"
     )
-create_witness_table = db_code.split("CREATE TABLE $tableWitnesses", 1)[1].split(
+schema_source = (ROOT / "app/lib/database/related_record_schema.dart").read_text(encoding="utf-8")
+create_witness_table = schema_source.split("CREATE TABLE $ifMissing${DatabaseHelper.tableWitnesses}", 1)[1].split(
     "''');", 1
 )[0]
 for column in witness_columns:
