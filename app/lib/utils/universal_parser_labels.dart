@@ -18,7 +18,6 @@ abstract final class UniversalParserLabels {
     'fir number': 'crime_no',
     'fir reference number': 'crime_no',
     'fir registration number': 'crime_no',
-    'अपराध क्रमांक': 'crime_no',
     'mukadma sankhya': 'case_no',
     'mukadma number': 'case_no',
     'apradh sankhya': 'crime_no',

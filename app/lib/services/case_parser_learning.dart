@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../utils/secure_settings.dart';
+import '../utils/universal_parser_labels.dart';
 import '../utils/flexible_paste_text.dart';
 import '../utils/paste_learning_label.dart';
 import '../utils/smart_parser_core.dart';
@@ -154,8 +155,9 @@ class CaseParserLearning {
     return field(raw,learned);
   }
   static const labels = <String,String>{
+    ...UniversalParserLabels.commonFields,
     'मुकदमा संख्या':'case_no', 'वाद संख्या':'case_no', 'case number':'case_no',
-    'अपराध संख्या':'crime_no', 'crime number':'crime_no', 'fir number':'crime_no',
+    'अपराध संख्या':'crime_no', 'crime number':'crime_no',
     'अपराध वर्ष':'year', 'cnr संख्या':'cnr', 'cnr नंबर':'cnr',
     'धाराएँ':'sections', 'sections':'sections',
     'तारीख पेशी':'next_date', 'अग्रिम तिथि':'next_date', 'नियत तिथि':'next_date',

@@ -1,3 +1,5 @@
+import 'universal_parser_labels.dart';
+
 /// Pure, offline parsing primitives shared by source-specific adapters.
 /// Normalization is for matching labels only. Original names, evidence and
 /// document text are never rewritten by fuzzy matching.
@@ -127,6 +129,7 @@ class SmartParserCore {
   /// Exact generic header registry for positioned court tables shared by the
   /// layout and text parsers. Never fuzzy-match cell contents.
   static const tableHeaders = <String,String>{
+    ...UniversalParserLabels.commonFields,
     'अपराध संख्या':'crime_no', 'मुअसं':'crime_no', 'मु.अ.सं.':'crime_no',
     'fir no':'crime_no', 'crime no':'crime_no',
     'मुकदमा संख्या':'case_no', 'वाद संख्या':'case_no', 'case no':'case_no',

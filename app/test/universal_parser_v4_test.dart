@@ -1,14 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/models/dak_record.dart';
-import '../lib/services/case_text_entry.dart';
-import '../lib/services/case_parser_learning.dart';
-import '../lib/services/dak_intake_service.dart';
-import '../lib/utils/dak_auto_learning.dart';
-import '../lib/utils/dak_learning.dart';
-import '../lib/utils/dak_person_edit.dart';
-import '../lib/utils/flexible_paste_text.dart';
-import '../lib/utils/portable_preferences.dart';
-import '../lib/utils/smart_parser_core.dart';
+import 'package:court_pairvi_register/models/dak_record.dart';
+import 'package:court_pairvi_register/services/case_text_entry.dart';
+import 'package:court_pairvi_register/services/case_spreadsheet_import.dart';
+import 'package:court_pairvi_register/services/case_parser_learning.dart';
+import 'package:court_pairvi_register/services/dak_intake_service.dart';
+import 'package:court_pairvi_register/utils/dak_auto_learning.dart';
+import 'package:court_pairvi_register/utils/dak_learning.dart';
+import 'package:court_pairvi_register/utils/dak_person_edit.dart';
+import 'package:court_pairvi_register/utils/flexible_paste_text.dart';
+import 'package:court_pairvi_register/utils/portable_preferences.dart';
+import 'package:court_pairvi_register/utils/smart_parser_core.dart';
 import 'support/dak_learning_store.dart';
 
 void main() {
@@ -35,6 +36,9 @@ void main() {
     expect(SmartParserCore.isoDate('15-Dec-2026'), '2026-12-15');
     expect(SmartParserCore.isoDate('31-Feb-2026'), isNull);
     expect(SmartParserCore.nearLabel('case nuber', 'case nuebr'), isTrue);
+    expect(CaseSpreadsheetImport.detectColumn('mukadma sankhya'), 'mukadma_no');
+    expect(CaseSpreadsheetImport.detectColumn('name of witness'), 'witness_source');
+    expect(CaseSpreadsheetImport.detectColumn('pita ka naam'), isNull);
   });
 
   test('Case learns a uniquely confirmed unknown hearing label on save', () async {

@@ -1,3 +1,4 @@
+import '../utils/universal_parser_labels.dart';
 import 'dart:convert';
 
 import 'package:csv/csv.dart';
@@ -255,11 +256,15 @@ class CaseSpreadsheetImport {
   static String? detectColumn(String label) {
     final exact = _keys[_header(label)];
     if (exact != null) return exact;
-    // Only generic scalar headings are fuzzy matched, never person fields.
-    return switch(CaseParserLearning.field(label)) {
+    // Shared exact aliases are safe for explicitly identified roles, but
+    // a generic father/address never establishes a spreadsheet person's role.
+    final shared = UniversalParserLabels.caseFields[SmartParserCore.label(label)];
+    return switch(shared ?? CaseParserLearning.field(label)) {
       'case_no' => 'mukadma_no', 'crime_no' => 'crime_no',
       'year' => 'year', 'cnr' => 'cnr_no', 'sections' => 'sections',
       'next_date' => 'next_date', 'chargesheet_date' => 'chargesheet_date',
+      'court' => 'court_name', 'thana' => 'thana',
+      'accused' => 'accused_source', 'witness' => 'witness_source',
       'cognizance_date' => 'cognizance_date', 'charge_date' => 'charge_frame_date',
       _ => null,
     };
