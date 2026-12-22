@@ -93,6 +93,8 @@ class DakPasteText {
   static const _categories = {
     'श्रेणी',
     'डाक श्रेणी',
+    'डाक की श्रेणी',
+    'प्राप्त टेक्स्ट पत्र का प्रकार',
     'पत्र का प्रकार',
     'डाक का प्रकार',
     'category',
@@ -124,6 +126,13 @@ class DakPasteText {
     'value',
     'details',
     'information',
+  };
+  static const _recordNumberLabels = {'डाक संख्या', 'डाक क्रमांक', 'dak number', 'dak no'};
+  static const _contextLabels = {
+    'उच्च न्यायालय', 'पत्र दिनांक', 'पत्र संख्या', 'प्रार्थना पत्र दिनांक',
+    'वापसी तिथि', 'वापसी का समय', 'पेशी का समय', 'पेशी का उद्देश्य',
+    'प्राथमिकता', 'पैरोकार का मोबाइल नंबर', 'पैरोकार का मोबाइल नम्बर',
+    'विपक्षी का विवरण', 'पद', 'पदनाम', 'पत्र क्रमांक',
   };
   static const _genericNames = {'नाम', 'पूरा नाम', 'name', 'full name'};
   static const _witnessHeadings = {
@@ -289,7 +298,9 @@ class DakPasteText {
     return List.unmodifiable(pairs);
   }
 
-  static bool isKnownColumn(String label) => _column(label) != null;
+  static bool isKnownColumn(String label) => _column(label) != null ||
+      _has(_recordNumberLabels, label) || _has(_contextLabels, label) ||
+      _has(const {'कोर्ट संख्या', 'न्यायालय संख्या', 'court number'}, label);
 
   static List<DakPasteLetter> letters(String raw, DakLearning learning) {
     final result = <DakPasteLetter>[];
@@ -298,6 +309,7 @@ class DakPasteText {
     final timeline = <String>[];
     var blockDependents = false;
     var pendingWarning = false;
+    var explicitRecord = false;
 
     void keep(String source) {
       if (source.isEmpty || timeline.lastOrNull != source) timeline.add(source);
@@ -318,11 +330,13 @@ class DakPasteText {
 
     void finish() {
       final read = lines.map((l) => l.text).join('\n');
-      final pieces = DakOcrParser.splitLetters(
-        read,
-        learning: learning,
-        preserveParagraphs: true,
-      );
+      // An explicit record number is a stronger boundary than inferred
+      // headings. Conflicting titles inside one block remain reviewable.
+      final pieces = explicitRecord && read.trim().isNotEmpty
+          ? [read.trim()]
+          : DakOcrParser.splitLetters(
+              read, learning: learning, preserveParagraphs: true,
+            );
       var cursor = 0;
       for (final piece in pieces) {
         final start = read.indexOf(piece, cursor);
@@ -363,9 +377,10 @@ class DakPasteText {
           ]),
         );
       }
-      if (pieces.isEmpty && unresolved.isNotEmpty) {
+      if (pieces.isEmpty && (unresolved.isNotEmpty ||
+          explicitRecord && timeline.any((entry) => entry.trim().isNotEmpty))) {
         result.add(
-          DakPasteLetter('', unresolved.join('\n'), const [], [_skipWarning]),
+          DakPasteLetter('', timeline.join('\n').trim(), const [], [_skipWarning]),
         );
       }
       lines.clear();
@@ -373,6 +388,7 @@ class DakPasteText {
       timeline.clear();
       pendingWarning = false;
       blockDependents = false;
+      explicitRecord = false;
     }
 
     void field(_Column column, String value, String source) {
@@ -409,6 +425,10 @@ class DakPasteText {
     }
 
     _Column? columnFor(String label, DakCategory? category) {
+      if (category == DakCategory.highCourt &&
+          _has(const {'वाद संख्या', 'वाद क्रमांक', 'वाद नंबर'}, label)) {
+        return (key: 'appeal_no', label: 'अपील संख्या');
+      }
       final builtin = _column(label);
       if (builtin != null || category == null) return builtin;
       final key = learning.forTypedCategory(category, subject: DakLearning.sourceSubject(
@@ -426,6 +446,57 @@ class DakPasteText {
       final numbered = value.replaceFirst(RegExp(r'^\s*[0-9०-९]+[.)]\s*'), '');
       final separator = RegExp(r'^([^:：=]{1,70})\s*[:：=]\s*(.*)$')
           .firstMatch(numbered);
+      // The pasted register uses "डाक संख्या: N" even for two letters
+      // of the same category. Never let names/dates cross this boundary.
+      if (separator != null) {
+        final label = separator[1]!;
+        final data = separator[2]!.trim();
+        if (_has(_recordNumberLabels, label) &&
+            RegExp(r'^[0-9०-९]{1,6}$').hasMatch(data)) {
+          finish();
+          explicitRecord = true;
+          keep(part.source);
+          return;
+        }
+        if (_has(_contextLabels, label) ||
+            _has(const {'विवरण'}, label) && const {
+              DakCategory.highCourt, DakCategory.application1734,
+              DakCategory.witnessSummons,
+            }.contains(scope())) {
+          // These are retained in the original source, not promoted into
+          // another role or the single hearing-date column.
+          keep(part.source);
+          return;
+        }
+        if (_has(const {'कोर्ट संख्या', 'न्यायालय संख्या', 'court number'}, label)) {
+          final last = lines.lastOrNull;
+          final court = last == null ? null : RegExp(
+            r'^(?:न्यायालय का नाम|न्यायालय|कोर्ट|कोर्ट का नाम|court name|court)\s*[:：]\s*(.+)$',
+            caseSensitive: false,
+          ).firstMatch(last.text);
+          // An adjacent explicitly stated court number belongs to that
+          // court only. Retain both original lines as field evidence.
+          if (court != null && RegExp(r'^[0-9०-९]{1,4}$').hasMatch(data)) {
+            final name = court[1]!.trim();
+            if (!RegExp(r'[0-9०-९]').hasMatch(name)) {
+              keep(part.source);
+              lines[lines.length - 1] = (
+                text: 'न्यायालय का नाम: $name-$data',
+                source: '${last!.source}\n${part.source}',
+              );
+            } else {
+              keep(part.source);
+              if (!RegExp(r'(?:^|[- \t])' + RegExp.escape(data) + r'$').hasMatch(name)) {
+                pendingWarning = true;
+              }
+            }
+          } else {
+            keep(part.source);
+            pendingWarning = true;
+          }
+          return;
+        }
+      }
       final column = separator == null
           ? null
           : columnFor(separator[1]!, scope());
@@ -443,7 +514,7 @@ class DakPasteText {
           RegExp(r'(?:पत्र|ज्ञापन|नोटिस|सम्मन|समन|सूचना|आख्या|आदेश)$')
               .hasMatch(value) &&
           column == null;
-      if (markdownLetterHeading &&
+      if (!explicitRecord && markdownLetterHeading &&
           lines.any(
             (line) =>
                 DakOcrParser.labelledValues(line.text, typed: true).isNotEmpty,

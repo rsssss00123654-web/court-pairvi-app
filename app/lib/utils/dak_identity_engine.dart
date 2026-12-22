@@ -18,7 +18,7 @@ abstract final class _DakIdentityEngine {
           DakPersonIdentity.witnessPhone(direct.single[1]!) == number;
     }
     const roles = <String, String>{
-      'applicant_name': r'आवेदक|प्रार्थी|applicant|petitioner',
+      'applicant_name': r'आवेदक|आवेदिका|प्रार्थी|प्रार्थिनी|applicant|petitioner',
       'recipient_name': r'प्राप्तकर्ता|संबंधित\s*व्यक्ति|साक्षी(?:गण)?|गवाह|वादी|नोटिस\s*बनाम|recipient|witness|notice\s+to',
       'father_name': r'पिता|पुत्री?|father|s/o|d/o',
       'opponent_name': r'विपक्षी(?:गण)?|प्रतिपक्षी|प्रतिवादी|opponent|respondent|opposite\s+party',
@@ -168,6 +168,9 @@ abstract final class _DakIdentityEngine {
     final result = <DakLabelledValue>[];
     final people = <String, List<DakLabelledValue>>{};
     final contacts = <DakLabelledValue>[];
+    final opponentAddresses = <String, String>{};
+    int? declaredWitnessCount;
+    String? waitingForIndexedRole;
     final declaredRoles = category.personIdentityLabels(subject);
     DakLabelledValue? current;
     final parts = <DakLabelledValue>[];
@@ -194,8 +197,18 @@ abstract final class _DakIdentityEngine {
         if (values.length > 1) warnings.add('एक व्यक्ति के विवरण में अलग-अलग मान मिले; मूल से जाँचें।');
         return values.length == 1 ? values.single : null;
       }
+      final address = one('residence') ?? '';
+      // A labelled address with an embedded थाना/जनपद still needs a
+      // residence boundary after the relative's name (typed paths only).
+      final location = typed && address.isNotEmpty &&
+          !RegExp(r'^(?:निवासी|पता|थाना|जनपद|r/o|district|p/s)(?=\s|[:：])',
+            caseSensitive: false).hasMatch(address)
+          ? 'निवासी $address' : address;
       final identity = DakPersonIdentity.combine(person.value,
-        relative: one('relative') ?? '', address: one('residence') ?? '');
+        relative: one('relative') ?? '', address: location);
+      if (person.key == 'opponent_name' && address.isNotEmpty) {
+        opponentAddresses[identity] = address;
+      }
       final quote = span([person.evidence, ...parts.map((p) => p.evidence)]);
       String role = person.key;
       var text = identity;
@@ -213,6 +226,20 @@ abstract final class _DakIdentityEngine {
     var rejectedTypedPlaintiff = false;
     for (final fact in facts) {
       final key = fact.key;
+      if (const {'witness_number', 'opponent_number', 'witness_total'}.contains(key)) {
+        finish();
+        rejectedTypedPlaintiff = false;
+        waitingForIndexedRole = switch (key) {
+          'witness_number' => 'recipient_name',
+          'opponent_number' => 'opponent_name',
+          _ => null,
+        };
+        if (key == 'witness_total') {
+          final count = int.tryParse(SmartParserCore.digits(fact.value));
+          if (count != null && count > 0) declaredWitnessCount = count;
+        }
+        continue;
+      }
       if (_roleKeys.contains(key)) {
         finish();
         if (typed && category == DakCategory.witnessSummons &&
@@ -221,11 +248,15 @@ abstract final class _DakIdentityEngine {
           rejectedTypedPlaintiff = true;
           continue;
         }
+        if (waitingForIndexedRole != null && key != waitingForIndexedRole) {
+          warnings.add('क्रमांक के बाद अपेक्षित व्यक्ति का नाम नहीं मिला; मूल पाठ जाँचें।');
+        }
+        waitingForIndexedRole = null;
         rejectedTypedPlaintiff = false;
         current = fact;
         continue;
       }
-      if (rejectedTypedPlaintiff &&
+      if ((rejectedTypedPlaintiff || waitingForIndexedRole != null) &&
           const {'father_name', 'address', 'opponent_address', 'person_relative',
             'person_witness_address', 'witness_phone', 'document_details'}.contains(key)) {
         continue;
@@ -246,7 +277,7 @@ abstract final class _DakIdentityEngine {
           key == 'father_name' || key == 'person_relative' || explicitAddressRole != null) {
         final explicitOpponent = key == 'opponent_address';
         final legacyOwner = category.personLegacyOwner(key, subject);
-        final explicitlyApplicant = const {'आवेदक का पता','प्रार्थी का पता'}.contains(fact.label);
+        final explicitlyApplicant = const {'आवेदक का पता','प्रार्थी का पता','प्रार्थिनी का पता','आवेदिका का पता'}.contains(fact.label);
         final ambiguousBailComponent = category == DakCategory.suretyVerification &&
             explicitAddressRole == null && const {'address','father_name','person_relative'}.contains(key) &&
             facts.any((item) => item.key == 'accused_name') &&
@@ -317,8 +348,28 @@ abstract final class _DakIdentityEngine {
         span(rows.map((row) => row.evidence))));
       // A role-local legacy component must not be shared by distinct people.
       result.removeWhere((fact) => category.personLegacyOwner(fact.key, subject) == entry.key);
+      if (typed && category == DakCategory.application1734 &&
+          entry.key == 'opponent_name' &&
+          rows.every((row) => opponentAddresses.containsKey(row.value))) {
+        // The numbered addresses align to the exact same person list;
+        // no shared applicant/last address is inferred for another person.
+        result.add(DakLabelledValue('opponent_address', rows.first.label,
+          [for (var i = 0; i < rows.length; i++)
+            '${i + 1}. ${opponentAddresses[rows[i].value]}'].join('\n'),
+          span(rows.map((row) => row.evidence))));
+      }
     }
     final witnesses = people['recipient_name'] ?? const <DakLabelledValue>[];
+    if (declaredWitnessCount != null && category == DakCategory.witnessSummons) {
+      final recognizedValues = result.where((row) => row.key == 'recipient_name')
+          .map((row) => row.value).toSet();
+      final recognized = recognizedValues.length == 1
+          ? recognizedValues.single.split('\n').where((line) => line.trim().isNotEmpty).length
+          : 0;
+      if (recognized != declaredWitnessCount) {
+        warnings.add('कुल $declaredWitnessCount साक्षी लिखे हैं; $recognized पहचाने गए। मूल पाठ जाँचें।');
+      }
+    }
     final numbers = contacts.map((c) => DakPersonIdentity.witnessPhone(c.value)!).toSet();
     if (category == DakCategory.witnessSummons && witnesses.length == 1 &&
         !witnesses.single.value.contains('\n') && numbers.length == 1) {
