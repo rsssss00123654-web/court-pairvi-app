@@ -417,12 +417,17 @@ class _DakIntakeScreenState extends State<DakIntakeScreen> {
   Future<void> _readText() => _guard(() async {
     await _persistInput();
     final candidates = DakIntakeService.fromText(_text.text, learning: await DakLearning.load(store: widget.learningStore));
+    final before = _batch!.drafts.length;
     await _store.addCandidates(_batch!.id, candidates);
     await _reload(_batch!.id);
+    final added = (_batch?.drafts.length ?? before) - before;
+    final review = candidates.where((c) => c.warnings.isNotEmpty || c.fields.isEmpty).length;
     if (mounted)
       setState(
         () => _message =
-            '${candidates.length} डाक पहचानी गईं। नीचे जानकारी जाँचें।',
+            '${candidates.length} डाक पहचानी गईं। नीचे जानकारी जाँचें।'
+            '${added < candidates.length ? " ${candidates.length - added} पहले से मौजूद।" : ""}'
+            '${review > 0 ? " $review डाक की विशेष समीक्षा आवश्यक।" : ""}',
       );
   });
 

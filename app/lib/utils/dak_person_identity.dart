@@ -4,7 +4,8 @@ import 'smart_parser_core.dart';
 /// Identity text in Dak is intentionally verbatim. This helper only projects
 /// explicit compatible legacy parts; it never infers a person's relationship.
 class DakPersonIdentity {
-  static const maxLength = 2000;
+  static const maxLength = 12000;
+  static const maxPeople = 100;
   static const _unknown = {'-', '—', 'null', 'unknown', 'n/a', 'अज्ञात'};
   static final _numbered = RegExp(r'^\s*([0-9०-९]+)[.)]\s*(.+)$');
   static final _relative = RegExp(
@@ -167,7 +168,7 @@ class DakPersonIdentity {
         : lines;
     for (final raw in rows) {
       final numbered = _numbered.firstMatch(raw);
-      var line = (numbered?[2] ?? raw).replaceFirst(_identityRoles, '').trim();
+      var line = LegalAliasParser.withoutPno((numbered?[2] ?? raw).replaceFirst(_identityRoles, '').trim());
       final parsed = LegalAliasParser.parse(line);
       if (parsed != null) {
         line = parsed.name;

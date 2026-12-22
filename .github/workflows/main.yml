@@ -483,7 +483,7 @@ jobs:
           python3 ../.github/scripts/check_source_hygiene.py
           flutter analyze --no-fatal-infos
           flutter test
-          flutter build apk --release --split-per-abi
+          bash ../.github/scripts/retry_network_build.sh flutter build apk --release --split-per-abi
           python3 - <<'PY'
           from pathlib import Path
           import zipfile
@@ -532,7 +532,7 @@ jobs:
         run: |
           set -euo pipefail
           cd app
-          flutter build apk --release
+          bash ../.github/scripts/retry_network_build.sh flutter build apk --release
           APK="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK"
           test "$(stat -c%s "$APK")" -le 100000000 || { echo "Universal APK exceeds 100 MB; public release blocked until ABI-aware update support is ready"; exit 1; }

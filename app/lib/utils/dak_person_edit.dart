@@ -89,10 +89,8 @@ class DakPersonEdit {
     for (final key in result.keys.toList()) {
       final value = result[key]!.trim();
       final limit =
-          key.contains('address') ||
-              key == 'opponent_name' ||
-              key == 'recipient_name'
-          ? 2000
+          DakRecord.personFieldKeys.contains(key)
+          ? DakRecord.fieldValueLimit(key)
           : 500;
       if (value.length > limit) {
         throw FormatException('${label(category, key)} बहुत लंबा है।');

@@ -22,6 +22,23 @@ class CaseParserLearning {
     'case_no':'मुकदमा संख्या','crime_no':'अपराध संख्या','year':'अपराध वर्ष',
     'sections':'धारा','next_date':'तारीख पेशी','court':'न्यायालय','thana':'मुकदमे का थाना',
   };
+  // A restricted vocabulary makes role learning safe; values, addresses
+  // and identities are never part of the persisted label dictionary.
+  static const _personRoleLabels = <String,String>{
+    'गवाह का पूर्ण नाम':'witness', 'गवाह का पूरा नाम':'witness',
+    'साक्षी का पूरा नाम':'witness', 'साक्षी का सम्पूर्ण नाम':'witness',
+    'full witness name':'witness','name of witness':'witness',
+    'अभियुक्त का पूरा नाम':'accused','अभियुक्त का सम्पूर्ण नाम':'accused',
+    'आरोपी का पूर्ण नाम':'accused','full accused name':'accused',
+    'name of accused':'accused',
+  };
+  static String? genericPersonRole(String label) =>
+      _personRoleLabels[SmartParserCore.label(label)];
+
+  // Tokenization must preserve these complete headings even before teaching.
+  // Exposing the labels does not make them autofill aliases.
+  static Iterable<String> get genericPersonLabels => _personRoleLabels.keys;
+
   static const _labelWords = {
     'तिथि','दिनांक','तारीख','पेशी','सुनवाई','दिवस','दिन','दिनांकित','नियत',
     'अगली','अगला','अग्रिम','अदालत','कोर्ट','न्यायालय','थाना','पुलिस','स्टेशन','पंजीकृत',
@@ -97,8 +114,8 @@ class CaseParserLearning {
       return {
         for (final e in entries.entries.take(maxRules))
           if (e.key is String && e.value is String &&
-              safePasteLabel(e.key as String,'0') &&
-              pasteFields.containsKey(e.value))
+              (safePasteLabel(e.key as String,'0') && pasteFields.containsKey(e.value) ||
+              genericPersonRole(e.key as String) == e.value))
             SmartParserCore.label(e.key as String): e.value as String,
       };
     } catch (_) { return {}; }
@@ -130,6 +147,22 @@ class CaseParserLearning {
       {SecureValueStore? store}) async {
     final canonical = SmartParserCore.label(label);
     if (!validPasteTarget(canonical,sample,key)) return false;
+    return _writePasteRule(canonical,key,store:store);
+  }
+
+  static Future<bool> teachReviewedRole(String label, String name,
+      Iterable<String> savedNames, {SecureValueStore? store}) async {
+    final role = genericPersonRole(label);
+    if (role == null || name.trim().isEmpty ||
+        !RegExp(r'^[A-Za-zऀ-ॣ॰-ॿ .]{2,120}$').hasMatch(name.trim()) ||
+        FlexiblePasteText.isUncertain(name)) return false;
+    String key(String value) => SmartParserCore.label(value);
+    if (savedNames.where((saved) => key(saved) == key(name)).length != 1) return false;
+    return _writePasteRule(SmartParserCore.label(label),role,store:store);
+  }
+
+  static Future<bool> _writePasteRule(String canonical,String key,
+      {SecureValueStore? store}) async {
     final target = store ?? SecureSettings.valueStore;
     var saved = false;
     try {
@@ -155,8 +188,9 @@ class CaseParserLearning {
     final exact = labels[SmartParserCore.label(raw)];
     if (exact != null && exact != 'chargesheet_date') return exact;
     final matches = {for (final e in learned.entries)
-      if (pasteFields.containsKey(e.value) && FlexiblePasteText.labelKey(e.key) == wanted &&
-          safePasteLabel(e.key,'0')) e.value};
+      if (FlexiblePasteText.labelKey(e.key) == wanted &&
+          (pasteFields.containsKey(e.value) && safePasteLabel(e.key,'0') ||
+          genericPersonRole(e.key) == e.value)) e.value};
     return matches.length > 1 ? null : matches.singleOrNull ?? field(raw,learned);
   }
   static const labels = <String,String>{
@@ -213,7 +247,7 @@ class CaseParserLearning {
     final normalized = SmartParserCore.label(text);
     final keys = learned.keys.toList()..sort((a,b) => b.length.compareTo(a.length));
     for (final key in keys) {
-      if (field(key) != learned[key] || !normalized.startsWith(key + ' ')) continue;
+      if ((field(key) != learned[key] && genericPersonRole(key) != learned[key]) || !normalized.startsWith(key + ' ')) continue;
       final prefix = RegExp('^' + key.split(' ').map(RegExp.escape).join(r'\s+') + r'\s+',
           caseSensitive:false).firstMatch(text);
       if (prefix != null) return (label:key,value:text.substring(prefix.end).trim());

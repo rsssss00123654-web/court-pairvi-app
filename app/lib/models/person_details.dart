@@ -1,3 +1,5 @@
+import '../utils/legal_alias_parser.dart';
+
 /// Optional, person-local details. Empty means not recorded, never inferred.
 class PersonDetails {
   final String relationship, relativeName, residence, policeStation, district;
@@ -34,7 +36,7 @@ class PersonDetails {
     if (relativeName.trim().isNotEmpty)
       '${relationship.trim().isEmpty ? 'संबंधित व्यक्ति' : relationship.trim()} ${relativeName.trim()}',
     if (relativeName.trim().isEmpty && relationship.trim().isNotEmpty) relationship.trim(),
-    if (residence.trim().isNotEmpty) 'निवासी ${residence.trim()}',
+    if (residence.trim().isNotEmpty) 'निवासी ${LegalAliasParser.formatResidence(residence.trim())}',
     if (policeStation.trim().isNotEmpty) 'थाना ${policeStation.trim()}',
     if (district.trim().isNotEmpty) 'जनपद ${district.trim()}',
   ].where((part) => part.isNotEmpty).join(' ');

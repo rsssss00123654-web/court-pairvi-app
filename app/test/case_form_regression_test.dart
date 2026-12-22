@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'support/dak_learning_store.dart';
+import 'support/numbered_witness_fixture.dart' as numbered;
 
 import 'package:court_pairvi_register/models/case_draft.dart';
 import 'package:court_pairvi_register/models/case_model.dart';
@@ -110,6 +111,31 @@ void main() {
     expect(tester.widget<TextField>(field('witness.1.name')).controller!.text,contains('अलग पिता'));
     expect(tester.widget<TextField>(field('witness.1.phone')).controller!.text,'9000000001');
     expect(field('witness.2.name'),findsNothing);
+  });
+
+  testWidgets('numbered paste fills all six witness drafts', (tester) async {
+    await pumpForm(tester, CaseFormScreen(readAccess: access()), scale: 1.0);
+    await tap(tester, field('text.fill'));
+    await tester.enterText(find.byKey(const ValueKey('case-text-input')), numbered.fixture());
+    await tester.tap(find.byKey(const ValueKey('case-text-parse')));
+    await tester.pumpAndSettle();
+    expect(find.text('टेक्स्ट से मिली जानकारी जाँचें'), findsOneWidget);
+    expect(find.textContaining('6 साक्षी'), findsOneWidget);
+    await tester.tap(find.text('फॉर्म में भरें'));
+    await tester.pumpAndSettle();
+    await tap(tester, section(people));
+    for (var i = 0; i < numbered.names.length; i++) {
+      final name = tester.widget<TextField>(field('witness.$i.name')).controller!.text;
+      expect(name, contains(numbered.names[i]));
+      expect(name, contains(numbered.father(i)));
+      expect(name, contains(numbered.current(i)));
+      if (i != 1) expect(name, contains(numbered.permanent(i)));
+      if (i >= 2) expect(name, contains(numbered.pno(i)));
+      expect(tester.widget<TextField>(field('witness.$i.role')).controller!.text,
+        contains(numbered.types[i]));
+      expect(tester.widget<TextField>(field('witness.$i.phone')).controller!.text, isEmpty);
+    }
+    expect(field('witness.6.name'), findsNothing);
   });
 
   testWidgets('CNR registration requires explicit opt-in even for new cognizance field', (tester) async {

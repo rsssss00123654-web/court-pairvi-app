@@ -57,6 +57,13 @@ class LegalAliasParser {
     caseSensitive: false,
   );
 
+  /// Delimit a multi-part residence in the combined editable identity.
+  /// Markers inside these brackets belong to the quoted address, not the
+  /// outer person's independently labelled police station or district.
+  static String formatResidence(String value) =>
+      _markers.hasMatch(value) || value.contains('स्थायी पता:') || value.length > 350
+          ? '【$value】' : value;
+
   static String _clean(String text) =>
       text.trim().replaceFirst(RegExp(r'^[:：]\s*'), '').trim();
 
@@ -77,15 +84,19 @@ class LegalAliasParser {
 
   static LegalPersonIdentity? parse(String text) {
     final input = text.trim();
-    if (input.length > 500 ||
+    if (input.length > 3000 ||
+        input.length > 500 && !RegExp(r'निवासी\s+【[^】]+】').hasMatch(input) ||
         input.contains('\n') ||
         input.contains('|') ||
         input.contains('\t'))
       return null;
     final prefixEnd = _policePrefix.firstMatch(input)?.end ?? 0;
+    final addressSpans = RegExp(r'(?:^|\s)(?:निवासी|नि[०0.]|r/o)\s+【[^】]*】',
+      caseSensitive: false).allMatches(input).toList();
     final matches = _markers
         .allMatches(input)
-        .where((match) => match.start >= prefixEnd)
+        .where((match) => match.start >= prefixEnd &&
+            !addressSpans.any((span) => match.start > span.start && match.start < span.end))
         .toList();
     if (matches.isEmpty) return null;
     final name = input.substring(0, matches.first.start).trim();
@@ -141,7 +152,8 @@ class LegalAliasParser {
           station = value;
         } else {
           if (residence != null) return null;
-          residence = value;
+          residence = value.startsWith('【') && value.endsWith('】')
+              ? value.substring(1, value.length - 1).trim() : value;
         }
       }
     }

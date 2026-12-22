@@ -1,3 +1,4 @@
+import '../utils/parser_person_match.dart';
 import '../utils/parser_conflicts.dart';
 import '../utils/universal_parser_labels.dart';
 import '../utils/printed_ocr_parser.dart';
@@ -52,6 +53,20 @@ class CaseTextEntry {
     'साक्षी का जनपद':'person_district','साक्षी का जिला':'person_district',
     'अभियुक्त का मोबाइल नंबर':'phone','साक्षी का मोबाइल नंबर':'phone','मोबाइल नंबर':'phone','मोबाइल नम्बर':'phone','मोबाइल':'phone','फोन':'phone',
     'साक्षी का क्रम':'role','साक्षी की भूमिका':'role','pno':'pno',
+    'साक्षी संख्या':'witness_number','साक्षी क्रमांक':'witness_number',
+    'अभियुक्त संख्या':'accused_number','अभियुक्त क्रमांक':'accused_number','accused number':'accused_number','आरोपी संख्या':'accused_number',
+    'गवाह संख्या':'witness_number','witness number':'witness_number','witness no':'witness_number',
+    'कुल साक्षियों की संख्या':'witness_total','कुल साक्षी संख्या':'witness_total',
+    'total witnesses':'witness_total',
+    'स्थायी पता':'permanent_address','स्थायी निवास':'permanent_address',
+    'permanent address':'permanent_address','वर्तमान पता':'residence','current address':'residence',
+    'साक्ष्य का प्रकार':'witness_evidence_type','साक्षी का प्रकार':'witness_evidence_type',
+    'type of evidence':'witness_evidence_type','evidence type':'witness_evidence_type',
+    'pno no.':'pno','पी.एन.ओ. नंबर':'pno','पिता का पूरा नाम':'father','father’s name':'father',
+    'witness address':'residence','present address':'residence','designation name':'role',
+    'sakshi sankhya':'witness_number','sthai pata':'permanent_address','साक्षी का पूर्ण नाम':'witness',
+    'pno नंबर':'pno','pno नम्बर':'pno','pno संख्या':'pno','pno number':'pno',
+    'पदनाम':'role','designation':'role',
     'तारीख पेशी':'next_date','नियत तिथि':'next_date','पेशी तिथि':'next_date','अग्रिम तिथि':'next_date','अगली पेशी':'next_date',
     'अगली तारीख':'next_date','पेशी दिनांक':'next_date','next hearing date':'next_date',
     'पेशी का समय':'time','समय':'time','पेशी का उद्देश्य':'stage',
@@ -115,7 +130,7 @@ class CaseTextEntry {
   static final _roleHeading = RegExp(
     r'^(साक्षी\s*/\s*गवाह|साक्षी(?:गण)?|साक्षियों|गवाह(?:ों)?|अभियुक्त(?:गण|ों)?|आरोपी(?:गण|यों)?|witness(?:es)?|accused)(?:\s+(?:(?:का|के|की)\s+)?(?:विवरण|सूची|नाम|details|list))?\s*[:：–—-]?$', caseSensitive:false);
   static final _indexedRole = RegExp(
-    r'^(साक्षी|गवाह|अभियुक्त|आरोपी|witness|accused)(?:\s*(?:संख्या|क्रमांक|#|-)\s*|\s+)[0-9०-९]+\s*[:：.)–—-]\s*(.*)$',
+    r'^(साक्षी|गवाह|अभियुक्त|आरोपी|witness|accused)(?:\s*(?:संख्या|क्रमांक|#|-)\s*|\s+)([0-9०-९]+)\s*[:：.)–—-]\s*(.*)$',
     caseSensitive:false);
   static final _alternative = RegExp(r'\s+(?:या|अथवा|or)\s+', caseSensitive:false);
   static bool _uncertain(String value) =>
@@ -124,8 +139,14 @@ class CaseTextEntry {
   static final _paragraphDash = RegExp(
     r'\s+[–—]\s+(?=(?:' + _labelPattern + r')(?=\s|[:：]|$))',
     caseSensitive:false);
+  // A generic role heading may contain a shorter built-in alias (नाम).
+  // Match the longest whole heading first so it reaches the reviewed-role
+  // resolver intact rather than producing a second, spurious person.
+  static final _inlineLabels = <String>{
+    ..._labels, ...CaseParserLearning.genericPersonLabels,
+  }.toList()..sort((a,b) => b.length.compareTo(a.length));
   static final _inlineExplicit = RegExp(
-    r'(?:^|\s+)(?:' + _labelPattern + r')\s*[:：]',
+    r'(?:^|\s+)(?:' + _inlineLabels.map(RegExp.escape).join('|') + r')\s*[:：]',
     caseSensitive:false);
   static final _freeTextLabel = RegExp(
     r'^(?:निर्देश|नोट|टिप्पणी|पैरवी की टिप्पणी|अगली कार्यवाही|note|remarks)\s*[:：]',
@@ -224,15 +245,29 @@ class CaseTextEntry {
   /// The source is re-parsed with the same person/conflict boundaries; no
   /// sample value or original source is persisted in learning storage.
   static Future<void> learnReviewed(
-    Iterable<String> sources, Map<String,String> saved, {SecureValueStore? store}
+    Iterable<String> sources, Map<String,String> saved, {SecureValueStore? store,
+      Map<String,List<String>> savedPeople = const {}}
   ) async {
     final learned = await CaseParserLearning.readPaste(store:store);
     final candidates = <String, ({String label, String value, String key})>{};
     final conflicts = <String>{};
+    final taughtRoles = <String>{};
     for (final source in sources.take(20)) {
       if (source.length > maxChars) continue;
       final preview = parse(source, learned: learned);
       if (preview.blocked) continue;
+      // Only an exact, independently saved person name can confirm a
+      // generic role heading. Conflicting/multiple matching names never teach.
+      for (final line in source.split(RegExp(r'[\r\n]+'))) {
+        final pair = CaseParserLearning.explicit(line,learned);
+        if (pair == null) continue;
+        final role = CaseParserLearning.genericPersonRole(pair.label);
+        if (role == null || !_validName(pair.value) || _uncertain(pair.value)) continue;
+        final label = SmartParserCore.label(pair.label);
+        if (learned[label] != null || taughtRoles.contains(label) || taughtRoles.length >= 12) continue;
+        if (await CaseParserLearning.teachReviewedRole(pair.label, pair.value,
+            savedPeople[role] ?? const [], store:store)) taughtRoles.add(label);
+      }
       for (final item in preview.teachable) {
         final key = CaseParserLearning.semanticTarget(item.label);
         if (key == null || !CaseParserLearning.validPasteTarget(item.label,item.value,key)) continue;
@@ -297,12 +332,15 @@ class CaseTextEntry {
     bool personTable = false;
     bool unsupportedPerson = false;
     String? personListKind;
+    String? pendingWitnessNumber;
+    final seenOrdinals = <String, Set<int>>{};
+    int? declaredWitnessCount;
 
     const relations = {'father':'पिता','son':'पुत्र','daughter':'पुत्री',
       'husband':'पति','wife':'पत्नी','mother':'माता'};
     const personFields = {
       'residence','person_police_station','person_district','phone','role','pno',
-      'relative_name','relationship',
+      'relative_name','relationship','permanent_address','witness_evidence_type',
     };
 
     final scalars = _CaseScalarFields(fields, clashes, warnings, remarkLines);
@@ -311,8 +349,13 @@ class CaseTextEntry {
     void beginPerson(String kind, String raw, String source) {
       unsupportedPerson = false;
       personScope = true;
+      final witnessNumber = personKind == kind ? pendingWitnessNumber : null;
+      if (pendingWitnessNumber != null && witnessNumber == null) {
+        warnings.add('व्यक्ति क्रमांक और भूमिका अलग मिले; मूल पाठ जाँचें।');
+      }
       personKind = kind;
       person = null;
+      pendingWitnessNumber = null;
       final value = _name(raw);
       if (_missing(value)) return;
       final pnoMarker = RegExp(r'\s+(?:\(?P\s*\.?\s*N\s*\.?\s*[O0]\.?|\(?पी\s*एन\s*ओ)(?=\s|[:：])',
@@ -333,6 +376,9 @@ class CaseTextEntry {
       final item = _PersonText(kind,name,source);
       people.add(item);
       person = item;
+      if (witnessNumber != null) {
+        item.add('witness_number',witnessNumber,source);
+      }
       if (kind == 'witness') {
         final pno = LegalAliasParser.pno(value);
         if (!uncertainPno && pno != null && RegExp(r'^\d{6,12}$').hasMatch(pno)) {
@@ -360,6 +406,7 @@ class CaseTextEntry {
       personTable = false;
       unsupportedPerson = false;
       personListKind = null;
+      pendingWitnessNumber = null;
     }
 
     void beginUnsupportedPerson(String source) {
@@ -371,6 +418,29 @@ class CaseTextEntry {
 
     void consume(String key, String raw, String source) {
       final value = _clean(raw);
+      if (key == 'witness_number' || key == 'accused_number' || key == 'witness_total') {
+        newCaseScope();
+        final number = ParserPersonMatch.ordinal(value);
+        if (number == null || number < 1 || number > 1000) {
+          if (source.length <= 1000) unfilledLines.add(source.trim());
+          warnings.add('साक्षी का क्रम/कुल संख्या स्पष्ट नहीं; स्वयं जाँचें।');
+          return;
+        }
+        if (key == 'witness_total') {
+          if (declaredWitnessCount != null && declaredWitnessCount != number) {
+            warnings.add('कुल साक्षियों की अलग-अलग संख्या मिली; स्वयं जाँचें।');
+          }
+          declaredWitnessCount = number;
+        } else {
+          personScope = true;
+          personTable = true;
+          personKind = key == 'accused_number' ? 'accused' : 'witness';
+          final seen = seenOrdinals.putIfAbsent(personKind!, () => <int>{});
+          if (!seen.add(number)) warnings.add('व्यक्ति क्रमांक $number दो बार मिला; मूल पाठ जाँचें।');
+          pendingWitnessNumber = number.toString();
+        }
+        return;
+      }
       if (key == 'review_only') {
         newCaseScope();
         if (!_missing(value)) unfilledLines.add(source.trim());
@@ -443,7 +513,7 @@ class CaseTextEntry {
           warnings.add('व्यक्ति का विवरण बिना स्पष्ट नाम के छोड़ा गया।');
           return;
         }
-        if (person!.kind == 'accused' && const {'pno','phone','role'}.contains(key)) {
+        if (person!.kind == 'accused' && const {'pno','phone','role','witness_evidence_type'}.contains(key)) {
           unfilledLines.add(person!.name + ' — ' + source.trim());
           warnings.add('अभियुक्त का मोबाइल, PNO या भूमिका फॉर्म में उपलब्ध नहीं; टिप्पणी जाँचें।');
           return;
@@ -620,13 +690,18 @@ class CaseTextEntry {
             continue;
           }
           final caseLocation = !hasPersonColumns && (key == 'station' || key == 'district');
-          if (key == 'name' || key == 'witness' || key == 'accused' ||
+          if (key == 'name' || key == 'witness' || key == 'accused' || key == 'witness_number' || key == 'accused_number' ||
               (!caseLocation && personDetail(key))) continue;
           consume(key,row[column],key == 'review_only' ? headers[column] + ': ' + row[column] : source);
         }
+        for (var column = 0; column < keys.length; column++) {
+          if (const {'witness_number','accused_number'}.contains(keys[column]) && !_missing(row[column])) {
+            consume(keys[column]!,row[column],source);
+          }
+        }
         final roleValue = roleColumns.length == 1 ? row[roleColumns.single] : '';
         final rowKind = _roleKind(roleValue);
-        final genericKind = roleColumns.isEmpty ? inheritedKind : rowKind;
+        final genericKind = roleColumns.isEmpty ? (inheritedKind ?? (pendingWitnessNumber != null ? personKind : null)) : rowKind;
         final unsupported = inheritedUnsupported ||
             _unsupportedRole.hasMatch(_clean(roleValue)) ||
             unsupportedNames.any((index) => !_missing(row[index]));
@@ -680,7 +755,11 @@ class CaseTextEntry {
       newCaseScope();
     }
 
-    for (final entry in FlexiblePasteText.scan(input, knownLabels: learned.keys)) {
+    for (final entry in FlexiblePasteText.scan(input, knownLabels: [
+      ...learned.keys,
+      for (final e in _aliases.entries)
+        if (const {'witness_number','accused_number','witness_total','permanent_address','witness_evidence_type','pno'}.contains(e.value)) e.key,
+    ])) {
       if (entry is PasteTable) {
         readTable(entry);
         continue;
@@ -722,6 +801,17 @@ class CaseTextEntry {
         if (line.length <= 1000) unfilledLines.add(line);
         continue;
       }
+      final addressLine = RegExp(
+        r'^(स्थायी पता|स्थायी निवास|permanent address|वर्तमान पता|current address|साक्षी का पता|पता)\s*[:：=]\s*(.+)$',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (person != null && addressLine != null &&
+          _inlineExplicit.allMatches(line).length <= 1 &&
+          (fieldKey(addressLine[1]!) == 'permanent_address' ||
+              person!.details.containsKey('witness_number'))) {
+        consume(fieldKey(addressLine[1]!)!, addressLine[2]!, line);
+        continue;
+      }
       final fragments = _freeTextLabel.hasMatch(line) ? [line] : <String>[
         for (final sentence in line.split(_sentenceEnd))
           for (final commaPart in sentence.split(_boundary))
@@ -752,20 +842,28 @@ class CaseTextEntry {
         }
         final indexed = _indexedRole.firstMatch(part);
         if (indexed != null) {
-          beginPerson(_roleKind(indexed[1]!)!,indexed[2]!,part);
+          final kind = _roleKind(indexed[1]!)!;
+          consume(kind == 'witness' ? 'witness_number' : 'accused_number', indexed[2]!, part);
+          if (indexed[3]!.trim().isNotEmpty) beginPerson(kind,indexed[3]!,part);
           continue;
         }
         final pair = CaseParserLearning.explicit(part,learned);
         // A colon can delimit a genuinely new, longer heading even when
         // the heading starts with a shorter, known field name.
         if (pair != null && !_missing(pair.value) && _knownKey(pair.label) == null &&
-            CaseParserLearning.safePasteLabel(pair.label,pair.value)) {
+            (CaseParserLearning.safePasteLabel(pair.label,pair.value) ||
+             CaseParserLearning.genericPersonRole(pair.label) != null)) {
           final learnedKey = fieldKey(pair.label);
           if (learnedKey != null) {
             consume(learnedKey,pair.value.replaceFirst(_conditionalEnd,''),part);
           } else {
             unfilledLines.add(part);
-            if (!personScope && !unsupportedPerson) offerLabel(pair.label,pair.value);
+            if (CaseParserLearning.genericPersonRole(pair.label) != null) {
+              newCaseScope();
+              warnings.add('नई व्यक्ति-भूमिका का लेबल मिला; नाम और विवरण स्वयं जाँचें।');
+            } else if (!personScope && !unsupportedPerson) {
+              offerLabel(pair.label,pair.value);
+            }
           }
           continue;
         }
@@ -794,7 +892,18 @@ class CaseTextEntry {
               .replaceFirst(RegExp(r'^[0-9०-९]+[.)]\s+'),'');
           if (LegalAliasParser.parse(value) != null ||
               value.split(RegExp(r'\s+')).length <= 4) {
-            beginPerson(personListKind!,value,part);
+            final numberText = RegExp(r'^\s*\(?([0-9०-९]+)[.)]').firstMatch(visible)?[1];
+            final kind = personListKind!;
+            if (numberText != null) {
+              final number = ParserPersonMatch.ordinal(numberText);
+              if (number != null) {
+                final seen = seenOrdinals.putIfAbsent(kind, () => <int>{});
+                if (!seen.add(number)) warnings.add('व्यक्ति क्रमांक दो बार मिला; मूल पाठ जाँचें।');
+                personKind = kind;
+                pendingWitnessNumber = number.toString();
+              }
+            }
+            beginPerson(kind,value,part);
           } else {
             person = null;
             warnings.add('क्रमांकित व्यक्ति का विवरण स्पष्ट नहीं; स्वयं जाँचें।');
@@ -884,17 +993,47 @@ class CaseTextEntry {
 
     final merged = <String,_PersonText>{};
     for (final p in people) {
-      final key = p.kind + '|' + _compact(p.name);
-      final old = merged[key];
+      final ordinal = p.details['witness_number']?.value;
+      final pno = p.details['pno']?.value;
+      var key = p.kind + '|' + _compact(p.name) +
+          (ordinal != null ? '|number:$ordinal' : pno != null ? '|pno:$pno' : '');
+      var old = merged[key];
+      if (old != null && ordinal == null && pno == null) {
+        final a = {for (final e in old.details.entries) e.key:e.value.value};
+        final b = {for (final e in p.details.entries) e.key:e.value.value};
+        if (ParserPersonMatch.contradicts(a,b,const ['relative_name']) &&
+            ParserPersonMatch.contradicts(a,b,const ['residence','person_police_station','person_district'])) {
+          key += '|complete:' + ParserPersonMatch.key(b['relative_name'] ?? '') +
+              '|' + ParserPersonMatch.key(b['residence'] ?? '') +
+              '|' + ParserPersonMatch.key(b['person_police_station'] ?? '') +
+              '|' + ParserPersonMatch.key(b['person_district'] ?? '');
+          old = merged[key];
+        }
+      }
       if (old == null) {
         merged[key] = p;
       } else {
         old.conflict |= p.conflict;
+        old.ambiguous.addAll(p.ambiguous);
+        for (final key in old.ambiguous) { old.details.remove(key); }
         for (final v in p.details.values) { old.add(v.key,v.value,v.evidence); }
       }
     }
     for (final p in merged.values.where((p) => p.conflict)) {
       warnings.add(p.name + ': अलग व्यक्तिगत विवरण मिले; इस व्यक्ति को स्वयं जाँचकर जोड़ें।');
+    }
+    for (final p in merged.values.where((p) => p.ambiguous.isNotEmpty)) {
+      warnings.add('${p.name}: संदिग्ध कॉलम छोड़े गए — ${p.ambiguous.join(', ')}।');
+    }
+    for (final entry in seenOrdinals.entries) {
+      final numbers = entry.value.toList()..sort();
+      if (numbers.length > 1 && numbers.last - numbers.first + 1 != numbers.length) {
+        warnings.add('व्यक्ति क्रमांकों के बीच संख्या छूटी है; मूल पाठ जाँचें।');
+      }
+    }
+    final recognizedWitnesses = merged.values.where((p) => p.kind == 'witness' && !p.conflict).length;
+    if (declaredWitnessCount != null && declaredWitnessCount != recognizedWitnesses) {
+      warnings.add('कुल $declaredWitnessCount साक्षी लिखे हैं; $recognizedWitnesses पहचाने गए। बाकी का मूल पाठ जाँचें।');
     }
     final blocked = clashes.any((key) => PairviAiRegistry.identityFields.contains(key) ||
       key == 'court' || key == 'parties');
@@ -904,7 +1043,7 @@ class CaseTextEntry {
     ], [
       for (final p in merged.values) if (!p.conflict)
         PairviAiPerson(p.kind,PairviAiValue('name',p.name,p.evidence,0),
-          List.unmodifiable(p.details.values)),
+          List.unmodifiable(p.projectedDetails())),
     ]);
     return CaseTextResult(proposed,List.unmodifiable(warnings),blocked:blocked,sourceText:input,
         teachable: blocked ? const [] : List.unmodifiable(teachable.values));
@@ -916,9 +1055,43 @@ class _PersonText {
   final String kind,name,evidence;
   final details = <String,PairviAiValue>{};
   bool conflict = false;
+  final ambiguous = <String>{};
+
+  // Keep distinct address roles and witness metadata during extraction.
+  // Project only existing model fields; neither the database nor AI schema
+  // gains columns. A single residence text safely retains both addresses.
+  Iterable<PairviAiValue> projectedDetails() sync* {
+    const internal = {'permanent_address','witness_number','witness_evidence_type'};
+    for (final v in details.values) {
+      if (!internal.contains(v.key) && v.key != 'residence' && v.key != 'role') yield v;
+    }
+    final address = details['residence'];
+    final permanent = details['permanent_address'];
+    if (permanent == null) {
+      if (address != null) yield address;
+    } else {
+      final text = [if (address != null) address.value, 'स्थायी पता: ${permanent.value}'].join('; ');
+      yield PairviAiValue('residence', text,
+        [if (address != null) address.evidence, permanent.evidence].join('\n'), 0);
+    }
+    final role = details['role'];
+    final number = details['witness_number'];
+    final type = details['witness_evidence_type'];
+    if ((number == null || kind != 'witness') && type == null) {
+      if (role != null) yield role;
+    } else {
+      final fields = [if (number != null) 'साक्षी संख्या: ${number.value}',
+        if (role != null) role.value,
+        if (type != null) 'साक्ष्य का प्रकार: ${type.value}'];
+      yield PairviAiValue('role', fields.join('; '),
+        [if (number != null) number.evidence, if (role != null) role.evidence,
+         if (type != null) type.evidence].join('\n'), 0);
+    }
+  }
+
   void add(String key,String raw,String source) {
     final value = raw.trim();
-    if (value.isEmpty || value.length > 500) return;
+    if (value.isEmpty || value.length > (const {'residence','permanent_address'}.contains(key) ? 1200 : 500) || ambiguous.contains(key)) return;
     final old = details[key];
     if (old != null && PairviAiCase.compact(old.value) != PairviAiCase.compact(value)) {
       // A labelled father and an explicit son/daughter of the same person
@@ -930,7 +1103,14 @@ class _PersonText {
       }
       if (key == 'relationship' && value == 'पिता' &&
           const {'पुत्र','पुत्री'}.contains(old.value)) return;
-      conflict = true;
+      // A numbered block safely identifies a person even when one component
+      // conflicts. Leave only that component blank, never choose its last value.
+      if (details.containsKey('witness_number') && key != 'witness_number') {
+        ambiguous.add(key);
+        details.remove(key);
+      } else {
+        conflict = true;
+      }
       return;
     }
     details.putIfAbsent(key,() => PairviAiValue(key,value,source,0));
