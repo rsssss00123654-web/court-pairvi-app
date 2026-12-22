@@ -336,9 +336,12 @@ class DakRecord {
 
   // Distinct logical letter types using the existing Other storage ID.
   // They must not be classified or exported as Musanna.
-  static const nbwType = 'NBW वारंट';
-  static const bwType = 'BW वारंट';
-  static const arrestType = 'गिरफ्तारी वारंट';
+  static const nbwType = 'NBW';
+  static const bwType = 'BW';
+  static const arrestType = 'गिरफ्तारी अधिपत्र';
+  static const bwAmountChoices = ['BW-5000', 'BW-10000', 'BW-20000', 'BW-25000'];
+  static const _bwHeadingPattern =
+      r'BW(?:\s+वारंट)?|B\s*\.\s*W\.?|जमानती\s*(?:वारंट|अधिपत्र)|bailable\s+warrant';
   static const accusedSummonsType = 'अभियुक्त सम्मन';
   static const plaintiffNoticeType = 'वादी नोटिस';
   static const processFeeType = 'तलवाना नोटिस';
@@ -357,10 +360,10 @@ class DakRecord {
             caseSensitive: false), '')
         .split(RegExp(r'[\r\n,;।]')).first.trim();
     bool starts(String pattern) => RegExp(
-      '^(?:$pattern)(?=\$|[\\s:：–-])', caseSensitive: false,
+      '^(?:$pattern)(?=\$|[\\s:：–—₹-])', caseSensitive: false,
     ).hasMatch(heading);
     if (starts(r'NBW(?:\s+वारंट)?|N\s*\.\s*B\s*\.\s*W\.?|गैर\s*जमानती\s*(?:वारंट|अधिपत्र)|non[- ]bailable\s+warrant')) return nbwType;
-    if (starts(r'BW(?:\s+वारंट)?|B\s*\.\s*W\.?|जमानती\s*(?:वारंट|अधिपत्र)|bailable\s+warrant')) return bwType;
+    if (starts(_bwHeadingPattern)) return bwType;
     if (starts(r'गिरफ्तारी\s*(?:का\s*)?(?:वारंट|अधिपत्र)|arrest\s+warrant')) return arrestType;
     if (starts(r'अभियुक्त\s*(?:का\s*)?(?:सम्मन|समन)|(?:सम्मन|समन)\s*अभियुक्त|accused\s+summons')) return accusedSummonsType;
     if (starts(r'वादी\s*नोटिस|नोटिस\s*वादी')) return plaintiffNoticeType;
@@ -368,6 +371,35 @@ class DakRecord {
     if (starts(r'मृत्यु\s*आख्या|मृत्यु\s*रिपोर्ट')) return deathReportType;
     return null;
   }
+
+  /// Store the explicit amount in the existing subject, never in a new
+  /// database field. The base type remains stable for role/field selection.
+  static String? letterSubjectValue(String text) {
+    final type = letterSubjectType(text);
+    if (type != bwType) return type;
+    final heading = text.trim()
+        .replaceFirst(RegExp(r'^[0-9०-९]+[.)]\s*'), '')
+        .replaceFirst(RegExp(r'^(?:पत्र का प्रकार|विषय|subject)\s*[:：]\s*',
+            caseSensitive: false), '')
+        .replaceAllMapped(RegExp(r'[०-९]'),
+            (m) => (m[0]!.codeUnitAt(0) - 0x0966).toString());
+    final match = RegExp(
+      '^(?:$_bwHeadingPattern)' +
+      r'[ \t]*(?:[-–—:：][ \t]*)?(?:₹|रु\.?|Rs\.?)?[ \t]*'
+      r'([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)'
+      r'(?:[ \t]*(?:/-|रुपये|रुपए|रु\.?))?'
+      r'(?=[ \t]*(?:$|[\r\n;।]|,(?![0-9])))',
+      caseSensitive: false,
+    ).firstMatch(heading);
+    final amount = int.tryParse(match?.group(1)?.replaceAll(',', '') ?? '');
+    return amount != null && amount > 0 ? 'BW-$amount' : bwType;
+  }
+
+  static String? warrantGroup(String text) => switch (letterSubjectType(text)) {
+    nbwType || arrestType => nbwType,
+    bwType => bwType,
+    _ => null,
+  };
 
   /// Recognise only explicit headings, not a mention in a party's address
   /// or a narrative. Generic release wording never invents an order.
@@ -425,6 +457,8 @@ class DakRecord {
     DakCategory.application1734 ||
     DakCategory.vehicleRelease => 'मुसन्ना',
     DakCategory.other when isMusannaSubject(value('subject')) => 'मुसन्ना',
+    DakCategory.other when warrantGroup(value('subject')) != null =>
+        warrantGroup(value('subject'))!,
     _ => category.label,
   };
 
@@ -433,7 +467,8 @@ class DakRecord {
           category == DakCategory.vehicleRelease &&
               isVehicleMusannaSubject(value('subject'))) &&
           value('subject').trim().isNotEmpty
-      ? value('subject').trim()
+      ? (warrantGroup(value('subject')) != null
+          ? letterSubjectValue(value('subject'))! : value('subject').trim())
       : category == DakCategory.vehicleRelease
         ? vehicleUnspecifiedType : category.label;
 

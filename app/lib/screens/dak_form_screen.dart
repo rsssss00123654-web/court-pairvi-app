@@ -2353,7 +2353,8 @@ class _DakFormScreenState extends State<DakFormScreen> {
 
   Widget _letterTypeChoices() {
     final choices = _category == DakCategory.vehicleRelease
-        ? DakRecord.vehicleTypes : DakRecord.knownOtherTypes;
+        ? DakRecord.vehicleTypes
+        : [...DakRecord.knownOtherTypes, ...DakRecord.bwAmountChoices];
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _fields['subject']!,
       builder: (context, value, _) => Wrap(
@@ -2363,7 +2364,10 @@ class _DakFormScreenState extends State<DakFormScreen> {
           for (final type in choices)
             ChoiceChip(
               label: Text(type),
-              selected: DakRecord.letterSubjectType(value.text) == type,
+              selected: DakRecord.letterSubjectValue(value.text) == type ||
+                   type == DakRecord.bwType &&
+                   DakRecord.letterSubjectType(value.text) == DakRecord.bwType &&
+                   !DakRecord.bwAmountChoices.contains(DakRecord.letterSubjectValue(value.text)),
               onSelected: _busy ? null : (selected) {
                 if (selected) _fields['subject']!.text = type;
               },

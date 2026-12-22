@@ -1295,7 +1295,7 @@ class DakOcrParser {
         if (type == null) continue;
         if (chosen == DakCategory.vehicleRelease && DakRecord.vehicleTypes.contains(type) ||
             chosen == DakCategory.other && (DakRecord.knownOtherTypes.contains(type) || DakRecord.vehicleTypes.contains(type))) {
-          headings[type] = line.trim();
+          headings[DakRecord.letterSubjectValue(line)!] = line.trim();
         }
       }
       for (final item in [...labelled, ...table.facts]) {
@@ -1304,7 +1304,7 @@ class DakOcrParser {
         if (type != null &&
             (chosen == DakCategory.vehicleRelease && DakRecord.vehicleTypes.contains(type) ||
              chosen == DakCategory.other && (DakRecord.knownOtherTypes.contains(type) || DakRecord.vehicleTypes.contains(type)))) {
-          headings[type] = item.evidence;
+          headings[DakRecord.letterSubjectValue(item.value)!] = item.evidence;
         }
       }
       if (headings.length == 1) {
@@ -1336,7 +1336,7 @@ class DakOcrParser {
       }
       final parsedValue = key == 'subject' &&
           (chosen == DakCategory.vehicleRelease || chosen == DakCategory.other)
-          ? DakRecord.letterSubjectType(item.value) ?? _normalize(key, item.value)
+          ? DakRecord.letterSubjectValue(item.value) ?? _normalize(key, item.value)
           : _normalize(key, item.value);
       final value = parsedValue != null && key == 'court_name' && chosen != null
         ? learning.courtValue(chosen, parsedValue) : parsedValue;
