@@ -243,6 +243,7 @@ void main() {
   test('other category templates preserve their filled fields only', () {
     final examples = <DakCategory, Map<String, String>>{
       DakCategory.highCourt: {
+        'court_name': 'ACJM-12',
         'appeal_no': '11/2026',
         'parties': 'अ बनाम ब',
         'opponent_name': 'नमूना विपक्षी',

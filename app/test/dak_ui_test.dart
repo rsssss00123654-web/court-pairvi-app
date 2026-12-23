@@ -99,6 +99,30 @@ Future<void> _waitForReview(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('High Court Dak has an editable and persisted receiving court', (tester) async {
+    DakRecord? saved;
+    await _openForm(tester, DakFormScreen(
+      learningStore: TestDakLearningStore(),
+      record: const DakRecord(
+        id: 9, receivedDate: '2026-12-12', category: DakCategory.highCourt,
+        fields: {'appeal_no': '11/2026'},
+      ),
+      persistence: _persistence((record) async { saved = record; return 9; }),
+      onDataChanged: () {},
+    ), (_) {});
+    final court = find.byKey(const ValueKey('dak-field-court_name'));
+    await _reveal(tester, court);
+    expect(tester.widget<TextFormField>(court).controller!.text, isEmpty);
+    await tester.enterText(court, 'ACJM-12');
+    final save = find.byKey(const ValueKey('dak-save'));
+    await _reveal(tester, save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saved!.value('court_name'), 'ACJM-12');
+    expect(saved!.value('appeal_no'), '11/2026');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('editing generic Other preserves previously stored hidden values', (tester) async {
     DakRecord? saved;
     await _openForm(tester, DakFormScreen(

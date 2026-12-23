@@ -3,6 +3,13 @@ part of 'dak_ocr_parser.dart';
 abstract final class _DakFieldPolicy {
   static String? normalizeField(String key, String raw) => _normalize(key, raw);
 
+  // A High Court letterhead identifies its category, not necessarily the
+  // local court through which the correspondence was received.
+  static final _highCourtHeading = RegExp(
+    r'^(?:(?:माननीय|अति\s*आवश्यक)\s+)*उच्च\s*न्यायालय|^\s*(?:in\s+the\s+)?(?:hon[\x27’]?ble\s+)?high\s+court\b',
+    caseSensitive: false,
+  );
+
   static String? _normalize(String key, String raw) {
     final value = raw.trim();
     final maxLength = DakRecord.personFieldKeys.contains(key) ||

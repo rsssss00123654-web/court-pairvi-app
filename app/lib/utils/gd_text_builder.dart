@@ -88,6 +88,7 @@ class GdTextBuilder {
         addPerson('आवेदक', 'applicant_name');
       case DakCategory.highCourt:
         parts.add('उच्च न्यायालय से संबंधित पत्र');
+        add('न्यायालय', 'court_name');
         add('अपील संख्या', 'appeal_no');
         add('पक्षकार', 'parties');
         addPerson('विपक्षी', 'opponent_name');
