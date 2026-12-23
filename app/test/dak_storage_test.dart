@@ -42,11 +42,19 @@ void main() {
   test('category schemas stay independent and ADR is a visible default', () {
     expect(DakCategory.mediation.defaultFields, {'court_name': 'ADR'});
     expect(DakCategory.highCourt.fieldKeys, [
+      'court_name',
       'appeal_no',
       'parties',
       'opponent_name',
       'next_date',
     ]);
+    final high = record.copyWith(
+      category: DakCategory.highCourt,
+      fields: {'court_name': 'ACJM-12', 'appeal_no': '1/2026'},
+    );
+    expect(() => high.validate(), returnsNormally);
+    expect(DakRecord.fromMap(high.toMap()).value('court_name'), 'ACJM-12');
+    expect(DakCategory.highCourt.defaultFields, isEmpty);
     expect(
       () => record.copyWith(fields: {'appeal_no': '1'}).validate(),
       throwsFormatException,

@@ -175,6 +175,8 @@ class DakOcrParser {
             'parties',
           }.contains(key) ||
           !allowed.contains(key) ||
+          (chosen == DakCategory.highCourt && key == 'court_name' &&
+              _DakFieldPolicy._highCourtHeading.hasMatch(candidate.rawLine.trim())) ||
           _DakFieldPolicy._procedural1734(chosen, key, candidate.value) ||
           _DakFieldPolicy._bailHeadingSection(chosen, key, candidate.rawLine, text) ||
           (values[key]?.values.contains(candidate.rawLine.trim()) ?? false) ||

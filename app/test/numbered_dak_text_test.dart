@@ -124,6 +124,8 @@ void main() {
           expect(draft.originalText, contains(quote));
         }
       }
+      expect(parsed[0].fields['court_name'], 'मुख्य न्यायिक मजिस्ट्रेट, उदाहरण');
+      expect(parsed[1].fields['court_name'], 'मुख्य न्यायिक मजिस्ट्रेट, उदाहरण');
       expect(parsed[0].fields['appeal_no'], 'Criminal Misc. No. 10001(528)/2026');
       expect(parsed[1].fields['appeal_no'], 'Criminal Misc. No. 10002(528)/2026');
       expect(parsed[0].fields['parties'], 'प्रथम वादी बनाम यूपी स्टेट');
@@ -146,6 +148,7 @@ void main() {
       expect(petition['next_date'], '2026-12-24');
 
       final appeal = parsed[3].fields;
+      expect(appeal['court_name'], 'मुख्य न्यायिक मजिस्ट्रेट, उदाहरण');
       expect(appeal['appeal_no'], 'Criminal Appeal (S/B) No. 9001/2026');
       expect(appeal['parties'], 'नमूना व्यक्ति बनाम यूपी स्टेट आदि');
       expect(appeal['next_date'], '2027-01-20');

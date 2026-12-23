@@ -128,6 +128,19 @@ void main() {
       expect(ambiguous.warnings, isNotEmpty);
     });
 
+    test('High Court letterhead is distinct from the explicit receiving court', () {
+      final missing = DakOcrParser.parse(
+        'उच्च न्यायालय: इलाहाबाद\nअपील संख्या: 12/2026',
+      );
+      expect(missing.category, DakCategory.highCourt);
+      expect(missing.fields['court_name'], isNull);
+      final explicit = DakOcrParser.parse(
+        'उच्च न्यायालय: इलाहाबाद\nप्राप्तकर्ता न्यायालय: ACJM-12\nअपील संख्या: 12/2026',
+      );
+      expect(explicit.category, DakCategory.highCourt);
+      expect(explicit.fields['court_name'], 'ACJM-12');
+    });
+
     test('high court and ADR fields are category-specific', () {
       final high = DakOcrParser.parse(
         'उच्च न्यायालय से संबंधित\n'

@@ -88,6 +88,10 @@ abstract final class _DakFactEngine {
     'गवाह': 'recipient_name',
     'applicant name': 'applicant_name',
     'न्यायालय का नाम': 'court_name',
+    'प्राप्तकर्ता न्यायालय': 'court_name',
+    'डाक प्राप्त होने का न्यायालय': 'court_name',
+    'प्राप्ति न्यायालय': 'court_name',
+    'receiving court': 'court_name',
     'न्यायालय': 'court_name',
     'कोर्ट': 'court_name',
     'court': 'court_name',
@@ -368,6 +372,12 @@ abstract final class _DakFactEngine {
       final lineStart = text.lastIndexOf(RegExp(r'[\r\n,;।]'), match.end - 1) + 1;
       final lineBreak = text.indexOf(RegExp(r'[\r\n,;।]'), match.end);
       final lineText = text.substring(lineStart, lineBreak < 0 ? text.length : lineBreak).trim();
+      // Do not tokenize the suffix "न्यायालय:" / "court:" of the High
+      // Court letterhead as the field for the receiving court.
+      if (key == 'court_name' &&
+          _DakFieldPolicy._highCourtHeading.hasMatch(lineText) &&
+          (const {'न्यायालय', 'court'}.contains(label) ||
+              _DakFieldPolicy._highCourtHeading.hasMatch(label))) continue;
       if (typed && key == 'surety_name' &&
           RegExp(r'^जमानत(?:दार)?\s*(?:का\s*)?सत्यापन$').hasMatch(lineText)) {
         continue;

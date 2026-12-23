@@ -1979,10 +1979,6 @@ class _DakFormScreenState extends State<DakFormScreen> {
                   'प्राप्ति तिथि: ${AppConstants.formatDisplayDate(_receivedDate)}',
                 ),
               ),
-              if (_category == DakCategory.highCourt)
-                const Text(
-                  'उच्च न्यायालय की डाक का प्राप्तकर्ता न्यायालय: CJM-18।',
-                ),
               if (_category == DakCategory.surrenderApplication)
                 const Text(
                   'अपराध संख्या और धारा दस्तावेज़ में न हों तो खाली छोड़ें।',
@@ -2380,6 +2376,9 @@ class _DakFormScreenState extends State<DakFormScreen> {
                                   _category == DakCategory.other)
                                 ? 'पत्र का वास्तविक प्रकार / विषय'
                                 : DakRecord.fieldLabels[key],
+                            hintText: key == 'court_name' && _category == DakCategory.highCourt
+                                ? 'जिस न्यायालय से डाक प्राप्त हुई (जैसे CJM-18)'
+                                : null,
                             suffixIcon: key == 'court_name'
                               ? IconButton(tooltip: 'पहले से दर्ज न्यायालय',
                                   onPressed: _busy ? null : _suggestCourt,

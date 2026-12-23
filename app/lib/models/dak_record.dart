@@ -46,7 +46,7 @@ enum DakCategory {
       'court_name',
       'next_date',
     ],
-    highCourt => const ['appeal_no', 'parties', 'opponent_name', 'next_date'],
+    highCourt => const ['court_name', 'appeal_no', 'parties', 'opponent_name', 'next_date'],
     mediation => const [
       'court_name',
       'recipient_name',
