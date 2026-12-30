@@ -52,14 +52,14 @@ Git author configuration absent थी; commits में explicit local `Codex 
 | `0692f58` | fix: reconcile all reminder lifecycles without dropping valid schedules (batch 3) |
 | `713192a` | fix: bound CSV processing and page complete audit verification (batch 4) |
 | `79f52d9` | fix: bound APK transfers and pin native build inputs (batch 5) |
-| Batch 6 | Acceptance suite, final recovery safeguards, fresh audit; hash recorded in final checkpoint after commit. |
+| `467ddcf` | Batch 6 — native acceptance coverage, recovery publication safeguards and fresh audit regressions. |
 
 ## Validation and evidence
 
 - सभी **30 available Python `test_*.py` scripts + source hygiene = 31 checks** final source पर चलाने का runner: `.github/scripts/run_audit_checks.py`। Full per-script stdout/stderr/result checkpoint: `COURT_PAIRVI_TEST_RESULTS.json`। Final result: **31/31 PASS**. Earlier temporary source-contract failure was corrected before this final run.
 - SQLite/migration/integrity fixtures, release-signing temporary Git fixtures, updater/backup/native-channel contracts, font checksum/tamper and bootstrap extraction checks शामिल हैं। Source-contract assertions Dart behavior execution के बराबर नहीं हैं।
 - Added Dart tests: generation/key isolation; explicit publication/corrupt pointer; >16K rules/unsafe aliases; non-pruning retention; full case identity; stalled preferences; reminder partial failure/expiry/revocation; CSV limits/quoting/round-trip; paged audit tamper/gaps; transfer stall/trickle/cancel; shared delete-dialog behavior. Existing manifest bound tests extended.
-- SDK-only `integration_test` suite actual SQLCipher rollback/retry, native vault verification, streamed isolated restore preparation and legacy backup restore के लिए तैयार है। Dedicated self-hosted Android CI job opt-in/trusted-main है। **Flutter analyze/test/build, integration/device job और live-provider tests यहाँ NOT RUN हैं**: Flutter/Dart/Android toolchain/device उपलब्ध नहीं। इस session में CI trigger नहीं किया।
+- SDK-only `integration_test` suite actual SQLCipher rollback/retry, native vault verification, streamed isolated restore preparation and legacy backup restore के लिए तैयार है। Dedicated self-hosted Android CI job opt-in/trusted-main है। **Flutter analyze/test/build, integration/device job और live-provider tests यहाँ NOT RUN हैं**: Flutter/Dart SDK उपलब्ध नहीं; ADB मौजूद है, पर इस branch का APK/device acceptance नहीं चलाया गया। इस session में CI trigger नहीं किया।
 - कोई heavy SDK/package download नहीं। केवल 581,472 bytes के two Hind font files immutable Google Fonts commit `ae83d01507fdd7827fb654f3760c4906e3f0abe0` से vendored हुए; source URLs/checksums `app/assets/fonts/manifest.json` में हैं। Existing SIL OFL license retained.
 
 ## Remaining work and verification checklist
@@ -139,4 +139,8 @@ Detailed measurable matrix and commands: `docs/AUDIT_DEVICE_VERIFICATION.md`; ca
 
 ## Batch 6 verification checkpoint
 
-Final lightweight runner: **31/31 PASS** (30 Python regression scripts + source hygiene); hygiene examined 196 production Dart files and reported 21 advisory repeated windows. `git diff --check` PASS. Compared database diff against baseline: no added CREATE/ALTER/ADD COLUMN/schema-version declaration. Flutter/Dart/ADB availability checked separately; absent, so analyzer/unit/widget/build/native/live execution remains NOT RUN. No source test failures remain in the available host suite.
+Final lightweight runner: **31/31 PASS** (30 Python regression scripts + source hygiene); hygiene examined 196 production Dart files and reported 21 advisory repeated windows. `git diff --check` PASS. Compared database diff against baseline: no added CREATE/ALTER/ADD COLUMN/schema-version declaration. Flutter और Dart अनुपलब्ध हैं। ADB binary उपलब्ध है; device connectivity/installed-build acceptance probe नहीं किया गया। Analyzer/unit/widget/build/native/live execution remains NOT RUN. No source test failures remain in the available host suite.
+
+## Final repository checkpoint
+
+All six requested batch commits exist locally; latest source/test commit `467ddcf`. Final documentation checkpoint records the complete list. Working branch is `feat/comprehensive-audit-fixes-v1`; no push or main merge. To resume: address CP-008 with the real pinned SDK, then run the unexecuted Flutter/native/live checklist; treat analyzer/device failures as new evidence requiring fixes rather than assuming this source audit proves runtime correctness.

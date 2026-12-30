@@ -1,3 +1,15 @@
+# Current implementation checkpoint — 2026-12-31
+
+- Branch: `feat/comprehensive-audit-fixes-v1`; baseline `55d50e6`; latest source/test commit **`467ddcf`**.
+- All six authorized batches committed locally: `ef186ba`, `3dcbca5`, `0692f58`, `713192a`, `79f52d9`, `467ddcf`. No push or main merge.
+- Fresh CP-001..CP-021 status: **13 FIXED / 7 LIVE VERIFICATION REQUIRED / 1 PARTIAL (CP-008) / 0 OPEN**. FIXED denotes source remediation, not an unrun Flutter/native PASS.
+- Final available host checks: **31/31 PASS** (30 Python scripts + source hygiene); `git diff --check` PASS. Logs: `COURT_PAIRVI_TEST_RESULTS.json` and `.txt`.
+- Flutter/Dart unavailable. ADB binary exists; no device connectivity/installed APK acceptance was probed. All Flutter/analyzer/build/native/live tests remain NOT RUN.
+- **Resume:** use actual pinned Flutter to resolve/review/test/commit `app/pubspec.lock` (CP-008); then execute `docs/AUDIT_DEVICE_VERIFICATION.md`, including the SDK-only integration suite. No heavy SDK was downloaded here. All findings, source paths/lines, fixes, commits and remaining gaps: `COURT_PAIRVI_FIX_REPORT.md`.
+- Recovery activation is next-start only: verified pointer published; old isolate retains its generation, completion closes the activity; next app startup adopts the candidate. Original DB/vault/keys retained. Optional preferences deferred until publication. No DB columns added; Self-Learning ON; no App Lock/Screenshot Protection/extra AI warning flows.
+
+---
+
 # Court Pairvi audit progress — Phase-1 + Phase-2
 
 ## Latest status: Phase-2 source audit COMPLETE
@@ -107,3 +119,7 @@
 - Acceptance suite, device checklist, deferred optional settings, busy-route protection and next-start-only activation complete. No Flutter/native/live execution claimed.
 - Remaining prerequisite: CP-008 reviewed pinned-toolchain dependency lock. Remaining acceptance: seven LIVE VERIFICATION REQUIRED entries and broader runtime matrix.
 - Next bookkeeping: record batch-6 hash plus complete local commit list, verify clean branch; no push/merge.
+
+### Final bookkeeping complete
+
+Batch 6 committed `467ddcf`; all six hashes recorded above and in fix report. Final changes are report/checkpoint documentation only; source tests need no repeat for these documentation edits. No push/merge.
