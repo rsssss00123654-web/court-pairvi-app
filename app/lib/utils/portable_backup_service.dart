@@ -288,7 +288,10 @@ class PortableBackupService {
   /// Restores legacy V1 backups or V2 streamed backups. V2 is first fully
   /// decrypted and manifest-checked, then adapted to the existing transactional
   /// restore engine which performs row/link checks and durable vault staging.
-  Future<void> restore(File file, String password) async {
+  Future<void> restore(File file, String password, {
+    bool restorePreferences = true,
+    void Function(Object? settings)? onPreferencesReady,
+  }) async {
     _validatePassword(password);
     final prefix = await _readPrefix(file, _magic.length);
     if (!_sameBytes(prefix, _magic)) {
@@ -308,6 +311,18 @@ class PortableBackupService {
       payload['version'] = 2;
       await FullBackup.restorePayload(payload);
       final portableSettings = opened.payload['portableSettings'];
+      if (restorePreferences) await restorePortableSettings(portableSettings);
+      onPreferencesReady?.call(portableSettings);
+    } finally {
+      await _deleteQuietly(opened.plaintextFile);
+      await _deleteQuietly(opened.ciphertextFile);
+      await _deleteQuietly(opened.importCopy);
+    }
+  }
+
+  /// Applied only after a recovered generation is published. Optional settings
+  /// never make a committed restore report failure or overwrite local choices.
+  Future<void> restorePortableSettings(Object? portableSettings) async {
       if (portableSettings is Map) {
         final retention = portableSettings['backupRetentionCount'];
         String? localRetention;
@@ -316,29 +331,24 @@ class PortableBackupService {
             retention is int &&
             retention >= 1 &&
             retention <= 10) {
-          try { await setRetentionCount(retention); } catch (_) {}
+          try { await setRetentionCount(retention).timeout(const Duration(seconds: 1)); } catch (_) {}
         }
         // Settings are optional; never report that committed register rows
         // were lost if secure storage fails. Do not replace existing learning.
         try {
           final caseRules = portableSettings['caseParserRules'];
-          if (caseRules is String && await SecureSettings.read(CaseParserLearning.storageKey) == null) {
+          if (caseRules is String && await SecureSettings.read(CaseParserLearning.storageKey).timeout(const Duration(seconds: 1)) == null) {
             await SecureSettings.write(CaseParserLearning.storageKey,
-              PortablePreferences.portableRules(CaseParserLearning.storageKey, caseRules));
+              PortablePreferences.portableRules(CaseParserLearning.storageKey, caseRules)).timeout(const Duration(seconds: 1));
           }
           final dakRules = portableSettings['dakParserRules'];
-          if (dakRules is String && await SecureSettings.read(DakLearning.storageKey) == null) {
+          if (dakRules is String && await SecureSettings.read(DakLearning.storageKey).timeout(const Duration(seconds: 1)) == null) {
             await SecureSettings.write(DakLearning.storageKey,
-                PortablePreferences.portableRules(DakLearning.storageKey, dakRules));
+                PortablePreferences.portableRules(DakLearning.storageKey, dakRules)).timeout(const Duration(seconds: 1));
           }
         } catch (_) { /* database restore already succeeded */ }
         await PortablePreferences.restore(portableSettings['preferences']);
       }
-    } finally {
-      await _deleteQuietly(opened.plaintextFile);
-      await _deleteQuietly(opened.ciphertextFile);
-      await _deleteQuietly(opened.importCopy);
-    }
   }
 
   /// Removes only stale files created by this service in its private work area.

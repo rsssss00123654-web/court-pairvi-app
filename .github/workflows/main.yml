@@ -7,6 +7,15 @@ on:
         description: "Published version tag, for example v2.2.0 (leave blank for a normal build)"
         required: false
         type: string
+      run_device_tests:
+        description: "Run native audit acceptance on a dedicated self-hosted Android device"
+        required: false
+        type: boolean
+        default: false
+      device_id:
+        description: "Dedicated audit device ID (no personal data)"
+        required: false
+        type: string
   push:
     branches: [main, master, 'feat/unified-smart-parser-v3', 'feat/advanced-universal-parser-v4']
   pull_request:
@@ -472,6 +481,11 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_pdf_hindi_shaping.py
 
+      - name: Test comprehensive audit fixes and pinned build inputs
+        run: |
+          python3 .github/scripts/test_comprehensive_audit_fixes.py
+          python3 .github/scripts/test_build_inputs.py
+
       - name: Analyze, test and build APK
         shell: bash
         run: |
@@ -648,3 +662,30 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" release-assets/court-pairvi-register.apk release-assets/latest.json --title "Court Pairvi Register $TAG" --generate-notes
+
+  native_audit_acceptance:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_device_tests
+    needs: build
+    runs-on: [self-hosted, android-audit]
+    timeout-minutes: 30
+    env:
+      AUDIT_DEVICE_ID: ${{ inputs.device_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Validate dedicated device and existing toolchains
+        run: |
+          python3 - <<'PY'
+          import os, re
+          if not re.fullmatch(r'[A-Za-z0-9_.:-]+', os.environ.get('AUDIT_DEVICE_ID','')):
+              raise SystemExit('A dedicated audit device ID is required')
+          PY
+          python3 .github/scripts/bootstrap_android.py
+      - name: Execute native acceptance (no provider keys required)
+        working-directory: app
+        run: |
+          if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
+            flutter pub get --enforce-lockfile
+          else
+            flutter pub get
+          fi
+          flutter test integration_test/audit_acceptance_test.dart -d "$AUDIT_DEVICE_ID" --reporter expanded

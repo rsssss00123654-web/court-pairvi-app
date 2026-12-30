@@ -37,7 +37,8 @@ class RegisterProfile {
     final staged = File('${file.path}.pending');
     await staged.writeAsString(id, flush: true);
     await staged.rename(file.path);
-    active = id;
+    // The current isolate keeps its original generation. Adoption happens on
+    // next startup, after all old widgets/in-flight operations have ended.
   }
   static String secretKey(String key) => current == legacy || !const {
     'sqlcipher_key', 'audit_hmac_key_v1', 'document_vault_tink_keyset_v1',

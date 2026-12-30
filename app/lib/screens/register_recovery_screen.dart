@@ -31,15 +31,16 @@ class _RegisterRecoveryScreenState extends State<RegisterRecoveryScreen> {
       if (!mounted) return;
       final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
         title: const Text('अलग रजिस्टर में Restore'),
-        content: Text('केस: ${inspection.caseCount} • डाक: ${inspection.dakCount} • दस्तावेज: ${inspection.attachmentCount}\\n'
-            'पुराना रजिस्टर, दस्तावेज और कुंजियाँ सुरक्षित रहेंगे। सफल जाँच के बाद नया रजिस्टर खुलेगा।'),
+        content: Text('केस: ${inspection.caseCount} • डाक: ${inspection.dakCount} • दस्तावेज: ${inspection.attachmentCount}\n'
+            'पुराना रजिस्टर, दस्तावेज और कुंजियाँ सुरक्षित रहेंगे। सफल जाँच के बाद ऐप दोबारा खोलने पर नया रजिस्टर खुलेगा।'),
         actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restore करें'))],
       ));
       if (confirm != true) return;
       await RegisterRecoveryService.restore(staged, password);
-      _password.clear();
-      if (mounted) widget.onRecovered();
+      if (mounted) _password.clear();
+      // Publication has committed. Show completion even if the old route was disposed.
+      widget.onRecovered();
     } catch (_) {
       if (mounted) setState(() => _error = 'Restore पूरा नहीं हुआ। पुराना रजिस्टर सुरक्षित है। पासवर्ड, बैकअप और खाली जगह जाँचें।');
     } finally {
@@ -48,7 +49,7 @@ class _RegisterRecoveryScreenState extends State<RegisterRecoveryScreen> {
     }
   }
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(canPop: !_busy, child: Scaffold(
     appBar: AppBar(title: const Text('बैकअप से रजिस्टर रिकवरी')),
     body: ListView(padding: const EdgeInsets.all(20), children: [
       const Text('सत्यापित पूर्ण बैकअप चुनें। मौजूदा रजिस्टर या उसकी audit history मिटाई नहीं जाएगी।'),
@@ -58,5 +59,5 @@ class _RegisterRecoveryScreenState extends State<RegisterRecoveryScreen> {
       FilledButton(onPressed: _busy ? null : _restore,
           child: Text(_busy ? 'Restore चल रहा है…' : 'बैकअप चुनें और जाँचें')),
     ]),
-  );
+  ));
 }

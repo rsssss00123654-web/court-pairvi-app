@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:csv/csv.dart';
+import 'package:court_pairvi_register/services/case_spreadsheet_import.dart';
 import 'package:court_pairvi_register/utils/bounded_csv.dart';
 import 'package:court_pairvi_register/utils/register_csv_codec.dart';
 import 'package:court_pairvi_register/services/audit_trail_service.dart';
@@ -31,6 +33,17 @@ void main() {
     ]);
     expect(decoded.last, values);
     expect(RegisterCsvCodec.decodeRows([['header'], ["'=literal"]]).last, ["'=literal"]);
+  });
+  test('CP-003/007 maximum escaped CSV cells still round-trip; unmarked overflow rejects', () {
+    final value = '=${'x' * 31999}';
+    final text = const ListToCsvConverter().convert([
+      ['remarks', RegisterCsvCodec.markerHeader],
+      [RegisterCsvCodec.encode(value), RegisterCsvCodec.markerValue],
+    ]);
+    final preview = CaseSpreadsheetImport.decode(utf8.encode(text), 'csv');
+    expect(preview.sourceSheets['CSV']!.last.single, value);
+    expect(() => CaseSpreadsheetImport.decode(utf8.encode('remarks\n${'x' * 32001}'), 'csv'),
+        throwsFormatException);
   });
   test('CP-021 chain validation crosses pages and rejects a boundary edit or gap', () async {
     final key = List<int>.generate(32, (i) => i);

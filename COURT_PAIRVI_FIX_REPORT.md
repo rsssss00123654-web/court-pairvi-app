@@ -1,43 +1,142 @@
-# Court Pairvi comprehensive audit fixes
+# Court Pairvi — comprehensive fixes and fresh audit
 
-Branch: `feat/comprehensive-audit-fixes-v1` • baseline `55d50e6` • 2026-12-30.
+2026-12-31 • branch `feat/comprehensive-audit-fixes-v1` • baseline `55d50e604d1fcbb97a4818afec56f904573b6b6e`.
 
-## Batch 1 — source changes complete; native verification pending
+CP-001–CP-021 का वास्तविक source से मिलान करके छह requested batches में remediation और regression coverage जोड़ी गई। Fresh classification: **13 FIXED, 7 LIVE VERIFICATION REQUIRED, 1 PARTIAL, 0 OPEN**. CP-008 का resolved dependency lock बाकी है; सभी findings को पूर्ण runtime PASS घोषित नहीं किया गया है।
 
-CP-001/011: Added a shared recovery screen reachable during blocked startup and nonempty-register restore. Restores validate in a separate generation with separate DB/vault/protected keys; atomic selection occurs only after restore and integrity/audit verification. Original DB, vault, key material and audit rows remain retained. Legacy paths/keys are unchanged. Interrupted unpublished candidates are retained, not automatically purged.
+`FIXED` का अर्थ source-level gap addressed है; यह unrun Dart/native tests का PASS नहीं है। `LIVE VERIFICATION REQUIRED` में source remediation मौजूद है, लेकिन finding की native/mobile acceptance अभी प्रमाणित नहीं हुई। `PARTIAL` में स्पष्ट implementation/release prerequisite बाकी है। Original severities: Critical 0 / High 2 / Medium 17 / Low 2; ये historical severities हैं, नई unresolved severity counts नहीं।
 
-CP-013: Saved and pending legacy attachment rename now changes display metadata without moving bytes.
+## CP-001–CP-021 fresh source audit
 
-CP-014: Restore reserves IDs before staging; caught failures unwind only this attempt’s unreferenced journals/files and restore the empty destination’s audit key. UI restores use isolated generations, so process interruption cannot contaminate the original destination or prevent a new attempt.
+| ID | Severity | Fresh status | Source / line | Fix / remaining verification |
+| --- | --- | --- | --- | --- |
+| CP-001 | High | LIVE VERIFICATION REQUIRED | `app/lib/main.dart:149` | Blocked-startup recovery + verified isolated generation; पुराना DB/vault/keys retained. Native failure/restart tests बाकी। |
+| CP-002 | Medium | FIXED | `app/lib/ui/app_theme.dart:213` | दो bounded preference reads/defaults; optional reminders first frame नहीं रोकते। |
+| CP-003 | Medium | FIXED | `app/lib/utils/register_csv_codec.dart:4` | Formula escaping + marked exact round-trip; legacy CSV unchanged; spreadsheet verification बाकी। |
+| CP-004 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/services/reminder_lifecycle_service.dart:8` | Serialized task/witness/Dak startup-resume reconciliation; reboot/permission/OEM evidence बाकी। |
+| CP-005 | Medium | FIXED | `app/lib/utils/notification_helper.dart:35` | Recurring count-free body; instant test count retained। |
+| CP-006 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/services/update_transfer.dart:23` | Idle/total deadlines, cancel/abort, partial cleanup and length/hash checks; native signed upgrade/network tests बाकी। |
+| CP-007 | Medium | FIXED | `app/lib/utils/bounded_csv.dart:3` | Incremental row/column/cell bounds + paged CSV export; 8MiB preview still bounded in-memory, device profiling बाकी। |
+| CP-008 | Medium | PARTIAL | `.github/scripts/verify_build_inputs.py:21` | Fonts pinned/vendored/checksummed; publication lock guard added. Actual resolved/reviewed app/pubspec.lock अभी बनाना/commit करना बाकी। |
+| CP-009 | Medium | LIVE VERIFICATION REQUIRED | `app/integration_test/audit_acceptance_test.dart:16` | Native SQLCipher/Tink restore/rollback/legacy suites + dedicated-device CI/checklist added; actual execution/evidence बाकी। |
+| CP-010 | Low | FIXED | `docs/BUILDING.md:1` | README canonical bootstrap से linked; same native CI recipe, fonts, lock/signing limits documented। |
+| CP-011 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/screens/backup_screen.dart:328` | Nonempty/audit-only restore का explicit isolated route; audit rows नहीं हटते। Native activation check बाकी। |
+| CP-012 | Low | FIXED | `app/lib/ui/confirm_delete.dart:5` | Recovery/identity/reminder/CSV/transfer policies extracted; existing delete dialogs shared. Large legacy files और 21 advisory duplicate windows remain; broad rewrite नहीं। |
+| CP-013 | Medium | FIXED | `app/lib/screens/case_form_screen.dart:1921` | Saved/pending legacy rename display metadata only; persisted byte paths immutable। |
+| CP-014 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/utils/full_backup.dart:990` | Attempt-owned unwind + original empty-target audit key restoration; UI restores isolated. Kill/low-disk/transaction fault device matrix बाकी। |
+| CP-015 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/services/reminder_reconciler.dart:3` | Stable-ID upsert before obsolete cancellation; individual failure continues without discarding desired old IDs. Plugin failure verification बाकी। |
+| CP-016 | Medium | FIXED | `app/lib/utils/case_extraction_identity.dart:6` | Shared valid CNR or complete case/court/FIR/year/station; known conflicts block both fusion and OCR recovery। |
+| CP-017 | High | FIXED | `app/lib/utils/backup_manifest.dart:144` | 64K learner bound used by backup; >16K safe-rule regressions; Self-Learning ON। |
+| CP-018 | Medium | FIXED | `app/lib/utils/portable_preferences.dart:22` | Same canonical portable-rule allowlist on duplicate export/restore paths; unsafe-only scopes normalize to empty। |
+| CP-019 | Medium | FIXED | `app/lib/utils/health_check_service.dart:280` | Case/Dak/intake-source vault coverage in bounded pages; no evidence auto-deletion। |
+| CP-020 | Medium | FIXED | `app/lib/utils/portable_backup_service.dart:92` | Setting changes only preference; prune only after next successful verified export। |
+| CP-021 | Medium | FIXED | `app/lib/services/audit_trail_service.dart:139` | Complete sequence/link/digest verification in 256-row pages, including restore; no audit truncation or schema change। |
 
-CP-017/018: Manifest uses the learner’s 64K bound; duplicate legacy learning fields use the same portable allowlist on export and restore. Existing case records and local rules remain unchanged; unsafe aliases from older backups are filtered during migration.
+## Data preservation and compatibility
 
-CP-019: Vault checks include intake sources and read bounded pages. CP-020: Retention settings no longer prune immediately; pruning follows a verified export.
+- कोई database column या schema version नहीं बढ़ाया गया; existing SQL migrations/constraints retained. Self-Learning हमेशा ON है। App Lock, Screenshot Protection और अतिरिक्त AI warning UI नहीं जोड़े गए।
+- Recovery पहले अलग SQLCipher DB, vault directory और DB/audit/vault key namespace में restore/verify करती है। Original paths, key material, audit-only records, staged user documents और existing generation कभी clear/overwrite नहीं होते। Failed/unpublished generations retained हैं; auto-purge नहीं।
+- Verified selection atomic file rename से publish होती है। Current isolate अपना original register बनाए रखता है; completion UI business controls हटाती है और ऐप बंद करके दोबारा खोलने देती है। अगला startup candidate अपनाता है। इससे old in-flight operations में नए DB/vault/audit state का मिश्रण नहीं होता। Optional preferences successful publication के बाद ही best-effort, bounded और missing-only restore होती हैं।
+- Old V1 encrypted backups और streamed V2 containers supported रहते हैं। Existing unmarked CSV import unchanged है। New case CSV में existing columns/order के बाद CSV-only `__pairvi_csv_v1` marker है; यह DB column नहीं है। Formula/leading-apostrophe escaping reversible है; safety-prefix का एक character हटने के बाद original 32K semantic limit लागू है। Case CSV पूर्ण encrypted backup का विकल्प नहीं है।
+- CSV preview को existing 8MiB/10,000-row cap के भीतर memory चाहिए; incremental parsing oversized input को early reject करती है। CSV export 128-row consistent SQL pages और audit verification 256-row pages में होती है।
+- Functional refactoring scoped है: identity, recovery, reminder lifecycle/diff, CSV codec/parser, updater transfer and existing delete confirmation shared helpers. Hygiene के 21 remaining repeated 12-line windows advisory हैं; large legacy files remain, broad architectural rewrite नहीं किया गया।
 
-Validation: all 28 existing Python test scripts PASS, including release-signing fixture tests; four new source-contract tests PASS; source hygiene PASS (duplicate windows advisory). Added Dart generation/key isolation, pointer publication/corrupt-pointer, >16K safe rules, unsafe alias and manifest-bound regressions — NOT RUN (Flutter/Dart absent). SQLCipher/Tink/native restore, storage interruption and restart activation require a device.
+## Local commits
 
-No columns added, no SDK/dependency downloads, no provider calls, no push or merge. Self-Learning remains always ON.
+Git author configuration absent थी; commits में explicit local `Codex <codex@users.noreply.github.com>` identity इस्तेमाल की गई, global Git identity नहीं बदली गई।
 
-## Batch 2 — CP-016
+| Commit | Scope |
+| --- | --- |
+| `ef186ba` | fix: isolate backup recovery and protect retained register data (batch 1) |
+| `3dcbca5` | fix: require complete shared identity before AI case fusion (batch 2) |
+| `0692f58` | fix: reconcile all reminder lifecycles without dropping valid schedules (batch 3) |
+| `713192a` | fix: bound CSV processing and page complete audit verification (batch 4) |
+| `79f52d9` | fix: bound APK transfers and pin native build inputs (batch 5) |
+| Batch 6 | Acceptance suite, final recovery safeguards, fresh audit; hash recorded in final checkpoint after commit. |
 
-Extracted `CaseExtractionIdentity` shared by provider fusion and OCR evidence recovery. A shared FIR or partial court docket cannot authorize scalar merging. Complete identity matching and known-field conflict checks preserve separate proceedings. Added executable Dart identity regressions (not run here) and a passing Python wiring contract. Batch 1 commit: `ef186ba`.
+## Validation and evidence
 
-## Batch 3 — CP-002/004/005/015
+- सभी **30 available Python `test_*.py` scripts + source hygiene = 31 checks** final source पर चलाने का runner: `.github/scripts/run_audit_checks.py`। Full per-script stdout/stderr/result checkpoint: `COURT_PAIRVI_TEST_RESULTS.json`। Final result: **31/31 PASS**. Earlier temporary source-contract failure was corrected before this final run.
+- SQLite/migration/integrity fixtures, release-signing temporary Git fixtures, updater/backup/native-channel contracts, font checksum/tamper and bootstrap extraction checks शामिल हैं। Source-contract assertions Dart behavior execution के बराबर नहीं हैं।
+- Added Dart tests: generation/key isolation; explicit publication/corrupt pointer; >16K rules/unsafe aliases; non-pruning retention; full case identity; stalled preferences; reminder partial failure/expiry/revocation; CSV limits/quoting/round-trip; paged audit tamper/gaps; transfer stall/trickle/cancel; shared delete-dialog behavior. Existing manifest bound tests extended.
+- SDK-only `integration_test` suite actual SQLCipher rollback/retry, native vault verification, streamed isolated restore preparation and legacy backup restore के लिए तैयार है। Dedicated self-hosted Android CI job opt-in/trusted-main है। **Flutter analyze/test/build, integration/device job और live-provider tests यहाँ NOT RUN हैं**: Flutter/Dart/Android toolchain/device उपलब्ध नहीं। इस session में CI trigger नहीं किया।
+- कोई heavy SDK/package download नहीं। केवल 581,472 bytes के two Hind font files immutable Google Fonts commit `ae83d01507fdd7827fb654f3760c4906e3f0abe0` से vendored हुए; source URLs/checksums `app/assets/fonts/manifest.json` में हैं। Existing SIL OFL license retained.
 
-Bounded optional secure preference reads (one second each); reminders now run after recovery without delaying the first app frame. Added one serialized startup/resume lifecycle service covering tasks, witnesses and Dak. Existing boot receiver wiring retained. Reconciliation replaces stable IDs before obsolete-ID cancellation, continues other schedules on transient errors and cleans revoked-permission schedules separately. Daily recurring body no longer carries yesterday’s count.
+## Remaining work and verification checklist
 
-Tests: task Python contract updated for replacement semantics, six audit contracts and hygiene PASS. Added Dart hanging-store and injected reminder failure/expiry/revocation tests, NOT RUN. Reboot/Doze/OEM/plugin scheduling remains device verification. Batch 2 commit `3dcbca5`.
+1. **CP-008:** pinned Flutter environment में actual `app/pubspec.lock` resolve करें, transitive/SDK graph review करें, analyze/tests/build चलाएँ और reviewed lock commit करें। Fake lock नहीं बनाया गया। Fonts अब immutable/vendored हैं; tagged publication missing lock पर blocked है। उसके बाद enforced-lock clean-build comparison करें।
+2. Flutter analyzer, सभी unit/widget regressions और `app/integration_test/audit_acceptance_test.dart` चलाएँ। Native publication/restart, corruption, missing keys, kill boundaries, low disk, vault viewer/persistence और original generation preservation की evidence लें।
+3. Task/witness/Dak reminder reboot/resume/permission/OEM/Doze and failure reconciliation, CSV spreadsheet behavior/memory, signed APK compatibility/network failures का real-device acceptance करें।
+4. Authorized synthetic live OCR/AI single/fallback/parallel/combined, all ten Dak categories/subject mappings, CNR/eCourts existing-case guards, API secret non-export और offline/cross-module workflows verify करें।
 
-## Batch 4 — CP-003/007/021
+Detailed measurable matrix and commands: `docs/AUDIT_DEVICE_VERIFICATION.md`; canonical build: `docs/BUILDING.md`. No GitHub push या main merge हुआ है।
 
-Added strict bounded CSV parser and a reversible spreadsheet-safe CSV codec. New CSVs retain existing headers in order, plus a CSV-only `__pairvi_csv_v1` marker column; legacy files are not unescaped. Exports retain the active-case filter and date/ID ordering, stream 128-row pages within a consistent SQL snapshot, flush between pages and remove failed output. This is a case CSV, not a replacement for complete encrypted backups. Imports preserve UTF-8/BOM, UTF-16, delimiter detection, multiline/doubled-quote support. Valid previews still occupy memory within existing 8 MiB/10,000-row caps; oversized cells/columns/records fail during parsing.
+## Changed files (63)
 
-Audit verification now streams 256-row pages into the same full chain verifier. Added cross-page edit/gap, CSV quoting/size and exact escaping regressions (Dart NOT RUN); audit/portable-backup Python contracts, seven new contracts and hygiene PASS. Batch 3 commit `0692f58`.
+- `.github/scripts/bootstrap_android.py`
+- `.github/scripts/configure_vault_crypto.py`
+- `.github/scripts/run_audit_checks.py`
+- `.github/scripts/test_build_inputs.py`
+- `.github/scripts/test_comprehensive_audit_fixes.py`
+- `.github/scripts/test_pairvi_tasks.py`
+- `.github/scripts/verify_build_inputs.py`
+- `.github/workflows/main.yml`
+- `.gitignore`
+- `COURT_PAIRVI_AUDIT.md`
+- `COURT_PAIRVI_AUDIT_PROGRESS.md`
+- `COURT_PAIRVI_FIX_REPORT.md`
+- `COURT_PAIRVI_TEST_RESULTS.json`
+- `COURT_PAIRVI_TEST_RESULTS.txt`
+- `README.md`
+- `app/README.md`
+- `app/assets/fonts/Hind-Regular.ttf`
+- `app/assets/fonts/Hind-SemiBold.ttf`
+- `app/assets/fonts/manifest.json`
+- `app/integration_test/audit_acceptance_test.dart`
+- `app/lib/database/database_helper.dart`
+- `app/lib/main.dart`
+- `app/lib/screens/backup_screen.dart`
+- `app/lib/screens/case_detail_screen.dart`
+- `app/lib/screens/case_form_screen.dart`
+- `app/lib/screens/home_screen.dart`
+- `app/lib/screens/register_recovery_screen.dart`
+- `app/lib/services/app_update_service.dart`
+- `app/lib/services/attachment_vault_service.dart`
+- `app/lib/services/audit_trail_service.dart`
+- `app/lib/services/case_spreadsheet_import.dart`
+- `app/lib/services/case_spreadsheet_source.dart`
+- `app/lib/services/document_vault_storage.dart`
+- `app/lib/services/ocr_ai_evidence.dart`
+- `app/lib/services/pairvi_ai_fusion.dart`
+- `app/lib/services/register_profile.dart`
+- `app/lib/services/register_recovery_service.dart`
+- `app/lib/services/reminder_lifecycle_service.dart`
+- `app/lib/services/reminder_reconciler.dart`
+- `app/lib/services/update_transfer.dart`
+- `app/lib/ui/app_theme.dart`
+- `app/lib/ui/confirm_delete.dart`
+- `app/lib/utils/backup_manifest.dart`
+- `app/lib/utils/bounded_csv.dart`
+- `app/lib/utils/case_extraction_identity.dart`
+- `app/lib/utils/full_backup.dart`
+- `app/lib/utils/health_check_service.dart`
+- `app/lib/utils/notification_helper.dart`
+- `app/lib/utils/portable_backup_service.dart`
+- `app/lib/utils/portable_preferences.dart`
+- `app/lib/utils/register_csv_codec.dart`
+- `app/lib/utils/secure_settings.dart`
+- `app/lib/widgets/app_update_card.dart`
+- `app/pubspec.yaml`
+- `app/test/audit_csv_paging_regression_test.dart`
+- `app/test/audit_recovery_regression_test.dart`
+- `app/test/audit_reminder_regression_test.dart`
+- `app/test/backup_manifest_test.dart`
+- `app/test/case_extraction_identity_test.dart`
+- `app/test/confirm_delete_test.dart`
+- `app/test/update_transfer_test.dart`
+- `docs/AUDIT_DEVICE_VERIFICATION.md`
+- `docs/BUILDING.md`
 
-## Batch 5 — CP-006/008/010/012
+## Batch 6 verification checkpoint
 
-Updater uses bounded idle/total network waits, cancellation on UI/disposal, explicit request abort instead of unbounded error-body drains, partial cleanup and content-length/hash verification. Existing native package/version/signature handoff remains. Added Dart stall/trickle/cancel/normal transfer regressions (NOT RUN).
-
-CP-008 is **PARTIAL**: immutable Hind font binaries (581,472 bytes total; no SDK/packages downloaded) and an offline checksum/provenance manifest remove mutable font inputs. CI blocks tagged publication without a reviewed dependency lock, honors committed locks, and retains resolved lock artifacts. The baseline omitted `app/pubspec.lock`; generating and validating its SDK/transitive graph requires the pinned Flutter environment. A fake lock or arbitrary direct-version pins would not establish reproducibility. This remains a concrete release prerequisite, not a claimed PASS.
-
-Local build bootstrap executes CI’s secret-free native setup directly, with existing toolchains and no SDK installation. Root/app documentation now links the complete recipe, native bridges, dependency-lock prerequisite and signing. Safe refactoring extracted independent recovery, identity, reminder diff/lifecycle, CSV and transfer policies; no feature removed or schema column added. Font verification, bootstrap extraction/tamper tests, updater contracts and eight audit contracts PASS. Batch 4 commit `713192a`.
+Final lightweight runner: **31/31 PASS** (30 Python regression scripts + source hygiene); hygiene examined 196 production Dart files and reported 21 advisory repeated windows. `git diff --check` PASS. Compared database diff against baseline: no added CREATE/ALTER/ADD COLUMN/schema-version declaration. Flutter/Dart/ADB availability checked separately; absent, so analyzer/unit/widget/build/native/live execution remains NOT RUN. No source test failures remain in the available host suite.

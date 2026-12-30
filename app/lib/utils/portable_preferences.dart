@@ -30,8 +30,9 @@ class PortablePreferences {
           if (DakAutoLearning.safePortableLabel(rule.key, rule.value)) rule.key: rule.value,
       },
     };
-    return DakLearning(filtered(learned.rules), courtAliases: learned.courtAliases,
-        headingRules: learned.headingRules, typedRules: filtered(learned.typedRules)).encode();
+    final filteredRules = DakLearning(filtered(learned.rules), courtAliases: learned.courtAliases,
+        headingRules: learned.headingRules, typedRules: filtered(learned.typedRules));
+    return DakLearning.decode(filteredRules.encode()).encode();
   }
 
   static bool valid(String key, Object? value) {

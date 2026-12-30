@@ -1,3 +1,4 @@
+import '../ui/confirm_delete.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -826,23 +827,8 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
 
   Future<void> _removeCaseChecklistItem(CaseChecklistItem item) async {
     if (item.id == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('तैयारी का कार्य हटाएँ?'),
-        content: Text('"${item.title}" सूची से हट जाएगा।'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('रद्द करें'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('हटाएँ'),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await confirmDelete(context,
+        title: 'तैयारी का कार्य हटाएँ?', message: '"${item.title}" सूची से हट जाएगा।');
     if (confirmed != true || !mounted) return;
     try {
       await DatabaseHelper.instance.deleteCaseChecklistItem(item.id!);

@@ -9,8 +9,12 @@ def source(path):
 class AuditFixContracts(unittest.TestCase):
     def test_isolated_restore_publication(self):
         s = source('app/lib/services/register_recovery_service.dart')
-        self.assertLess(s.index('.inspect('), s.index('final candidate'))
-        self.assertLess(s.index('verifyAuditTrail'), s.index('RegisterProfile.publish'))
+        prepare = s[s.index(' _prepare(File file, String password)') :]
+        self.assertLess(prepare.index('.inspect('), prepare.index('final candidate'))
+        self.assertLess(s.index('await _prepare(file, password)'), s.index('RegisterProfile.publish'))
+        self.assertIn('restorePreferences: false', prepare)
+        self.assertLess(s.index('RegisterProfile.publish'), s.index('restorePortableSettings'))
+        self.assertIn('verifyAuditTrail', s)
         self.assertIn('RegisterProfile.run(candidate', s)
         self.assertNotIn('deleteDatabase', s)
         self.assertIn('RegisterRecoveryScreen', source('app/lib/main.dart'))
@@ -81,6 +85,18 @@ class AuditFixContracts(unittest.TestCase):
         self.assertIn('totalTimeout - _elapsed.elapsed', s)
         self.assertIn('cancellation?._remove(cancel)', s)
         self.assertIn('_cancellation?.cancel()', source('app/lib/widgets/app_update_card.dart'))
+
+    def test_acceptance_wiring_and_restart_adoption(self):
+        self.assertIn('sdk: flutter', source('app/pubspec.yaml').split('integration_test:', 1)[1])
+        s = source('app/integration_test/audit_acceptance_test.dart')
+        self.assertIn('duplicateAttachmentId: true', s)
+        self.assertIn('RegisterRecoveryService.prepare', s)
+        self.assertIn('FullBackup.export(password)', s)
+        s = source('app/lib/services/register_profile.dart')
+        self.assertNotIn('active = id', s[s.index('static Future<void> publish'):])
+        self.assertIn('SystemNavigator.pop()', source('app/lib/main.dart'))
+        self.assertIn('canPop: !_busy', source('app/lib/screens/register_recovery_screen.dart'))
+        self.assertIn('native_audit_acceptance:', source('.github/workflows/main.yml'))
 
 if __name__ == '__main__':
     unittest.main()

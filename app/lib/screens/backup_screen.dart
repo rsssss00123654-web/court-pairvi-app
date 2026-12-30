@@ -161,9 +161,9 @@ class _BackupScreenState extends State<BackupScreen> {
           var lastId = 0;
           String? lastDate;
           while (true) {
+            final after = lastDate == null ? '' : ' AND (next_date > ? OR (next_date = ? AND id < ?))';
             final page = await txn.query(DatabaseHelper.tableCases,
-                where: 'archived_at_utc IS NULL AND deleted_at_utc IS NULL'
-                    '${lastDate == null ? '' : ' AND (next_date > ? OR (next_date = ? AND id < ?))'}',
+                where: 'archived_at_utc IS NULL AND deleted_at_utc IS NULL$after',
                 whereArgs: lastDate == null ? null : [lastDate, lastDate, lastId],
                 orderBy: 'next_date ASC, id DESC', limit: 128);
             if (page.isEmpty) break;
@@ -679,7 +679,7 @@ class _BackupScreenState extends State<BackupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
+    return PopScope(canPop: !_busy, child: ListView(
       padding: const EdgeInsets.all(14),
       children: [
         const AppUpdateCard(),
@@ -927,7 +927,7 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
         ),
       ],
-    );
+    ));
   }
 }
 

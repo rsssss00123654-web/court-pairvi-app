@@ -1,3 +1,4 @@
+import '../ui/confirm_delete.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -513,23 +514,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _deleteTask(PairviTask task) async {
     if (task.id == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('कार्य हटाएँ?'),
-        content: const Text('यह कार्य और इसका रिमाइंडर हट जाएगा।'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('रद्द करें'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('हटाएँ'),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await confirmDelete(context,
+        title: 'कार्य हटाएँ?', message: 'यह कार्य और इसका रिमाइंडर हट जाएगा।');
     if (confirmed != true || !mounted) return;
     try {
       final deleted = await DatabaseHelper.instance.deletePairviTask(task.id!);

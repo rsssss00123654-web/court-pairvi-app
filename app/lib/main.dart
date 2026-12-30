@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models/case_model.dart';
@@ -69,6 +70,22 @@ Future<void> main() async {
   _initializeDiagnosticsAfterFirstFrame();
 }
 
+void _restartAfterRecovery() {
+  // Do not switch DB/vault/audit globals under old in-flight operations. The
+  // verified pointer is adopted by the next engine/isolate startup only.
+  runApp(_pairviMaterialApp(mode: AppAppearance.instance.mode.value,
+      home: Scaffold(body: SafeArea(child: Center(child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Restore पूरा हुआ। नया रजिस्टर खोलने के लिए ऐप बंद करके दोबारा खोलें।',
+              textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: () => SystemNavigator.pop(),
+              child: const Text('ऐप बंद करें')),
+        ]),
+      ))))));
+}
+
 void _initializeDiagnosticsAfterFirstFrame() {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(DiagnosticsService.instance.initialize());
@@ -125,7 +142,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
                   OutlinedButton.icon(
                     onPressed: _retrying ? null : () => Navigator.of(recoveryContext).push(
                       MaterialPageRoute<void>(builder: (_) => RegisterRecoveryScreen(
-                        onRecovered: () => unawaited(main()),
+                        onRecovered: _restartAfterRecovery,
                       )),
                     ),
                     icon: const Icon(Icons.restore),
@@ -496,7 +513,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     BackupScreen(
       key: ValueKey('b_$_refreshToken'),
       onDataChanged: _triggerRefresh,
-      onRegisterReplaced: () => unawaited(main()),
+      onRegisterReplaced: _restartAfterRecovery,
     ),
   );
 

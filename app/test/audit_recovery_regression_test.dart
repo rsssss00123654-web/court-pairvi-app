@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:court_pairvi_register/utils/portable_backup_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/services/register_profile.dart';
 import 'package:court_pairvi_register/utils/dak_learning.dart';
 import 'package:court_pairvi_register/utils/portable_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   tearDown(() => RegisterProfile.active = RegisterProfile.legacy);
   test('CP-001/011 keys and asynchronous candidate work remain isolated', () async {
     final candidate = RegisterProfile.newId();
@@ -30,6 +33,8 @@ void main() {
       expect(await pointer.readAsString(), RegisterProfile.legacy);
     });
     await RegisterProfile.publish(candidate, directory: directory);
+    expect(RegisterProfile.active, RegisterProfile.legacy,
+        reason: 'Publication must not switch underneath in-flight DB operations');
     expect(await File('${pointer.path}.previous').readAsString(), RegisterProfile.legacy);
     RegisterProfile.active = RegisterProfile.legacy;
     await RegisterProfile.load(directory: directory);
@@ -61,4 +66,24 @@ void main() {
     final safe = PortablePreferences.portableRules(DakLearning.storageKey, raw);
     expect(DakLearning.decode(safe).rules['other'], {'court no': 'court_name'});
   });
+  test('CP-018 filtering an unsafe-only scope produces canonical empty rules', () {
+    final safe = PortablePreferences.portableRules(DakLearning.storageKey,
+        jsonEncode({'other': {'court private person': 'court_name'}}));
+    expect(jsonDecode(safe), isEmpty);
+    expect(PortablePreferences.valid(DakLearning.storageKey, safe), isTrue);
+  });
+  test('CP-020 reducing retention never deletes existing backups immediately', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final directory = await Directory.systemTemp.createTemp('retention-test');
+    addTearDown(() => directory.delete(recursive: true));
+    final backups = await Directory('${directory.path}/court_pairvi_backups').create();
+    for (var i = 0; i < 4; i++) {
+      await File('${backups.path}/court-pairvi-$i.pairvi').writeAsString('retained-copy-$i');
+    }
+    final service = PortableBackupService(supportDirectory: directory);
+    await service.setRetentionCount(1);
+    expect(await service.retentionCount(), 1);
+    expect(await service.localBackups(), hasLength(4));
+  });
+
 }

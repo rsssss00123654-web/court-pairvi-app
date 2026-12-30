@@ -83,3 +83,27 @@
 - CP-008 PARTIAL: vendored 581,472 bytes of Hind fonts from immutable Google Fonts commit `ae83d01507fdd7827fb654f3760c4906e3f0abe0`, SHA-256 manifest/offline checks added; mutable font downloads removed. Reviewed dependency lock required before tagged publication. `app/pubspec.lock` still requires an actual pinned Flutter resolution; not fabricated. No SDK/dependency downloads.
 - CP-010 canonical local native bootstrap reuses CI blocks; README/build guide corrected. CP-012 safe extractions delivered through recovery, identity, reminder, CSV and transfer helpers.
 - Python updater/build-input/audit checks PASS. Next: Batch 6 acceptance suite/checklist, full Python run, fresh CP-001..021 re-audit and final report.
+
+### Batch 6 IN PROGRESS — 2026-12-31
+
+- Batch 5 committed `79f52d9`. Five requested batch commits exist; no push/merge.
+- SDK-only integration_test dependency, isolated native acceptance suite, opt-in dedicated-device CI wiring and device matrix added. None executed here.
+- Full host run: 30 Python test scripts + hygiene = 31/31 PASS before final review refinements. Machine log: COURT_PAIRVI_TEST_RESULTS.json.
+- Fresh review refinement: optional preferences deferred until successful generation publication; busy restore routes cannot pop; root controls removed immediately during restart; unsafe-only rules canonicalized. CSV allows its single safety-prefix overhead before original semantic limits. Regression coverage added.
+- Resume if interrupted: run full lightweight checks after refinements; inspect changed Dart without claiming analyzer PASS; finalize per-finding status/changed-file list in fix report; commit batch 6; record all commit hashes/final clean status in a documentation checkpoint.
+- CP-008 remains PARTIAL pending a real pinned-Flutter lock resolution/review/commit. Device/Flutter/live evidence remains NOT RUN.
+
+- Final concurrency hardening: publication persists the verified pointer without changing the current isolate's active generation. The completion screen closes the Android activity; a new app startup adopts the candidate. This prevents old in-flight operations mixing old DB handles with new vault/audit keys. No business controls remain available in the completed-recovery UI.
+
+### Fresh audit checkpoint
+
+- CP-001..CP-021 fresh source classification saved in both audit and fix report: 13 FIXED, 7 LIVE VERIFICATION REQUIRED, 1 PARTIAL (CP-008), 0 OPEN.
+- Source locations/severities/remediation and complete changed-file list recorded. Original audit evidence preserved.
+- Final runner/checkpoint, batch-6 commit and final commit-hash/clean-status documentation remain to finish.
+
+### Batch 6 checkpoint — source work and fresh audit COMPLETE
+
+- Final source host suite: 31/31 PASS; machine/text logs updated. Hygiene: 196 Dart sources, 21 advisory duplicate windows. `git diff --check` PASS; no added schema/column declarations against baseline.
+- Acceptance suite, device checklist, deferred optional settings, busy-route protection and next-start-only activation complete. No Flutter/native/live execution claimed.
+- Remaining prerequisite: CP-008 reviewed pinned-toolchain dependency lock. Remaining acceptance: seven LIVE VERIFICATION REQUIRED entries and broader runtime matrix.
+- Next bookkeeping: record batch-6 hash plus complete local commit list, verify clean branch; no push/merge.

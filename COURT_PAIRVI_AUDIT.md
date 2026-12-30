@@ -728,3 +728,31 @@ Source references के साथ छोटे bounded probes किए। Disp
 ## 16. Phase-2 handoff और integrity
 
 Progress file में checkpoints, rejected hypothesis और final scope सुरक्षित हैं। Final validation में IDs/severity counts, cited file/line existence और empty tracked source diff जाँचे गए। केवल `COURT_PAIRVI_AUDIT.md` और `COURT_PAIRVI_AUDIT_PROGRESS.md` documentation changes अपेक्षित हैं। Source/DB columns/settings नहीं बदले; Self-Learning बंद नहीं किया; कोई commit/push/dependency download नहीं हुआ।
+
+## 17. Fresh remediation audit — 2026-12-31
+
+Original Phase-1/2 findings above remain historical evidence. Implementation branch: `feat/comprehensive-audit-fixes-v1`; source-changing work separately authorized. No DB columns added; Self-Learning remains ON. No push/merge. Fresh source status: **13 FIXED / 7 LIVE VERIFICATION REQUIRED / 1 PARTIAL / 0 OPEN**. FIXED denotes source remediation, not an unrun Flutter/native PASS. CP-008 still needs the pinned-toolchain resolved/reviewed lockfile. Full changes, commits, test evidence and remaining acceptance matrix: `COURT_PAIRVI_FIX_REPORT.md`.
+
+| ID | Severity | Fresh status | Source / line | Fix / remaining verification |
+| --- | --- | --- | --- | --- |
+| CP-001 | High | LIVE VERIFICATION REQUIRED | `app/lib/main.dart:149` | Blocked-startup recovery + verified isolated generation; पुराना DB/vault/keys retained. Native failure/restart tests बाकी। |
+| CP-002 | Medium | FIXED | `app/lib/ui/app_theme.dart:213` | दो bounded preference reads/defaults; optional reminders first frame नहीं रोकते। |
+| CP-003 | Medium | FIXED | `app/lib/utils/register_csv_codec.dart:4` | Formula escaping + marked exact round-trip; legacy CSV unchanged; spreadsheet verification बाकी। |
+| CP-004 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/services/reminder_lifecycle_service.dart:8` | Serialized task/witness/Dak startup-resume reconciliation; reboot/permission/OEM evidence बाकी। |
+| CP-005 | Medium | FIXED | `app/lib/utils/notification_helper.dart:35` | Recurring count-free body; instant test count retained। |
+| CP-006 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/services/update_transfer.dart:23` | Idle/total deadlines, cancel/abort, partial cleanup and length/hash checks; native signed upgrade/network tests बाकी। |
+| CP-007 | Medium | FIXED | `app/lib/utils/bounded_csv.dart:3` | Incremental row/column/cell bounds + paged CSV export; 8MiB preview still bounded in-memory, device profiling बाकी। |
+| CP-008 | Medium | PARTIAL | `.github/scripts/verify_build_inputs.py:21` | Fonts pinned/vendored/checksummed; publication lock guard added. Actual resolved/reviewed app/pubspec.lock अभी बनाना/commit करना बाकी। |
+| CP-009 | Medium | LIVE VERIFICATION REQUIRED | `app/integration_test/audit_acceptance_test.dart:16` | Native SQLCipher/Tink restore/rollback/legacy suites + dedicated-device CI/checklist added; actual execution/evidence बाकी। |
+| CP-010 | Low | FIXED | `docs/BUILDING.md:1` | README canonical bootstrap से linked; same native CI recipe, fonts, lock/signing limits documented। |
+| CP-011 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/screens/backup_screen.dart:328` | Nonempty/audit-only restore का explicit isolated route; audit rows नहीं हटते। Native activation check बाकी। |
+| CP-012 | Low | FIXED | `app/lib/ui/confirm_delete.dart:5` | Recovery/identity/reminder/CSV/transfer policies extracted; existing delete dialogs shared. Large legacy files और 21 advisory duplicate windows remain; broad rewrite नहीं। |
+| CP-013 | Medium | FIXED | `app/lib/screens/case_form_screen.dart:1921` | Saved/pending legacy rename display metadata only; persisted byte paths immutable। |
+| CP-014 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/utils/full_backup.dart:990` | Attempt-owned unwind + original empty-target audit key restoration; UI restores isolated. Kill/low-disk/transaction fault device matrix बाकी। |
+| CP-015 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/services/reminder_reconciler.dart:3` | Stable-ID upsert before obsolete cancellation; individual failure continues without discarding desired old IDs. Plugin failure verification बाकी। |
+| CP-016 | Medium | FIXED | `app/lib/utils/case_extraction_identity.dart:6` | Shared valid CNR or complete case/court/FIR/year/station; known conflicts block both fusion and OCR recovery। |
+| CP-017 | High | FIXED | `app/lib/utils/backup_manifest.dart:144` | 64K learner bound used by backup; >16K safe-rule regressions; Self-Learning ON। |
+| CP-018 | Medium | FIXED | `app/lib/utils/portable_preferences.dart:22` | Same canonical portable-rule allowlist on duplicate export/restore paths; unsafe-only scopes normalize to empty। |
+| CP-019 | Medium | FIXED | `app/lib/utils/health_check_service.dart:280` | Case/Dak/intake-source vault coverage in bounded pages; no evidence auto-deletion। |
+| CP-020 | Medium | FIXED | `app/lib/utils/portable_backup_service.dart:92` | Setting changes only preference; prune only after next successful verified export। |
+| CP-021 | Medium | FIXED | `app/lib/services/audit_trail_service.dart:139` | Complete sequence/link/digest verification in 256-row pages, including restore; no audit truncation or schema change। |

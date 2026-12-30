@@ -41,7 +41,8 @@ abstract final class _CaseSpreadsheetSource {
       final rows = BoundedCsv.rows(text, delimiter: _csvSeparator(text),
           maxRows: CaseSpreadsheetImport.maxRows,
           maxColumns: CaseSpreadsheetImport.maxColumns,
-          maxCellLength: CaseSpreadsheetImport.maxCellLength);
+          // One encoding-prefix character is removed before semantic limits.
+          maxCellLength: CaseSpreadsheetImport.maxCellLength + 1);
       return CaseSpreadsheetImport.fromSheets({'CSV': RegisterCsvCodec.decodeRows(rows)});
     }
     if (format == 'docx') {
