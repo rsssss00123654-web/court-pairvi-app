@@ -71,5 +71,16 @@ class AuditFixContracts(unittest.TestCase):
         self.assertIn('await for (final row in rows)', s)
         self.assertIn("orderBy: 'id ASC', limit: size", s)
 
+    def test_updater_bounds_all_body_reads_and_supports_cancel(self):
+        s = source('app/lib/services/app_update_service.dart')
+        self.assertEqual(s.count('transfer.read(response)'), 2)
+        self.assertNotIn('response.drain', s)
+        self.assertIn('activeRequest?.abort()', s)
+        self.assertIn('received != response.contentLength', s)
+        s = source('app/lib/services/update_transfer.dart')
+        self.assertIn('totalTimeout - _elapsed.elapsed', s)
+        self.assertIn('cancellation?._remove(cancel)', s)
+        self.assertIn('_cancellation?.cancel()', source('app/lib/widgets/app_update_card.dart'))
+
 if __name__ == '__main__':
     unittest.main()

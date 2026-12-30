@@ -1,0 +1,15 @@
+{
+  "revision": "ae83d01507fdd7827fb654f3760c4906e3f0abe0",
+  "files": {
+    "Hind-Regular.ttf": {
+      "sha256": "01de158022f53077b52303e46de3b0ab5fb245222a7ffe25a2a57fdd9e969162",
+      "bytes": 299532,
+      "source": "https://raw.githubusercontent.com/google/fonts/ae83d01507fdd7827fb654f3760c4906e3f0abe0/ofl/hind/Hind-Regular.ttf"
+    },
+    "Hind-SemiBold.ttf": {
+      "sha256": "1742a1b0aba97b49da1d3ee3af568fa997c59a3cfe73829f7bec293f416d25dd",
+      "bytes": 281940,
+      "source": "https://raw.githubusercontent.com/google/fonts/ae83d01507fdd7827fb654f3760c4906e3f0abe0/ofl/hind/Hind-SemiBold.ttf"
+    }
+  }
+}

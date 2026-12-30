@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'update_transfer.dart';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -123,19 +124,22 @@ class AppUpdateService {
 
   final HttpClient? _httpClient;
 
-  Future<AppUpdateRelease?> checkForUpdate() async {
+  Future<AppUpdateRelease?> checkForUpdate({UpdateCancellation? cancellation}) async {
+    final transfer = UpdateTransfer(totalTimeout: const Duration(seconds: 60), cancellation: cancellation);
+    HttpClientRequest? activeRequest;
     final client = _httpClient ?? HttpClient();
     client.connectionTimeout = const Duration(seconds: 20);
     try {
-      final request = await client.getUrl(Uri.parse(_manifestUrl)).timeout(
-            const Duration(seconds: 25),
-          );
+      final request = await transfer.wait(client.getUrl(Uri.parse(_manifestUrl)).then((request) {
+        activeRequest = request;
+        if (transfer.stopped) request.abort();
+        return request;
+      }));
       request.headers.set(HttpHeaders.userAgentHeader, 'CourtPairviRegister');
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final response =
-          await request.close().timeout(const Duration(seconds: 30));
+      final response = await transfer.wait(request.close());
       if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
+        request.abort();
         throw HttpException(
           'अपडेट सर्वर ने HTTP ${response.statusCode} लौटाया।',
           uri: Uri.parse(_manifestUrl),
@@ -143,7 +147,7 @@ class AppUpdateService {
       }
 
       final bytes = <int>[];
-      await for (final chunk in response) {
+      await for (final chunk in transfer.read(response)) {
         if (bytes.length + chunk.length > _maxManifestBytes) {
           throw const FormatException('अपडेट manifest निर्धारित सीमा से बड़ा है।');
         }
@@ -163,6 +167,9 @@ class AppUpdateService {
       )
           ? release
           : null;
+    } catch (_) {
+      activeRequest?.abort();
+      rethrow;
     } finally {
       if (_httpClient == null) client.close(force: true);
     }
@@ -171,7 +178,10 @@ class AppUpdateService {
   Future<File> downloadAndVerify(
     AppUpdateRelease release, {
     void Function(AppUpdateDownloadProgress progress)? onProgress,
+    UpdateCancellation? cancellation,
   }) async {
+    final transfer = UpdateTransfer(cancellation: cancellation);
+    HttpClientRequest? activeRequest;
     final client = _httpClient ?? HttpClient();
     client.connectionTimeout = const Duration(seconds: 20);
     final temporaryDirectory = await getTemporaryDirectory();
@@ -188,18 +198,19 @@ class AppUpdateService {
 
     try {
       if (await partialFile.exists()) await partialFile.delete();
-      final request = await client.getUrl(release.apkUrl).timeout(
-            const Duration(seconds: 25),
-          );
+      final request = await transfer.wait(client.getUrl(release.apkUrl).then((request) {
+        activeRequest = request;
+        if (transfer.stopped) request.abort();
+        return request;
+      }));
       request.headers.set(HttpHeaders.userAgentHeader, 'CourtPairviRegister');
-      final response =
-          await request.close().timeout(const Duration(seconds: 30));
+      final response = await transfer.wait(request.close());
       if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
+        request.abort();
         throw HttpException('APK डाउनलोड नहीं हो सका (HTTP ${response.statusCode})।');
       }
       if (response.contentLength > _maxApkBytes) {
-        await response.drain<void>();
+        request.abort();
         throw const FormatException('APK फ़ाइल निर्धारित आकार सीमा से बड़ी है।');
       }
 
@@ -209,7 +220,7 @@ class AppUpdateService {
       var received = 0;
       var outputClosed = false;
       try {
-        await for (final chunk in response) {
+        await for (final chunk in transfer.read(response)) {
           received += chunk.length;
           if (received > _maxApkBytes) {
             throw const FormatException('APK डाउनलोड आकार सीमा से अधिक है।');
@@ -237,7 +248,9 @@ class AppUpdateService {
       }
       digestInput.close();
 
-      if (received == 0 || digestSink.events.single.toString() != release.sha256) {
+      if (transfer.stopped || received == 0 ||
+          (response.contentLength >= 0 && received != response.contentLength) ||
+          digestSink.events.single.toString() != release.sha256) {
         throw const FormatException(
           'डाउनलोड की गई APK का SHA-256 मेल नहीं खाता। सुरक्षा के लिए इंस्टॉलेशन रोका गया।',
         );
@@ -246,6 +259,7 @@ class AppUpdateService {
       if (await outputFile.exists()) await outputFile.delete();
       return await partialFile.rename(outputFile.path);
     } catch (_) {
+      activeRequest?.abort();
       if (await partialFile.exists()) {
         try {
           await partialFile.delete();

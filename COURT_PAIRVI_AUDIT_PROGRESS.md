@@ -75,3 +75,11 @@
 - CP-021 audit chain checked in 256-row pages with unchanged digest/sequence rules, including restore verification.
 - New Dart CSV/round-trip/cross-page tamper/gap tests NOT RUN. Affected Python tests, seven audit contracts and hygiene PASS.
 - Next: Batch 5 updater, reproducibility, documentation and safe refactoring.
+
+### Batch 5 checkpoint
+
+- Batch 4 committed `713192a`.
+- CP-006: idle + total transfer deadlines cover manifest/APK headers/body, user/dispose cancellation aborts request, error/oversize bodies are not drained, partial files cleaned and content-length checked. Dart network regressions added, NOT RUN.
+- CP-008 PARTIAL: vendored 581,472 bytes of Hind fonts from immutable Google Fonts commit `ae83d01507fdd7827fb654f3760c4906e3f0abe0`, SHA-256 manifest/offline checks added; mutable font downloads removed. Reviewed dependency lock required before tagged publication. `app/pubspec.lock` still requires an actual pinned Flutter resolution; not fabricated. No SDK/dependency downloads.
+- CP-010 canonical local native bootstrap reuses CI blocks; README/build guide corrected. CP-012 safe extractions delivered through recovery, identity, reminder, CSV and transfer helpers.
+- Python updater/build-input/audit checks PASS. Next: Batch 6 acceptance suite/checklist, full Python run, fresh CP-001..021 re-audit and final report.

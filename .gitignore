@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+app/.dart_tool/
+app/build/
+app/android/
+# pubspec.lock is intentionally tracked once resolved on the pinned SDK.

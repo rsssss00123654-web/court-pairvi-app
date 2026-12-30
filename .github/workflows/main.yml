@@ -67,15 +67,13 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Download Hindi PDF fonts
+      - name: Require reviewed dependency lock for publication
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        run: python3 .github/scripts/verify_build_inputs.py --require-lock
+
+      - name: Verify pinned build inputs
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p app/assets/fonts
-          curl --fail --location --retry 3 --output app/assets/fonts/Hind-Regular.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/hind/Hind-Regular.ttf
-          curl --fail --location --retry 3 --output app/assets/fonts/Hind-SemiBold.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/hind/Hind-SemiBold.ttf
-          test -s app/assets/fonts/Hind-Regular.ttf
-          test -s app/assets/fonts/Hind-SemiBold.ttf
+        run: python3 .github/scripts/verify_build_inputs.py
 
       - name: Generate Android project
         shell: bash
@@ -85,7 +83,7 @@ jobs:
           test -f pubspec.yaml
           test -f lib/main.dart
           test -f lib/database/database_helper.dart
-          flutter create . --org com.pairvi.register --project-name court_pairvi_register
+          flutter create . --platforms=android --no-pub --org com.pairvi.register --project-name court_pairvi_register
 
       # This step is deliberately secret-free and runs for every event, including PRs.
       - name: Configure Android build
@@ -479,7 +477,11 @@ jobs:
         run: |
           set -euo pipefail
           cd app
-          flutter pub get
+          if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
+            flutter pub get --enforce-lockfile
+          else
+            flutter pub get
+          fi
           python3 ../.github/scripts/check_source_hygiene.py
           flutter analyze --no-fatal-infos
           flutter test
@@ -561,6 +563,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   
+      - name: Retain dependency resolution for review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: resolved-pubspec-lock
+          path: app/pubspec.lock
+          if-no-files-found: ignore
+
   publish_release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
     needs: [validate_release, build]

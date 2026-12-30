@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../services/app_update_service.dart';
+import '../services/update_transfer.dart';
 
 class AppUpdateCard extends StatefulWidget {
   const AppUpdateCard({super.key});
@@ -13,6 +14,14 @@ class AppUpdateCard extends StatefulWidget {
 
 class _AppUpdateCardState extends State<AppUpdateCard> {
   final AppUpdateService _service = AppUpdateService();
+
+  UpdateCancellation? _cancellation;
+
+  @override
+  void dispose() {
+    _cancellation?.cancel();
+    super.dispose();
+  }
 
   AppUpdateRelease? _release;
   File? _verifiedApk;
@@ -37,8 +46,9 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
       _verifiedApk = null;
     });
 
+    final cancellation = _cancellation = UpdateCancellation();
     try {
-      final release = await _service.checkForUpdate();
+      final release = await _service.checkForUpdate(cancellation: cancellation);
       if (!mounted) return;
       setState(() {
         _release = release;
@@ -74,9 +84,11 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
       _isError = false;
     });
 
+    final cancellation = _cancellation = UpdateCancellation();
     try {
       final apk = await _service.downloadAndVerify(
         release,
+        cancellation: cancellation,
         onProgress: (progress) {
           if (mounted) setState(() => _progress = progress);
         },
@@ -207,6 +219,8 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
                   icon: const Icon(Icons.refresh),
                   label: const Text('अपडेट जाँचें'),
                 ),
+                if (_downloading)
+                  TextButton(onPressed: () => _cancellation?.cancel(), child: const Text('डाउनलोड रोकें')),
                 if (release != null)
                   FilledButton.icon(
                     onPressed: _downloading ? null : _downloadAndInstall,

@@ -39,8 +39,8 @@ GitHub में **Actions → Build Pairvi APK → Run workflow** से सा
 PR बिल्ड और प्रकाशित release के हस्ताक्षर अलग हो सकते हैं; आधिकारिक अपडेट
 के लिए [ऐप अपडेट दस्तावेज़](../docs/APP_UPDATES.md) का पालन करें।
 
-स्थानीय development में उसी workflow का host generation और toolchain क्रम
-दोहराएँ। ऐप का Android minimum SDK 23 है; स्थानीय voice पहचान के लिए API 31
+स्थानीय development में [एक ही canonical bootstrap और build क्रम](../docs/BUILDING.md)
+चलाएँ। Fonts checksum सहित repository में हैं; lockfile resolution की शेष सीमा उसी guide में है। ऐप का Android minimum SDK 23 है; स्थानीय voice पहचान के लिए API 31
 या नया और फोन में उपलब्ध speech service/भाषा मॉडल आवश्यक है।
 
 ## परीक्षण
