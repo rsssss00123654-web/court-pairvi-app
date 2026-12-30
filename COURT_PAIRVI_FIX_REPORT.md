@@ -27,3 +27,9 @@ Extracted `CaseExtractionIdentity` shared by provider fusion and OCR evidence re
 Bounded optional secure preference reads (one second each); reminders now run after recovery without delaying the first app frame. Added one serialized startup/resume lifecycle service covering tasks, witnesses and Dak. Existing boot receiver wiring retained. Reconciliation replaces stable IDs before obsolete-ID cancellation, continues other schedules on transient errors and cleans revoked-permission schedules separately. Daily recurring body no longer carries yesterday’s count.
 
 Tests: task Python contract updated for replacement semantics, six audit contracts and hygiene PASS. Added Dart hanging-store and injected reminder failure/expiry/revocation tests, NOT RUN. Reboot/Doze/OEM/plugin scheduling remains device verification. Batch 2 commit `3dcbca5`.
+
+## Batch 4 — CP-003/007/021
+
+Added strict bounded CSV parser and a reversible spreadsheet-safe CSV codec. New CSVs retain existing headers in order, plus a CSV-only `__pairvi_csv_v1` marker column; legacy files are not unescaped. Exports retain the active-case filter and date/ID ordering, stream 128-row pages within a consistent SQL snapshot, flush between pages and remove failed output. This is a case CSV, not a replacement for complete encrypted backups. Imports preserve UTF-8/BOM, UTF-16, delimiter detection, multiline/doubled-quote support. Valid previews still occupy memory within existing 8 MiB/10,000-row caps; oversized cells/columns/records fail during parsing.
+
+Audit verification now streams 256-row pages into the same full chain verifier. Added cross-page edit/gap, CSV quoting/size and exact escaping regressions (Dart NOT RUN); audit/portable-backup Python contracts, seven new contracts and hygiene PASS. Batch 3 commit `0692f58`.

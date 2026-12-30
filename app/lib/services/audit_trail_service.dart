@@ -129,14 +129,37 @@ class AuditTrailService {
   }
 
   static Future<bool> verifyDatabase(DatabaseExecutor db) async {
-    final rows = await db.query(tableName, orderBy: 'id ASC');
     final key = _key;
     if (key == null) return false;
-    return verifyRows(rows, encodedKey: base64UrlEncode(key));
+    return verifyPages(encodedKey: base64UrlEncode(key),
+        loadPage: (afterId, size) => db.query(tableName,
+          where: 'id > ?', whereArgs: [afterId], orderBy: 'id ASC', limit: size));
   }
 
-  static Future<bool> verifyRows(
-    List<Map<String, Object?>> rows, {
+  static Future<bool> verifyPages({
+    required String encodedKey,
+    required Future<List<Map<String, Object?>>> Function(int afterId, int size) loadPage,
+    int pageSize = 256,
+  }) {
+    if (pageSize < 1 || pageSize > 1000) throw ArgumentError.value(pageSize);
+    Stream<Map<String, Object?>> rows() async* {
+      var afterId = 0;
+      while (true) {
+        final page = await loadPage(afterId, pageSize);
+        if (page.isEmpty) break;
+        if (page.length > pageSize) throw StateError('Audit page exceeds limit');
+        for (final row in page) { yield row; }
+        afterId = page.last['id'] as int;
+      }
+    }
+    return _verifyStream(rows(), encodedKey: encodedKey);
+  }
+
+  static Future<bool> verifyRows(List<Map<String, Object?>> rows, {
+    required String encodedKey,
+  }) => _verifyStream(Stream.fromIterable(rows), encodedKey: encodedKey);
+
+  static Future<bool> _verifyStream(Stream<Map<String, Object?>> rows, {
     required String encodedKey,
   }) async {
     late final List<int> key;
@@ -148,7 +171,7 @@ class AuditTrailService {
 
     var expectedId = 1;
     var previousDigest = _genesis;
-    for (final row in rows) {
+    await for (final row in rows) {
       final id = row['id'];
       final occurredAt = row['occurred_at_utc'];
       final eventType = row['event_type'];

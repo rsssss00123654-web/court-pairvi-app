@@ -1157,14 +1157,7 @@ class FullBackup {
       }
 
       if (backupAuditKey is String) {
-        final restoredAuditRows = await txn.query(
-          AuditTrailService.tableName,
-          orderBy: 'id ASC',
-        );
-        if (!await AuditTrailService.verifyRows(
-          restoredAuditRows,
-          encodedKey: backupAuditKey,
-        )) {
+        if (!await AuditTrailService.verifyDatabase(txn)) {
           throw StateError('Restore के बाद audit history की जाँच असफल हुई।');
         }
       }

@@ -57,5 +57,19 @@ class AuditFixContracts(unittest.TestCase):
         self.assertGreaterEqual(s.count('ReminderReconciler.reconcile('), 3)
         self.assertIn('future.containsKey(id)', source('app/lib/services/reminder_reconciler.dart'))
 
+    def test_csv_and_audit_are_bounded_and_roundtrip_marked(self):
+        s = source('app/lib/services/case_spreadsheet_source.dart')
+        self.assertIn('BoundedCsv.rows', s)
+        self.assertNotIn('CsvToListConverter', s)
+        s = source('app/lib/screens/backup_screen.dart')
+        a, b = s.index('Future<void> _exportCsv'), s.index('Future<void> _exportSelectedTable')
+        self.assertNotIn('getAllCases', s[a:b])
+        self.assertIn('RegisterCsvCodec.encode', s[a:b])
+        self.assertIn('limit: 128', s[a:b])
+        self.assertIn('archived_at_utc IS NULL', s[a:b])
+        s = source('app/lib/services/audit_trail_service.dart')
+        self.assertIn('await for (final row in rows)', s)
+        self.assertIn("orderBy: 'id ASC', limit: size", s)
+
 if __name__ == '__main__':
     unittest.main()

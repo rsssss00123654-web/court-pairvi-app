@@ -24,6 +24,7 @@ import 'officer_report_column_picker.dart';
 import 'case_import_review_screen.dart';
 import 'package:flutter/foundation.dart';
 import '../utils/full_backup.dart';
+import '../utils/register_csv_codec.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
 import '../models/pairvi_task.dart';
@@ -146,26 +147,52 @@ class _BackupScreenState extends State<BackupScreen> {
   Future<void> _exportCsv() async {
     setState(() => _busy = true);
     try {
-      final cases = await DatabaseHelper.instance.getAllCases();
-      if (cases.isEmpty) {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/court_pairvi_register_${DateTime.now().microsecondsSinceEpoch}.csv');
+      final output = file.openWrite(encoding: utf8);
+      var caseCount = 0;
+      try {
+        output.write('\uFEFF');
+        output.writeln(const ListToCsvConverter().convert([
+          [...CaseModel.csvHeaders, RegisterCsvCodec.markerHeader],
+        ]));
+        final db = await DatabaseHelper.instance.database;
+        await db.transaction((txn) async {
+          var lastId = 0;
+          String? lastDate;
+          while (true) {
+            final page = await txn.query(DatabaseHelper.tableCases,
+                where: 'archived_at_utc IS NULL AND deleted_at_utc IS NULL'
+                    '${lastDate == null ? '' : ' AND (next_date > ? OR (next_date = ? AND id < ?))'}',
+                whereArgs: lastDate == null ? null : [lastDate, lastDate, lastId],
+                orderBy: 'next_date ASC, id DESC', limit: 128);
+            if (page.isEmpty) break;
+            for (final row in page) {
+              final item = CaseModel.fromMap(row);
+              output.writeln(const ListToCsvConverter().convert([
+                [...item.toCsvRow().map(RegisterCsvCodec.encode), RegisterCsvCodec.markerValue],
+              ]));
+              caseCount++;
+            }
+            await output.flush();
+            lastId = page.last['id'] as int;
+            lastDate = page.last['next_date'] as String;
+          }
+        });
+        await output.flush();
+      } catch (_) {
+        await output.close();
+        if (await file.exists()) await file.delete();
+        rethrow;
+      }
+      await output.close();
+      if (caseCount == 0) {
+        await file.delete();
         _snack('कोई केस उपलब्ध नहीं है।');
         return;
       }
-      await DatabaseHelper.instance.recordAuditEvent(
-        eventType: 'export.csv',
-        entityType: 'backup',
-        details: {'case_count': cases.length, 'format': 'csv'},
-      );
-      final rows = <List<dynamic>>[
-        CaseModel.csvHeaders,
-        ...cases.map((c) => c.toCsvRow()),
-      ];
-      final csvText = '\uFEFF${const ListToCsvConverter().convert(rows)}';
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File(
-        '${dir.path}/court_pairvi_register_${AppConstants.todayYmd()}.csv',
-      );
-      await file.writeAsString(csvText, encoding: utf8);
+      await DatabaseHelper.instance.recordAuditEvent(eventType: 'export.csv',
+          entityType: 'backup', details: {'case_count': caseCount, 'format': 'csv'});
       await Share.shareXFiles([
         XFile(file.path),
       ], subject: 'कोर्ट पैरवी रजिस्टर बैकअप');

@@ -66,3 +66,12 @@
 - CP-015 stable-ID upserts continue across per-item failures and only cancel obsolete/revoked schedules.
 - New Dart timeout/diff/failure/revocation tests NOT RUN; affected Python contracts and hygiene PASS.
 - Next: Batch 4 CSV and audit paging.
+
+### Batch 4 checkpoint
+
+- Batch 3 committed `0692f58`.
+- CP-003 CSV export escapes spreadsheet formulas; a CSV-only version marker enables exact apostrophe round-trip, with unchanged legacy import support and no DB column change.
+- CP-007 incremental strict CSV record/cell/column bounds, bounded separator probe and UTF-16 decoding without an integer-list copy; export writes a consistent case snapshot in 128-row pages.
+- CP-021 audit chain checked in 256-row pages with unchanged digest/sequence rules, including restore verification.
+- New Dart CSV/round-trip/cross-page tamper/gap tests NOT RUN. Affected Python tests, seven audit contracts and hygiene PASS.
+- Next: Batch 5 updater, reproducibility, documentation and safe refactoring.
