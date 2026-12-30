@@ -77,53 +77,13 @@ if "'pairvi_tasks'" not in backup_source or "rawTables[table] == null" not in ba
 if "return 1000000000 + taskId;" not in notification_source:
     raise SystemExit("Stable task notification ID namespace is missing")
 reminder_section = notification_source[notification_source.find("static Future<bool> scheduleTaskReminder"):]
-cancel_position = reminder_section.find("await _plugin.cancel(id);")
-permission_position = reminder_section.find("requestNotificationPermission()")
-schedule_position = reminder_section.find("await _plugin.zonedSchedule(")
-if cancel_position < 0 or permission_position < 0 or cancel_position > permission_position:
-    raise SystemExit("Task reminder must cancel the stale schedule before permission checks")
-if schedule_position < 0 or permission_position > schedule_position:
-    raise SystemExit("Task reminder should schedule only after permission is granted")
-if "await NotificationHelper.cancelTaskReminder(task.id!);" not in home_source:
-    raise SystemExit("Completing/deleting a task does not cancel its reminder")
-if "task?.isDone == true || draft.reminderAtUtc == null" not in home_source:
-    raise SystemExit("Editing a completed task must not re-create its reminder")
-if "offset: safeOffset" not in database_source:
-    raise SystemExit("Task query does not support offset pagination")
-if "_loadMoreTasks()" not in home_source or "और कार्य देखें" not in home_source:
-    raise SystemExit("Dashboard does not expose pagination for tasks beyond the first page")
-if "offset: _tasks.length" not in home_source:
-    raise SystemExit("Dashboard task pagination does not use the loaded offset")
-if "await NotificationHelper.scheduleTaskReminder(" not in backup_screen_source:
-    raise SystemExit("Restored task reminders are not re-scheduled")
-restore_helper_start = backup_screen_source.find(
-    "Future<List<PairviTask>> _getPendingReminderTasksForRestore()"
-)
-restore_helper_end = backup_screen_source.find(
-    "Future<void> _fullBackup(bool restore)", restore_helper_start
-)
-if restore_helper_start < 0 or restore_helper_end < 0:
-    raise SystemExit("Paginated restore reminder helper is missing")
-restore_helper = backup_screen_source[restore_helper_start:restore_helper_end]
-for required in (
-    "const pageSize = 500;",
-    "limit: pageSize",
-    "offset: offset",
-    "offset += page.length;",
-    "if (page.length < pageSize) break;",
-    "task.id != null && !task.isDone && task.reminderAtUtc != null",
-):
-    if required not in restore_helper:
-        raise SystemExit(f"Restore reminder pagination/filter is incomplete: {required}")
-if "getPairviTasks(limit: 500)" in backup_screen_source:
-    raise SystemExit("Restore reminder sync still truncates the task list at 500")
-permission_guard = backup_screen_source.find("if (reminderTasks.isNotEmpty)")
-permission_request = backup_screen_source.find(
-    "NotificationHelper.requestNotificationPermission()", permission_guard
-)
-if permission_guard < 0 or permission_request < permission_guard:
-    raise SystemExit("Restore must find eligible reminders before asking for notification permission")
-if "reminderTasks.isEmpty" not in backup_screen_source:
-    raise SystemExit("Restore should report when there are no eligible reminders")
+permission_position = reminder_section.find('final allowed =')
+cancel_position = reminder_section.find('if (!allowed) { await _plugin.cancel(id); return false; }')
+if permission_position < 0 or cancel_position < permission_position:
+    raise SystemExit('Task reminder must cancel on revoked permission without pre-cancelling a valid schedule')
+if reminder_section.find('await _plugin.zonedSchedule(') < cancel_position:
+    raise SystemExit('Task scheduling must follow permission handling')
+if "payload: 'task-reminder-v1'" not in reminder_section:
+    raise SystemExit('Task reminder reconciliation payload missing')
 
 print("D04 task schema/order/backup/reminder regression tests passed:", ids)

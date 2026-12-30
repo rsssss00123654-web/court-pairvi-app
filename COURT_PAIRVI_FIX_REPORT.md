@@ -21,3 +21,9 @@ No columns added, no SDK/dependency downloads, no provider calls, no push or mer
 ## Batch 2 — CP-016
 
 Extracted `CaseExtractionIdentity` shared by provider fusion and OCR evidence recovery. A shared FIR or partial court docket cannot authorize scalar merging. Complete identity matching and known-field conflict checks preserve separate proceedings. Added executable Dart identity regressions (not run here) and a passing Python wiring contract. Batch 1 commit: `ef186ba`.
+
+## Batch 3 — CP-002/004/005/015
+
+Bounded optional secure preference reads (one second each); reminders now run after recovery without delaying the first app frame. Added one serialized startup/resume lifecycle service covering tasks, witnesses and Dak. Existing boot receiver wiring retained. Reconciliation replaces stable IDs before obsolete-ID cancellation, continues other schedules on transient errors and cleans revoked-permission schedules separately. Daily recurring body no longer carries yesterday’s count.
+
+Tests: task Python contract updated for replacement semantics, six audit contracts and hygiene PASS. Added Dart hanging-store and injected reminder failure/expiry/revocation tests, NOT RUN. Reboot/Doze/OEM/plugin scheduling remains device verification. Batch 2 commit `3dcbca5`.

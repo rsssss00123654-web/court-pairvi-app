@@ -25,6 +25,7 @@ import 'services/pairvi_ai.dart';
 import 'services/app_access_guard.dart';
 import 'services/witness_reminder_service.dart';
 import 'services/dak_reminder_service.dart';
+import 'services/reminder_lifecycle_service.dart';
 import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/diagnostics_service.dart';
@@ -45,18 +46,7 @@ Future<void> _runStartupRecovery() async {
   }
 }
 
-Future<void> _initializeOptionalReminders() async {
-  try {
-    await NotificationHelper.init();
-  } catch (_) {
-    return;
-  }
-  // Failure in one optional reminder group must not prevent the other group.
-  await Future.wait([
-    WitnessReminderService.reconcile().catchError((Object _) {}),
-    DakReminderService.reconcile().catchError((Object _) {}),
-  ]);
-}
+Future<void> _initializeOptionalReminders() => ReminderLifecycleService.reconcile();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -74,7 +64,7 @@ Future<void> main() async {
     _initializeDiagnosticsAfterFirstFrame();
     return;
   }
-  await _initializeOptionalReminders();
+  unawaited(_initializeOptionalReminders());
   runApp(const CourtPairviApp());
   _initializeDiagnosticsAfterFirstFrame();
 }
@@ -101,7 +91,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
     setState(() => _retrying = true);
     try {
       await _runStartupRecovery();
-      await _initializeOptionalReminders();
+      unawaited(_initializeOptionalReminders());
       runApp(const CourtPairviApp());
       _initializeDiagnosticsAfterFirstFrame();
     } catch (_) {
@@ -222,7 +212,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       // Reconcile after notification permission changes without prompting.
-      unawaited(DakReminderService.reconcile().catchError((Object _) {}));
+      unawaited(ReminderLifecycleService.reconcile());
     }
   }
 

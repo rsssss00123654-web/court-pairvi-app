@@ -56,3 +56,13 @@
 - CP-016: shared extraction identity policy now requires valid matching CNR or complete case/court/FIR/year/police-station composite; conflicting known identities always block. Used by both fusion and OCR local recovery.
 - Regression coverage added for partial FIR, partial docket, complete composite, distinct proceedings and CNR conflicts. Dart NOT RUN; Python contracts PASS.
 - Next: Batch 3 startup and notification lifecycle.
+
+### Batch 3 checkpoint
+
+- Batch 2 committed `3dcbca5`.
+- CP-002 bounded optional preference reads; startup does not await optional notifications.
+- CP-004 serialized startup/resume task + witness + Dak reconciliation, including legacy task ID schedules, without permission prompts.
+- CP-005 repeating daily text no longer embeds a stale count.
+- CP-015 stable-ID upserts continue across per-item failures and only cancel obsolete/revoked schedules.
+- New Dart timeout/diff/failure/revocation tests NOT RUN; affected Python contracts and hygiene PASS.
+- Next: Batch 4 CSV and audit paging.

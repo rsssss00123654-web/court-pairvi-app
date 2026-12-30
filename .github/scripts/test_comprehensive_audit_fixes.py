@@ -45,5 +45,17 @@ class AuditFixContracts(unittest.TestCase):
         self.assertIn("fields.skip(1).any", s)
         self.assertIn('CaseIdentity.matches', s)
 
+    def test_startup_resume_reminder_lifecycle(self):
+        s = source('app/lib/main.dart')
+        self.assertIn('unawaited(_initializeOptionalReminders())', s)
+        self.assertIn('unawaited(ReminderLifecycleService.reconcile())', s)
+        s = source('app/lib/services/reminder_lifecycle_service.dart')
+        self.assertIn('_tasks, WitnessReminderService.reconcile, DakReminderService.reconcile', s)
+        self.assertNotIn('requestNotificationPermission', s)
+        s = source('app/lib/utils/notification_helper.dart')
+        self.assertNotIn('$todayCaseCount', s)
+        self.assertGreaterEqual(s.count('ReminderReconciler.reconcile('), 3)
+        self.assertIn('future.containsKey(id)', source('app/lib/services/reminder_reconciler.dart'))
+
 if __name__ == '__main__':
     unittest.main()
