@@ -1,4 +1,5 @@
 import '../services/case_parser_learning.dart';
+import '../services/register_profile.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart';
@@ -58,10 +59,19 @@ class StatItem {
 
 class DatabaseHelper {
   DatabaseHelper._privateConstructor();
-  static final DatabaseHelper instance = DatabaseHelper._privateConstructor();
+  static final _profiles = <String, DatabaseHelper>{};
+  static DatabaseHelper get instance => _profiles.putIfAbsent(
+      RegisterProfile.current, DatabaseHelper._privateConstructor);
 
-  static Database? _database;
-  static Future<Database>? _databaseOpening;
+  Future<void> close() async {
+    try { await _databaseOpening; } catch (_) {}
+    await _database?.close();
+    _database = null;
+    _databaseOpening = null;
+  }
+
+  Database? _database;
+  Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
   static const int _dbVersion = 21;
   static int get schemaVersion => _dbVersion;
@@ -370,7 +380,8 @@ class DatabaseHelper {
   Future<Database> _initDatabase() async {
     final dbPath = await getDatabasesPath();
     final legacyPath = join(dbPath, _dbName);
-    final encryptedPath = join(dbPath, 'court_pairvi_encrypted.db');
+    final encryptedPath = join(dbPath, RegisterProfile.current == RegisterProfile.legacy
+        ? 'court_pairvi_encrypted.db' : 'court_pairvi_encrypted_${RegisterProfile.current}.db');
     final stagingPath = '$encryptedPath.migrating';
     final encryptedExists = await File(encryptedPath).exists();
 
@@ -398,7 +409,8 @@ class DatabaseHelper {
 
     // Never silently fall back to plaintext when an encrypted database exists.
     if (encryptedExists) return openFinal();
-    if (!await File(legacyPath).exists()) return openFinal();
+    if (RegisterProfile.current != RegisterProfile.legacy ||
+        !await File(legacyPath).exists()) return openFinal();
 
     // A failed previous attempt may leave only a staging file. It is safe to
     // discard that incomplete copy because the plaintext source is untouched.
@@ -1545,6 +1557,7 @@ class DatabaseHelper {
     required List<int> bytes,
     required String fileName,
     required String fileType,
+    String? reservedVaultId,
   }) async {
     if (bytes.isEmpty) throw const FormatException('अटैचमेंट डेटा खाली है।');
     final cleanName = _validateAttachmentName(fileName);
@@ -1553,7 +1566,7 @@ class DatabaseHelper {
     }
 
     final vault = AttachmentVaultService.instance;
-    final vaultId = vault.newVaultId();
+    final vaultId = reservedVaultId ?? vault.newVaultId();
     final stagingPath = await vault.stagingPathFor(vaultId);
     final filePath = await vault.finalPathFor(vaultId);
     final db = await database;
@@ -1598,6 +1611,26 @@ class DatabaseHelper {
       storageKind: 'vault',
       vaultId: vaultId,
     );
+  }
+
+  /// Unwind only IDs reserved by this failed restore attempt. Never discard
+  /// another operation's journal or a document referenced by any live table.
+  Future<void> rollbackRestoreAttachments(Set<String> ids) async {
+    final db = await database;
+    for (final id in ids) {
+      await db.transaction((txn) async {
+        final intent = await txn.query(tableAttachmentWriteJournal,
+            where: 'vault_id = ? AND case_id IS NULL', whereArgs: [id], limit: 1);
+        if (intent.isEmpty) return;
+        for (final table in [tableAttachments, 'dak_attachments', 'dak_intake_sources']) {
+          if ((await txn.query(table, columns: ['id'],
+              where: 'vault_id = ?', whereArgs: [id], limit: 1)).isNotEmpty) return;
+        }
+        await AttachmentVaultService.instance.deleteVaultArtifacts(id);
+        await txn.delete(tableAttachmentWriteJournal,
+            where: 'vault_id = ? AND case_id IS NULL', whereArgs: [id]);
+      });
+    }
   }
 
   Future<List<Map<String, Object?>>> getUnassignedVaultAttachments() async {

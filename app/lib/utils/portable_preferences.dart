@@ -17,6 +17,23 @@ class PortablePreferences {
     DakLearning.storageKey,
   };
 
+  /// Both legacy duplicate fields and the preference map use this same
+  /// allowlist. Old backups remain readable; unsafe aliases cannot bypass it.
+  static String portableRules(String key, String raw) {
+    if (key != DakLearning.storageKey) {
+      return CaseParserLearning.validPortableRules(key, raw) ? raw : '{}';
+    }
+    final learned = DakLearning.decode(raw);
+    Map<String, Map<String, String>> filtered(Map<String, Map<String, String>> source) => {
+      for (final scope in source.entries) scope.key: {
+        for (final rule in scope.value.entries)
+          if (DakAutoLearning.safePortableLabel(rule.key, rule.value)) rule.key: rule.value,
+      },
+    };
+    return DakLearning(filtered(learned.rules), courtAliases: learned.courtAliases,
+        headingRules: learned.headingRules, typedRules: filtered(learned.typedRules)).encode();
+  }
+
   static bool valid(String key, Object? value) {
     if (!keys.contains(key) || value is! String || value.length > 100000) return false;
     if (key == 'ui_theme_mode_v1') return const {'system','light','dark'}.contains(value);
@@ -77,7 +94,11 @@ class PortablePreferences {
     for (final key in keys) {
       try {
         final raw = await target.read(key).timeout(const Duration(seconds:1));
-        if (valid(key, raw)) result[key] = raw!;
+        if (raw != null && (key == DakLearning.storageKey ||
+            key == CaseParserLearning.storageKey || key == CaseParserLearning.pasteStorageKey)) {
+          final safe = portableRules(key, raw);
+          if (valid(key, safe)) result[key] = safe;
+        } else if (valid(key, raw)) { result[key] = raw!; }
       } catch (_) {}
     }
     return result;

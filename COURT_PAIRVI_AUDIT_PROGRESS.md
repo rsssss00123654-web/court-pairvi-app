@@ -1,0 +1,51 @@
+# Court Pairvi audit progress — Phase-1 + Phase-2
+
+## Latest status: Phase-2 source audit COMPLETE
+
+- Date: 2026-12-30 (Asia/Calcutta). Full report: COURT_PAIRVI_AUDIT.md, Phase-2 sections 12–16; consolidated findings in section 15.
+- Branch main; baseline/final HEAD 55d50e604d1fcbb97a4818afec56f904573b6b6e. Tracked source/test/CI diff empty. Only the two audit Markdown files are untracked/changed; no commit/push.
+- Original findings CP-001..CP-012 retained. New CP-013..CP-021: Critical 0, High 1, Medium 8, Low 0.
+- Combined CP-001..CP-021: Critical 0, High 2, Medium 17, Low 2; all OPEN, no fixes applied.
+- Self-Learning remains ON in source; no settings, schema/columns, source, App Lock, Screenshot Protection or AI warning flows changed. No SDK/dependency downloads or live API calls.
+
+## Phase-1 baseline reused
+
+- 8 code modules / 20 functional areas.
+- Production app/lib: 186 Dart files / 62,956 physical lines / 60,151 nonblank lines.
+- Repository code including tests/tooling: 365 files / 92,300 physical lines.
+- Historical checks: 27 Python test scripts + hygiene PASS; release-signing test skipped because it creates temporary Git commits.
+- Phase-2 did not repeat full inventory, marker scans or the complete Phase-1 script suite.
+
+## Phase-2 work completed
+
+- Followed SQLite legacy/staging/create/upgrade and child-record cleanup paths; backup validation/staging/retention/preferences; notification scheduling and boot wiring; native updater/version handoff.
+- Reviewed OCR native channel, cloud transports and fallback/combined/parallel execution; parser/learning scope; CNR existing-case guards; all 10 Dak category field sets and subject-specific extensions; attachment lifecycle/ownership; keys/network/offline and cross-module consistency.
+- New findings: CP-013 legacy rename crash window; CP-014 failed restore staging retry gap; CP-015 cancel-all reminder rebuild failure; CP-016 shared-FIR AI fusion; CP-017 learning/backup bound mismatch; CP-018 duplicate raw rule validation bypass; CP-019 missing intake-source vault health coverage; CP-020 immediate retention pruning; CP-021 unbounded startup audit allocation.
+- Strong CP-017 fixture: 256 valid generic court-name labels serialize to 16,410 characters, within the 64,000 learning bound but above the 16,000 backup rule-field bound.
+- 12 bounded evidence probes/reviews recorded in report section 14. Includes actual extracted SQLite DDL/constraint checks and disposable filesystem/SQLite rename-boundary example; other probes are source/control-flow models, not Dart/native tests.
+- Rejected hypothesis: extensionless Dak rename does not establish viewer/OCR breakage. Viewer dispatches by stored fileType; OCR detects PDF header. Excluded from findings.
+- Verified consecutive finding IDs, severity totals, cited source file/line existence, unchanged HEAD and empty tracked diff.
+
+## Remaining live/device acceptance (separate from code findings)
+
+- Flutter/Dart unavailable in this environment; actual analyzer/Flutter suite/APK build not rerun.
+- Native SQLCipher upgrade/interruptions/corruption, failed and cross-device restore, vault viewers and low disk.
+- Notification reboot/permission/Doze/OEM behavior, actual scheduling-failure recovery.
+- CSV/parser memory and large dataset performance; real Hindi OCR/category corpus and voice.
+- Authorized synthetic provider/model/account calls, eCourts live DOM/WebView compatibility, installed signed APK update/ABI/version acceptance.
+- No known evidence was presented as a successful live/device execution. Implementation requires a separate authorized source-change task.
+
+## Implementation checkpoint — 2026-12-30
+
+- Branch: `feat/comprehensive-audit-fixes-v1`; baseline `55d50e6`.
+- Batch 1 IN PROGRESS: CP-001/017/011/013/014/018/019/020.
+- Recovery uses isolated register generations, preserving original DB/vault/keys. No schema columns added.
+- No push/merge, SDK download or live provider calls. Flutter/Dart unavailable; device results remain unverified.
+- Resume: inspect git diff, finish batch-1 regressions and commit, then batches 2–6 in requested order.
+
+### Batch 1 checkpoint
+
+- Source fixes and regressions added for CP-001/017/011/013/014/018/019/020.
+- 28 baseline Python scripts + 4 new assertions PASS; hygiene PASS. Dart/native NOT RUN.
+- Next: Batch 2 CP-016 complete identity matching, then startup/reminders.
+- Details and limitations: COURT_PAIRVI_FIX_REPORT.md.

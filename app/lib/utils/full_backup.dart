@@ -987,6 +987,9 @@ class FullBackup {
       }
     }
 
+    final attemptVaultIds = <String>{};
+    final previousAuditKey = AuditTrailService.exportKey();
+    try {
     var totalAttachmentBytes = 0;
     final attachmentRows = [
       ...rowsByTable['case_attachments']!,
@@ -1012,10 +1015,13 @@ class FullBackup {
       // This writes a durable pending row before encrypted bytes are created.
       // On interruption the startup reconciler can preserve/offer the file
       // instead of leaving an untracked vault artifact.
+      final reservedId = AttachmentVaultService.instance.newVaultId();
+      attemptVaultIds.add(reservedId); // Track before the first fallible write.
       final staged = await helper.stageVaultBytes(
         bytes: content,
         fileName: fileName,
         fileType: fileType,
+        reservedVaultId: reservedId,
       );
       // Legacy names may contain surrounding whitespace; use the exact
       // canonical metadata recorded by staging when consuming its journal.
@@ -1163,5 +1169,12 @@ class FullBackup {
         }
       }
     });
+    } catch (_) {
+      // The SQL transaction has rolled back before this handler runs. Restore
+      // the empty destination's key as secure storage is not transactional.
+      try { await AuditTrailService.installBackupKey(db, previousAuditKey); } catch (_) {}
+      try { await helper.rollbackRestoreAttachments(attemptVaultIds); } catch (_) {}
+      rethrow;
+    }
   }
 }

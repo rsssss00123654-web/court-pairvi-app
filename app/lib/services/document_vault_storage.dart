@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'register_profile.dart';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
@@ -189,7 +190,8 @@ class DocumentVaultStorage {
     // Android maps getApplicationSupportDirectory() to context.filesDir,
     // which is the private root explicitly allow-listed by the native bridge.
     final support = await getApplicationSupportDirectory();
-    return Directory(p.join(support.path, 'court_pairvi_vault'));
+    return Directory(p.join(support.path, 'court_pairvi_vault',
+        RegisterProfile.current == RegisterProfile.legacy ? '' : RegisterProfile.current));
   }
 
   Future<Directory> _temporaryRoot() async =>

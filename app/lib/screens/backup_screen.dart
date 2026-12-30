@@ -3,6 +3,8 @@
 // ignore_for_file: prefer_interpolation_to_compose_strings
 
 import 'dart:convert';
+import '../services/register_recovery_service.dart';
+import 'register_recovery_screen.dart';
 import 'dart:io';
 
 import 'package:csv/csv.dart';
@@ -35,7 +37,8 @@ import '../ui/app_choices.dart';
 
 class BackupScreen extends StatefulWidget {
   final VoidCallback onDataChanged;
-  const BackupScreen({super.key, required this.onDataChanged});
+  final VoidCallback? onRegisterReplaced;
+  const BackupScreen({super.key, required this.onDataChanged, this.onRegisterReplaced});
 
   @override
   State<BackupScreen> createState() => _BackupScreenState();
@@ -296,9 +299,9 @@ class _BackupScreenState extends State<BackupScreen> {
         final selectedFile = stagedRestoreFile;
         final destinationEmpty = verifyOnly || await FullBackup.isRegisterEmpty();
         if (!destinationEmpty) {
-          _snack(
-            'इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।',
-          );
+          if (!mounted) return;
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+            RegisterRecoveryScreen(onRecovered: widget.onRegisterReplaced ?? widget.onDataChanged)));
           return;
         }
         final inspection = await PortableBackupService.instance.inspect(
@@ -354,7 +357,11 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
         );
         if (!mounted || confirmRestore != true) return;
-        await PortableBackupService.instance.restore(selectedFile, password);
+        await RegisterRecoveryService.restore(selectedFile, password);
+        if (widget.onRegisterReplaced != null) {
+          widget.onRegisterReplaced!();
+          return;
+        }
         if (!mounted) return;
         widget.onDataChanged();
 

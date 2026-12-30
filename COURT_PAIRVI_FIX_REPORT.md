@@ -1,0 +1,19 @@
+# Court Pairvi comprehensive audit fixes
+
+Branch: `feat/comprehensive-audit-fixes-v1` • baseline `55d50e6` • 2026-12-30.
+
+## Batch 1 — source changes complete; native verification pending
+
+CP-001/011: Added a shared recovery screen reachable during blocked startup and nonempty-register restore. Restores validate in a separate generation with separate DB/vault/protected keys; atomic selection occurs only after restore and integrity/audit verification. Original DB, vault, key material and audit rows remain retained. Legacy paths/keys are unchanged. Interrupted unpublished candidates are retained, not automatically purged.
+
+CP-013: Saved and pending legacy attachment rename now changes display metadata without moving bytes.
+
+CP-014: Restore reserves IDs before staging; caught failures unwind only this attempt’s unreferenced journals/files and restore the empty destination’s audit key. UI restores use isolated generations, so process interruption cannot contaminate the original destination or prevent a new attempt.
+
+CP-017/018: Manifest uses the learner’s 64K bound; duplicate legacy learning fields use the same portable allowlist on export and restore. Existing case records and local rules remain unchanged; unsafe aliases from older backups are filtered during migration.
+
+CP-019: Vault checks include intake sources and read bounded pages. CP-020: Retention settings no longer prune immediately; pruning follows a verified export.
+
+Validation: all 28 existing Python test scripts PASS, including release-signing fixture tests; four new source-contract tests PASS; source hygiene PASS (duplicate windows advisory). Added Dart generation/key isolation, pointer publication/corrupt-pointer, >16K safe rules, unsafe alias and manifest-bound regressions — NOT RUN (Flutter/Dart absent). SQLCipher/Tink/native restore, storage interruption and restart activation require a device.
+
+No columns added, no SDK/dependency downloads, no provider calls, no push or merge. Self-Learning remains always ON.

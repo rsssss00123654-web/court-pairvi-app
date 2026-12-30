@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Fast source-contract regressions. These do not execute Flutter/native code."""
+from pathlib import Path
+import unittest
+ROOT = Path(__file__).resolve().parents[2]
+def source(path):
+    return (ROOT / path).read_text()
+
+class AuditFixContracts(unittest.TestCase):
+    def test_isolated_restore_publication(self):
+        s = source('app/lib/services/register_recovery_service.dart')
+        self.assertLess(s.index('.inspect('), s.index('final candidate'))
+        self.assertLess(s.index('verifyAuditTrail'), s.index('RegisterProfile.publish'))
+        self.assertIn('RegisterProfile.run(candidate', s)
+        self.assertNotIn('deleteDatabase', s)
+        self.assertIn('RegisterRecoveryScreen', source('app/lib/main.dart'))
+    def test_rename_preserves_paths(self):
+        s = source('app/lib/screens/case_form_screen.dart')
+        a = s.index('Future<void> _renamePendingAttachment')
+        b = s.index('Future<void> _removeSavedAttachment', a)
+        self.assertNotIn('.rename(', s[a:b])
+    def test_restore_failure_owned_cleanup(self):
+        s = source('app/lib/utils/full_backup.dart')
+        self.assertLess(s.index('attemptVaultIds.add'), s.index('reservedVaultId: reservedId'))
+        self.assertIn('rollbackRestoreAttachments(attemptVaultIds)', s)
+        d = source('app/lib/database/database_helper.dart')
+        a = d.index('Future<void> rollbackRestoreAttachments')
+        b = d.index('getUnassignedVaultAttachments', a)
+        self.assertIn("'dak_intake_sources'", d[a:b])
+        self.assertIn('if (intent.isEmpty) return', d[a:b])
+    def test_backup_bounds_preferences_health_retention(self):
+        self.assertIn('DakLearning.maxEncodedLength', source('app/lib/utils/backup_manifest.dart'))
+        s = source('app/lib/utils/portable_backup_service.dart')
+        self.assertGreaterEqual(s.count('PortablePreferences.portableRules'), 4)
+        a = s.index('Future<void> setRetentionCount')
+        b = s.index('Future<List<File>> localBackups', a)
+        self.assertNotIn('await _rotateBackups()', s[a:b])
+        self.assertIn("'dak_intake_sources'", source('app/lib/utils/health_check_service.dart'))
+
+if __name__ == '__main__':
+    unittest.main()

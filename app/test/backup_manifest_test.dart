@@ -85,6 +85,17 @@ void main() {
     expect(inspection.auditEventCount, 1);
   });
 
+  test('CP-017 legacy raw learning field accepts the full learner size bound', () async {
+    final payload = await fixture();
+    payload['portableSettings'] = {'dakParserRules': ' ' * 16410};
+    await BackupManifest.verify(payload: payload, expectedBackupId: backupId,
+        maximumSchemaVersion: 21);
+    payload['portableSettings'] = {'dakParserRules': ' ' * 64001};
+    await expectLater(BackupManifest.verify(payload: payload,
+        expectedBackupId: backupId, maximumSchemaVersion: 21),
+        throwsA(isA<FormatException>()));
+  });
+
   test('manifest rejects modified table data', () async {
     final payload = await fixture();
     (payload['tables'] as Map)['cases'] = [

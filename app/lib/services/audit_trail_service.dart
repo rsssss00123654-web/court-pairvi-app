@@ -1,3 +1,4 @@
+import 'register_profile.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -16,7 +17,12 @@ class AuditTrailService {
   static const String _keyName = 'audit_hmac_key_v1';
   static const String _genesis = 'GENESIS';
   static final Hmac _hmac = Hmac.sha256();
-  static List<int>? _key;
+  static final _keys = <String, List<int>>{};
+  static List<int>? get _key => _keys[RegisterProfile.current];
+  static set _key(List<int>? value) {
+    if (value == null) { _keys.remove(RegisterProfile.current); }
+    else { _keys[RegisterProfile.current] = value; }
+  }
 
   static Future<void> initialize(Database db, {SecureValueStore? store}) async {
     final keyStore = store ?? SecureSettings.valueStore;

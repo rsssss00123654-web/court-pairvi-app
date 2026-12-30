@@ -6,6 +6,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'models/case_model.dart';
 import 'database/database_helper.dart';
 import 'screens/backup_screen.dart';
+import 'screens/register_recovery_screen.dart';
+import 'services/register_profile.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/dak_screen.dart';
 import 'screens/dak_form_screen.dart';
@@ -33,6 +35,7 @@ import 'ui/app_action_tile.dart';
 import 'ui/app_theme.dart';
 
 Future<void> _runStartupRecovery() async {
+  await RegisterProfile.load();
   await AttachmentVaultService.instance.initialize();
   await DatabaseHelper.instance.reconcilePendingAttachmentFileOperations();
   try {
@@ -114,7 +117,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
     valueListenable: AppAppearance.instance.mode,
     builder: (context, mode, _) => _pairviMaterialApp(mode: mode,
-      home: Scaffold(
+      home: Builder(builder: (recoveryContext) => Scaffold(
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -129,6 +132,15 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    onPressed: _retrying ? null : () => Navigator.of(recoveryContext).push(
+                      MaterialPageRoute<void>(builder: (_) => RegisterRecoveryScreen(
+                        onRecovered: () => unawaited(main()),
+                      )),
+                    ),
+                    icon: const Icon(Icons.restore),
+                    label: const Text('पूर्ण बैकअप से रिकवरी'),
+                  ),
                   FilledButton.icon(
                     onPressed: _retrying ? null : _retry,
                     icon: _retrying
@@ -145,7 +157,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
             ),
           ),
         ),
-      ),
+      )),
     ),
   );
 }
@@ -494,6 +506,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     BackupScreen(
       key: ValueKey('b_$_refreshToken'),
       onDataChanged: _triggerRefresh,
+      onRegisterReplaced: () => unawaited(main()),
     ),
   );
 

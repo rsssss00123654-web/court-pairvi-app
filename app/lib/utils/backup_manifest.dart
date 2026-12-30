@@ -4,6 +4,7 @@ import 'package:cryptography/cryptography.dart';
 
 import '../services/audit_trail_service.dart';
 import 'portable_preferences.dart';
+import 'dak_learning.dart';
 
 /// Metadata returned after a portable backup has been authenticated and its
 /// encrypted payload manifest has been checked, but before any DB mutation.
@@ -139,7 +140,8 @@ class BackupManifest {
           portableSettings.keys.any((key) => !const {'backupRetentionCount','caseParserRules','dakParserRules','preferences'}.contains(key)) ||
           (portableSettings['preferences'] != null && !PortablePreferences.validMap(portableSettings['preferences'])) ||
           ['caseParserRules','dakParserRules'].any((key) => portableSettings[key] != null &&
-              (portableSettings[key] is! String || (portableSettings[key] as String).length > 16000)) ||
+              (portableSettings[key] is! String || (portableSettings[key] as String).length >
+                  (key == 'dakParserRules' ? DakLearning.maxEncodedLength : 100000))) ||
           (portableSettings['backupRetentionCount'] != null &&
               (portableSettings['backupRetentionCount'] is! int ||
                   (portableSettings['backupRetentionCount'] as int) < 1 ||

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../services/register_profile.dart';
 import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -16,11 +17,11 @@ class _FlutterSecureValueStore implements SecureValueStore {
   final FlutterSecureStorage _storage;
 
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) => _storage.read(key: RegisterProfile.secretKey(key));
 
   @override
   Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
+      _storage.write(key: RegisterProfile.secretKey(key), value: value);
 }
 
 /// Central access point for Android-protected application secrets.
@@ -41,7 +42,7 @@ class SecureSettings {
 
   static Future<String?> read(String key) => _defaultStore.read(key);
 
-  static Future<void> delete(String key) => _storage.delete(key: key);
+  static Future<void> delete(String key) => _storage.delete(key: RegisterProfile.secretKey(key));
 
   static Future<void> write(String key, String value) =>
       _defaultStore.write(key, value);

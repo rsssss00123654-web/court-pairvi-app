@@ -1890,17 +1890,9 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final oldPath = attachment['path'];
     if (oldPath == null || oldPath.isEmpty) return;
     try {
-      var newPath = oldPath;
-      if (attachment['storageKind'] != 'vault') {
-        final oldFile = File(oldPath);
-        if (!await oldFile.exists()) {
-          throw Exception('फ़ाइल फ़ोन में उपलब्ध नहीं है');
-        }
-        newPath = p.join(p.dirname(oldPath), newName);
-        if (newPath != oldPath && await File(newPath).exists()) {
-          throw Exception('इस नाम की फ़ाइल पहले से मौजूद है');
-        }
-        if (newPath != oldPath) await oldFile.rename(newPath);
+      final newPath = oldPath;
+      if (attachment['storageKind'] != 'vault' && !await File(oldPath).exists()) {
+        throw Exception('फ़ाइल फ़ोन में उपलब्ध नहीं है');
       }
       final vaultId = attachment['vaultId'];
       if (attachment['storageKind'] == 'vault') {
@@ -1931,20 +1923,10 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final newName = await _askAttachmentName(attachment.fileName);
     if (!mounted || newName == null || newName == attachment.fileName) return;
     final oldPath = attachment.filePath;
-    final oldFile = File(oldPath);
-    var newPath = oldPath;
-    var moved = false;
+    // A display-name change never moves persisted bytes. This keeps legacy
+    // paths valid even if the process dies before/after the SQL transaction.
+    final newPath = oldPath;
     try {
-      if (attachment.storageKind != 'vault' && await oldFile.exists()) {
-        newPath = p.join(p.dirname(oldPath), newName);
-        if (newPath != oldPath && await File(newPath).exists()) {
-          throw Exception('इस नाम की फ़ाइल पहले से मौजूद है');
-        }
-        if (newPath != oldPath) {
-          await oldFile.rename(newPath);
-          moved = true;
-        }
-      }
       final updated = await DatabaseHelper.instance.renameAttachment(
         attachment.id!,
         newName,
@@ -1972,11 +1954,6 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         const SnackBar(content: Text('फ़ोटो / PDF का नाम बदल दिया गया')),
       );
     } catch (e) {
-      if (moved) {
-        try {
-          await File(newPath).rename(oldPath);
-        } catch (_) {}
-      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('नाम नहीं बदला जा सका: $e')),

@@ -170,7 +170,9 @@ internal object DocumentVaultChannel {
         val source = File(sourcePath).canonicalFile
         val vaultRoot = File(context.filesDir, "court_pairvi_vault").canonicalFile
         require(source.isFile)
-        require(source.parentFile == vaultRoot)
+        val parent = source.parentFile ?: error("Missing vault parent")
+        require(parent == vaultRoot || (parent.parentFile == vaultRoot &&
+            Regex("^[a-f0-9]{32}$").matches(parent.name)))
         require(Regex("^v_[a-f0-9]{32}\\.cpv$").matches(source.name))
         require(isInside(context.filesDir, source))
 

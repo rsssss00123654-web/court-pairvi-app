@@ -98,7 +98,7 @@ class PortableBackupService {
       );
     }
     await SecureSettings.write('backup_retention_count', '$value');
-    await _rotateBackups();
+    // Prune only after the next successful, authenticated export.
   }
 
   Future<List<File>> localBackups() async {
@@ -136,8 +136,10 @@ class PortableBackupService {
         backupId: backupId,
         portableSettings: {
           'backupRetentionCount': await retentionCount(),
-          'caseParserRules': jsonEncode(await CaseParserLearning.read()),
-          'dakParserRules': (await DakLearning.load()).encode(),
+          'caseParserRules': PortablePreferences.portableRules(
+              CaseParserLearning.storageKey, jsonEncode(await CaseParserLearning.read())),
+          'dakParserRules': PortablePreferences.portableRules(
+              DakLearning.storageKey, (await DakLearning.load()).encode()),
           'preferences': await PortablePreferences.capture(),
         },
       );
@@ -322,11 +324,12 @@ class PortableBackupService {
           final caseRules = portableSettings['caseParserRules'];
           if (caseRules is String && await SecureSettings.read(CaseParserLearning.storageKey) == null) {
             await SecureSettings.write(CaseParserLearning.storageKey,
-              jsonEncode(CaseParserLearning.decode(caseRules)));
+              PortablePreferences.portableRules(CaseParserLearning.storageKey, caseRules));
           }
           final dakRules = portableSettings['dakParserRules'];
           if (dakRules is String && await SecureSettings.read(DakLearning.storageKey) == null) {
-            await DakLearning.decode(dakRules).save();
+            await SecureSettings.write(DakLearning.storageKey,
+                PortablePreferences.portableRules(DakLearning.storageKey, dakRules));
           }
         } catch (_) { /* database restore already succeeded */ }
         await PortablePreferences.restore(portableSettings['preferences']);
