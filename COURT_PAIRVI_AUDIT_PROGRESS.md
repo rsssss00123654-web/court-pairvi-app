@@ -49,3 +49,10 @@
 - 28 baseline Python scripts + 4 new assertions PASS; hygiene PASS. Dart/native NOT RUN.
 - Next: Batch 2 CP-016 complete identity matching, then startup/reminders.
 - Details and limitations: COURT_PAIRVI_FIX_REPORT.md.
+
+### Batch 2 checkpoint
+
+- Batch 1 committed `ef186ba`.
+- CP-016: shared extraction identity policy now requires valid matching CNR or complete case/court/FIR/year/police-station composite; conflicting known identities always block. Used by both fusion and OCR local recovery.
+- Regression coverage added for partial FIR, partial docket, complete composite, distinct proceedings and CNR conflicts. Dart NOT RUN; Python contracts PASS.
+- Next: Batch 3 startup and notification lifecycle.

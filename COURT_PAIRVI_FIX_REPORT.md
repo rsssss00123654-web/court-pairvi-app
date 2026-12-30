@@ -17,3 +17,7 @@ CP-019: Vault checks include intake sources and read bounded pages. CP-020: Rete
 Validation: all 28 existing Python test scripts PASS, including release-signing fixture tests; four new source-contract tests PASS; source hygiene PASS (duplicate windows advisory). Added Dart generation/key isolation, pointer publication/corrupt-pointer, >16K safe rules, unsafe alias and manifest-bound regressions — NOT RUN (Flutter/Dart absent). SQLCipher/Tink/native restore, storage interruption and restart activation require a device.
 
 No columns added, no SDK/dependency downloads, no provider calls, no push or merge. Self-Learning remains always ON.
+
+## Batch 2 — CP-016
+
+Extracted `CaseExtractionIdentity` shared by provider fusion and OCR evidence recovery. A shared FIR or partial court docket cannot authorize scalar merging. Complete identity matching and known-field conflict checks preserve separate proceedings. Added executable Dart identity regressions (not run here) and a passing Python wiring contract. Batch 1 commit: `ef186ba`.

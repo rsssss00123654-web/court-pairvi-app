@@ -1,3 +1,4 @@
+import '../utils/case_extraction_identity.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
@@ -224,8 +225,7 @@ class OcrAiEvidence {
         bool same(String key) => local.value(key).isNotEmpty && item.value(key).isNotEmpty &&
           PairviAiCase.compact(local.value(key)) == PairviAiCase.compact(item.value(key));
         final compatible = switch (form) {
-          PairviAiForm.caseDraft => same('cnr') || (same('case_no') && same('court')) ||
-            (same('crime_no') && same('year') && same('thana')),
+          PairviAiForm.caseDraft => CaseExtractionIdentity.matches(local.value, item.value),
           PairviAiForm.dak => same('dak_category') && (same('case_no') || same('crime_no') ||
             same('recipient_name') || same('applicant_name') || same('accused_name')),
           _ => false,

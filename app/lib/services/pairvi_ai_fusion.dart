@@ -1,3 +1,4 @@
+import '../utils/case_extraction_identity.dart';
 import '../utils/parser_conflicts.dart';
 import 'dart:convert';
 
@@ -238,7 +239,6 @@ class PairviFusionResult {
 /// Only an exact shared case identity can permit missing-field recovery.
 /// Unmatched persons and non-case records are kept separate, never guessed.
 class PairviAiFusion {
-  static const _identity = {...PairviAiRegistry.identityFields, 'court'};
   static String _fieldFingerprint(PairviAiValue v) =>
       jsonEncode([v.key, PairviAiCase.compact(v.value)]);
   static String _personFingerprint(PairviAiPerson p) => jsonEncode([
@@ -317,13 +317,7 @@ class PairviAiFusion {
     if (form != PairviAiForm.caseDraft) {
       return _recordFingerprint(a) == _recordFingerprint(b);
     }
-    bool same(String k) => a.value(k).isNotEmpty && b.value(k).isNotEmpty &&
-      PairviAiCase.compact(a.value(k)) == PairviAiCase.compact(b.value(k));
-    if (_identity.any((k) => a.value(k).isNotEmpty &&
-        b.value(k).isNotEmpty && !same(k))) return false;
-    return same('cnr') ||
-        (same('case_no') && same('court')) ||
-        (same('crime_no') && same('year') && same('thana'));
+    return CaseExtractionIdentity.matches(a.value, b.value);
   }
 
   static PairviFusionResult combine(List<PairviProviderResult> results, {

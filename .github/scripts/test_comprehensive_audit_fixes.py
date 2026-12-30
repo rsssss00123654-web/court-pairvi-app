@@ -37,5 +37,13 @@ class AuditFixContracts(unittest.TestCase):
         self.assertNotIn('await _rotateBackups()', s[a:b])
         self.assertIn("'dak_intake_sources'", source('app/lib/utils/health_check_service.dart'))
 
+    def test_fusion_and_ocr_share_complete_identity(self):
+        for path in ['app/lib/services/pairvi_ai_fusion.dart', 'app/lib/services/ocr_ai_evidence.dart']:
+            self.assertIn('CaseExtractionIdentity.matches', source(path))
+        s = source('app/lib/utils/case_extraction_identity.dart')
+        self.assertIn('SmartParserCore.cnr', s)
+        self.assertIn("fields.skip(1).any", s)
+        self.assertIn('CaseIdentity.matches', s)
+
 if __name__ == '__main__':
     unittest.main()
