@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'pairvi_ai.dart';
 import 'universal_ai_catalog.dart';
+import 'universal_ai_consensus.dart';
 import 'universal_ai_gateway.dart';
 
 /// Text-only court extraction bridge. The caller must obtain destination and
@@ -76,7 +77,6 @@ class UniversalAiPairviBatch {
     required String instruction,
     required bool caseOnly,
     required UniversalAiTransport transport,
-    required PairviAiPlan? Function(List<PairviAiPlan>) combine,
     Map<String, String> accountIds = const {},
     bool allowUnknownCost = false,
     PairviAiForm form = PairviAiForm.caseDraft,
@@ -144,7 +144,7 @@ class UniversalAiPairviBatch {
       validate: (_, text) => PairviAiDecoder.decode(text, instruction: instruction,
         hasDocument: false, caseOnly: caseOnly, documentPages: 0, form: form, eventKind: eventKind),
       score: (plan) => plan.cases.fold<int>(0, (sum, item) => sum + item.fields.length),
-      combine: combine,
+      combine: (plans) => UniversalAiPairviConsensus.combine(plans, form: form),
       shouldContinueFallback: (result) {
         final error = result.error;
         if (error is UniversalAiException && error.statusCode == 429) return false;
