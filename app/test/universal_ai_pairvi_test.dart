@@ -44,6 +44,25 @@ class _Vault implements UniversalAiVaultStore {
   Future<void> delete(String name) async { values.remove(name); }
 }
 
+class _ProviderFallbackTransport implements UniversalAiTransport {
+  final hosts = <String>[];
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    hosts.add(endpoint.host);
+    if (endpoint.host == 'api.openai.com') return const UniversalAiHttpResponse(429, []);
+    final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [
+        {'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0},
+      ], 'people': []},
+    ]});
+    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
+      'choices': [{'finish_reason': 'stop', 'message': {'content': content}}],
+    })));
+  }
+}
+
 void main() {
   test('text extraction uses the court decoder and drops unsupported evidence', () async {
     final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
@@ -74,7 +93,7 @@ void main() {
     ), throwsA(isA<PairviAiException>()));
   });
 
-  test('batch binds selected models to approval and stops fallback after 429', () async {
+  test('batch binds selection to approval and skips cooling-down provider after 429', () async {
     final registry = UniversalAiProviderRegistry();
     final provider = registry['openai']!;
     final vault = UniversalAiCredentialVault(store: _Vault());
@@ -94,7 +113,7 @@ void main() {
       registry: registry, vault: vault, approvedDestinations: approved,
       mode: UniversalAiExecutionMode.fallback, instruction: 'case 123/2026',
       caseOnly: true, transport: transport, store: _Store());
-    expect(result.failureCount, 1);
+    expect(result.failureCount, 2);
     expect(transport.calls, 1);
     final cooled = await batch.run(entries: entries,
       registry: registry, vault: vault, approvedDestinations: approved,
@@ -139,6 +158,33 @@ void main() {
     expect(transport.calls, 2);
     expect(result.selected!.cases.single.value('case_no'), '123/2026');
     expect(result.selected!.cases.single.value('crime_no'), isEmpty);
+  });
+
+  test('429 falls back only to another approved provider', () async {
+    final registry = UniversalAiProviderRegistry();
+    final openai = registry['openai']!, groq = registry['groq']!;
+    final vault = UniversalAiCredentialVault(store: _Vault());
+    await vault.save(slotId: 'key1', provider: openai, apiKey: 'synthetic-openai-key');
+    await vault.save(slotId: 'key2', provider: groq, apiKey: 'synthetic-groq-key-1');
+    const entries = [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'key1', freeConfirmed: true),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-b',
+        credentialSlotId: 'key1', freeConfirmed: true),
+      UniversalAiCatalogEntry(providerId: 'groq', modelId: 'model-c',
+        credentialSlotId: 'key2', freeConfirmed: true),
+    ];
+    final approved = {for (final entry in entries)
+      UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
+        credentialSlotId: entry.credentialSlotId).key:
+          registry[entry.providerId]!.endpoint(entry.modelId).toString()};
+    final transport = _ProviderFallbackTransport();
+    final result = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+      entries: entries, registry: registry, vault: vault, approvedDestinations: approved,
+      mode: UniversalAiExecutionMode.fallback, instruction: 'case 123/2026',
+      caseOnly: true, transport: transport, store: _Store());
+    expect(result.selected!.cases.single.value('case_no'), '123/2026');
+    expect(transport.hosts, ['api.openai.com', 'api.groq.com']);
   });
 
   test('combined batch routes validated outputs to identity-based consensus', () async {

@@ -154,7 +154,9 @@ class UniversalAiPairviBatch {
       combine: (plans) => UniversalAiPairviConsensus.combine(plans, form: form),
       shouldContinueFallback: (result) {
         final error = result.error;
-        if (error is UniversalAiException && error.statusCode == 429) return false;
+        // A 429 opens a provider-wide cooldown. The scheduler may then try
+        // another explicitly approved provider, but cannot rotate credentials
+        // to get around the affected provider's limit.
         if (error is PairviAiException && (error.code == PairviAiErrorCode.localLimit ||
             error.code == PairviAiErrorCode.storage || error.code == PairviAiErrorCode.cancelled)) return false;
         return true;
