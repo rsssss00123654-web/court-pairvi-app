@@ -563,10 +563,14 @@ class UniversalAiModelDefinition {
 enum UniversalAiExecutionMode { single, fallback, parallel, combined }
 
 class UniversalAiTarget {
-  const UniversalAiTarget({required this.providerId, required this.modelId});
+  const UniversalAiTarget({required this.providerId, required this.modelId,
+    this.credentialSlotId = ''});
   final String providerId;
   final String modelId;
-  String get key => '$providerId\u0000$modelId';
+  /// Distinguishes separately authorized credentials for the same model.
+  /// Selection is not permission to bypass provider rate limits or quotas.
+  final String credentialSlotId;
+  String get key => jsonEncode([providerId, modelId, credentialSlotId]);
 }
 
 class UniversalAiRunCancellation {
@@ -629,6 +633,8 @@ class UniversalAiExecution {
     final unique = <String>{};
     for (final target in targets) {
       if (target.providerId.isEmpty || target.modelId.isEmpty ||
+          target.providerId.contains('\u0000') || target.modelId.contains('\u0000') ||
+          target.credentialSlotId.contains('\u0000') ||
           !unique.add(target.key)) {
         throw ArgumentError('Provider/model targets must be nonempty and unique.');
       }

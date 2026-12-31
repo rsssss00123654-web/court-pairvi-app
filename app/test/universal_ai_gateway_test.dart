@@ -272,6 +272,21 @@ void main() {
     expect(outcome.selected, 4);
   });
 
+  test('model targets distinguish credential slots and reject identical selections', () async {
+    const first = UniversalAiTarget(providerId: 'p', modelId: 'm', credentialSlotId: 'key-1');
+    const second = UniversalAiTarget(providerId: 'p', modelId: 'm', credentialSlotId: 'key-2');
+    final result = await const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.parallel, targets: [first, second],
+      execute: (target, _) async => target.credentialSlotId,
+      validate: (_, value) => value, score: (_) => 1,
+    );
+    expect(result.successCount, 2);
+    await expectLater(const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.parallel, targets: [first, first],
+      execute: (_, _) async => 'ok', validate: (_, value) => value, score: (_) => 1,
+    ), throwsArgumentError);
+  });
+
   test('fallback stops at first validated result; combined receives only validated values', () async {
     const targets = [
       UniversalAiTarget(providerId: 'p', modelId: 'bad'),
