@@ -4,9 +4,9 @@
 
 ## Latest fresh source audit — 2026-12-31, commit `51a1044`
 
-The AI-001..AI-150 evidence rows below have been refreshed against the current gateway and app code. Status totals: **3 IMPLEMENTED, 137 PARTIAL, 5 NOT IMPLEMENTED, 3 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED**. “Live verification” here includes Flutter analyze/tests/APK pending latest PR CI; Android-device and real-provider tests have not been run. The report remains a checkpoint because source gaps remain.
+The AI-001..AI-150 evidence rows below have been refreshed against the current gateway and app code. Status totals: **6 IMPLEMENTED, 137 PARTIAL, 5 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED**. Flutter/CI requirements pass on tested code SHA `5086cb5`; actual provider credentials and Android-device acceptance have not been tested. The report remains a checkpoint because source gaps remain.
 
-The latest source commit `51a1044` adds safe parsing of malformed Retry-After headers; copy migration for Gemini, Groq, OpenRouter, Cloudflare and legacy custom providers; serialized model-catalog updates; additional local Groq/Hugging Face key hints; custom HTTPS non-default ports; offline command fallback; and normalized transient network errors. Legacy custom model capability flags are retained in the credential-free provider config/model catalog. Python/source hygiene is 31/31. Latest PR CI runs for `51a1044` are pending; do not count Flutter/APK as passing until those runs finish.
+The latest source code at `5086cb5` includes safe parsing of malformed Retry-After headers; copy migration for Gemini, Groq, OpenRouter, Cloudflare and legacy custom providers; serialized model-catalog updates; additional local Groq/Hugging Face key hints; custom HTTPS non-default ports; offline command fallback; and normalized transient network errors. Legacy custom model capability flags are retained in credential-free provider config/catalog. Python/source hygiene is 31/31. Push run [52976063564](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52976063564) and PR run [52976069325](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52976069325) both passed Flutter analyze, **1,177 Flutter tests**, and release APK build for armeabi-v7a (51.4 MB), arm64-v8a (60.1 MB), and x86_64 (63.5 MB). Native/device acceptance and signed release validation were skipped.
 
 Cost policy: until monetary budget enforcement exists, the new app flow blocks models whose free status has not been explicitly confirmed by the user. This is not verified pricing and is not a substitute for spending controls; paid/unknown-cost app requests remain open work. Synthetic test awaits CI.
 
@@ -57,9 +57,9 @@ Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL*
 | AI-115–AI-124 | PARTIAL | Existing redaction, secure storage, HTTPS validation, local/offline code and privacy flows exist. Export/profile isolation, unsafe redirect handling across every old adapter, and per-provider consent are incomplete. No real secret was added. |
 | AI-125–AI-132 | PARTIAL | Existing document size/page limits, bounded waves and cancellation exist. Dynamic task lifecycle, duplicate cache and generalized large-file routing are absent. |
 | AI-133–AI-146 | PARTIAL | Existing provider/fusion/identity tests plus new mocked gateway tests cover pieces. The new Flutter tests have not run locally; integration coverage for dynamic providers, retries, cancellation and privacy is incomplete. |
-| AI-147–AI-148 | LIVE VERIFICATION REQUIRED | Flutter/Dart are unavailable in Termux. Must be run by PR #99 GitHub Actions after push. No PASS is claimed. |
+| AI-147–AI-148 | IMPLEMENTED | Latest PR CI passed Flutter analyze and 1,177 Flutter tests. Local Flutter is still unavailable in Termux. |
 | AI-149 | ALREADY IMPLEMENTED | `python3 .github/scripts/run_audit_checks.py`: **31/31 PASS** on this checkpoint. |
-| AI-150 | LIVE VERIFICATION REQUIRED | CI/APK jobs exist from PR #99 baseline; this source change has not yet passed a new GitHub run. |
+| AI-150 | IMPLEMENTED | Latest CI built all three split release APKs. Native/device acceptance remains separate. |
 
 ## Per-task checkpoint index
 
@@ -213,10 +213,10 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-144 | PARTIAL | Existing provider/fusion/identity tests plus new mocked gateway tests cover pieces. The new Flutter tests have not run locally; integration coverage for dynamic providers, retries, cancellation and privacy is incomplete. | Task-specific verification incomplete; see checkpoint. |
 | AI-145 | PARTIAL | Existing provider/fusion/identity tests plus new mocked gateway tests cover pieces. The new Flutter tests have not run locally; integration coverage for dynamic providers, retries, cancellation and privacy is incomplete. | Task-specific verification incomplete; see checkpoint. |
 | AI-146 | PARTIAL | Existing provider/fusion/identity tests plus new mocked gateway tests cover pieces. The new Flutter tests have not run locally; integration coverage for dynamic providers, retries, cancellation and privacy is incomplete. | Task-specific verification incomplete; see checkpoint. |
-| AI-147 | LIVE VERIFICATION REQUIRED | Latest Flutter analyze awaits PR CI; no local Flutter SDK and no PASS claimed. | Build at 1cec1c2 passed; current HEAD CI pending. |
-| AI-148 | LIVE VERIFICATION REQUIRED | Latest Flutter tests await PR CI; no local Flutter SDK and no PASS claimed. | Build at 1cec1c2 passed; current HEAD CI pending. |
+| AI-147 | IMPLEMENTED | `flutter analyze --no-fatal-infos` passed on tested source SHA `5086cb5`. | Push run `52976063564` and PR run `52976069325` passed. |
+| AI-148 | IMPLEMENTED | Full Flutter test suite passed: 1,177 tests on tested source SHA `5086cb5`. | Push run `52976063564` and PR run `52976069325` passed. |
 | AI-149 | IMPLEMENTED | `python3 .github/scripts/run_audit_checks.py`: **31/31 PASS** on this checkpoint. | 31/31 Python/source-hygiene checks passed. |
-| AI-150 | LIVE VERIFICATION REQUIRED | Latest APK build awaits PR CI; earlier builds do not verify this head. | Build at 1cec1c2 passed; current HEAD CI pending. |
+| AI-150 | IMPLEMENTED | CI built and uploaded split release APKs for armeabi-v7a, arm64-v8a and x86_64; native/device acceptance remains separate. | Push run `52976063564` and PR run `52976069325` passed. |
 
 ## Changed files in this checkpoint
 
@@ -242,7 +242,7 @@ The prior CI failure on oversized malformed `Retry-After` headers is fixed in th
 
 The next local batch broadens explicit custom endpoints to non-default HTTPS ports while retaining destination-bound credentials, adds a conservative offline local-command fallback when all universal cloud targets fail, and detects Groq/Hugging Face keys locally from documented prefix examples. Socket and timeout failures now enter the existing transient provider error/circuit-breaker path. No key is tested against an unselected host. This batch is still awaiting a commit and CI run.
 
-Regression tests cover migration repeatability, failure preservation and concurrent catalog updates. The Python/source-hygiene suite passed 31/31 and `git diff --check` passed before this documentation update. Flutter analyze/tests/APK for these changes remain pending a fresh PR run. This update does not close the broad integration gaps in the AI-001..AI-150 matrix; live provider and Android-device checks remain unverified.
+Regression tests cover migration repeatability, failure preservation and concurrent catalog updates. The Python/source-hygiene suite passed 31/31. Latest push and PR CI both passed Flutter analyze, all 1,177 tests and split APK builds; native acceptance and real provider/device verification remain unverified.
 
 ## Constraints and remaining work
 
