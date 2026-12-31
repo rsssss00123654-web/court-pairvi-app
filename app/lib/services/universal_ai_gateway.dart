@@ -121,6 +121,24 @@ class UniversalAiProviderRegistry {
   List<UniversalAiProviderDefinition> get all => List.unmodifiable(_items.values);
   UniversalAiProviderDefinition? operator [](String id) => _items[id];
 
+  /// Conservative, local-only key hinting. Unknown and ambiguous keys return
+  /// no result and are never probed against providers. A prefix alone does
+  /// not prove that the credential is valid or that the account has access.
+  List<UniversalAiProviderDefinition> detectKeyCandidates(String apiKey) {
+    if (apiKey.length > 4096 || RegExp(r'[\r\n]').hasMatch(apiKey)) return const [];
+    final ids = <String>[];
+    if (RegExp(r'^sk-or-v1-[a-f0-9]{64}$').hasMatch(apiKey)) ids.add('openrouter');
+    if (apiKey.startsWith('vaaya_sk_') && apiKey.length >= 20) ids.add('vaaya');
+    return List.unmodifiable([
+      for (final id in ids) if (_items[id]?.verified == true) _items[id]!,
+    ]);
+  }
+
+  UniversalAiProviderDefinition? detectUniqueKeyProvider(String apiKey) {
+    final matches = detectKeyCandidates(apiKey);
+    return matches.length == 1 ? matches.single : null;
+  }
+
   void add(UniversalAiProviderDefinition definition) {
     final id = _validId(definition.id);
     if (_items.containsKey(id)) throw const FormatException('Provider already exists');

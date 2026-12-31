@@ -12,8 +12,8 @@ Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL*
 | AI-002–AI-005 | PARTIAL | `app/lib/services/universal_ai_gateway.dart` introduces normalized gateway, 18 data-driven provider definitions, registry and documented model discovery; existing UI/feature flows are not routed through it and persisted registry is absent. |
 | AI-006–AI-012 | PARTIAL | Protocol request/response mapping exists for Chat, Responses, Anthropic, Gemini, Cohere and custom Chat. Cloudflare uses compatible Chat profile. Arbitrary REST mapping and provider-specific edge cases remain. |
 | AI-013–AI-016 | PARTIAL | `AI_PROVIDER_COMPATIBILITY_MATRIX.md` records docs-verified versus unverified; gateway has 18 fixed profiles, no complete exact 25-provider set, no persistent unlimited custom configurations, and no custom builder UI. |
-| AI-017 | NOT IMPLEMENTED | `GoogleApiKey` validates only Gemini key format; no safe provider-prefix detector. |
-| AI-018 | PARTIAL | Fixed presets know their endpoint; no user-key-to-provider binding/discovery wizard. |
+| AI-017 | PARTIAL | `UniversalAiProviderRegistry.detectKeyCandidates` locally recognizes only documented OpenRouter/Vaaya formats; unknown/ambiguous keys stay unclassified and are never probed. |
+| AI-018 | PARTIAL | Unique OpenRouter/Vaaya hints resolve only to their fixed verified registry profiles; account/model access and setup confirmation are still user-driven. |
 | AI-019 | PARTIAL | Existing settings can list/test Gemini and fallback connections; no universal per-profile auth verification. Live success is untested. |
 | AI-020–AI-021 | PARTIAL | Existing Gemini plus new generic catalog discovery for documented model-list shapes are present; provider catalog routes are intentionally absent when unverified, and manual model persistence/selection is absent. |
 | AI-022 | NOT IMPLEMENTED | No per-model capability catalog; provider-wide capabilities are not sufficient proof. |

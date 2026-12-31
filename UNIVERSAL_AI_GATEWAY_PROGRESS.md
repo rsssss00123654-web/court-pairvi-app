@@ -31,7 +31,7 @@ Checks this checkpoint:
 | Batch | Scope | Status | Commit |
 |---|---|---|---|
 | 1 | Universal gateway and protocol adapters | Core committed/pushed; CI running | `8039527` |
-| 2 | Provider registry, detection and discovery | Profiles and bounded model-list path committed; key detection/secure persistence still absent | `1fbc0dc` |
+| 2 | Provider registry, detection and discovery | 18 profiles, conservative local OpenRouter/Vaaya prefix detection and bounded model-list path implemented; UI/secure config persistence absent | `1fbc0dc` |
 | 3 | Multiple keys and dynamic multi-model execution | Generic scheduler committed; credential slot vault added in worktree; model picker and integration absent | `2feb047` |
 | 4 | Consensus, fallback and reliability | Not started | — |
 | 5 | Settings and custom provider UI | Not started | — |
@@ -49,7 +49,7 @@ Checks this checkpoint:
 
 ## Known gaps at checkpoint
 
-- No API-key prefix detection or safe automatic provider selection.
+- Conservative local hints exist for documented OpenRouter/Vaaya prefixes only; most providers have no unique verified prefix and correctly remain manual/ambiguous.
 - Key slots now exist in encrypted storage and are endpoint-bound; dynamic provider configuration persistence, key-level health/quota, manual catalog persistence, import/export and legacy key migration remain.
 - Registry has 18 documented profiles; PiRouter/Arka/Spro remain unverified and no preset was guessed. Alibaba needs explicit workspace/region and Gonka Broker is operator-specific.
 - No native model capability discovery or task-specific model routing.

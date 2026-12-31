@@ -66,6 +66,15 @@ void main() {
     expect(() => registry.add(registry['private_gateway']!), throwsFormatException);
   });
 
+  test('provider detection is local and conservative for verified prefixes only', () {
+    final registry = UniversalAiProviderRegistry();
+    final openRouterKey = 'sk-or-v1-${List.filled(64, 'a').join()}';
+    expect(registry.detectUniqueKeyProvider(openRouterKey)?.id, 'openrouter');
+    expect(registry.detectKeyCandidates('vaaya_sk_synthetic_key_123456').single.id, 'vaaya');
+    expect(registry.detectUniqueKeyProvider('sk-ambiguous-key-value'), isNull);
+    expect(registry.detectKeyCandidates(List.filled(5000, 'x').join()), isEmpty);
+  });
+
   test('endpoint refuses credential-bearing, cleartext and query URLs', () {
     for (final url in [
       'http://ai.example.net/v1',
