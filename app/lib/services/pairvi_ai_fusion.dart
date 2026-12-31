@@ -195,7 +195,14 @@ class PairviAiParallel {
       }));
       if (!active()) break;
       results.addAll(batch);
-      if (batch.any((r) => r.error != null && !PairviFallbackSettings.eligible(r.error!.code))) break;
+      // All destinations in this mode were explicitly selected and approved.
+      // An individual provider's rejection must not suppress later providers.
+      // Device-wide cancellation, exhausted local budget, storage failure and
+      // a changed configuration still stop the remaining requests.
+      if (batch.any((r) => r.error != null && const {
+        PairviAiErrorCode.cancelled, PairviAiErrorCode.localLimit,
+        PairviAiErrorCode.storage, PairviAiErrorCode.settingsChanged,
+      }.contains(r.error!.code))) break;
     }
     return results;
   }
