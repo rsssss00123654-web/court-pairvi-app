@@ -92,4 +92,21 @@ void main() {
       customAuthHeader: 'X-Service-Key', customAuthPrefix: 'synthetic-secret');
     expect(() => UniversalAiCustomProviders.exportDefinitions([secretPrefix]), throwsFormatException);
   });
+
+  test('account-scoped model configuration keeps credentials bound to its account', () async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['cloudflare']!;
+    const account = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const other = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final vault = UniversalAiCredentialVault(store: store);
+    await vault.save(slotId: 'slot1', provider: provider,
+      apiKey: 'synthetic-cloudflare-token', accountId: account);
+    const entry = UniversalAiCatalogEntry(providerId: 'cloudflare', modelId: 'model-a',
+      credentialSlotId: 'slot1', accountId: account);
+    final json = UniversalAiCatalog.exportEntries(const [entry]);
+    expect(UniversalAiCatalog.importEntries(json).single.accountId, account);
+    expect(await vault.read(slotId: 'slot1', provider: provider, accountId: other), isNull);
+    expect(await vault.read(slotId: 'slot1', provider: provider, accountId: account),
+      'synthetic-cloudflare-token');
+  });
 }

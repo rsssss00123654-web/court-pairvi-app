@@ -7,31 +7,36 @@ import 'universal_ai_gateway.dart';
 class UniversalAiCatalogEntry {
   const UniversalAiCatalogEntry({required this.providerId, required this.modelId,
     required this.credentialSlotId, this.enabled = true, this.priority = 0,
-    this.freeConfirmed = false, this.capabilities = const {UniversalAiCapability.text}});
+    this.freeConfirmed = false, this.capabilities = const {UniversalAiCapability.text},
+    this.accountId});
   final String providerId, modelId, credentialSlotId;
   final bool enabled, freeConfirmed;
   final int priority;
   final Set<UniversalAiCapability> capabilities;
+  final String? accountId;
 
   Map<String, Object> toJson() => {
     'providerId': providerId, 'modelId': modelId, 'credentialSlotId': credentialSlotId,
     'enabled': enabled, 'priority': priority, 'freeConfirmed': freeConfirmed,
     'capabilities': capabilities.map((item) => item.name).toList()..sort(),
+    if (accountId != null) 'accountId': accountId!,
   };
 
   static UniversalAiCatalogEntry fromJson(Object? raw) {
     if (raw is! Map || raw.keys.any((key) => !const {
       'providerId', 'modelId', 'credentialSlotId', 'enabled', 'priority',
-      'freeConfirmed', 'capabilities',
+      'freeConfirmed', 'capabilities', 'accountId',
     }.contains(key))) throw const FormatException('Invalid model configuration');
     final provider = raw['providerId'], model = raw['modelId'], slot = raw['credentialSlotId'];
     final enabled = raw['enabled'], priority = raw['priority'], free = raw['freeConfirmed'];
     final capabilities = raw['capabilities'];
+    final accountId = raw['accountId'];
     if (provider is! String || !RegExp(r'^[a-z][a-z0-9_-]{0,63}$').hasMatch(provider) ||
         model is! String || !RegExp(r'^[a-zA-Z0-9_@./:+-]{1,200}$').hasMatch(model) ||
         slot is! String || !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(slot) ||
         enabled is! bool || priority is! int || priority < 0 || priority > 1000000 ||
-        free is! bool || capabilities is! List || capabilities.any((c) => c is! String)) {
+        free is! bool || capabilities is! List || capabilities.any((c) => c is! String) ||
+        (accountId != null && (accountId is! String || !RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(accountId)))) {
       throw const FormatException('Invalid model configuration');
     }
     final parsed = <UniversalAiCapability>{};
@@ -43,7 +48,7 @@ class UniversalAiCatalogEntry {
     }
     return UniversalAiCatalogEntry(providerId: provider, modelId: model,
       credentialSlotId: slot, enabled: enabled, priority: priority,
-      freeConfirmed: free, capabilities: Set.unmodifiable(parsed));
+      freeConfirmed: free, capabilities: Set.unmodifiable(parsed), accountId: accountId as String?);
   }
 }
 

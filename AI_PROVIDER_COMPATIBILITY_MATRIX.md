@@ -12,7 +12,7 @@ Snapshot: 2026-12-31. “Docs verified” means official documentation was locat
 | OpenRouter | OpenAI-compatible Chat and Responses | Bearer API key | `/api/v1/models` | Existing fallback and gateway profile; existing UI remains fixed |
 | Groq | OpenAI-compatible Chat and Responses | Bearer API key | `/openai/v1/models` | Existing fallback and gateway profile; model-specific limits still apply |
 | DeepSeek | OpenAI-compatible Chat `/chat/completions` | Bearer API key | `/models` | Gateway profile; no app-flow migration yet |
-| Cloudflare Workers AI | Account-scoped OpenAI-compatible `/ai/v1/chat/completions` | Bearer API token + account ID in URL | Account/model catalog APIs are separate | Existing fallback and gateway template; account-specific availability untested |
+| Cloudflare Workers AI | Account-scoped OpenAI-compatible `/ai/v1/chat/completions` | Bearer API token + account ID in URL | Account/model catalog APIs are separate | Existing fallback and account-bound gateway settings; new path awaits CI and account-specific live verification |
 | Cohere | Native v2 Chat `/v2/chat` | Bearer API key | No universal caller model-list endpoint established here | Gateway profile; no app-flow migration yet |
 | Vaaya AI | OpenAI-compatible Chat, Responses, embeddings at documented `/api/llm/v1` | Bearer key | Provider-specific catalog documented | Gateway profile added; model catalog is not an assumed `/models` route; paid usage requires explicit user action |
 | Sybil AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer key | `/v1/models` | Gateway profile added; live access untested |

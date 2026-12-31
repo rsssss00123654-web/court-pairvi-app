@@ -16,6 +16,7 @@ class UniversalAiSettingsScreen extends StatefulWidget {
 class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _key = TextEditingController();
   final _model = TextEditingController();
+  final _accountId = TextEditingController();
   final _customId = TextEditingController(), _customName = TextEditingController();
   final _customUrl = TextEditingController(), _customModels = TextEditingController();
   final _customHeader = TextEditingController();
@@ -82,7 +83,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     UniversalAiCatalogEntry(providerId: entry.providerId, modelId: entry.modelId,
       credentialSlotId: entry.credentialSlotId, enabled: enabled ?? entry.enabled,
       priority: priority ?? entry.priority, freeConfirmed: entry.freeConfirmed,
-      capabilities: entry.capabilities);
+      capabilities: entry.capabilities, accountId: entry.accountId);
 
   Future<void> _changeModel(UniversalAiCatalogEntry item, String action) async {
     if (_busy) return;
@@ -120,8 +121,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     final candidate = _registry.detectUniqueKeyProvider(value.trim());
     setState(() {
       _models = const [];
-      _providerId = candidate != null && !candidate.baseUrl.contains('{account_id}')
-        ? candidate.id : null;
+      _providerId = candidate?.id;
     });
   }
 
@@ -135,7 +135,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     setState(() { _busy = true; _status = ''; _models = const []; });
     try {
       final models = await const UniversalAiGateway().discoverModels(provider: provider,
-        apiKey: apiKey, transport: widget.transport ?? const UniversalAiIoTransport());
+        apiKey: apiKey, transport: widget.transport ?? const UniversalAiIoTransport(),
+        accountId: provider.baseUrl.contains('{account_id}') ? _accountId.text.trim() : null);
       if (mounted) setState(() { _models = models; _status = '${models.length} मॉडल मिले।'; });
     } on UniversalAiException catch (error) {
       final message = switch (error.statusCode) {
@@ -157,19 +158,20 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     if (_busy) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final provider = _registry[_providerId ?? ''];
-    if (provider == null || provider.baseUrl.contains('{account_id}')) {
+    if (provider == null) {
       setState(() => _status = 'सेवा चुनें।');
       return;
     }
     final apiKey = _key.text.trim();
     final modelId = _model.text.trim();
+    final accountId = provider.baseUrl.contains('{account_id}') ? _accountId.text.trim() : null;
     setState(() { _busy = true; _status = ''; });
     try {
       final entries = await _catalog.read();
       String? existingSlot;
-      for (final slot in entries.where((entry) => entry.providerId == provider.id)
+      for (final slot in entries.where((entry) => entry.providerId == provider.id && entry.accountId == accountId)
           .map((entry) => entry.credentialSlotId).toSet()) {
-        if (await _vault.read(slotId: slot, provider: provider) == apiKey) {
+        if (await _vault.read(slotId: slot, provider: provider, accountId: accountId) == apiKey) {
           existingSlot = slot;
           break;
         }
@@ -182,11 +184,11 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       final ordered = entries.toList()..sort((left, right) => left.priority.compareTo(right.priority));
       final next = [for (var i = 0; i < ordered.length; i++) _copy(ordered[i], priority: i),
         UniversalAiCatalogEntry(providerId: provider.id, modelId: modelId,
-          credentialSlotId: slot, freeConfirmed: _free, priority: ordered.length)];
+          credentialSlotId: slot, freeConfirmed: _free, priority: ordered.length, accountId: accountId)];
       // Validate all metadata before creating a credential slot.
       UniversalAiCatalog.exportEntries(next);
       if (existingSlot == null) {
-        await _vault.save(slotId: slot, provider: provider, apiKey: apiKey);
+        await _vault.save(slotId: slot, provider: provider, apiKey: apiKey, accountId: accountId);
       }
       await _catalog.save(next);
       if (!mounted) return;
@@ -202,13 +204,13 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
 
   @override
   void dispose() {
-    _key.dispose(); _model.dispose(); _customId.dispose(); _customName.dispose();
+    _key.dispose(); _model.dispose(); _accountId.dispose(); _customId.dispose(); _customName.dispose();
     _customUrl.dispose(); _customModels.dispose(); _customHeader.dispose(); super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final providers = _registry.all.where((item) => !item.baseUrl.contains('{account_id}')).toList();
+    final providers = _registry.all;
     return Scaffold(
       appBar: AppBar(title: const Text('Universal AI मॉडल')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -221,6 +223,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           items: [for (final item in providers)
             DropdownMenuItem(value: item.id, child: Text(item.name))],
           onChanged: _busy ? null : (value) => setState(() { _providerId = value; _models = const []; })),
+        if (_registry[_providerId ?? '']?.baseUrl.contains('{account_id}') == true)
+          TextField(key: const ValueKey('universal-ai-account'), controller: _accountId, enabled: !_busy,
+            autocorrect: false, enableSuggestions: false,
+            decoration: const InputDecoration(labelText: 'Cloudflare Account ID')),
         OutlinedButton(onPressed: _busy ? null : _discover, child: const Text('उपलब्ध मॉडल देखें')),
         if (_models.isNotEmpty)
           SizedBox(height: 180, child: ListView.builder(itemCount: _models.length,

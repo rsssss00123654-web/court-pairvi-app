@@ -7,6 +7,8 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
+Cloudflare follow-up adds optional account ID to the secure-storage model configuration (not the database), presents the account-scoped endpoint for approval, and binds credential lookup to that account. Older catalog entries without an account ID remain readable. Multiple accounts/keys for one provider cannot be combined in a single task under the current quota-safety rule. Synthetic regression tests await CI; live Cloudflare verification remains open.
+
 CI correction: run [52945046125](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52945046125) failed Flutter analyze because the new model menu used `items` instead of `itemBuilder` on `PopupMenuButton`. The source is corrected; rerun CI on the next commit. This failure occurred before Flutter tests or APK build in that run.
 
 Custom authentication follow-up supports a user-specified credential header and a restricted key-only/Bearer/Token prefix. Custom config export contains the header name and prefix but no key; dangerous transport headers and arbitrary secret-like prefixes are rejected. Existing six-field provider configurations remain importable. Synthetic regression coverage awaits CI.

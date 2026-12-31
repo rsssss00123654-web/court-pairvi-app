@@ -868,9 +868,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final models = <UniversalAiCatalogEntry>[];
     for (final entry in await UniversalAiCatalog(store: widget.universalStore).read()) {
       final provider = registry[entry.providerId];
-      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
-          provider == null || provider.baseUrl.contains('{account_id}')) continue;
-      try { provider.endpoint(entry.modelId); models.add(entry); } on FormatException { continue; }
+      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) || provider == null) continue;
+      try { provider.endpoint(entry.modelId, accountId: entry.accountId); models.add(entry); }
+        on FormatException { continue; }
     }
     models.sort((left, right) => left.priority.compareTo(right.priority));
     if (!mounted) return null;
@@ -902,7 +902,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 CheckboxListTile(value: chosen.contains(i), onChanged: (value) => update(() {
                   if (value == true) { chosen.add(i); } else { chosen.remove(i); }
                 }), title: Text('${registry[models[i].providerId]!.name} · ${models[i].modelId}'),
-                  subtitle: Text('${registry[models[i].providerId]!.endpoint(models[i].modelId)}'
+                  subtitle: Text('${registry[models[i].providerId]!.endpoint(models[i].modelId, accountId: models[i].accountId)}'
                     '${const {'openrouter', 'huggingface'}.contains(models[i].providerId) ? "\nयह सेवा मॉडल के संबद्ध provider को भी पाठ भेज सकती है।" : ""}')))),
             if (status.isNotEmpty) Text(status),
           ],
@@ -911,9 +911,22 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
           FilledButton(onPressed: () {
             final entries = [for (var i = 0; i < models.length; i++) if (chosen.contains(i)) models[i]];
+            final slots = <String, String>{};
+            final accounts = <String, String?>{};
+            var conflictingCredentials = false;
+            for (final entry in entries) {
+              if (slots.containsKey(entry.providerId) &&
+                  (slots[entry.providerId] != entry.credentialSlotId || accounts[entry.providerId] != entry.accountId)) {
+                conflictingCredentials = true;
+              }
+              slots[entry.providerId] = entry.credentialSlotId;
+              accounts[entry.providerId] = entry.accountId;
+            }
             if (entries.isEmpty || (mode == UniversalAiExecutionMode.single && entries.length != 1) ||
-                entries.any((entry) => !entry.freeConfirmed)) {
-              update(() => status = 'Single में एक मॉडल चुनें। शुल्क वाले या अज्ञात शुल्क के मॉडल के लिए बजट सुविधा अभी उपलब्ध नहीं है।');
+                entries.any((entry) => !entry.freeConfirmed) || conflictingCredentials) {
+              update(() => status = conflictingCredentials
+                ? 'एक सेवा के लिए एक ही account और key चुनें।'
+                : 'Single में एक मॉडल चुनें। शुल्क वाले या अज्ञात शुल्क के मॉडल के लिए बजट सुविधा अभी उपलब्ध नहीं है।');
               return;
             }
             Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, false));
@@ -1003,7 +1016,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         for (final entry in selection.entries) {
           final target = UniversalAiTarget(providerId: entry.providerId,
             modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
-          approved[target.key] = selection.registry[entry.providerId]!.endpoint(entry.modelId).toString();
+          approved[target.key] = selection.registry[entry.providerId]!
+              .endpoint(entry.modelId, accountId: entry.accountId).toString();
         }
         final gatewayCancellation = UniversalAiRunCancellation();
         final unlisten = token.onCancel(gatewayCancellation.cancel);
@@ -1018,6 +1032,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             form: widget.form, eventKind: widget.eventKind,
             transport: widget.universalTransport ?? const UniversalAiIoTransport(),
             store: widget.settingsStore, allowUnknownCost: selection.allowUnknownCost,
+            accountIds: {for (final entry in selection.entries)
+              if (entry.accountId != null) entry.providerId: entry.accountId!},
             cancellation: gatewayCancellation,
             onProgress: (completed, total, _) {
               if (current()) setState(() => turn.providerLabel = 'Universal AI · $completed/$total');
