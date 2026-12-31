@@ -22,6 +22,12 @@
 - Run `52889900275` passed both resolution modes, then hit the lock-drift guard. The retained artifact matched the committed lock bytes, so the guard now uses Git's direct tracked-file diff instead of shell hash comparison.
 - Final local lightweight run after this change: **31/31 PASS**. Next: commit/push the workflow and test update, then continue through actual analyzer, Flutter tests and APK build.
 
+### Flutter test result and correction
+
+- Run `52890170054` passed dependency lock validation and `flutter analyze`; `flutter test` reported 1,115 passed and one failure in `pairvi_ai_chat_screen_test.dart`'s combined-provider disagreement fixture.
+- The test supplied only case number and court for the two records expected to fuse. CP-016 deliberately requires a complete shared case identity, so the implementation correctly kept the records separate and rendered no source-alternatives card. Updated the synthetic matching records with the full case number/court/crime number/year/police-station composite. Unrelated Groq case remains conflicting and separate.
+- After this correction, local lightweight checks remain **31/31 PASS**. Next CI run must confirm the Flutter suite and proceed to APK build.
+
 - Branch: `feat/comprehensive-audit-fixes-v1`; baseline `55d50e6`; latest source/test commit **`467ddcf`**.
 - All six authorized batches committed locally: `ef186ba`, `3dcbca5`, `0692f58`, `713192a`, `79f52d9`, `467ddcf`. No push or main merge.
 - Current CP-001..CP-021 status: **14 FIXED / 7 LIVE VERIFICATION REQUIRED / 0 PARTIAL / 0 OPEN**. FIXED denotes addressed source requirements; it is not a claim that every native/device/live behavior passed.

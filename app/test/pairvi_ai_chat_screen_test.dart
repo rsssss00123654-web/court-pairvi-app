@@ -122,6 +122,11 @@ class _DisagreeingTransport implements PairviAiTransport {
       'fields': [
         field('case_no', caseNo),
         field('court', 'CJM 18'),
+        // CP-016 intentionally prevents fusion on a shared case number alone.
+        // Give the matching provider records the full composite identity.
+        field('crime_no', '112/2024'),
+        field('year', '2024'),
+        field('thana', 'Central'),
         field('sections', section),
       ],
       'people': [
