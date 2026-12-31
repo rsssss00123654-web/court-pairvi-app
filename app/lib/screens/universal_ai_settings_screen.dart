@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -56,6 +57,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   String? _editingCustomId;
   List<UniversalAiModelDefinition> _models = const [];
   List<UniversalAiUsageEntry> _usage = const [];
+  Map<String, String> _healthStatuses = const {};
   int _dailyRequestLimit = 50;
 
   UniversalAiCatalog get _catalog => UniversalAiCatalog(store: widget.store);
@@ -78,9 +80,27 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         ..sort((left, right) => left.priority.compareTo(right.priority));
       List<UniversalAiUsageEntry> usage = const [];
       try { usage = await UniversalAiUsage(store: widget.store).read(); } catch (_) { /* keep existing statistics untouched */ }
+      final health = UniversalAiHealth(store: widget.store);
+      await health.restore();
+      final healthStatuses = <String, String>{};
+      for (final entry in entries) {
+        final provider = registry[entry.providerId];
+        if (provider == null) continue;
+        String endpoint;
+        try { endpoint = provider.rootUri(accountId: entry.accountId).toString(); }
+        catch (_) { continue; }
+        final targetKey = UniversalAiTarget(providerId: entry.providerId,
+          modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key;
+        if (!health.credentialAvailable(jsonEncode([endpoint, entry.credentialSlotId]))) {
+          healthStatuses[targetKey] = 'Key को provider ने अस्वीकार किया';
+        } else if (!health.available(endpoint)) {
+          healthStatuses[targetKey] = 'Provider cooldown सक्रिय';
+        }
+      }
       final dailyLimit = await PairviAiSettings.readDailyLimit(store: _settingsStore);
       if (mounted) setState(() { _entries = entries; _registry = registry;
-        _customProviders = customProviders; _usage = usage; _dailyRequestLimit = dailyLimit; });
+        _customProviders = customProviders; _usage = usage; _dailyRequestLimit = dailyLimit;
+        _healthStatuses = healthStatuses; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सुरक्षित मॉडल सूची पढ़ी नहीं जा सकी।');
     } finally {
@@ -329,7 +349,28 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         maxResponseBytes: 64000,
         beforeAttempt: () => PairviAiSettings.reserveRequest(store: _settingsStore),
       );
-      if (mounted) setState(() => _status = 'API connection सफल है।');
+      // A successful user-initiated test revalidates only the exact saved
+      // provider/model/key slot that supplied the same typed key.
+      final endpoint = provider.rootUri(accountId: accountId).toString();
+      final health = UniversalAiHealth(store: widget.store);
+      await health.restore();
+      final revalidatedTargets = <String>{};
+      for (final entry in await _catalog.read()) {
+        if (entry.providerId != provider.id || entry.modelId != modelId ||
+            entry.accountId != accountId) continue;
+        final savedKey = await _vault.read(slotId: entry.credentialSlotId,
+          provider: provider, accountId: accountId);
+        if (savedKey == apiKey) {
+          health.resetCredential(jsonEncode([endpoint, entry.credentialSlotId]));
+          revalidatedTargets.add(UniversalAiTarget(providerId: entry.providerId,
+            modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key);
+        }
+      }
+      await health.persist();
+      if (mounted) setState(() {
+        _healthStatuses = Map.of(_healthStatuses)..removeWhere((key, _) => revalidatedTargets.contains(key));
+        _status = 'API connection सफल है।';
+      });
     } on UniversalAiException catch (error) {
       if (mounted) setState(() => _status = switch (error.statusCode) {
         401 => 'API Key स्वीकार नहीं हुई।',
@@ -554,12 +595,15 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           SizedBox(height: 240, child: ListView.builder(itemCount: _entries.length,
             itemBuilder: (_, index) {
               final entry = _entries[index];
+              final healthStatus = _healthStatuses[UniversalAiTarget(providerId: entry.providerId,
+                modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key];
               final stats = _usage.where((item) => item.providerId == entry.providerId &&
                 item.modelId == entry.modelId && item.credentialSlotId == entry.credentialSlotId).firstOrNull;
               return ListTile(title: Text(entry.modelId),
                 subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'
                   '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · प्रमाण-जाँच पास ${stats.validatedResponsePercent}% · औसत ${stats.averageLatencyMs.round()} ms"}'
-                  '${stats == null || stats.tokenizedRequests == 0 ? "" : " · Tokens ${stats.inputTokens + stats.outputTokens}"}'),
+                  '${stats == null || stats.tokenizedRequests == 0 ? "" : " · Tokens ${stats.inputTokens + stats.outputTokens}"}'
+                  '${healthStatus == null ? "" : "\n$healthStatus"}'),
                 trailing: PopupMenuButton<String>(key: ValueKey('universal-model-menu-$index'), enabled: !_busy,
                   onSelected: (action) => _changeModel(entry, action), itemBuilder: (_) => [
                     PopupMenuItem(value: 'toggle', child: Text(entry.enabled ? 'बंद करें' : 'चालू करें')),

@@ -123,6 +123,37 @@ void main() {
     expect(await UniversalAiCatalog(store: store).read(), isEmpty);
   });
 
+  testWidgets('successful API test clears rejection only for the exact saved key slot', (tester) async {
+    final store = _Store();
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-test',
+      credentialSlotId: 'slot-recheck');
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    const key = 'synthetic-openai-key';
+    await UniversalAiCredentialVault(store: store).save(slotId: entry.credentialSlotId,
+      provider: provider, apiKey: key);
+    await UniversalAiCatalog(store: store).save([entry]);
+    final credentialId = jsonEncode([provider.rootUri().toString(), entry.credentialSlotId]);
+    final before = UniversalAiHealth(store: store);
+    await before.restore();
+    before.invalidateCredential(credentialId);
+    await before.persist();
+    final transport = _Transport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store, transport: transport)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-key')), key);
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), entry.modelId);
+    final testButton = find.byKey(const ValueKey('universal-ai-test-connection'));
+    await tester.ensureVisible(testButton);
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+    final after = UniversalAiHealth(store: store);
+    await after.restore();
+    expect(after.credentialAvailable(credentialId), isTrue);
+    expect(transport.calls, 1);
+  });
+
   testWidgets('selected universal model runs only after destination consent', (tester) async {
     final store = _Store();
     final provider = UniversalAiProviderRegistry()['openai']!;
@@ -279,6 +310,23 @@ void main() {
     await tester.tap(find.text('100').last);
     await tester.pumpAndSettle();
     expect(await PairviAiSettings.readDailyLimit(store: store), 100);
+  });
+
+  testWidgets('settings shows persisted provider key rejection health', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+      credentialSlotId: 'slot-health');
+    await UniversalAiCatalog(store: store).save([entry]);
+    final health = UniversalAiHealth(store: store);
+    await health.restore();
+    health.invalidateCredential(jsonEncode([provider.rootUri().toString(), entry.credentialSlotId]));
+    await health.persist();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    expect(find.text('Key को provider ने अस्वीकार किया'), findsOneWidget);
   });
 
   testWidgets('custom provider is persisted without sending an existing key', (tester) async {
