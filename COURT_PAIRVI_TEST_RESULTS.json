@@ -12,7 +12,7 @@
       "script": ".github/scripts/test_android_permissions.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.144,
+      "seconds": 0.158,
       "stdout": "S06 permission and SDK audit regression tests passed.\n",
       "stderr": ""
     },
@@ -20,7 +20,7 @@
       "script": ".github/scripts/test_app_update_contract.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.162,
+      "seconds": 0.178,
       "stdout": "In-app update manifest, SHA-256, installer and release workflow contracts passed.\n",
       "stderr": ""
     },
@@ -28,7 +28,7 @@
       "script": ".github/scripts/test_backup_restore_picker.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.097,
+      "seconds": 0.087,
       "stdout": "Bounded Android restore picker contract checks passed.\n",
       "stderr": ""
     },
@@ -36,15 +36,15 @@
       "script": ".github/scripts/test_build_inputs.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.373,
+      "seconds": 0.286,
       "stdout": "",
-      "stderr": ".....\n----------------------------------------------------------------------\nRan 5 tests in 0.011s\n\nOK\n"
+      "stderr": ".....\n----------------------------------------------------------------------\nRan 5 tests in 0.008s\n\nOK\n"
     },
     {
       "script": ".github/scripts/test_case_archive_recycle_bin.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.119,
+      "seconds": 0.104,
       "stdout": "C05 archive/recycle-bin regression checks passed.\nWitness archive restore/purge regression checks passed.\nWitness v16-to-v17 additive migration regression checks passed.\n",
       "stderr": ""
     },
@@ -52,7 +52,7 @@
       "script": ".github/scripts/test_case_checklist.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.104,
+      "seconds": 0.093,
       "stdout": "C03 case checklist migration, constraints, backup, audit and UI regression checks passed.\n",
       "stderr": ""
     },
@@ -60,7 +60,7 @@
       "script": ".github/scripts/test_case_drafts.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.107,
+      "seconds": 0.106,
       "stdout": "C03 draft migration, persistence, activation, deletion, backup and active-count isolation checks passed.\n",
       "stderr": ""
     },
@@ -76,7 +76,7 @@
       "script": ".github/scripts/test_case_priority_age.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.096,
+      "seconds": 0.103,
       "stdout": "C02 priority and pending-age regression checks passed.\n",
       "stderr": ""
     },
@@ -84,7 +84,7 @@
       "script": ".github/scripts/test_case_related_cases.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.093,
+      "seconds": 0.101,
       "stdout": "C07 related-case regression checks passed.\n",
       "stderr": ""
     },
@@ -92,7 +92,7 @@
       "script": ".github/scripts/test_case_timeline_audit.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.095,
+      "seconds": 0.097,
       "stdout": "C01 case timeline regression checks passed.\n",
       "stderr": ""
     },
@@ -100,7 +100,7 @@
       "script": ".github/scripts/test_case_transfer_reopen.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.101,
+      "seconds": 0.107,
       "stdout": "C04 transfer/reopen validation, audit history, bypass guards and state-preservation checks passed.\n",
       "stderr": ""
     },
@@ -108,23 +108,23 @@
       "script": ".github/scripts/test_comprehensive_audit_fixes.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.18,
+      "seconds": 0.193,
       "stdout": "",
-      "stderr": ".........\n----------------------------------------------------------------------\nRan 9 tests in 0.010s\n\nOK\n"
+      "stderr": ".........\n----------------------------------------------------------------------\nRan 9 tests in 0.008s\n\nOK\n"
     },
     {
       "script": ".github/scripts/test_dak_intake_migration.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.363,
+      "seconds": 0.336,
       "stdout": "",
-      "stderr": ".....\n----------------------------------------------------------------------\nRan 5 tests in 0.153s\n\nOK\n"
+      "stderr": ".....\n----------------------------------------------------------------------\nRan 5 tests in 0.130s\n\nOK\n"
     },
     {
       "script": ".github/scripts/test_dak_migration.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.184,
+      "seconds": 0.167,
       "stdout": "DAK migration, ownership, FK-on/off lifecycle and audited restore ID rollback checks passed.\nDAK dashboard and active due-date filters agree.\n",
       "stderr": ""
     },
@@ -132,7 +132,7 @@
       "script": ".github/scripts/test_dashboard_query.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.101,
+      "seconds": 0.136,
       "stdout": "Dashboard/register SQL regression tests passed: {'dashboard': {'total_count': 16, 'overdue_count': 2, 'unknown_status_count': 3, 'unknown_date_count': 3, 'today_count': 2, 'next7_count': 3}, 'overdue_ids': [5, 16], 'week_ids': [2, 15, 3]}\n",
       "stderr": ""
     },
@@ -140,7 +140,7 @@
       "script": ".github/scripts/test_dashboard_quick_actions.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.092,
+      "seconds": 0.112,
       "stdout": "D05 dashboard quick-action wiring regression tests passed.\n",
       "stderr": ""
     },
@@ -148,7 +148,7 @@
       "script": ".github/scripts/test_dashboard_recent_activity.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.078,
+      "seconds": 0.092,
       "stdout": "Dashboard recent-activity removal checks passed; audit history remains available.\n",
       "stderr": ""
     },
@@ -156,7 +156,7 @@
       "script": ".github/scripts/test_gd_migration.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.129,
+      "seconds": 0.143,
       "stdout": "GD migration, exact snapshots, duplicate finalization, void, rollback and restore ID checks passed.\nDAK/GD reconciliation date, duplicate, void and live-link checks passed.\n",
       "stderr": ""
     },
@@ -164,7 +164,7 @@
       "script": ".github/scripts/test_health_check_channel.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.35,
+      "seconds": 0.449,
       "stdout": "Configured Tink Streaming AEAD host bridge.\nConfigured Android verified APK installer bridge.\nConfigured Tink Streaming AEAD host bridge.\nConfigured Android verified APK installer bridge.\nGenerated Android health, vault, foreground voice and repeatable setup checks passed.\n",
       "stderr": ""
     },
@@ -172,7 +172,7 @@
       "script": ".github/scripts/test_local_ocr_channel.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.296,
+      "seconds": 0.3,
       "stdout": "Configured Tink Streaming AEAD host bridge.\nConfigured Android verified APK installer bridge.\nConfigured Tink Streaming AEAD host bridge.\nConfigured Android verified APK installer bridge.\nLocal OCR bridge generation and dependency contract passed.\n",
       "stderr": ""
     },
@@ -180,7 +180,7 @@
       "script": ".github/scripts/test_pairvi_tasks.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.096,
+      "seconds": 0.1,
       "stdout": "D04 task schema/order/backup/reminder regression tests passed: [1, 4, 2, 3]\n",
       "stderr": ""
     },
@@ -188,7 +188,7 @@
       "script": ".github/scripts/test_pdf_hindi_shaping.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.089,
+      "seconds": 0.096,
       "stdout": "Hindi PDF shaping integration checks passed.\n",
       "stderr": ""
     },
@@ -196,7 +196,7 @@
       "script": ".github/scripts/test_portable_backup_contract.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.086,
+      "seconds": 0.09,
       "stdout": "PASS: paged DB snapshot\nPASS: attachment base64 streaming\nPASS: empty attachments rejected during export\nPASS: empty attachment bytes rejected during restore\nPASS: manifest rejects empty or malformed attachments\nPASS: manifest enforces cumulative attachment limit during preview\nPASS: all backup paths share the 40 MiB attachment limit\nPASS: export ciphertext sink closes after I/O failure\nPASS: import ciphertext sink closes after I/O failure\nPASS: streaming SHA-256\nPASS: Tink streaming backup bridge\nPASS: passphrase key wrapping\nPASS: per-backup unique ID and salt\nPASS: authenticated preflight before local publish\nPASS: default three local copies\nPASS: configurable retention\nPASS: temporary plaintext cleanup\nPASS: startup stale-backup cleanup\nPASS: old v1 backup restore compatibility\nPASS: legacy preview validates attachment bytes before showing verified\nPASS: legacy preview rejects empty, malformed and oversized attachment data\nPASS: streamed restore uses shared validator\nPASS: manifest counts and hashes\nPASS: restore transaction row count verification\nPASS: restore relationship verification\nPASS: restore audit verification\nPASS: read-only empty-register restore preflight\nPASS: restore preview before explicit confirmation\nPASS: backup screen uses portable v2 service\nPASS: retained verified backups can be shared off-device\nPASS: CI runs flutter tests and release build\nPortable backup/recovery contract checks passed (31).\n",
       "stderr": ""
     },
@@ -212,15 +212,15 @@
       "script": ".github/scripts/test_release_signing_guard.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 1.127,
+      "seconds": 1.04,
       "stdout": "",
-      "stderr": "......\n----------------------------------------------------------------------\nRan 6 tests in 0.917s\n\nOK\n"
+      "stderr": "......\n----------------------------------------------------------------------\nRan 6 tests in 0.837s\n\nOK\n"
     },
     {
       "script": ".github/scripts/test_s08_crash_recovery.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.091,
+      "seconds": 0.08,
       "stdout": "S08 crash-recovery static contract checks passed.\n",
       "stderr": ""
     },
@@ -228,7 +228,7 @@
       "script": ".github/scripts/test_s09_diagnostics.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.095,
+      "seconds": 0.084,
       "stdout": "S09 privacy-safe diagnostics static contract checks passed.\n",
       "stderr": ""
     },
@@ -236,7 +236,7 @@
       "script": ".github/scripts/test_witness_entry_quick_actions.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 0.086,
+      "seconds": 0.083,
       "stdout": "Direct witness detail entry checks passed.\nWitness save validation guidance checks passed.\n",
       "stderr": ""
     },
@@ -244,7 +244,7 @@
       "script": ".github/scripts/check_source_hygiene.py",
       "status": "PASS",
       "exit_code": 0,
-      "seconds": 3.809,
+      "seconds": 3.67,
       "stdout": "Examined 197 Dart sources; 21 repeated 12-line windows (advisory).\nRepeated: screens/case_form_screen.dart:1908, screens/case_form_screen.dart:1952\nRepeated: services/document_vault_storage.dart:15, utils/backup_stream_crypto.dart:9\nRepeated: services/document_vault_storage.dart:50, utils/backup_stream_crypto.dart:37\nRepeated: services/document_vault_storage.dart:52, utils/backup_stream_crypto.dart:39\nRepeated: services/document_vault_storage.dart:53, utils/backup_stream_crypto.dart:40\nRepeated: services/document_vault_storage.dart:54, utils/backup_stream_crypto.dart:41\nRepeated: services/document_vault_storage.dart:55, utils/backup_stream_crypto.dart:42\nRepeated: services/document_vault_storage.dart:56, utils/backup_stream_crypto.dart:43\nRepeated: services/document_vault_storage.dart:57, utils/backup_stream_crypto.dart:44\nRepeated: services/document_vault_storage.dart:58, utils/backup_stream_crypto.dart:45\nRepeated: services/document_vault_storage.dart:59, utils/backup_stream_crypto.dart:46\nRepeated: services/document_vault_storage.dart:60, utils/backup_stream_crypto.dart:47\nRepeated: services/document_vault_storage.dart:61, utils/backup_stream_crypto.dart:48\nRepeated: services/document_vault_storage.dart:62, utils/backup_stream_crypto.dart:49\nRepeated: utils/backup_manifest.dart:63, utils/full_backup.dart:54\n",
       "stderr": ""
     }
