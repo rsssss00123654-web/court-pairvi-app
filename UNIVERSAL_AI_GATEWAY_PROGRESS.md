@@ -17,6 +17,8 @@ Custom provider validation now rejects self-declared verified profiles, unsafe a
 
 Dynamic scheduler targets now include an optional credential-slot identity so two independently configured keys can refer to the same provider/model without accidental duplicate rejection. Duplicate provider/model/slot selections are rejected. This does not add key rotation on rate limits and does not authorize bypassing provider policies; actual app selection and scheduler wiring remain open.
 
+Resume-session commits pushed to PR #99: `2fb2873` (atomic credential binding), `723a8b3` (reject incomplete responses), `9aba76c` (validate custom configuration), `c3bae73` (credential-slot target identity). The CI run for `cbdffd8` passed; `52911544928` was still running. New-head Flutter analyze/test/APK results are not yet available. Next session must check the newest PR-head runs and fix any failures before claiming them green.
+
 Batch 1's protocol core and Batch 2's provider profiles/model discovery are committed and pushed. Batch 3's generic bounded multi-target scheduler is committed and pushed. A secure credential vault is now in Batch 7 work: independent encrypted key slots are pinned to exact provider/base URL, but provider configurations, UI, and legacy settings migration are not done. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
 
 Changed in this checkpoint:
