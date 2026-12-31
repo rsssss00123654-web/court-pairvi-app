@@ -38,7 +38,7 @@ class BuildInputsTest(unittest.TestCase):
         self.assertIn('flutter pub get\n', workflow)
         self.assertIn('flutter pub get --enforce-lockfile', workflow)
         self.assertIn('test -s pubspec.lock', workflow)
-        self.assertIn('committed" != "$resolved"', workflow)
+        self.assertIn('git diff --quiet HEAD -- pubspec.lock', workflow)
         self.assertIn('flutter analyze --no-fatal-infos', workflow)
         self.assertIn('flutter test', workflow)
         self.assertIn('flutter build apk --release --split-per-abi', workflow)

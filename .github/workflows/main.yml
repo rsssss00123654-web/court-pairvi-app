@@ -494,7 +494,6 @@ jobs:
           tracked_lock=false
           if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
             tracked_lock=true
-            committed="$(sha256sum pubspec.lock | cut -d' ' -f1)"
           fi
           # Resolve using the pinned SDK first. This also makes the first-run
           # lock generation explicit; the following enforced pass proves the
@@ -505,7 +504,7 @@ jobs:
           flutter pub get --enforce-lockfile
           verified="$(sha256sum pubspec.lock | cut -d' ' -f1)"
           test "$resolved" = "$verified" || { echo "Lock changed during enforced verification"; exit 1; }
-          if [ "$tracked_lock" = true ] && [ "$committed" != "$resolved" ]; then
+          if [ "$tracked_lock" = true ] && ! git diff --quiet HEAD -- pubspec.lock; then
             echo "Pinned Flutter resolved a lock different from the committed app/pubspec.lock; review and commit the retained lock artifact."
             exit 1
           fi

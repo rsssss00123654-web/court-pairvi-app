@@ -19,7 +19,8 @@
 
 - Run `52889009566` found the committed lock could not be consumed by a clean `flutter pub get --enforce-lockfile` (`Unable to satisfy pubspec.yaml using pubspec.lock`). The failing run did not reach analyze/tests/build.
 - Updated CI to always resolve with pinned Flutter first, enforce the resulting lock, check the enforced pass leaves it byte-identical, and fail with the retained artifact if a tracked lock differs from the resolved graph. This makes stale-lock refresh visible and reviewable instead of silently accepting drift.
-- The final local lightweight run after this change is **31/31 PASS**. Next: commit/push the workflow and test update, then continue through actual analyzer, Flutter tests and APK build.
+- Run `52889900275` passed both resolution modes, then hit the lock-drift guard. The retained artifact matched the committed lock bytes, so the guard now uses Git's direct tracked-file diff instead of shell hash comparison.
+- Final local lightweight run after this change: **31/31 PASS**. Next: commit/push the workflow and test update, then continue through actual analyzer, Flutter tests and APK build.
 
 - Branch: `feat/comprehensive-audit-fixes-v1`; baseline `55d50e6`; latest source/test commit **`467ddcf`**.
 - All six authorized batches committed locally: `ef186ba`, `3dcbca5`, `0692f58`, `713192a`, `79f52d9`, `467ddcf`. No push or main merge.
