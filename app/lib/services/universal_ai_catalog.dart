@@ -152,17 +152,15 @@ class UniversalAiCustomProviders {
         throw const FormatException('REST mapping requires the custom Chat protocol');
       }
       if (item.customRequestTemplate != null) {
-        final parsed = jsonDecode(item.customRequestTemplate!);
-        if (parsed is! Map || utf8.encode(item.customRequestTemplate!).length > 24000) {
-          throw const FormatException('Invalid custom request mapping');
-        }
+        UniversalAiProtocolAdapter.validateCustomRequestTemplate(item.customRequestTemplate!);
       }
       if (item.customResponseTextPath != null &&
           (item.customResponseTextPath!.length > 500 ||
            !item.customResponseTextPath!.startsWith('/'))) {
         throw const FormatException('Invalid custom response mapping');
       }
-      for (final path in [item.modelListItemsPath, item.modelIdPath, item.modelNamePath]) {
+      for (final path in [item.modelListItemsPath, item.modelIdPath, item.modelNamePath,
+          item.modelCapabilitiesPath]) {
         if (path != null && (path.length > 500 || !path.startsWith('/'))) {
           throw const FormatException('Invalid model-list response mapping');
         }
@@ -181,6 +179,7 @@ class UniversalAiCustomProviders {
         if (item.modelListItemsPath != null) 'modelListItemsPath': item.modelListItemsPath!,
         if (item.modelIdPath != null) 'modelIdPath': item.modelIdPath!,
         if (item.modelNamePath != null) 'modelNamePath': item.modelNamePath!,
+        if (item.modelCapabilitiesPath != null) 'modelCapabilitiesPath': item.modelCapabilitiesPath!,
         'capabilities': item.capabilities.map((capability) => capability.name).toList()..sort(),
         if (item.allowLoopbackHttp) 'allowLoopbackHttp': true,
         if (item.auth == UniversalAiAuth.customHeader) ...{
@@ -204,8 +203,8 @@ class UniversalAiCustomProviders {
     }
     final definitions = <UniversalAiProviderDefinition>[];
     for (final value in raw['providers'] as List) {
-      if (value is! Map || value.length < 6 || value.length > 16 || value.keys.any((key) => !const {
-        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customRequestPath', 'customRequestTemplate', 'customResponseTextPath', 'modelListItemsPath', 'modelIdPath', 'modelNamePath', 'customAuthHeader', 'customAuthPrefix', 'allowLoopbackHttp', 'capabilities',
+      if (value is! Map || value.length < 6 || value.length > 17 || value.keys.any((key) => !const {
+        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customRequestPath', 'customRequestTemplate', 'customResponseTextPath', 'modelListItemsPath', 'modelIdPath', 'modelNamePath', 'modelCapabilitiesPath', 'customAuthHeader', 'customAuthPrefix', 'allowLoopbackHttp', 'capabilities',
       }.contains(key)) || value['id'] is! String || value['name'] is! String ||
           value['baseUrl'] is! String || value['protocol'] is! String || value['auth'] is! String ||
           !const {'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath'}.every(value.containsKey) ||
@@ -216,6 +215,7 @@ class UniversalAiCustomProviders {
           (value['modelListItemsPath'] != null && value['modelListItemsPath'] is! String) ||
           (value['modelIdPath'] != null && value['modelIdPath'] is! String) ||
           (value['modelNamePath'] != null && value['modelNamePath'] is! String) ||
+          (value['modelCapabilitiesPath'] != null && value['modelCapabilitiesPath'] is! String) ||
           (value.containsKey('allowLoopbackHttp') && value['allowLoopbackHttp'] is! bool) ||
           (value.containsKey('capabilities') && (value['capabilities'] is! List ||
             (value['capabilities'] as List).any((capability) => capability is! String))) ||
@@ -254,6 +254,7 @@ class UniversalAiCustomProviders {
         modelListItemsPath: value['modelListItemsPath'] as String?,
         modelIdPath: value['modelIdPath'] as String?,
         modelNamePath: value['modelNamePath'] as String?,
+        modelCapabilitiesPath: value['modelCapabilitiesPath'] as String?,
         customAuthHeader: value['customAuthHeader'] as String?,
         customAuthPrefix: value['customAuthPrefix'] as String? ?? '', capabilities: Set.unmodifiable(capabilities),
         allowLoopbackHttp: value['allowLoopbackHttp'] as bool? ?? false));

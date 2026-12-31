@@ -166,19 +166,19 @@ void main() {
       mode: UniversalAiExecutionMode.fallback, instruction: 'case 123/2026',
       caseOnly: true, transport: transport, store: _Store());
     expect(result.failureCount, 2);
-    expect(transport.calls, 1);
+    expect(transport.calls, 3);
     final cooled = await batch.run(entries: entries,
       registry: registry, vault: vault, approvedDestinations: approved,
       mode: UniversalAiExecutionMode.single, instruction: 'case 123/2026',
       caseOnly: true, transport: transport, store: _Store());
     expect(cooled.failureCount, 1);
-    expect(transport.calls, 1);
+    expect(transport.calls, 3);
     await expectLater(batch.run(entries: entries,
       registry: registry, vault: vault, approvedDestinations: const {},
       mode: UniversalAiExecutionMode.single, instruction: 'case 123/2026',
       caseOnly: true, transport: transport, store: _Store()),
       throwsArgumentError);
-    expect(transport.calls, 1);
+    expect(transport.calls, 3);
   });
 
   test('parallel batch runs multiple models with individually validated text', () async {
@@ -318,7 +318,7 @@ void main() {
       mode: UniversalAiExecutionMode.fallback, instruction: 'case 123/2026',
       caseOnly: true, transport: transport, store: _Store());
     expect(result.selected!.cases.single.value('case_no'), '123/2026');
-    expect(transport.hosts, ['api.openai.com', 'api.groq.com']);
+    expect(transport.hosts, ['api.openai.com', 'api.openai.com', 'api.openai.com', 'api.groq.com']);
   });
 
   test('unavailable cloud returns a separate offline local parsing result', () async {

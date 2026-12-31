@@ -77,7 +77,7 @@ class UniversalAiPairviBatch {
   final UniversalAiGateway gateway;
   final UniversalAiExecution execution;
   final UniversalAiHealth? health;
-  static final _sharedHealth = UniversalAiHealth();
+  static final Expando<UniversalAiHealth> _healthByStore = Expando<UniversalAiHealth>();
   static final Map<String, Future<UniversalAiExecutionOutcome<PairviAiPlan>>> _inFlight = {};
 
   Future<UniversalAiExecutionOutcome<PairviAiPlan>> run({
@@ -144,6 +144,7 @@ class UniversalAiPairviBatch {
     int concurrencyLimit = 3,
     void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
   }) async {
+    final healthTracker = health ?? (_healthByStore[vault.store] ??= UniversalAiHealth(store: vault.store));
     final targets = <UniversalAiTarget>[];
     final destinations = <String, UniversalAiProviderDefinition>{};
     final accounts = <String, String?>{};
@@ -186,7 +187,6 @@ class UniversalAiPairviBatch {
         final provider = destinations[target.key]!;
         final accountId = accounts[target.key];
         final providerEndpoint = provider.rootUri(accountId: accountId).toString();
-        final healthTracker = health ?? _sharedHealth;
         await healthTracker.restore();
         final credentialId = jsonEncode([providerEndpoint, target.credentialSlotId]);
         if (!healthTracker.credentialAvailable(credentialId)) {

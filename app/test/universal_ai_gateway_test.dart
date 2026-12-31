@@ -151,7 +151,8 @@ void main() {
         'system': r'${instruction}', 'text': r'${prompt}',
       }}),
       customResponseTextPath: '/result/0/text',
-      modelListItemsPath: '/payload/items', modelIdPath: '/key', modelNamePath: '/label');
+      modelListItemsPath: '/payload/items', modelIdPath: '/key', modelNamePath: '/label',
+      modelCapabilitiesPath: '/modalities');
     final transport = _Transport(200, {'result': [{'text': 'mapped'}]});
     final answer = await const UniversalAiGateway().execute(provider: provider,
       apiKey: 'synthetic-key', request: request, transport: transport);
@@ -163,12 +164,14 @@ void main() {
       UniversalAiCustomProviders.exportDefinitions([provider])).single;
     expect(imported.customResponseTextPath, '/result/0/text');
     expect(imported.modelIdPath, '/key');
+    expect(imported.modelCapabilitiesPath, '/modalities');
     final discovered = await const UniversalAiGateway().discoverModels(provider: imported,
       apiKey: 'synthetic-key', transport: _Transport(200, {'payload': {'items': [
-        {'key': 'deployment-1', 'label': 'Deployment One'},
+        {'key': 'deployment-1', 'label': 'Deployment One', 'modalities': ['text', 'vision', 'unknown']},
       ]}}));
     expect(discovered.single.id, 'deployment-1');
     expect(discovered.single.displayName, 'Deployment One');
+    expect(discovered.single.capabilities, {UniversalAiCapability.text, UniversalAiCapability.vision});
   });
 
   test('custom mappings cannot duplicate sensitive prompt into an oversized request', () async {
@@ -183,6 +186,19 @@ void main() {
       apiKey: 'synthetic-key', request: oversized, transport: transport),
       throwsA(isA<UniversalAiException>()));
     expect(transport.calls, 0);
+  });
+
+  test('credential fields and known secret patterns are rejected from exportable REST mappings', () {
+    UniversalAiProviderDefinition invalid(String template) => UniversalAiProviderDefinition(
+      id: 'custom_test', name: 'Custom test', baseUrl: 'https://custom.example.test/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions, auth: UniversalAiAuth.bearer,
+      modelListPath: null, customRequestTemplate: template);
+    expect(() => UniversalAiCustomProviders.exportDefinitions([
+      invalid(jsonEncode({'api_key': 'literal-value'})),
+    ]), throwsFormatException);
+    expect(() => UniversalAiCustomProviders.exportDefinitions([
+      invalid(jsonEncode({'metadata': 'sk-or-v1-' + List.filled(64, 'a').join()})),
+    ]), throwsFormatException);
   });
 
   test('network failures become safe transient provider errors', () async {

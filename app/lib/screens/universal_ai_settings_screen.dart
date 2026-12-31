@@ -39,6 +39,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _customModelItemsPath = TextEditingController();
   final _customModelIdPath = TextEditingController();
   final _customModelNamePath = TextEditingController();
+  final _customModelCapabilitiesPath = TextEditingController();
   final _customHeader = TextEditingController();
   final _providerImportJson = TextEditingController();
   UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
@@ -105,6 +106,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         modelListItemsPath: _customModelItemsPath.text.trim().isEmpty ? null : _customModelItemsPath.text.trim(),
         modelIdPath: _customModelIdPath.text.trim().isEmpty ? null : _customModelIdPath.text.trim(),
         modelNamePath: _customModelNamePath.text.trim().isEmpty ? null : _customModelNamePath.text.trim(),
+        modelCapabilitiesPath: _customModelCapabilitiesPath.text.trim().isEmpty ? null : _customModelCapabilitiesPath.text.trim(),
         customAuthHeader: _auth == UniversalAiAuth.customHeader ? _customHeader.text.trim() : null,
         customAuthPrefix: _auth == UniversalAiAuth.customHeader ? _customPrefix : '',
         allowLoopbackHttp: _allowLoopbackHttp);
@@ -126,6 +128,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       _customRequestPath.clear(); _customHeader.clear();
       _customRequestTemplate.clear(); _customResponseTextPath.clear();
       _customModelItemsPath.clear(); _customModelIdPath.clear(); _customModelNamePath.clear();
+      _customModelCapabilitiesPath.clear();
       setState(() { _registry = registry; _customProviders = updated; _providerId = provider.id;
         _editingCustomId = null; _status = 'सेवा सुरक्षित हुई।'; });
     } catch (_) {
@@ -148,6 +151,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       _customModelItemsPath.text = provider.modelListItemsPath ?? '';
       _customModelIdPath.text = provider.modelIdPath ?? '';
       _customModelNamePath.text = provider.modelNamePath ?? '';
+      _customModelCapabilitiesPath.text = provider.modelCapabilitiesPath ?? '';
       _customHeader.text = provider.customAuthHeader ?? '';
       _customPrefix = provider.customAuthPrefix;
       _protocol = provider.protocol;
@@ -421,6 +425,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     _customUrl.dispose(); _customModels.dispose(); _customRequestPath.dispose();
     _customRequestTemplate.dispose(); _customResponseTextPath.dispose();
     _customModelItemsPath.dispose(); _customModelIdPath.dispose(); _customModelNamePath.dispose();
+    _customModelCapabilitiesPath.dispose();
     _customHeader.dispose(); _providerImportJson.dispose(); super.dispose();
   }
 
@@ -494,7 +499,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
               controller: _customRequestTemplate, enabled: !_busy, minLines: 2, maxLines: 5,
               autocorrect: false, enableSuggestions: false,
               decoration: const InputDecoration(labelText: 'REST request JSON mapping (वैकल्पिक)',
-                helperText: r'Use ${model}, ${instruction}, ${prompt}, ${jsonSchema} as complete JSON values.')),
+                helperText: r'Use ${model}, ${instruction}, ${prompt}, ${jsonSchema} as complete JSON values. Credentials stay in the Key field.')),
             TextField(key: const ValueKey('universal-custom-response-path'),
               controller: _customResponseTextPath, enabled: !_busy, autocorrect: false,
               decoration: const InputDecoration(labelText: 'Response text JSON Pointer (वैकल्पिक)',
@@ -521,6 +526,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           TextField(key: const ValueKey('universal-custom-model-name-path'),
             controller: _customModelNamePath, enabled: !_busy, autocorrect: false,
             decoration: const InputDecoration(labelText: 'Model name JSON Pointer (वैकल्पिक)', hintText: '/name')),
+          TextField(key: const ValueKey('universal-custom-model-capabilities-path'),
+            controller: _customModelCapabilitiesPath, enabled: !_busy, autocorrect: false,
+            decoration: const InputDecoration(labelText: 'Capabilities JSON Pointer (वैकल्पिक)',
+              helperText: 'Exact UniversalAiCapability names in a JSON array; model names are never used to guess.')),
           CheckboxListTile(value: _allowLoopbackHttp,
             title: const Text('इसी फोन के loopback पर HTTP की अनुमति'),
             onChanged: _busy ? null : (value) => setState(() => _allowLoopbackHttp = value ?? false)),

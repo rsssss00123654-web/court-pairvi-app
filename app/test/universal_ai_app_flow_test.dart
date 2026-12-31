@@ -284,7 +284,7 @@ void main() {
   testWidgets('custom provider is persisted without sending an existing key', (tester) async {
     final store = _Store();
     final transport = _DiscoveryTransport();
-    await tester.binding.setSurfaceSize(const Size(800, 1600));
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store, transport: transport)));
     await tester.pumpAndSettle();

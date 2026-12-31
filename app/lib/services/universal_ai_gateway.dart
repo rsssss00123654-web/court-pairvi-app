@@ -66,6 +66,7 @@ class UniversalAiProviderDefinition {
     this.modelListItemsPath,
     this.modelIdPath,
     this.modelNamePath,
+    this.modelCapabilitiesPath,
     this.additionalHeaders = const {},
     this.customAuthHeader,
     this.customAuthPrefix = '',
@@ -88,7 +89,7 @@ class UniversalAiProviderDefinition {
   /// RFC 6901 pointer to a text value in a custom REST response.
   final String? customResponseTextPath;
   /// Optional JSON Pointer mappings for non-standard model-list responses.
-  final String? modelListItemsPath, modelIdPath, modelNamePath;
+  final String? modelListItemsPath, modelIdPath, modelNamePath, modelCapabilitiesPath;
   final Map<String, String> additionalHeaders;
   final String? customAuthHeader;
   final String customAuthPrefix;
@@ -668,7 +669,7 @@ class UniversalAiGateway {
     for (var attempt = 0;; attempt++) {
       cancellation?.throwIfCancelled();
       try {
-        await beforeAttempt?.call();
+        if (beforeAttempt != null) await beforeAttempt();
         cancellation?.throwIfCancelled();
         final pending = cancellation != null && transport is UniversalAiCancelableTransport
             ? transport.sendCancelable(method: 'POST', endpoint: endpoint, headers: headers,
@@ -797,8 +798,10 @@ class UniversalAiGateway {
             : _readJsonPointer(item, provider.modelNamePath!) ?? id;
         models.add(UniversalAiModelDefinition(
           id: id, displayName: name is String && name.length <= 160 ? name : id,
-          capabilities: provider.id == 'openrouter' && provider.verified
-              ? _openRouterCapabilities(item) : null,
+          capabilities: provider.modelCapabilitiesPath != null
+              ? _mappedCapabilities(_readJsonPointer(item, provider.modelCapabilitiesPath!))
+              : provider.id == 'openrouter' && provider.verified
+                  ? _openRouterCapabilities(item) : null,
         ));
       }
     }
@@ -832,6 +835,17 @@ class UniversalAiGateway {
     }
     if (inputs.contains('image')) capabilities.add(UniversalAiCapability.vision);
     return Set.unmodifiable(capabilities);
+  }
+
+  static Set<UniversalAiCapability>? _mappedCapabilities(Object? raw) {
+    if (raw is! List) return null;
+    final result = <UniversalAiCapability>{};
+    for (final value in raw) {
+      if (value is! String) continue;
+      final matches = UniversalAiCapability.values.where((item) => item.name == value);
+      if (matches.length == 1) result.add(matches.single);
+    }
+    return result.isEmpty ? null : Set.unmodifiable(result);
   }
 
   static ({Duration? delay, bool requiresReset}) _parseRetryAfter(String? value, {DateTime? now}) {
@@ -1119,9 +1133,7 @@ class UniversalAiProtocolAdapter {
     }
     if (protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
         customRequestTemplate != null) {
-      if (utf8.encode(customRequestTemplate).length > 24000) {
-        throw const FormatException('Custom request mapping is too large');
-      }
+      validateCustomRequestTemplate(customRequestTemplate);
       final parsed = jsonDecode(customRequestTemplate);
       if (parsed is! Map) throw const FormatException('Custom request mapping must be a JSON object');
       var nodes = 0;
@@ -1193,6 +1205,37 @@ class UniversalAiProtocolAdapter {
         if (schema != null) 'response_format': {'type': 'json_object'},
       },
     };
+  }
+
+  static void validateCustomRequestTemplate(String template) {
+    if (utf8.encode(template).length > 24000) {
+      throw const FormatException('Custom request mapping is too large');
+    }
+    final parsed = jsonDecode(template);
+    if (parsed is! Map) throw const FormatException('Custom request mapping must be a JSON object');
+    var nodes = 0;
+    void validate(Object? value, int depth) {
+      if (depth > 12 || ++nodes > 500) throw const FormatException('Custom request mapping is too complex');
+      if (value is Map) {
+        for (final entry in value.entries) {
+          if (entry.key is! String || const {
+            'apikey', 'authorization', 'accesstoken', 'secret', 'token',
+          }.contains((entry.key as String).toLowerCase().replaceAll(RegExp(r'[-_]'), ''))) {
+            throw const FormatException('Credentials must use the isolated provider auth setting');
+          }
+          validate(entry.value, depth + 1);
+        }
+      } else if (value is List) {
+        for (final child in value) { validate(child, depth + 1); }
+      } else if (value is String && RegExp(
+          r'^(?:sk-or-v1-|sk-ant-|sk-proj-|gsk_|hf_|hf_oauth_|AIza|vaaya_sk_)[A-Za-z0-9_-]{12,}$',
+          caseSensitive: false).hasMatch(value)) {
+        throw const FormatException('Credential-like values cannot be exported in provider mappings');
+      } else if (value != null && value is! String && value is! bool && value is! num) {
+        throw const FormatException('Invalid custom request mapping value');
+      }
+    }
+    validate(parsed, 0);
   }
 
   String decode(UniversalAiProtocol protocol, Object? raw,

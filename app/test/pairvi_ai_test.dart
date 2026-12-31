@@ -46,7 +46,7 @@ void main() {
     final rejected = decode(response([
       value('case_no', '13/2026', evidence: 'मुकदमा संख्या 12/2026'),
     ]), 'मुकदमा संख्या 12/2026');
-    expect(rejected.cases.single.fields, isEmpty);
+    expect(rejected.cases, isEmpty);
   });
 
   test('local navigation tolerates speech sentence punctuation without changing search text', () {
