@@ -14,6 +14,8 @@ The third CI on `fdd324f8b57f30ff2d8122ee81b1be0fe87ad42f` passed both gateway p
 
 CI on `dca46bb13172de5343ae501dc99109595c5c600d` passed 1,185 tests and failed only because the custom-provider edit tooltip was below the viewport. The widget now scrolls that exact control into view; final CI is pending.
 
+On `3fa06f4cdfde33fca2823c0d840db2fc1f7cbc5f`, 1,185 tests passed and the same edit icon remained 9 px below the 1200 px test surface. The expanded-provider management test now uses a 1600 px surface; this is a test-only viewport fix. Analyzer completed; APK was skipped after the one failing widget.
+
 ## Interim source audit — 2026-12-31, latest completed source review `5086cb5`; later batches pending fresh CI
 
 Rows below are an interim task index, not a final fresh audit of the latest commits. After the 4aa5aef resume, provider key slots, custom endpoint configuration, in-flight dedupe, provider-scoped model discovery, and credential-free provider import/export received additional changes. Interim status totals: **7 IMPLEMENTED, 139 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED**. Flutter/CI pass only applies to baseline `5086cb5`; latest-head Flutter/APK evidence is pending. No real provider credentials or Android-device acceptance were tested.

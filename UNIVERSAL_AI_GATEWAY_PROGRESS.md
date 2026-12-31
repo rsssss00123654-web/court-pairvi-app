@@ -20,6 +20,8 @@ The next CI (`fdd324f8b57f30ff2d8122ee81b1be0fe87ad42f`, runs `52988636412`/`529
 
 CI on `dca46bb13172de5343ae501dc99109595c5c600d` passed the picker and custom-provider import/export tests: **1,185 passed / 1 failed**. The only failure was that the edit icon remained below the viewport after its parent tile was scrolled into view. The test now calls `ensureVisible` on the actual edit control before tapping. Analyzer completed; APK remained skipped because of the one failing widget. One fresh CI run is required.
 
+CI on `3fa06f4cdfde33fca2823c0d840db2fc1f7cbc5f` passed 1,185 tests and again failed only at that edit target: it remained 9 px below the 1200 px surface despite `ensureVisible`. The provider-management widget test now uses a 1600 px surface to expose the full advanced panel; application behavior is not changed for this test-only viewport constraint. Latest run also skipped APK.
+
 ## Active resume checkpoint — 2026-12-31
 
 ### Current state after resume batches
