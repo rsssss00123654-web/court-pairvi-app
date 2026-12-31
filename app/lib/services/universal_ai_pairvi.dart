@@ -61,9 +61,11 @@ class UniversalAiPairviBridge {
 /// The UI must obtain that approval before invoking this service.
 class UniversalAiPairviBatch {
   const UniversalAiPairviBatch({this.gateway = const UniversalAiGateway(),
-    this.execution = const UniversalAiExecution()});
+    this.execution = const UniversalAiExecution(), this.health});
   final UniversalAiGateway gateway;
   final UniversalAiExecution execution;
+  final UniversalAiHealth? health;
+  static final _sharedHealth = UniversalAiHealth();
 
   Future<UniversalAiExecutionOutcome<PairviAiPlan>> run({
     required List<UniversalAiCatalogEntry> entries,
@@ -116,6 +118,11 @@ class UniversalAiPairviBatch {
       execute: (target, token) async {
         final provider = destinations[target.key]!;
         final accountId = accounts[target.key];
+        final providerEndpoint = provider.rootUri(accountId: accountId).toString();
+        final healthTracker = health ?? _sharedHealth;
+        if (!healthTracker.available(providerEndpoint)) {
+          throw const UniversalAiException('Provider is cooling down.', 429);
+        }
         final request = UniversalAiPairviBridge.textRequest(model: target.modelId,
           instruction: instruction, caseOnly: caseOnly, form: form, eventKind: eventKind);
         final key = await vault.read(slotId: target.credentialSlotId,
@@ -124,8 +131,15 @@ class UniversalAiPairviBatch {
         token.throwIfCancelled();
         await PairviAiSettings.reserveRequest(store: store);
         token.throwIfCancelled();
-        return gateway.execute(provider: provider, apiKey: key, request: request,
-          transport: transport, accountId: accountId);
+        try {
+          final response = await gateway.execute(provider: provider, apiKey: key, request: request,
+            transport: transport, accountId: accountId);
+          healthTracker.success(providerEndpoint);
+          return response;
+        } on UniversalAiException catch (error) {
+          healthTracker.failure(providerEndpoint, error);
+          rethrow;
+        }
       },
       validate: (_, text) => PairviAiDecoder.decode(text, instruction: instruction,
         hasDocument: false, caseOnly: caseOnly, documentPages: 0, form: form, eventKind: eventKind),

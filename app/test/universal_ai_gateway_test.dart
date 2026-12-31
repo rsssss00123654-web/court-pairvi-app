@@ -58,6 +58,23 @@ void main() {
     expect(transport.calls, 1);
   });
 
+  test('provider health cools down and concurrent success cannot clear a 429', () {
+    var now = DateTime.utc(2026, 1, 1);
+    final health = UniversalAiHealth(clock: () => now);
+    const endpoint = 'https://ai.example.test/v1';
+    health.failure(endpoint, const UniversalAiException('rate limit', 429,
+      retryAfter: Duration(seconds: 5)));
+    expect(health.available(endpoint), isFalse);
+    health.success(endpoint);
+    expect(health.available(endpoint), isFalse);
+    now = now.add(const Duration(seconds: 5));
+    expect(health.available(endpoint), isTrue);
+    for (var index = 0; index < 3; index++) {
+      health.failure(endpoint, const UniversalAiException('unavailable', 503));
+    }
+    expect(health.available(endpoint), isFalse);
+  });
+
   test('verified provider registry has unique protocol and endpoint metadata', () {
     final registry = UniversalAiProviderRegistry();
     expect(registry.all.length, 18);

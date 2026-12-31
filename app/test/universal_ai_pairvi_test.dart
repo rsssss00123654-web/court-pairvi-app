@@ -89,13 +89,20 @@ void main() {
       UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
         credentialSlotId: entry.credentialSlotId).key: provider.endpoint(entry.modelId).toString()};
     final transport = _Transport('', status: 429);
-    final result = await const UniversalAiPairviBatch().run(entries: entries,
+    final batch = UniversalAiPairviBatch(health: UniversalAiHealth());
+    final result = await batch.run(entries: entries,
       registry: registry, vault: vault, approvedDestinations: approved,
       mode: UniversalAiExecutionMode.fallback, instruction: 'case 123/2026',
       caseOnly: true, transport: transport, store: _Store(), combine: (_) => null);
     expect(result.failureCount, 1);
     expect(transport.calls, 1);
-    await expectLater(const UniversalAiPairviBatch().run(entries: entries,
+    final cooled = await batch.run(entries: entries,
+      registry: registry, vault: vault, approvedDestinations: approved,
+      mode: UniversalAiExecutionMode.single, instruction: 'case 123/2026',
+      caseOnly: true, transport: transport, store: _Store(), combine: (_) => null);
+    expect(cooled.failureCount, 1);
+    expect(transport.calls, 1);
+    await expectLater(batch.run(entries: entries,
       registry: registry, vault: vault, approvedDestinations: const {},
       mode: UniversalAiExecutionMode.single, instruction: 'case 123/2026',
       caseOnly: true, transport: transport, store: _Store(), combine: (_) => null),
@@ -124,7 +131,7 @@ void main() {
       ], 'people': []},
     ]});
     final transport = _Transport(content);
-    final result = await const UniversalAiPairviBatch().run(entries: entries,
+    final result = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(entries: entries,
       registry: registry, vault: vault, approvedDestinations: approved,
       mode: UniversalAiExecutionMode.parallel, instruction: 'case 123/2026',
       caseOnly: true, transport: transport, store: _Store(), combine: (_) => null);

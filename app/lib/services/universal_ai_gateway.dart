@@ -402,6 +402,60 @@ class UniversalAiException implements Exception {
   String toString() => message;
 }
 
+/// In-memory provider cooldown; never stores credentials or response bodies.
+/// An instance may be shared across tasks. No request is retried by this class.
+class UniversalAiHealth {
+  UniversalAiHealth({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  final DateTime Function() _clock;
+  final Map<String, DateTime> _cooldowns = {};
+  final Map<String, int> _failures = {};
+  DateTime? _overflowUntil;
+
+  bool available(String providerEndpoint) {
+    if (_overflowUntil != null && _clock().isBefore(_overflowUntil!)) return false;
+    final deadline = _cooldowns[providerEndpoint];
+    if (deadline == null) return true;
+    if (!_clock().isBefore(deadline)) {
+      _cooldowns.remove(providerEndpoint);
+      return true;
+    }
+    return false;
+  }
+
+  void success(String providerEndpoint) {
+    _failures.remove(providerEndpoint);
+  }
+
+  void failure(String providerEndpoint, UniversalAiException error) {
+    if (error.statusCode == 429) {
+      _setCooldown(providerEndpoint, error.retryAfter ?? const Duration(seconds: 60));
+    } else if (error.statusCode != null && error.statusCode! >= 500) {
+      if (_failures.length >= 10000 && !_failures.containsKey(providerEndpoint)) return;
+      final failures = (_failures[providerEndpoint] ?? 0) + 1;
+      _failures[providerEndpoint] = failures;
+      if (failures >= 3) {
+        _setCooldown(providerEndpoint, error.retryAfter ?? const Duration(seconds: 60));
+        _failures.remove(providerEndpoint);
+      }
+    }
+  }
+
+  void _setCooldown(String providerEndpoint, Duration duration) {
+    final seconds = duration.inSeconds.clamp(1, 3600).toInt();
+    final next = _clock().add(Duration(seconds: seconds));
+    if (_cooldowns.length >= 10000 && !_cooldowns.containsKey(providerEndpoint)) {
+      _cooldowns.removeWhere((_, deadline) => !_clock().isBefore(deadline));
+      if (_cooldowns.length >= 10000) {
+        // Fail closed if the bounded map is full of active cooldowns.
+        if (_overflowUntil == null || next.isAfter(_overflowUntil!)) _overflowUntil = next;
+        return;
+      }
+    }
+    final existing = _cooldowns[providerEndpoint];
+    if (existing == null || next.isAfter(existing)) _cooldowns[providerEndpoint] = next;
+  }
+}
+
 /// Central request path for protocol-backed provider definitions. Endpoint and
 /// credential stay coupled in this call; response URLs are never followed.
 class UniversalAiGateway {
