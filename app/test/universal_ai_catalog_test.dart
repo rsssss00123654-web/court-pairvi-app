@@ -95,13 +95,13 @@ void main() {
 
   test('account-scoped model configuration keeps credentials bound to its account', () async {
     final store = _Store();
-    final provider = UniversalAiProviderRegistry()['cloudflare']!;
+    final provider = UniversalAiProviderRegistry()['cloudflare_workers_ai']!;
     const account = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     const other = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
     final vault = UniversalAiCredentialVault(store: store);
     await vault.save(slotId: 'slot1', provider: provider,
       apiKey: 'synthetic-cloudflare-token', accountId: account);
-    const entry = UniversalAiCatalogEntry(providerId: 'cloudflare', modelId: 'model-a',
+    const entry = UniversalAiCatalogEntry(providerId: 'cloudflare_workers_ai', modelId: 'model-a',
       credentialSlotId: 'slot1', accountId: account);
     final json = UniversalAiCatalog.exportEntries(const [entry]);
     expect(UniversalAiCatalog.importEntries(json).single.accountId, account);

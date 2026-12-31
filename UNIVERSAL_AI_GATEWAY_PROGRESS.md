@@ -7,6 +7,8 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
+CI correction: [run 52946823048](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52946823048) failed analysis on a nullable status-code comparison in the safe error labels. The comparison now uses a non-null default. A Cloudflare test also now uses the actual `cloudflare_workers_ai` registry ID. Fresh CI is required; this failed run did not reach Flutter tests or APK build.
+
 Local endpoint follow-up allows explicitly enabled HTTP only on literal `127.0.0.1` or `::1`; remote HTTP remains rejected. The key vault binds scheme, host, port and base path. This configuration remains backward compatible with older custom definitions; synthetic tests await CI and Android loopback connectivity remains unverified.
 
 Credential-health follow-up isolates 401-rejected credential slots in memory so other models do not repeatedly send the same rejected key. Other slots are independent; rejection state clears on restart or explicit reset and does not currently survive process death. Safe status-specific errors are shown in model notes without raw provider bodies. Synthetic tests await CI.

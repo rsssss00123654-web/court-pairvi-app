@@ -1064,7 +1064,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           turn.providerLabel = outcome.successCount > 0 ? 'Universal AI' : 'स्थानीय परिणाम';
           String failureLabel(Object? error) {
             final code = error is UniversalAiException ? error.statusCode : null;
-            return switch (code) {
+            return switch (code ?? 0) {
               400 => 'अनुरोध या मॉडल मान्य नहीं है।',
               401 => 'API Key स्वीकार नहीं हुई।',
               403 => 'मॉडल या सेवा की अनुमति नहीं है।',
