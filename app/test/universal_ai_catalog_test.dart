@@ -46,4 +46,27 @@ void main() {
     (data['models'] as List).first['capabilities'] = ['invented'];
     expect(() => UniversalAiCatalog.importEntries(jsonEncode(data)), throwsFormatException);
   });
+
+  test('custom providers persist without secrets and reject unsafe imports', () async {
+    final store = _Store();
+    final providers = UniversalAiCustomProviders(store: store);
+    const custom = UniversalAiProviderDefinition(id: 'local_provider', name: 'Custom',
+      baseUrl: 'https://models.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models');
+    await providers.save([custom]);
+    final loaded = await providers.read();
+    expect(loaded.single.endpoint('m').toString(), 'https://models.example.net/v1/chat/completions');
+    expect(loaded.single.verified, isFalse);
+    final json = UniversalAiCustomProviders.exportDefinitions([custom]);
+    final data = jsonDecode(json) as Map;
+    (data['providers'] as List).first['apiKey'] = 'synthetic-secret';
+    expect(() => UniversalAiCustomProviders.importDefinitions(jsonEncode(data)), throwsFormatException);
+    expect(() => UniversalAiCustomProviders.exportDefinitions([custom, custom]), throwsFormatException);
+    const traversal = UniversalAiProviderDefinition(id: 'custom2', name: 'Custom',
+      baseUrl: 'https://models.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: '/../models');
+    expect(() => UniversalAiCustomProviders.exportDefinitions([traversal]), throwsFormatException);
+  });
 }

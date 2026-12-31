@@ -98,3 +98,75 @@ class UniversalAiCatalog {
     return List.unmodifiable(result);
   }
 }
+
+/// Custom provider definitions are configuration only. Credentials live in
+/// separate endpoint-bound vault slots and are never part of this document.
+class UniversalAiCustomProviders {
+  UniversalAiCustomProviders({this.store});
+  final UniversalAiVaultStore? store;
+  static const _key = 'universal_ai_custom_providers_v1';
+
+  static String exportDefinitions(List<UniversalAiProviderDefinition> definitions) {
+    final registry = UniversalAiProviderRegistry();
+    final entries = <Map<String, Object?>>[];
+    for (final item in definitions) {
+      registry.add(item);
+      if (item.additionalHeaders.isNotEmpty || item.name.trim().isEmpty || item.name.length > 80 ||
+          RegExp(r'[\x00-\x1f\x7f]').hasMatch(item.name)) {
+        throw const FormatException('Invalid custom provider configuration');
+      }
+      if (item.modelListPath != null &&
+          (!RegExp(r'^/[A-Za-z0-9_./-]+$').hasMatch(item.modelListPath!) ||
+           item.modelListPath!.split('/').any((segment) => segment == '.' || segment == '..'))) {
+        throw const FormatException('Invalid model-list path');
+      }
+      entries.add({'id': item.id, 'name': item.name, 'baseUrl': item.baseUrl,
+        'protocol': item.protocol.name, 'auth': item.auth.name, 'modelListPath': item.modelListPath});
+    }
+    final result = jsonEncode({'version': 1, 'providers': entries});
+    if (utf8.encode(result).length > UniversalAiCatalog.maxEncodedBytes) {
+      throw const FormatException('Provider configuration too large');
+    }
+    return result;
+  }
+
+  static List<UniversalAiProviderDefinition> importDefinitions(String json) {
+    if (utf8.encode(json).length > UniversalAiCatalog.maxEncodedBytes) {
+      throw const FormatException('Provider configuration too large');
+    }
+    final raw = jsonDecode(json);
+    if (raw is! Map || raw.length != 2 || raw['version'] != 1 || raw['providers'] is! List) {
+      throw const FormatException('Invalid provider configuration');
+    }
+    final definitions = <UniversalAiProviderDefinition>[];
+    for (final value in raw['providers'] as List) {
+      if (value is! Map || value.length != 6 || value.keys.any((key) => !const {
+        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath',
+      }.contains(key)) || value['id'] is! String || value['name'] is! String ||
+          value['baseUrl'] is! String || value['protocol'] is! String || value['auth'] is! String ||
+          (value['modelListPath'] != null && value['modelListPath'] is! String)) {
+        throw const FormatException('Invalid provider configuration');
+      }
+      final protocols = UniversalAiProtocol.values.where((v) => v.name == value['protocol']);
+      final auth = UniversalAiAuth.values.where((v) => v.name == value['auth']);
+      if (protocols.length != 1 || auth.length != 1) {
+        throw const FormatException('Invalid provider protocol');
+      }
+      definitions.add(UniversalAiProviderDefinition(id: value['id'] as String,
+        name: value['name'] as String, baseUrl: value['baseUrl'] as String,
+        protocol: protocols.single, auth: auth.single, modelListPath: value['modelListPath'] as String?));
+    }
+    exportDefinitions(definitions); // Revalidate endpoints and uniqueness.
+    return List.unmodifiable(definitions);
+  }
+
+  Future<List<UniversalAiProviderDefinition>> read() async {
+    final json = await (store?.read(_key) ?? SecureSettings.read(_key));
+    return json == null ? const [] : importDefinitions(json);
+  }
+
+  Future<void> save(List<UniversalAiProviderDefinition> definitions) {
+    final json = exportDefinitions(definitions);
+    return store?.write(_key, json) ?? SecureSettings.write(_key, json);
+  }
+}
