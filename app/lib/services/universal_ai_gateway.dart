@@ -626,6 +626,7 @@ class UniversalAiExecution {
     UniversalAiRunCancellation? cancellation,
     int concurrencyLimit = 3,
     void Function(int completed, int total, UniversalAiRunResult<T> result)? onProgress,
+    bool Function(UniversalAiRunResult<T> result)? shouldContinueFallback,
   }) async {
     if (targets.isEmpty || concurrencyLimit < 1 || concurrencyLimit > 64) {
       throw ArgumentError('Select eligible targets and a concurrency limit from 1 to 64.');
@@ -666,7 +667,8 @@ class UniversalAiExecution {
         final result = await invoke(target);
         results.add(result);
         onProgress?.call(++completed, selectedTargets.length, result);
-        if (mode == UniversalAiExecutionMode.single || result.succeeded || token.isCancelled) break;
+        if (mode == UniversalAiExecutionMode.single || result.succeeded || token.isCancelled ||
+            (shouldContinueFallback != null && !shouldContinueFallback(result))) break;
       }
     } else {
       final slots = List<UniversalAiRunResult<T>?>.filled(selectedTargets.length, null);

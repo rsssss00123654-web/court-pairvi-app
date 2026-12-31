@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'pairvi_ai.dart';
+import 'universal_ai_catalog.dart';
 import 'universal_ai_gateway.dart';
 
 /// Text-only court extraction bridge. The caller must obtain destination and
@@ -9,6 +10,23 @@ import 'universal_ai_gateway.dart';
 class UniversalAiPairviBridge {
   const UniversalAiPairviBridge({this.gateway = const UniversalAiGateway()});
   final UniversalAiGateway gateway;
+
+  /// Construct exactly the same form-specific extraction request for every
+  /// protocol. Document bytes and conversation history are never included.
+  static UniversalAiRequest textRequest({required String model,
+      required String instruction, required bool caseOnly,
+      PairviAiForm form = PairviAiForm.caseDraft, String? eventKind}) {
+    final body = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
+      form: form, eventKind: eventKind);
+    final system = body['systemInstruction'] as Map;
+    final parts = system['parts'] as List;
+    final prompt = parts.map((part) => (part as Map)['text'] as String).join('\n');
+    final schema = PairviAiClient.responseSchemaFor(
+      draftOnly: caseOnly || form != PairviAiForm.caseDraft);
+    return UniversalAiRequest(model: model,
+      instruction: '$prompt\nJSON schema: ${jsonEncode(schema)}',
+      prompt: instruction);
+  }
 
   Future<PairviAiPlan> propose({
     required UniversalAiProviderDefinition provider,
@@ -24,17 +42,8 @@ class UniversalAiPairviBridge {
     PairviAiCancellation? cancellation,
   }) async {
     cancellation?.throwIfCancelled();
-    // Reuse the app's bounded request builder and exact form-specific schema.
-    final body = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
-      form: form, eventKind: eventKind);
-    final system = body['systemInstruction'] as Map;
-    final parts = system['parts'] as List;
-    final prompt = parts.map((part) => (part as Map)['text'] as String).join('\n');
-    final schema = PairviAiClient.responseSchemaFor(
-      draftOnly: caseOnly || form != PairviAiForm.caseDraft);
-    final request = UniversalAiRequest(model: model,
-      instruction: '$prompt\nJSON schema: ${jsonEncode(schema)}',
-      prompt: instruction);
+    final request = textRequest(model: model, instruction: instruction,
+      caseOnly: caseOnly, form: form, eventKind: eventKind);
     await PairviAiSettings.reserveRequest(store: store);
     cancellation?.throwIfCancelled();
     final pending = gateway.execute(provider: provider, apiKey: apiKey,
@@ -44,5 +53,91 @@ class UniversalAiPairviBridge {
     return PairviAiDecoder.decode(text, instruction: instruction,
       hasDocument: false, caseOnly: caseOnly, documentPages: 0,
       form: form, eventKind: eventKind);
+  }
+}
+
+/// Executes an explicitly approved snapshot of text-capable catalog entries.
+/// Approval binds every selected model/key slot to its exact destination.
+/// The UI must obtain that approval before invoking this service.
+class UniversalAiPairviBatch {
+  const UniversalAiPairviBatch({this.gateway = const UniversalAiGateway(),
+    this.execution = const UniversalAiExecution()});
+  final UniversalAiGateway gateway;
+  final UniversalAiExecution execution;
+
+  Future<UniversalAiExecutionOutcome<PairviAiPlan>> run({
+    required List<UniversalAiCatalogEntry> entries,
+    required UniversalAiProviderRegistry registry,
+    required UniversalAiCredentialVault vault,
+    required Map<String, String> approvedDestinations,
+    required UniversalAiExecutionMode mode,
+    required String instruction,
+    required bool caseOnly,
+    required UniversalAiTransport transport,
+    required PairviAiPlan? Function(List<PairviAiPlan>) combine,
+    Map<String, String> accountIds = const {},
+    bool allowUnknownCost = false,
+    PairviAiForm form = PairviAiForm.caseDraft,
+    String? eventKind,
+    PairviAiSettingsStore? store,
+    UniversalAiRunCancellation? cancellation,
+    int concurrencyLimit = 3,
+    void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
+  }) async {
+    final targets = <UniversalAiTarget>[];
+    final destinations = <String, UniversalAiProviderDefinition>{};
+    final accounts = <String, String?>{};
+    final providerSlots = <String, String>{};
+    for (final entry in entries) {
+      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
+          (!allowUnknownCost && !entry.freeConfirmed)) {
+        throw ArgumentError('Selection includes an ineligible model.');
+      }
+      final provider = registry[entry.providerId];
+      if (provider == null) throw ArgumentError('Provider is unavailable.');
+      // Do not cycle through multiple keys of a provider to evade its quota.
+      final priorSlot = providerSlots.putIfAbsent(entry.providerId, () => entry.credentialSlotId);
+      if (priorSlot != entry.credentialSlotId) {
+        throw ArgumentError('Select only one credential per provider for a task.');
+      }
+      final target = UniversalAiTarget(providerId: entry.providerId,
+        modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
+      final accountId = accountIds[entry.providerId];
+      if (approvedDestinations[target.key] !=
+          provider.endpoint(entry.modelId, accountId: accountId).toString()) {
+        throw ArgumentError('Provider destination was not approved.');
+      }
+      targets.add(target);
+      destinations[target.key] = provider;
+      accounts[target.key] = accountId;
+    }
+    return execution.run<PairviAiPlan>(mode: mode, targets: targets,
+      cancellation: cancellation, concurrencyLimit: concurrencyLimit, onProgress: onProgress,
+      execute: (target, token) async {
+        final provider = destinations[target.key]!;
+        final accountId = accounts[target.key];
+        final request = UniversalAiPairviBridge.textRequest(model: target.modelId,
+          instruction: instruction, caseOnly: caseOnly, form: form, eventKind: eventKind);
+        final key = await vault.read(slotId: target.credentialSlotId,
+          provider: provider, accountId: accountId);
+        if (key == null) throw const UniversalAiException('Credential unavailable for destination.', null);
+        token.throwIfCancelled();
+        await PairviAiSettings.reserveRequest(store: store);
+        token.throwIfCancelled();
+        return gateway.execute(provider: provider, apiKey: key, request: request,
+          transport: transport, accountId: accountId);
+      },
+      validate: (_, text) => PairviAiDecoder.decode(text, instruction: instruction,
+        hasDocument: false, caseOnly: caseOnly, documentPages: 0, form: form, eventKind: eventKind),
+      score: (plan) => plan.cases.fold<int>(0, (sum, item) => sum + item.fields.length),
+      combine: combine,
+      shouldContinueFallback: (result) {
+        final error = result.error;
+        if (error is UniversalAiException && error.statusCode == 429) return false;
+        if (error is PairviAiException && (error.code == PairviAiErrorCode.localLimit ||
+            error.code == PairviAiErrorCode.storage || error.code == PairviAiErrorCode.cancelled)) return false;
+        return true;
+      },
+    );
   }
 }

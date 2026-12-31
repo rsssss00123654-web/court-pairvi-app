@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
+import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:court_pairvi_register/services/universal_ai_pairvi.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,18 +17,31 @@ class _Store implements PairviAiSettingsStore {
 }
 
 class _Transport implements UniversalAiTransport {
-  _Transport(this.content);
+  _Transport(this.content, {this.status = 200});
   final String content;
+  final int status;
+  int calls = 0;
   Uri? uri;
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
     uri = endpoint;
-    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
+    calls++;
+    return UniversalAiHttpResponse(status, utf8.encode(jsonEncode({
       'choices': [{'finish_reason': 'stop', 'message': {'content': content}}],
     })));
   }
+}
+
+class _Vault implements UniversalAiVaultStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String name) async => values[name];
+  @override
+  Future<void> write(String name, String value) async { values[name] = value; }
+  @override
+  Future<void> delete(String name) async { values.remove(name); }
 }
 
 void main() {
@@ -58,5 +72,34 @@ void main() {
       model: 'model-a', instruction: 'मुकदमा संख्या 123/2026', caseOnly: true,
       transport: transport, store: _Store(),
     ), throwsA(isA<PairviAiException>()));
+  });
+
+  test('batch binds selected models to approval and stops fallback after 429', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final vault = UniversalAiCredentialVault(store: _Vault());
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-key-12345');
+    const entries = [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'key1', freeConfirmed: true),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-b',
+        credentialSlotId: 'key1', freeConfirmed: true),
+    ];
+    final approved = {for (final entry in entries)
+      UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
+        credentialSlotId: entry.credentialSlotId).key: provider.endpoint(entry.modelId).toString()};
+    final transport = _Transport('', status: 429);
+    final result = await const UniversalAiPairviBatch().run(entries: entries,
+      registry: registry, vault: vault, approvedDestinations: approved,
+      mode: UniversalAiExecutionMode.fallback, instruction: 'case 123/2026',
+      caseOnly: true, transport: transport, store: _Store(), combine: (_) => null);
+    expect(result.failureCount, 1);
+    expect(transport.calls, 1);
+    await expectLater(const UniversalAiPairviBatch().run(entries: entries,
+      registry: registry, vault: vault, approvedDestinations: const {},
+      mode: UniversalAiExecutionMode.single, instruction: 'case 123/2026',
+      caseOnly: true, transport: transport, store: _Store(), combine: (_) => null),
+      throwsArgumentError);
+    expect(transport.calls, 1);
   });
 }
