@@ -725,10 +725,12 @@ class UniversalAiRunResult<T> {
 }
 
 class UniversalAiExecutionOutcome<T> {
-  const UniversalAiExecutionOutcome({required this.results, this.selected, this.combined});
+  const UniversalAiExecutionOutcome({required this.results, this.selected, this.combined, this.offline});
   final List<UniversalAiRunResult<T>> results;
   final T? selected;
   final T? combined;
+  /// Local-only result, present only if the caller explicitly provides one.
+  final T? offline;
   int get successCount => results.where((item) => item.succeeded).length;
   int get failureCount => results.where((item) => !item.succeeded).length;
 }

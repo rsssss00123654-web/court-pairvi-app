@@ -187,6 +187,37 @@ void main() {
     expect(transport.hosts, ['api.openai.com', 'api.groq.com']);
   });
 
+  test('unavailable cloud returns a separate offline local parsing result', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final vault = UniversalAiCredentialVault(store: _Vault());
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-openai-key');
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+      credentialSlotId: 'key1', freeConfirmed: true);
+    const target = UniversalAiTarget(providerId: 'openai', modelId: 'model-a', credentialSlotId: 'key1');
+    final result = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+      entries: const [entry], registry: registry, vault: vault,
+      approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+      mode: UniversalAiExecutionMode.single, caseOnly: true, form: PairviAiForm.task,
+      instruction: 'कार्य: पत्र तैयार करें\nप्राथमिकता: उच्च\nनियत तारीख: १५/१२/२०२६',
+      transport: _Transport('', status: 503), store: _Store());
+    expect(result.failureCount, 1);
+    expect(result.offline!.cases.single.value('task_title'), 'पत्र तैयार करें');
+    expect(result.selected, isNull);
+  });
+
+  test('offline-only text parsing sends no requests', () async {
+    final transport = _Transport('');
+    final result = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+      entries: const [], registry: UniversalAiProviderRegistry(),
+      vault: UniversalAiCredentialVault(store: _Vault()), approvedDestinations: const {},
+      mode: UniversalAiExecutionMode.single, caseOnly: true, form: PairviAiForm.task,
+      instruction: 'कार्य: पत्र तैयार करें\nप्राथमिकता: उच्च\nनियत तारीख: १५/१२/२०२६',
+      transport: transport, store: _Store());
+    expect(result.offline!.cases.single.value('task_title'), 'पत्र तैयार करें');
+    expect(transport.calls, 0);
+  });
+
   test('combined batch routes validated outputs to identity-based consensus', () async {
     final registry = UniversalAiProviderRegistry();
     final provider = registry['openai']!;

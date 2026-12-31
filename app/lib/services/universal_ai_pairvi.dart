@@ -120,7 +120,13 @@ class UniversalAiPairviBatch {
       destinations[target.key] = provider;
       accounts[target.key] = accountId;
     }
-    return execution.run<PairviAiPlan>(mode: mode, targets: targets,
+    if (targets.isEmpty) {
+      cancellation?.throwIfCancelled();
+      return UniversalAiExecutionOutcome(results: const [],
+        offline: PairviLocalCommands.interpret(instruction,
+          caseOnly: caseOnly, form: form, eventKind: eventKind));
+    }
+    final outcome = await execution.run<PairviAiPlan>(mode: mode, targets: targets,
       cancellation: cancellation, concurrencyLimit: concurrencyLimit, onProgress: onProgress,
       execute: (target, token) async {
         final provider = destinations[target.key]!;
@@ -162,5 +168,12 @@ class UniversalAiPairviBatch {
         return true;
       },
     );
+    if (outcome.successCount == 0 && cancellation?.isCancelled != true) {
+      final local = PairviLocalCommands.interpret(instruction,
+        caseOnly: caseOnly, form: form, eventKind: eventKind);
+      return UniversalAiExecutionOutcome(results: outcome.results,
+        selected: outcome.selected, combined: outcome.combined, offline: local);
+    }
+    return outcome;
   }
 }
