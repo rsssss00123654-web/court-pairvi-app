@@ -200,6 +200,32 @@ void main() {
     expect(tester.widget<TextField>(find.byKey(const ValueKey('universal-ai-key'))).controller!.text, isEmpty);
   });
 
+  testWidgets('custom provider import and export use credential-free JSON', (tester) async {
+    final store = _Store();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Advanced: Custom Provider'));
+    await tester.pumpAndSettle();
+    final json = jsonEncode({'version': 1, 'providers': [{
+      'id': 'imported_ai', 'name': 'Imported AI', 'baseUrl': 'https://imported.example.test/v1',
+      'protocol': 'customOpenAiChatCompletions', 'auth': 'bearer', 'modelListPath': '/models',
+    }]});
+    final input = find.byKey(const ValueKey('universal-provider-import-json'));
+    await tester.ensureVisible(input);
+    await tester.enterText(input, json);
+    await tester.ensureVisible(find.text('Provider config import करें'));
+    await tester.tap(find.text('Provider config import करें'));
+    await tester.pumpAndSettle();
+    expect((await UniversalAiCustomProviders(store: store).read()).single.id, 'imported_ai');
+    await tester.ensureVisible(find.text('Provider config export करें'));
+    await tester.tap(find.text('Provider config export करें'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Imported AI'), findsOneWidget);
+    expect(find.textContaining('apiKey'), findsNothing);
+  });
+
   testWidgets('model settings persist enablement and priority without deleting credentials', (tester) async {
     final store = _Store();
     final provider = UniversalAiProviderRegistry()['openai']!;

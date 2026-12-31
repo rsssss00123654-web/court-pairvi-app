@@ -20,7 +20,7 @@ This checkpoint adds provider-reported token accounting end-to-end: gateway usag
 
 Worktree changes awaiting tests/commit: gateway, usage storage, Pairvi routing, settings display, two Flutter test files and report evidence. Run all Python/source-hygiene checks, inspect result, restore generated artifacts if any, commit/push, then check latest PR CI analyze/tests/APK. Flutter/device/provider tests must not be marked passed without evidence.
 
-Current task classification: **6 IMPLEMENTED, 140 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE**. Source gaps and real-device/live-provider verification remain; no DB schema changes, Self-Learning changes, paid calls, merge, or App Lock/Screenshot Protection.
+Current interim task classification: **7 IMPLEMENTED, 139 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE**. Source gaps and real-device/live-provider verification remain; no DB schema changes, Self-Learning changes, paid calls, merge, or App Lock/Screenshot Protection.
 
 ### Next batch: configurable custom request path
 
@@ -37,6 +37,8 @@ The Advanced provider list now exposes edit for saved custom entries (provider I
 ### Provider-scoped discovery correction
 
 Official OpenRouter docs identify `GET /api/v1/models/user` as the authenticated catalog filtered to models accessible by the API key, while `/models` is a public catalog. The verified preset now uses `/models/user`; a mocked app-flow test asserts exact host and path. Compatibility matrix and AI-020 evidence updated. No real key or network request was used. Source: https://openrouter.ai/docs/api_reference/models. This change awaits Python checks/commit; CI remains queued behind older runs.
+
+Provider config import/export is now available in Advanced Settings. Import uses the strict credential-free parser, rejects duplicates/unsafe fields and does not provision keys; export is selectable/copyable JSON. A widget test verifies import persistence and that exported config contains no API-key field. AI-032 is classified IMPLEMENTED; latest-head CI remains pending.
 
 Updated: 2026-12-31 UTC  
 Branch: `feat/comprehensive-audit-fixes-v1`  

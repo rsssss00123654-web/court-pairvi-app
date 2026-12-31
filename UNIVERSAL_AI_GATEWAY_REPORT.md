@@ -2,9 +2,9 @@
 
 **Checkpoint report — not final delivery.** Resumed at PR #99 head `cbdffd86a26577f79794518276679e564c3edbe7`. No real API keys were used and no provider was contacted.
 
-## Latest fresh source audit — 2026-12-31, code baseline `5086cb5`; pending token-usage checkpoint
+## Interim source audit — 2026-12-31, latest completed source review `5086cb5`; later batches pending fresh CI
 
-The AI-001..AI-150 evidence rows below have been refreshed against the current gateway and app code. Status totals: **6 IMPLEMENTED, 140 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED**. Flutter/CI requirements pass on tested code SHA `5086cb5`; actual provider credentials and Android-device acceptance have not been tested. The report remains a checkpoint because source gaps remain.
+Rows below are an interim task index, not a final fresh audit of the latest commits. After the 4aa5aef resume, provider key slots, custom endpoint configuration, in-flight dedupe, provider-scoped model discovery, and credential-free provider import/export received additional changes. Interim status totals: **7 IMPLEMENTED, 139 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED**. Flutter/CI pass only applies to baseline `5086cb5`; latest-head Flutter/APK evidence is pending. No real provider credentials or Android-device acceptance were tested.
 
 Verified baseline `5086cb5` includes safe Retry-After parsing, legacy migration, serialized catalog updates, local key hints, custom HTTPS ports, offline command fallback, and normalized transient network errors. Python/source hygiene is 31/31. Push run [52976063564](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52976063564) and PR run [52976069325](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52976069325) both passed Flutter analyze, **1,177 Flutter tests**, and split APK builds (armeabi-v7a 51.4 MB, arm64-v8a 60.1 MB, x86_64 63.5 MB). The newer token-accounting checkpoint below is not yet CI-verified. Native/device acceptance and signed release validation were skipped.
 
@@ -98,7 +98,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-029 | PARTIAL | Settings persist model enablement, ordering and removal without deleting shared key slots. | Task-specific verification incomplete; see checkpoint. |
 | AI-030 | PARTIAL | Pairvi consent picker supports Select All across eligible text models. | Task-specific verification incomplete; see checkpoint. |
 | AI-031 | PARTIAL | Duplicate provider definitions and provider/model/slot catalog entries are rejected. | Task-specific verification incomplete; see checkpoint. |
-| AI-032 | PARTIAL | Metadata export omits credentials; import does not create key slots. | Task-specific verification incomplete; see checkpoint. |
+| AI-032 | IMPLEMENTED | Advanced Settings imports and exports validated custom provider JSON; credentials are excluded and import cannot provision key slots. Duplicate/unsafe definitions are rejected. | Service tests plus app-flow widget import/export test added; latest CI pending. |
 | AI-033 | PARTIAL | Explicit migration copies Gemini, Groq, OpenRouter, Cloudflare and legacy custom provider settings without deleting originals; endpoint/model and legacy vision/JSON capability metadata are retained. | Mocked repeatability, preservation and old-config compatibility tests are written; latest CI is pending. |
 | AI-034 | PARTIAL | Single mode is wired through PairviAiScreen and UniversalAiPairviBatch. | Task-specific verification incomplete; see checkpoint. |
 | AI-035 | PARTIAL | Fallback runs selected models sequentially; rate-limited destinations are skipped. | Task-specific verification incomplete; see checkpoint. |

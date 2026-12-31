@@ -25,6 +25,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _customUrl = TextEditingController(), _customModels = TextEditingController();
   final _customRequestPath = TextEditingController();
   final _customHeader = TextEditingController();
+  final _providerImportJson = TextEditingController();
   UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
   UniversalAiProtocol _protocol = UniversalAiProtocol.customOpenAiChatCompletions;
   UniversalAiAuth _auth = UniversalAiAuth.bearer;
@@ -135,6 +136,43 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _importCustomProviders() async {
+    if (_busy) return;
+    setState(() { _busy = true; _status = ''; });
+    try {
+      final imported = UniversalAiCustomProviders.importDefinitions(_providerImportJson.text.trim());
+      final next = [..._customProviders, ...imported];
+      final encoded = UniversalAiCustomProviders.exportDefinitions(next);
+      final checked = UniversalAiCustomProviders.importDefinitions(encoded);
+      await UniversalAiCustomProviders(store: widget.store).save(checked);
+      final registry = UniversalAiProviderRegistry();
+      for (final provider in checked) { registry.add(provider); }
+      _providerImportJson.clear();
+      if (mounted) setState(() { _customProviders = checked; _registry = registry;
+        _status = '${imported.length} provider configuration आयात हुईं। API keys आयात नहीं होतीं।'; });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Provider JSON अमान्य है या ID पहले से मौजूद है। मौजूदा API keys नहीं बदलीं।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportCustomProviders() async {
+    final json = UniversalAiCustomProviders.exportDefinitions(_customProviders);
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Provider config export'),
+      content: SizedBox(width: 560, child: SingleChildScrollView(child: SelectableText(json))),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('बंद करें')),
+        FilledButton(onPressed: () async {
+          await Clipboard.setData(ClipboardData(text: json));
+          if (ctx.mounted) Navigator.pop(ctx);
+          if (mounted) setState(() => _status = 'Credential-free provider config कॉपी हुआ।');
+        }, child: const Text('कॉपी करें')),
+      ],
+    ));
   }
 
   UniversalAiCatalogEntry _copy(UniversalAiCatalogEntry entry, {bool? enabled, int? priority}) =>
@@ -271,7 +309,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   void dispose() {
     _key.dispose(); _model.dispose(); _accountId.dispose(); _customId.dispose(); _customName.dispose();
     _customUrl.dispose(); _customModels.dispose(); _customRequestPath.dispose();
-    _customHeader.dispose(); super.dispose();
+    _customHeader.dispose(); _providerImportJson.dispose(); super.dispose();
   }
 
   @override
@@ -347,6 +385,14 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
             onChanged: _busy ? null : (value) => setState(() => _allowLoopbackHttp = value ?? false)),
           OutlinedButton(onPressed: _busy ? null : _saveCustom,
             child: Text(_editingCustomId == null ? 'सेवा जोड़ें' : 'सेवा अपडेट करें')),
+          OutlinedButton(onPressed: _busy ? null : _exportCustomProviders,
+            child: const Text('Provider config export करें')),
+          TextField(key: const ValueKey('universal-provider-import-json'),
+            controller: _providerImportJson, enabled: !_busy, minLines: 2, maxLines: 6,
+            autocorrect: false, enableSuggestions: false,
+            decoration: const InputDecoration(labelText: 'Credential-free provider JSON आयात')),
+          OutlinedButton(onPressed: _busy ? null : _importCustomProviders,
+            child: const Text('Provider config import करें')),
           for (final provider in _customProviders)
             ListTile(key: ValueKey('universal-custom-provider-${provider.id}'),
               title: Text(provider.name), subtitle: Text(provider.baseUrl),
