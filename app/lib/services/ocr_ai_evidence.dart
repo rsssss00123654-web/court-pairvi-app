@@ -126,7 +126,8 @@ class OcrAiEvidence {
     ], recognitionWarnings: warnings.take(40).toList());
 
   static PairviAiCase _mapPage(PairviAiCase item, int page) {
-    PairviAiValue map(PairviAiValue v) => PairviAiValue(v.key, v.value, v.evidence, page);
+    PairviAiValue map(PairviAiValue v) => PairviAiValue(v.key, v.value, v.evidence, page,
+        confidence: v.confidence);
     return PairviAiCase(item.fields.map(map).toList(), [
       for (final person in item.people)
         PairviAiPerson(person.kind, map(person.name), person.details.map(map).toList()),
@@ -235,7 +236,7 @@ class OcrAiEvidence {
           working[i] = PairviAiCase([...item.fields,
             for (final field in local.fields)
               if (!keys.contains(field.key)) PairviAiValue(field.key, field.value, field.evidence,
-                withAttachments ? p.number : 0),
+                withAttachments ? p.number : 0, confidence: field.confidence),
           ], item.people);
         }
       }

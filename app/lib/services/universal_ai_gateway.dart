@@ -44,6 +44,8 @@ class UniversalAiProviderDefinition {
     required this.auth,
     required this.modelListPath,
     this.customRequestPath,
+    this.customRequestTemplate,
+    this.customResponseTextPath,
     this.additionalHeaders = const {},
     this.customAuthHeader,
     this.customAuthPrefix = '',
@@ -60,6 +62,11 @@ class UniversalAiProviderDefinition {
   final String? modelListPath;
   /// Custom OpenAI-compatible request path, relative to [baseUrl].
   final String? customRequestPath;
+  /// Optional bounded JSON template for custom REST bodies. Dynamic values
+  /// are the exact tokens ${model}, ${instruction}, ${prompt}, ${jsonSchema}.
+  final String? customRequestTemplate;
+  /// RFC 6901 pointer to a text value in a custom REST response.
+  final String? customResponseTextPath;
   final Map<String, String> additionalHeaders;
   final String? customAuthHeader;
   final String customAuthPrefix;
@@ -478,16 +485,60 @@ class UniversalAiTokenUsage {
   final int? inputTokens, outputTokens;
 }
 
-/// In-memory provider cooldown; never stores credentials or response bodies.
-/// An instance may be shared across tasks. No request is retried by this class.
+/// Provider/key health metadata only; never stores credentials or response bodies.
+/// Cooldowns are persisted separately from model usage counters.
 class UniversalAiHealth {
-  UniversalAiHealth({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  UniversalAiHealth({DateTime Function()? clock, this.store}) : _clock = clock ?? DateTime.now;
   final DateTime Function() _clock;
+  final UniversalAiVaultStore? store;
   final Map<String, DateTime> _cooldowns = {};
   final Map<String, int> _failures = {};
   final Set<String> _invalidCredentials = {};
   bool _credentialOverflow = false;
   DateTime? _overflowUntil;
+  Future<void>? _restorePending;
+  Future<void>? _persistPending;
+  static const _storageKey = 'universal_ai_health_v1';
+
+  Future<void> restore() => _restorePending ??= _restore();
+
+  Future<void> _restore() async {
+    try {
+      final raw = await (store?.read(_storageKey) ?? SecureSettings.read(_storageKey));
+      if (raw == null || utf8.encode(raw).length > 300000) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map || decoded['version'] != 1 ||
+          decoded['cooldowns'] is! Map || decoded['invalidCredentials'] is! List) return;
+      for (final entry in (decoded['cooldowns'] as Map).entries.take(200)) {
+        if (entry.key is! String || entry.value is! String || entry.key.length > 500) continue;
+        final deadline = DateTime.tryParse(entry.value as String);
+        if (deadline != null && _clock().isBefore(deadline)) _cooldowns[entry.key as String] = deadline;
+      }
+      for (final id in (decoded['invalidCredentials'] as List).take(200)) {
+        if (id is String && id.length <= 600) _invalidCredentials.add(id);
+      }
+    } catch (_) { /* stale/corrupt metadata must not block offline or cloud use */ }
+  }
+
+  Future<void> persist() async {
+    final previous = _persistPending;
+    final done = Completer<void>();
+    _persistPending = done.future;
+    if (previous != null) await previous;
+    try {
+    final now = _clock();
+    _cooldowns.removeWhere((_, deadline) => !now.isBefore(deadline));
+    final json = jsonEncode({'version': 1,
+      'cooldowns': {for (final entry in _cooldowns.entries.take(200))
+        entry.key: entry.value.toUtc().toIso8601String()},
+      'invalidCredentials': _invalidCredentials.take(200).toList()});
+    try { await (store?.write(_storageKey, json) ?? SecureSettings.write(_storageKey, json)); }
+    catch (_) { /* health persistence is best-effort and never stores secrets */ }
+    } finally {
+      done.complete();
+      if (identical(_persistPending, done.future)) _persistPending = null;
+    }
+  }
 
   bool available(String providerEndpoint) {
     if (_overflowUntil != null && _clock().isBefore(_overflowUntil!)) return false;
@@ -573,7 +624,8 @@ class UniversalAiGateway {
       throw ArgumentError('Invalid local request limits');
     }
     final endpoint = provider.endpoint(request.model, accountId: accountId);
-    final payload = adapter.encode(provider.protocol, request);
+    final payload = adapter.encode(provider.protocol, request,
+      customRequestTemplate: provider.customRequestTemplate);
     if (provider.id == 'openrouter' && provider.verified) {
       // Preserve the existing OpenRouter privacy policy when migrating text
       // requests to the gateway. Model availability may be narrower.
@@ -582,23 +634,44 @@ class UniversalAiGateway {
     cancellation?.throwIfCancelled();
     final headers = {...provider.headers(apiKey), 'Accept': 'application/json'};
     final body = utf8.encode(jsonEncode(payload));
-    final pending = cancellation != null && transport is UniversalAiCancelableTransport
-        ? transport.sendCancelable(method: 'POST', endpoint: endpoint, headers: headers,
-            body: body, timeout: timeout, maxResponseBytes: maxResponseBytes,
-            cancellation: cancellation)
-        : transport.send(method: 'POST', endpoint: endpoint, headers: headers,
-            body: body, timeout: timeout, maxResponseBytes: maxResponseBytes);
     UniversalAiHttpResponse response;
-    try {
-      response = await (cancellation?.wait(pending.timeout(timeout)) ?? pending.timeout(timeout));
-    } on TimeoutException {
+    // Retry only an explicit HTTP 429 rejection, where the server has told us
+    // this attempt was not accepted. Never replay after a timeout, socket
+    // failure, or 5xx because the remote side may already have processed it.
+    for (var attempt = 0;; attempt++) {
       cancellation?.throwIfCancelled();
-      throw const UniversalAiException('Provider connection timed out.', 503);
-    } on IOException {
+      try {
+        final pending = cancellation != null && transport is UniversalAiCancelableTransport
+            ? transport.sendCancelable(method: 'POST', endpoint: endpoint, headers: headers,
+                body: body, timeout: timeout, maxResponseBytes: maxResponseBytes,
+                cancellation: cancellation)
+            : transport.send(method: 'POST', endpoint: endpoint, headers: headers,
+                body: body, timeout: timeout, maxResponseBytes: maxResponseBytes);
+        response = await (cancellation?.wait(pending.timeout(timeout)) ?? pending.timeout(timeout));
+      } on TimeoutException {
+        cancellation?.throwIfCancelled();
+        throw const UniversalAiException('Provider connection timed out.', 503);
+      } on IOException {
+        cancellation?.throwIfCancelled();
+        throw const UniversalAiException('Provider connection failed.', 503);
+      }
       cancellation?.throwIfCancelled();
-      throw const UniversalAiException('Provider connection failed.', 503);
+      if (response.statusCode >= 200 && response.statusCode < 300) break;
+      try {
+        _checkStatus(response);
+      } on UniversalAiException catch (error) {
+        if (error.statusCode != 429 || attempt >= 2 || error.retryAfterRequiresReset) rethrow;
+        final exponentialMs = 200 * (1 << attempt);
+        final serverMs = error.retryAfter?.inMilliseconds;
+        final baseMs = serverMs ?? exponentialMs;
+        // A Retry-After is never shortened. Long waits are surfaced to the
+        // caller/cooldown tracker instead of sleeping or retrying early.
+        if (baseMs > 2000) rethrow;
+        final jitterMs = (DateTime.now().microsecondsSinceEpoch.abs() % 101);
+        final delayMs = (baseMs + jitterMs).clamp(1, 2000).toInt();
+        await Future<void>.delayed(Duration(milliseconds: delayMs));
+      }
     }
-    cancellation?.throwIfCancelled();
     if (response.body.length > maxResponseBytes) {
       throw const UniversalAiException('Provider response exceeded the local size limit.', null);
     }
@@ -607,7 +680,8 @@ class UniversalAiGateway {
       final decoded = jsonDecode(utf8.decode(response.body, allowMalformed: false));
       final usage = _reportedUsage(provider.protocol, decoded);
       if (usage != null) onUsage?.call(usage);
-      return adapter.decode(provider.protocol, decoded);
+      return adapter.decode(provider.protocol, decoded,
+        customResponseTextPath: provider.customResponseTextPath);
     } on FormatException {
       throw const UniversalAiException('Provider returned an invalid response.', null);
     }
@@ -998,10 +1072,44 @@ class UniversalAiExecution {
 class UniversalAiProtocolAdapter {
   const UniversalAiProtocolAdapter();
 
-  Map<String, Object?> encode(UniversalAiProtocol protocol, UniversalAiRequest request) {
+  Map<String, Object?> encode(UniversalAiProtocol protocol, UniversalAiRequest request,
+      {String? customRequestTemplate}) {
     if (request.model.isEmpty || request.model.length > 200 ||
         request.instruction.length > 24000 || request.prompt.length > 24000) {
       throw const FormatException('AI request exceeds local limits');
+    }
+    if (protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
+        customRequestTemplate != null) {
+      if (utf8.encode(customRequestTemplate).length > 24000) {
+        throw const FormatException('Custom request mapping is too large');
+      }
+      final parsed = jsonDecode(customRequestTemplate);
+      if (parsed is! Map) throw const FormatException('Custom request mapping must be a JSON object');
+      var nodes = 0;
+      Object? mapValue(Object? value, int depth) {
+        if (depth > 12 || ++nodes > 500) throw const FormatException('Custom request mapping is too complex');
+        if (value is String) return switch (value) {
+          r'${model}' => request.model,
+          r'${instruction}' => request.instruction,
+          r'${prompt}' => request.prompt,
+          r'${jsonSchema}' => request.jsonSchema,
+          _ => value,
+        };
+        if (value is List) return [for (final child in value) mapValue(child, depth + 1)];
+        if (value is Map) {
+          final result = <String, Object?>{};
+          for (final entry in value.entries) {
+            if (entry.key is! String) throw const FormatException('Invalid custom request key');
+            result[entry.key as String] = mapValue(entry.value, depth + 1);
+          }
+          return result;
+        }
+        if (value == null || value is bool || value is num) return value;
+        throw const FormatException('Invalid custom request mapping value');
+      }
+      final mapped = mapValue(parsed, 0);
+      if (mapped is! Map) throw const FormatException('Custom request mapping must be an object');
+      return Map<String, Object?>.from(mapped);
     }
     final schema = request.jsonSchema;
     return switch (protocol) {
@@ -1048,9 +1156,32 @@ class UniversalAiProtocolAdapter {
     };
   }
 
-  String decode(UniversalAiProtocol protocol, Object? raw) {
+  String decode(UniversalAiProtocol protocol, Object? raw,
+      {String? customResponseTextPath}) {
     if (raw is! Map) throw const FormatException('Invalid AI response');
     Object? text;
+    final responsePath = customResponseTextPath;
+    final hasCustomResponseMapping = protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
+        responsePath != null;
+    if (responsePath != null && protocol == UniversalAiProtocol.customOpenAiChatCompletions) {
+      if (responsePath.length > 500 || !responsePath.startsWith('/')) {
+        throw const FormatException('Invalid custom response mapping');
+      }
+      Object? current = raw;
+      for (final token in responsePath.substring(1).split('/')) {
+        final key = token.replaceAll('~1', '/').replaceAll('~0', '~');
+        if (current is Map) current = current[key];
+        else if (current is List) {
+          final index = int.tryParse(key);
+          current = index != null && index >= 0 && index < current.length ? current[index] : null;
+        } else { current = null; }
+      }
+      text = current;
+    }
+    if (hasCustomResponseMapping && text == null) {
+      throw const FormatException('Custom response mapping did not resolve to text');
+    }
+    if (!hasCustomResponseMapping) {
     switch (protocol) {
       case UniversalAiProtocol.openAiChatCompletions:
       case UniversalAiProtocol.customOpenAiChatCompletions:
@@ -1104,6 +1235,7 @@ class UniversalAiProtocolAdapter {
         final message = raw['message'];
         text = message is Map ? _textBlocks(message['content'] is List ? message['content'] as List : const []) : raw['text'];
         break;
+    }
     }
     if (text is! String || text.trim().isEmpty || text.length > 200000) {
       throw const FormatException('Provider returned no usable text');

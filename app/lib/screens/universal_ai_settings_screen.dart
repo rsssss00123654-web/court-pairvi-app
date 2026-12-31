@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,6 +8,14 @@ import '../services/universal_ai_gateway.dart';
 import '../services/universal_ai_usage.dart';
 import '../services/universal_ai_legacy_migration.dart';
 import '../services/pairvi_ai.dart';
+
+class _UniversalAiPairviSettingsStore implements PairviAiSettingsStore {
+  const _UniversalAiPairviSettingsStore(this.store);
+  final UniversalAiVaultStore store;
+  @override Future<String?> read(String key) => store.read(key);
+  @override Future<void> write(String key, String value) => store.write(key, value);
+  @override Future<void> delete(String key) => store.delete(key);
+}
 
 /// Offline configuration: saving never contacts a provider or tests a key.
 class UniversalAiSettingsScreen extends StatefulWidget {
@@ -24,6 +34,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _customId = TextEditingController(), _customName = TextEditingController();
   final _customUrl = TextEditingController(), _customModels = TextEditingController();
   final _customRequestPath = TextEditingController();
+  final _customRequestTemplate = TextEditingController();
+  final _customResponseTextPath = TextEditingController();
   final _customHeader = TextEditingController();
   final _providerImportJson = TextEditingController();
   UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
@@ -34,15 +46,19 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   bool _free = false, _busy = true;
   bool _allowLoopbackHttp = false;
   String _status = '';
+  Timer? _autoDiscoveryTimer;
   List<UniversalAiCatalogEntry> _entries = const [];
   List<UniversalAiProviderDefinition> _customProviders = const [];
   String? _editingCustomId;
   List<UniversalAiModelDefinition> _models = const [];
   List<UniversalAiUsageEntry> _usage = const [];
+  int _dailyRequestLimit = 50;
 
   UniversalAiCatalog get _catalog => UniversalAiCatalog(store: widget.store);
   UniversalAiCredentialVault get _vault => widget.store == null
       ? const UniversalAiCredentialVault() : UniversalAiCredentialVault(store: widget.store!);
+  PairviAiSettingsStore? get _settingsStore => widget.store == null
+      ? null : _UniversalAiPairviSettingsStore(widget.store!);
 
   @override
   void initState() { super.initState(); _load(); }
@@ -58,8 +74,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         ..sort((left, right) => left.priority.compareTo(right.priority));
       List<UniversalAiUsageEntry> usage = const [];
       try { usage = await UniversalAiUsage(store: widget.store).read(); } catch (_) { /* keep existing statistics untouched */ }
+      final dailyLimit = await PairviAiSettings.readDailyLimit(store: _settingsStore);
       if (mounted) setState(() { _entries = entries; _registry = registry;
-        _customProviders = customProviders; _usage = usage; });
+        _customProviders = customProviders; _usage = usage; _dailyRequestLimit = dailyLimit; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सुरक्षित मॉडल सूची पढ़ी नहीं जा सकी।');
     } finally {
@@ -78,6 +95,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         protocol: _protocol, auth: _auth, modelListPath: path.isEmpty ? null : path,
         customRequestPath: _protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
             _customRequestPath.text.trim().isNotEmpty ? _customRequestPath.text.trim() : null,
+        customRequestTemplate: _protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
+            _customRequestTemplate.text.trim().isNotEmpty ? _customRequestTemplate.text.trim() : null,
+        customResponseTextPath: _protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
+            _customResponseTextPath.text.trim().isNotEmpty ? _customResponseTextPath.text.trim() : null,
         customAuthHeader: _auth == UniversalAiAuth.customHeader ? _customHeader.text.trim() : null,
         customAuthPrefix: _auth == UniversalAiAuth.customHeader ? _customPrefix : '',
         allowLoopbackHttp: _allowLoopbackHttp);
@@ -97,6 +118,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       _key.clear();
       _customId.clear(); _customName.clear(); _customUrl.clear(); _customModels.clear();
       _customRequestPath.clear(); _customHeader.clear();
+      _customRequestTemplate.clear(); _customResponseTextPath.clear();
       setState(() { _registry = registry; _customProviders = updated; _providerId = provider.id;
         _editingCustomId = null; _status = 'सेवा सुरक्षित हुई।'; });
     } catch (_) {
@@ -114,6 +136,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       _customUrl.text = provider.baseUrl;
       _customModels.text = provider.modelListPath ?? '';
       _customRequestPath.text = provider.customRequestPath ?? '';
+      _customRequestTemplate.text = provider.customRequestTemplate ?? '';
+      _customResponseTextPath.text = provider.customResponseTextPath ?? '';
       _customHeader.text = provider.customAuthHeader ?? '';
       _customPrefix = provider.customAuthPrefix;
       _protocol = provider.protocol;
@@ -216,13 +240,25 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
 
   void _detect(String value) {
     final candidate = _registry.detectUniqueKeyProvider(value.trim());
+    _autoDiscoveryTimer?.cancel();
     setState(() {
       _models = const [];
       _providerId = candidate?.id;
     });
+    // A pasted, uniquely recognized key may discover models from that
+    // provider's documented list endpoint. Ambiguous keys are never probed.
+    final key = value.trim();
+    if (candidate?.modelListPath != null && RegExp(r'^[!-~]{12,4096}$').hasMatch(key)) {
+      _autoDiscoveryTimer = Timer(const Duration(milliseconds: 900), () {
+        if (mounted && !_busy && _key.text.trim() == key && _providerId == candidate!.id) {
+          _discover();
+        }
+      });
+    }
   }
 
   Future<void> _discover() async {
+    _autoDiscoveryTimer?.cancel();
     final provider = _registry[_providerId ?? ''];
     final apiKey = _key.text.trim();
     if (provider == null || !RegExp(r'^[!-~]{12,4096}$').hasMatch(apiKey)) {
@@ -354,10 +390,25 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     }
   }
 
+  Future<void> _setDailyRequestLimit(int? value) async {
+    if (value == null || _busy) return;
+    setState(() { _busy = true; _status = ''; });
+    try {
+      await PairviAiSettings.saveDailyLimit(value, store: _settingsStore);
+      if (mounted) setState(() { _dailyRequestLimit = value; _status = 'दैनिक AI अनुरोध सीमा सुरक्षित हुई।'; });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'दैनिक AI अनुरोध सीमा सुरक्षित नहीं हुई।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   void dispose() {
+    _autoDiscoveryTimer?.cancel();
     _key.dispose(); _model.dispose(); _accountId.dispose(); _customId.dispose(); _customName.dispose();
     _customUrl.dispose(); _customModels.dispose(); _customRequestPath.dispose();
+    _customRequestTemplate.dispose(); _customResponseTextPath.dispose();
     _customHeader.dispose(); _providerImportJson.dispose(); super.dispose();
   }
 
@@ -391,6 +442,11 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           decoration: const InputDecoration(labelText: 'Model ID')),
         OutlinedButton(key: const ValueKey('universal-ai-test-connection'),
           onPressed: _busy ? null : _testConnection, child: const Text('API connection test')),
+        DropdownButtonFormField<int>(value: _dailyRequestLimit, isExpanded: true,
+          decoration: const InputDecoration(labelText: 'दैनिक AI अनुरोध सीमा (इस डिवाइस पर)'),
+          items: [for (final limit in PairviAiSettings.dailyLimitOptions)
+            DropdownMenuItem(value: limit, child: Text('$limit'))],
+          onChanged: _busy ? null : _setDailyRequestLimit),
         CheckboxListTile(value: _free, onChanged: _busy ? null : (value) => setState(() => _free = value ?? false),
           title: const Text('मैंने इस मॉडल का निःशुल्क होना जाँचा है')),
         FilledButton(onPressed: _busy ? null : _save, child: const Text('सुरक्षित करें')),
@@ -421,6 +477,17 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
               controller: _customRequestPath, enabled: !_busy, autocorrect: false,
               decoration: const InputDecoration(
                 labelText: 'Chat request path (वैकल्पिक)', hintText: '/chat/completions')),
+          if (_protocol == UniversalAiProtocol.customOpenAiChatCompletions) ...[
+            TextField(key: const ValueKey('universal-custom-request-template'),
+              controller: _customRequestTemplate, enabled: !_busy, minLines: 2, maxLines: 5,
+              autocorrect: false, enableSuggestions: false,
+              decoration: const InputDecoration(labelText: 'REST request JSON mapping (वैकल्पिक)',
+                helperText: r'Use ${model}, ${instruction}, ${prompt}, ${jsonSchema} as complete JSON values.')),
+            TextField(key: const ValueKey('universal-custom-response-path'),
+              controller: _customResponseTextPath, enabled: !_busy, autocorrect: false,
+              decoration: const InputDecoration(labelText: 'Response text JSON Pointer (वैकल्पिक)',
+                hintText: '/result/text')),
+          ],
           if (_auth == UniversalAiAuth.customHeader) ...[
             TextField(controller: _customHeader, enabled: !_busy,
               decoration: const InputDecoration(labelText: 'Credential header name')),

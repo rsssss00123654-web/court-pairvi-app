@@ -72,7 +72,12 @@ class UniversalAiPairviConsensus {
           }
         }
         if (variants.length == 1) {
-          fields.add(variants.values.single);
+          final corroborating = [
+            for (final record in group)
+              ...record.item.fields.where((field) => field.key == key &&
+                  _field(field) == variants.keys.single),
+          ]..sort((a, b) => b.confidence.compareTo(a.confidence));
+          fields.add(corroborating.first);
         } else {
           warnings.add('कुछ फ़ील्ड में AI परिणाम अलग हैं; स्रोत जाँचें।');
         }

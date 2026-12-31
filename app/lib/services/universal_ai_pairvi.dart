@@ -187,6 +187,7 @@ class UniversalAiPairviBatch {
         final accountId = accounts[target.key];
         final providerEndpoint = provider.rootUri(accountId: accountId).toString();
         final healthTracker = health ?? _sharedHealth;
+        await healthTracker.restore();
         final credentialId = jsonEncode([providerEndpoint, target.credentialSlotId]);
         if (!healthTracker.credentialAvailable(credentialId)) {
           throw const UniversalAiException('Provider credential was rejected.', 401);
@@ -209,11 +210,13 @@ class UniversalAiPairviBatch {
             transport: transport, accountId: accountId, cancellation: token,
             onUsage: (usage) => tokenUsage[target.key] = usage);
           healthTracker.success(providerEndpoint);
+          await healthTracker.persist();
           delivered = true;
           return response;
         } on UniversalAiException catch (error) {
           if (error.statusCode == 401) healthTracker.invalidateCredential(credentialId);
           healthTracker.failure(providerEndpoint, error);
+          await healthTracker.persist();
           rethrow;
         } finally {
           elapsed.stop();
@@ -233,7 +236,8 @@ class UniversalAiPairviBatch {
             tokens: tokenUsage.remove(target.key));
         }
       },
-      score: (plan) => plan.cases.fold<int>(0, (sum, item) => sum + item.fields.length),
+      score: (plan) => plan.cases.fold<int>(0, (sum, item) => sum +
+        item.fields.fold<int>(0, (fieldSum, field) => fieldSum + field.confidence)),
       combine: (plans) => UniversalAiPairviConsensus.combine(plans, form: form),
       shouldContinueFallback: (result) {
         final error = result.error;

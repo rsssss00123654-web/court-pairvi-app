@@ -1827,7 +1827,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                       title: Text(
                         '${PairviAiRegistry.label(fields[i].key)}: ${PairviAiRegistry.display(fields[i].key, fields[i].value)}',
                       ),
-                      subtitle: Text('स्रोत: ${fields[i].evidence}'),
+                      subtitle: Text('${fields[i].confidence > 0 ? 'प्रमाण बल ${fields[i].confidence}/100 · ' : ''}स्रोत ${fields[i].page == 0 ? 'पाठ' : 'पृष्ठ ${fields[i].page}'}\n${fields[i].evidence}'),
                       onChanged: (checked) => update(() {
                         if (checked == true) {
                           selectedFields.add(i);

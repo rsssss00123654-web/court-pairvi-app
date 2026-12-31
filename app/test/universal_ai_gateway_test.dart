@@ -71,6 +71,17 @@ class _OfflineTransport implements UniversalAiTransport {
   }
 }
 
+class _SequenceTransport implements UniversalAiTransport {
+  _SequenceTransport(this.responses);
+  final List<UniversalAiHttpResponse> responses;
+  int calls = 0;
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async =>
+    responses[calls++];
+}
+
 void main() {
   const adapter = UniversalAiProtocolAdapter();
   const request = UniversalAiRequest(
@@ -86,6 +97,40 @@ void main() {
     ), throwsA(isA<UniversalAiException>().having((error) => error.statusCode, 'status', 429)
         .having((error) => error.retryAfter, 'Retry-After', const Duration(seconds: 999999))));
     expect(transport.calls, 1);
+  });
+
+  test('bounded 429 retry succeeds only after explicit rejection and keeps same endpoint', () async {
+    final transport = _SequenceTransport([
+      UniversalAiHttpResponse(429, utf8.encode('{}')),
+      UniversalAiHttpResponse(200, utf8.encode(jsonEncode({'choices': [
+        {'finish_reason': 'stop', 'message': {'content': 'ok'}},
+      ]}))),
+    ]);
+    final response = await const UniversalAiGateway().execute(
+      provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
+      request: request, transport: transport);
+    expect(response, 'ok');
+    expect(transport.calls, 2);
+  });
+
+  test('custom REST request and response mappings preserve typed JSON values', () async {
+    final provider = UniversalAiProviderDefinition(id: 'custom_test', name: 'Custom test',
+      baseUrl: 'https://custom.example.test/v1', protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null,
+      customRequestTemplate: jsonEncode({'deployment': r'${model}', 'task': {
+        'system': r'${instruction}', 'text': r'${prompt}',
+      }}),
+      customResponseTextPath: '/result/0/text');
+    final transport = _Transport(200, {'result': [{'text': 'mapped'}]});
+    final answer = await const UniversalAiGateway().execute(provider: provider,
+      apiKey: 'synthetic-key', request: request, transport: transport);
+    expect(answer, 'mapped');
+    expect(transport.body, {'deployment': 'model-x', 'task': {
+      'system': request.instruction, 'text': request.prompt,
+    }});
+    final imported = UniversalAiCustomProviders.importDefinitions(
+      UniversalAiCustomProviders.exportDefinitions([provider])).single;
+    expect(imported.customResponseTextPath, '/result/0/text');
   });
 
   test('network failures become safe transient provider errors', () async {
@@ -168,6 +213,24 @@ void main() {
     expect(health.credentialAvailable('provider-slot-2'), isTrue);
     health.resetCredential('provider-slot-1');
     expect(health.credentialAvailable('provider-slot-1'), isTrue);
+  });
+
+  test('provider cooldown and rejected credential health persist without secrets', () async {
+    var now = DateTime.utc(2026, 1, 1);
+    final store = _Vault();
+    final first = UniversalAiHealth(clock: () => now, store: store);
+    await first.restore();
+    first.failure('https://provider.example.test/v1', const UniversalAiException('rate limit', 429,
+      retryAfter: Duration(minutes: 1)));
+    first.invalidateCredential('["https://provider.example.test/v1","slot_a"]');
+    await first.persist();
+    expect(store.values['universal_ai_health_v1'], isNot(contains('api-key-secret')));
+    final restored = UniversalAiHealth(clock: () => now, store: store);
+    await restored.restore();
+    expect(restored.available('https://provider.example.test/v1'), isFalse);
+    expect(restored.credentialAvailable('["https://provider.example.test/v1","slot_a"]'), isFalse);
+    now = now.add(const Duration(minutes: 2));
+    expect(restored.available('https://provider.example.test/v1'), isTrue);
   });
 
   test('gateway passes cancellation to a transport capable of aborting IO', () async {

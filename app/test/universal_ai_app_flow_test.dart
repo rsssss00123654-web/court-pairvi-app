@@ -45,10 +45,12 @@ class _Transport implements UniversalAiTransport {
 class _DiscoveryTransport implements UniversalAiTransport {
   Uri? destination;
   String? method;
+  int calls = 0;
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
+    calls++;
     this.method = method;
     destination = endpoint;
     return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
@@ -248,6 +250,37 @@ void main() {
     });
   });
 
+  testWidgets('a uniquely detected provider discovers models after key setup', (tester) async {
+    final store = _Store();
+    final transport = _DiscoveryTransport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store, transport: transport)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-key')),
+      'sk-or-v1-${List.filled(64, 'b').join()}');
+    await _waitFor(tester, find.text('model-discovered'));
+    expect(transport.calls, 1);
+    expect(transport.method, 'GET');
+    expect(transport.destination?.host, 'openrouter.ai');
+    expect(find.text('model-discovered'), findsWidgets);
+  });
+
+  testWidgets('daily AI request safety limit is stored with the existing secure settings store', (tester) async {
+    final store = _Store();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    final limit = find.byType(DropdownButtonFormField<int>);
+    await tester.ensureVisible(limit);
+    await tester.tap(limit);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('100').last);
+    await tester.pumpAndSettle();
+    expect(await PairviAiSettings.readDailyLimit(store: store), 100);
+  });
+
   testWidgets('custom provider is persisted without sending an existing key', (tester) async {
     final store = _Store();
     final transport = _DiscoveryTransport();
@@ -271,12 +304,22 @@ void main() {
     final requestPath = find.byKey(const ValueKey('universal-custom-request-path'));
     await tester.ensureVisible(requestPath);
     await tester.enterText(requestPath, '/custom/chat');
+    final requestMapping = find.byKey(const ValueKey('universal-custom-request-template'));
+    await tester.ensureVisible(requestMapping);
+    await tester.enterText(requestMapping, jsonEncode({
+      'deployment': r'${model}', 'input': r'${prompt}', 'policy': r'${instruction}',
+    }));
+    final responseMapping = find.byKey(const ValueKey('universal-custom-response-path'));
+    await tester.ensureVisible(responseMapping);
+    await tester.enterText(responseMapping, '/result/text');
     await tester.ensureVisible(find.text('सेवा जोड़ें'));
     await tester.tap(find.text('सेवा जोड़ें'));
     await tester.pumpAndSettle();
     final definitions = await UniversalAiCustomProviders(store: store).read();
     expect(definitions.single.baseUrl, 'https://ai.example.test/v1');
     expect(definitions.single.endpoint('model-x').path, '/v1/custom/chat');
+    expect(definitions.single.customResponseTextPath, '/result/text');
+    expect(definitions.single.customRequestTemplate, contains(r'${model}'));
     expect(transport.destination, isNull);
     await _openAdvancedIfClosed(tester);
     final customTile = find.byKey(const ValueKey('universal-custom-provider-private_ai'));

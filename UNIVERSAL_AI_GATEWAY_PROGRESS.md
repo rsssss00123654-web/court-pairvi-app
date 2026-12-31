@@ -34,3 +34,19 @@ The audit report records exact task-level status and evidence. Material code gap
 ## Resume instructions
 
 Continue from commit 169972e on this branch. Do not repeat the completed audit or rerun CI for documentation-only edits unless source/build inputs change. Keep any further source fix grouped, regression-tested and on PR #99. Do not merge main.
+
+## Continued implementation checkpoint — parent 718eeb2
+
+Grouped source work currently staged in the working tree (not yet pushed):
+
+- Added deterministic evidence-strength scores after source quote and field validation, preserved them through OCR/review copies, used them for parallel result ranking, and displayed them on review fields. Scores are evidence strength, not calibrated probabilities.
+- Added bounded jittered retry for explicit HTTP 429 responses only. It keeps the same endpoint and credential; timeouts, socket errors, 5xx and long Retry-After responses are not replayed.
+- Added custom REST JSON request templates and RFC 6901 response text mapping, with size/depth limits, validation, persistence and UI controls.
+- Added delayed model discovery after a uniquely recognized key is pasted, limited to providers with a configured model-list route. Ambiguous keys are not probed.
+- Persisted provider cooldown and rejected credential metadata in secure settings; request/success/failure/token/latency statistics were already persisted per provider/model/key slot.
+- Exposed the existing local daily request cap in Universal AI settings. It is a request-count safety limit, not a monetary billing guarantee.
+- Added mocked regressions for evidence scoring, bounded 429 retry, custom REST mappings, persistent health, automatic discovery and daily-limit persistence.
+
+Local evidence: 31/31 Python/source-hygiene checks passed and `git diff --check` passed. Flutter/Dart are unavailable in this Termux session; mocked Flutter tests and APK build remain to be verified in PR CI after the source batch is committed and pushed. No database source or schema was changed. Self-Learning remains enabled.
+
+Outstanding code review targets before the final audit include direct CNR/eCourts gateway coverage, exhaustive category/person/OCR acceptance across existing forms, broader capability metadata only where provider documentation verifies it, and a user-configurable monetary cap only where reliable provider/model price and usage data can support enforcement. Live provider, Android lifecycle/secure-storage and device checks remain external verification.

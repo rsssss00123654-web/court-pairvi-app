@@ -147,6 +147,21 @@ class UniversalAiCustomProviders {
           RegExp(r'[\x00-\x1f\x7f]').hasMatch(item.name)) {
         throw const FormatException('Invalid custom provider configuration');
       }
+      if ((item.customRequestTemplate != null || item.customResponseTextPath != null) &&
+          item.protocol != UniversalAiProtocol.customOpenAiChatCompletions) {
+        throw const FormatException('REST mapping requires the custom Chat protocol');
+      }
+      if (item.customRequestTemplate != null) {
+        final parsed = jsonDecode(item.customRequestTemplate!);
+        if (parsed is! Map || utf8.encode(item.customRequestTemplate!).length > 24000) {
+          throw const FormatException('Invalid custom request mapping');
+        }
+      }
+      if (item.customResponseTextPath != null &&
+          (item.customResponseTextPath!.length > 500 ||
+           !item.customResponseTextPath!.startsWith('/'))) {
+        throw const FormatException('Invalid custom response mapping');
+      }
       item.endpoint('synthetic_model');
       if (item.modelListPath != null &&
           (!RegExp(r'^/[A-Za-z0-9_./-]+$').hasMatch(item.modelListPath!) ||
@@ -156,6 +171,8 @@ class UniversalAiCustomProviders {
       entries.add({'id': item.id, 'name': item.name, 'baseUrl': item.baseUrl,
         'protocol': item.protocol.name, 'auth': item.auth.name, 'modelListPath': item.modelListPath,
         if (item.customRequestPath != null) 'customRequestPath': item.customRequestPath!,
+        if (item.customRequestTemplate != null) 'customRequestTemplate': item.customRequestTemplate!,
+        if (item.customResponseTextPath != null) 'customResponseTextPath': item.customResponseTextPath!,
         'capabilities': item.capabilities.map((capability) => capability.name).toList()..sort(),
         if (item.allowLoopbackHttp) 'allowLoopbackHttp': true,
         if (item.auth == UniversalAiAuth.customHeader) ...{
@@ -179,13 +196,15 @@ class UniversalAiCustomProviders {
     }
     final definitions = <UniversalAiProviderDefinition>[];
     for (final value in raw['providers'] as List) {
-      if (value is! Map || value.length < 6 || value.length > 11 || value.keys.any((key) => !const {
-        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customRequestPath', 'customAuthHeader', 'customAuthPrefix', 'allowLoopbackHttp', 'capabilities',
+      if (value is! Map || value.length < 6 || value.length > 13 || value.keys.any((key) => !const {
+        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customRequestPath', 'customRequestTemplate', 'customResponseTextPath', 'customAuthHeader', 'customAuthPrefix', 'allowLoopbackHttp', 'capabilities',
       }.contains(key)) || value['id'] is! String || value['name'] is! String ||
           value['baseUrl'] is! String || value['protocol'] is! String || value['auth'] is! String ||
           !const {'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath'}.every(value.containsKey) ||
           (value['modelListPath'] != null && value['modelListPath'] is! String) ||
           (value['customRequestPath'] != null && value['customRequestPath'] is! String) ||
+          (value['customRequestTemplate'] != null && value['customRequestTemplate'] is! String) ||
+          (value['customResponseTextPath'] != null && value['customResponseTextPath'] is! String) ||
           (value.containsKey('allowLoopbackHttp') && value['allowLoopbackHttp'] is! bool) ||
           (value.containsKey('capabilities') && (value['capabilities'] is! List ||
             (value['capabilities'] as List).any((capability) => capability is! String))) ||
@@ -198,9 +217,10 @@ class UniversalAiCustomProviders {
       if (protocols.length != 1 || auth.length != 1) {
         throw const FormatException('Invalid provider protocol');
       }
-      if (value['customRequestPath'] != null &&
+      if ((value['customRequestPath'] != null || value['customRequestTemplate'] != null ||
+           value['customResponseTextPath'] != null) &&
           protocols.single != UniversalAiProtocol.customOpenAiChatCompletions) {
-        throw const FormatException('Custom request path requires the custom Chat protocol');
+        throw const FormatException('Custom REST mapping requires the custom Chat protocol');
       }
       if ((auth.single == UniversalAiAuth.customHeader) !=
           (value.containsKey('customAuthHeader') && value.containsKey('customAuthPrefix')) ||
@@ -218,6 +238,8 @@ class UniversalAiCustomProviders {
         name: value['name'] as String, baseUrl: value['baseUrl'] as String,
         protocol: protocols.single, auth: auth.single, modelListPath: value['modelListPath'] as String?,
         customRequestPath: value['customRequestPath'] as String?,
+        customRequestTemplate: value['customRequestTemplate'] as String?,
+        customResponseTextPath: value['customResponseTextPath'] as String?,
         customAuthHeader: value['customAuthHeader'] as String?,
         customAuthPrefix: value['customAuthPrefix'] as String? ?? '', capabilities: Set.unmodifiable(capabilities),
         allowLoopbackHttp: value['allowLoopbackHttp'] as bool? ?? false));

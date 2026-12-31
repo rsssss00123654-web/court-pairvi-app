@@ -111,7 +111,17 @@ class PairviAiDecoder {
           !PairviAiCase.compact(evidence).contains(PairviAiCase.compact(value))) {
         return null;
       }
-      return PairviAiValue(key, normalized, evidence, page);
+      // This is evidence strength, not model confidence: a direct value
+      // match in a shorter source quote scores higher. Reaching this point
+      // also means the field-specific validators above accepted the value.
+      final compactEvidence = PairviAiCase.compact(evidence);
+      final compactValue = PairviAiCase.compact(value);
+      final direct = compactEvidence.contains(compactValue);
+      final contextPenalty = (compactEvidence.length - compactValue.length)
+          .clamp(0, 200) ~/ 10;
+      final confidence = (direct ? 90 - contextPenalty : 65).clamp(50, 95).toInt();
+      return PairviAiValue(key, normalized, evidence, page,
+          confidence: confidence);
     }
 
     List<PairviAiValue> unique(List<PairviAiValue> values) =>

@@ -27,9 +27,14 @@ part 'pairvi_ai_errors.dart';
 part 'pairvi_ai_local_commands.dart';
 
 class PairviAiValue {
-  const PairviAiValue(this.key, this.value, this.evidence, this.page);
+  const PairviAiValue(this.key, this.value, this.evidence, this.page,
+      {this.confidence = 0});
   final String key, value, evidence;
   final int page;
+  /// Deterministic evidence strength (0–100), not a probability of truth.
+  /// Local parsers may omit it; AI-decoded values receive a score only after
+  /// quote and field-specific validation have both passed.
+  final int confidence;
 }
 
 class PairviAiPerson {

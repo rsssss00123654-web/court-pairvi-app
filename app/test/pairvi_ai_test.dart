@@ -38,6 +38,17 @@ PairviAiPlan decode(
 );
 
 void main() {
+  test('AI field evidence strength is assigned only after source validation', () {
+    final accepted = decode(response([
+      value('case_no', '12/2026', evidence: 'मुकदमा संख्या 12/2026'),
+    ]), 'मुकदमा संख्या 12/2026');
+    expect(accepted.cases.single.fields.single.confidence, inInclusiveRange(50, 95));
+    final rejected = decode(response([
+      value('case_no', '13/2026', evidence: 'मुकदमा संख्या 12/2026'),
+    ]), 'मुकदमा संख्या 12/2026');
+    expect(rejected.cases.single.fields, isEmpty);
+  });
+
   test('local navigation tolerates speech sentence punctuation without changing search text', () {
     expect(
       PairviLocalCommands.interpret('Open register.')!.action,
