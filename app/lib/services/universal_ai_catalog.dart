@@ -111,6 +111,7 @@ class UniversalAiCustomProviders {
     final entries = <Map<String, Object?>>[];
     for (final item in definitions) {
       registry.add(item);
+      item.headers('synthetic-config-validation');
       if (item.additionalHeaders.isNotEmpty || item.name.trim().isEmpty || item.name.length > 80 ||
           RegExp(r'[\x00-\x1f\x7f]').hasMatch(item.name)) {
         throw const FormatException('Invalid custom provider configuration');
@@ -121,7 +122,10 @@ class UniversalAiCustomProviders {
         throw const FormatException('Invalid model-list path');
       }
       entries.add({'id': item.id, 'name': item.name, 'baseUrl': item.baseUrl,
-        'protocol': item.protocol.name, 'auth': item.auth.name, 'modelListPath': item.modelListPath});
+        'protocol': item.protocol.name, 'auth': item.auth.name, 'modelListPath': item.modelListPath,
+        if (item.auth == UniversalAiAuth.customHeader) ...{
+          'customAuthHeader': item.customAuthHeader, 'customAuthPrefix': item.customAuthPrefix,
+        }});
     }
     final result = jsonEncode({'version': 1, 'providers': entries});
     if (utf8.encode(result).length > UniversalAiCatalog.maxEncodedBytes) {
@@ -140,11 +144,14 @@ class UniversalAiCustomProviders {
     }
     final definitions = <UniversalAiProviderDefinition>[];
     for (final value in raw['providers'] as List) {
-      if (value is! Map || value.length != 6 || value.keys.any((key) => !const {
-        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath',
+      if (value is! Map || (value.length != 6 && value.length != 8) || value.keys.any((key) => !const {
+        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customAuthHeader', 'customAuthPrefix',
       }.contains(key)) || value['id'] is! String || value['name'] is! String ||
           value['baseUrl'] is! String || value['protocol'] is! String || value['auth'] is! String ||
-          (value['modelListPath'] != null && value['modelListPath'] is! String)) {
+          !const {'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath'}.every(value.containsKey) ||
+          (value['modelListPath'] != null && value['modelListPath'] is! String) ||
+          (value.containsKey('customAuthHeader') && value['customAuthHeader'] is! String) ||
+          (value.containsKey('customAuthPrefix') && value['customAuthPrefix'] is! String)) {
         throw const FormatException('Invalid provider configuration');
       }
       final protocols = UniversalAiProtocol.values.where((v) => v.name == value['protocol']);
@@ -152,9 +159,14 @@ class UniversalAiCustomProviders {
       if (protocols.length != 1 || auth.length != 1) {
         throw const FormatException('Invalid provider protocol');
       }
+      if ((auth.single == UniversalAiAuth.customHeader) != (value.length == 8)) {
+        throw const FormatException('Invalid custom authentication configuration');
+      }
       definitions.add(UniversalAiProviderDefinition(id: value['id'] as String,
         name: value['name'] as String, baseUrl: value['baseUrl'] as String,
-        protocol: protocols.single, auth: auth.single, modelListPath: value['modelListPath'] as String?));
+        protocol: protocols.single, auth: auth.single, modelListPath: value['modelListPath'] as String?,
+        customAuthHeader: value['customAuthHeader'] as String?,
+        customAuthPrefix: value['customAuthPrefix'] as String? ?? ''));
     }
     exportDefinitions(definitions); // Revalidate endpoints and uniqueness.
     return List.unmodifiable(definitions);

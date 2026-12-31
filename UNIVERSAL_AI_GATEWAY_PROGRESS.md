@@ -7,6 +7,10 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
+CI correction: run [52945046125](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52945046125) failed Flutter analyze because the new model menu used `items` instead of `itemBuilder` on `PopupMenuButton`. The source is corrected; rerun CI on the next commit. This failure occurred before Flutter tests or APK build in that run.
+
+Custom authentication follow-up supports a user-specified credential header and a restricted key-only/Bearer/Token prefix. Custom config export contains the header name and prefix but no key; dangerous transport headers and arbitrary secret-like prefixes are rejected. Existing six-field provider configurations remain importable. Synthetic regression coverage awaits CI.
+
 Cost safety: the application selection dialog currently rejects models whose free status has not been explicitly confirmed, because monetary budget enforcement is not yet implemented. It does not treat unknown cost as free or initiate paid generation. User confirmation of a free model is an assertion, not verified pricing. Implement budget/usage controls and verified cost metadata before enabling paid/unknown-cost app requests. Synthetic widget test awaits CI.
 
 Privacy follow-up: verified OpenRouter gateway requests preserve the existing no-data-collection/zero-data-retention routing parameters, and the consent list identifies that OpenRouter/Hugging Face may send text to a model provider. The synthetic transport test awaits CI; provider behavior needs live verification.

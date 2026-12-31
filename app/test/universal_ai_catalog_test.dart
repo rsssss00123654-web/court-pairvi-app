@@ -69,4 +69,27 @@ void main() {
       auth: UniversalAiAuth.bearer, modelListPath: '/../models');
     expect(() => UniversalAiCustomProviders.exportDefinitions([traversal]), throwsFormatException);
   });
+
+  test('custom credential header round-trips without exporting a key', () {
+    const custom = UniversalAiProviderDefinition(id: 'private', name: 'Private',
+      baseUrl: 'https://models.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.customHeader, modelListPath: null,
+      customAuthHeader: 'X-Service-Key', customAuthPrefix: 'Token ');
+    final exported = UniversalAiCustomProviders.exportDefinitions([custom]);
+    expect(exported, isNot(contains('synthetic-private-key')));
+    final loaded = UniversalAiCustomProviders.importDefinitions(exported).single;
+    expect(loaded.headers('synthetic-private-key')['X-Service-Key'], 'Token synthetic-private-key');
+    const unsafe = UniversalAiProviderDefinition(id: 'unsafe', name: 'Unsafe',
+      baseUrl: 'https://models.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.customHeader, modelListPath: null, customAuthHeader: 'Host');
+    expect(() => UniversalAiCustomProviders.exportDefinitions([unsafe]), throwsFormatException);
+    const secretPrefix = UniversalAiProviderDefinition(id: 'unsafe', name: 'Unsafe',
+      baseUrl: 'https://models.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.customHeader, modelListPath: null,
+      customAuthHeader: 'X-Service-Key', customAuthPrefix: 'synthetic-secret');
+    expect(() => UniversalAiCustomProviders.exportDefinitions([secretPrefix]), throwsFormatException);
+  });
 }

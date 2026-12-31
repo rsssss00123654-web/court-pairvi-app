@@ -18,9 +18,11 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _model = TextEditingController();
   final _customId = TextEditingController(), _customName = TextEditingController();
   final _customUrl = TextEditingController(), _customModels = TextEditingController();
+  final _customHeader = TextEditingController();
   UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
   UniversalAiProtocol _protocol = UniversalAiProtocol.customOpenAiChatCompletions;
   UniversalAiAuth _auth = UniversalAiAuth.bearer;
+  String _customPrefix = '';
   String? _providerId;
   bool _free = false, _busy = true;
   String _status = '';
@@ -58,14 +60,16 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       final path = _customModels.text.trim();
       final provider = UniversalAiProviderDefinition(id: _customId.text.trim(),
         name: _customName.text.trim(), baseUrl: _customUrl.text.trim(),
-        protocol: _protocol, auth: _auth, modelListPath: path.isEmpty ? null : path);
+        protocol: _protocol, auth: _auth, modelListPath: path.isEmpty ? null : path,
+        customAuthHeader: _auth == UniversalAiAuth.customHeader ? _customHeader.text.trim() : null,
+        customAuthPrefix: _auth == UniversalAiAuth.customHeader ? _customPrefix : '');
       final updated = [...definitions, provider];
       await UniversalAiCustomProviders(store: widget.store).save(updated);
       final registry = UniversalAiProviderRegistry();
       for (final item in updated) { registry.add(item); }
       if (!mounted) return;
       _key.clear();
-      _customId.clear(); _customName.clear(); _customUrl.clear(); _customModels.clear();
+      _customId.clear(); _customName.clear(); _customUrl.clear(); _customModels.clear(); _customHeader.clear();
       setState(() { _registry = registry; _providerId = provider.id; _status = 'सेवा सुरक्षित हुई।'; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सेवा सुरक्षित नहीं हुई। ID, HTTPS URL और endpoint जाँचें।');
@@ -199,7 +203,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   @override
   void dispose() {
     _key.dispose(); _model.dispose(); _customId.dispose(); _customName.dispose();
-    _customUrl.dispose(); _customModels.dispose(); super.dispose();
+    _customUrl.dispose(); _customModels.dispose(); _customHeader.dispose(); super.dispose();
   }
 
   @override
@@ -243,6 +247,16 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
             items: [for (final auth in UniversalAiAuth.values)
               DropdownMenuItem(value: auth, child: Text(auth.name))],
             onChanged: _busy ? null : (value) => setState(() => _auth = value ?? _auth)),
+          if (_auth == UniversalAiAuth.customHeader) ...[
+            TextField(controller: _customHeader, enabled: !_busy,
+              decoration: const InputDecoration(labelText: 'Credential header name')),
+            DropdownButton<String>(value: _customPrefix, isExpanded: true,
+              items: const [
+                DropdownMenuItem(value: '', child: Text('Key only')),
+                DropdownMenuItem(value: 'Bearer ', child: Text('Bearer')),
+                DropdownMenuItem(value: 'Token ', child: Text('Token')),
+              ], onChanged: _busy ? null : (value) => setState(() => _customPrefix = value ?? '')),
+          ],
           TextField(controller: _customModels, enabled: !_busy,
             decoration: const InputDecoration(labelText: 'Model list path (वैकल्पिक)')),
           OutlinedButton(onPressed: _busy ? null : _saveCustom, child: const Text('सेवा जोड़ें')),
@@ -255,7 +269,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
               return ListTile(title: Text(entry.modelId),
                 subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'),
                 trailing: PopupMenuButton<String>(key: ValueKey('universal-model-menu-$index'), enabled: !_busy,
-                  onSelected: (action) => _changeModel(entry, action), items: [
+                  onSelected: (action) => _changeModel(entry, action), itemBuilder: (_) => [
                     PopupMenuItem(value: 'toggle', child: Text(entry.enabled ? 'बंद करें' : 'चालू करें')),
                     const PopupMenuItem(value: 'up', child: Text('प्राथमिकता बढ़ाएँ')),
                     const PopupMenuItem(value: 'down', child: Text('प्राथमिकता घटाएँ')),

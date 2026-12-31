@@ -17,7 +17,7 @@ enum UniversalAiProtocol {
   customOpenAiChatCompletions,
 }
 
-enum UniversalAiAuth { bearer, apiKeyHeader, googleApiKeyHeader }
+enum UniversalAiAuth { bearer, apiKeyHeader, googleApiKeyHeader, customHeader }
 
 enum UniversalAiCapability {
   text,
@@ -44,6 +44,8 @@ class UniversalAiProviderDefinition {
     required this.auth,
     required this.modelListPath,
     this.additionalHeaders = const {},
+    this.customAuthHeader,
+    this.customAuthPrefix = '',
     this.capabilities = const {UniversalAiCapability.text},
     this.verified = false,
   });
@@ -55,6 +57,8 @@ class UniversalAiProviderDefinition {
   final UniversalAiAuth auth;
   final String? modelListPath;
   final Map<String, String> additionalHeaders;
+  final String? customAuthHeader;
+  final String customAuthPrefix;
   final Set<UniversalAiCapability> capabilities;
   final bool verified;
 
@@ -99,11 +103,20 @@ class UniversalAiProviderDefinition {
         RegExp(r'[\r\n]').hasMatch(key)) {
       throw const FormatException('Invalid provider credential');
     }
+    final customName = customAuthHeader;
+    if (auth == UniversalAiAuth.customHeader &&
+        (customName == null || !RegExp(r'^[A-Za-z0-9-]{1,80}$').hasMatch(customName) ||
+         const {'host', 'content-length', 'transfer-encoding', 'cookie', 'connection'}
+             .contains(customName.toLowerCase()) ||
+         !const {'', 'Bearer ', 'Token '}.contains(customAuthPrefix))) {
+      throw const FormatException('Invalid custom authentication header');
+    }
     for (final entry in additionalHeaders.entries) {
       if (!RegExp(r'^[A-Za-z0-9-]+$').hasMatch(entry.key) ||
           RegExp(r'[\r\n]').hasMatch(entry.value) ||
           const {'authorization', 'x-api-key', 'x-goog-api-key', 'host',
-            'content-length', 'transfer-encoding', 'cookie'}.contains(entry.key.toLowerCase())) {
+            'content-length', 'transfer-encoding', 'cookie'}.contains(entry.key.toLowerCase()) ||
+          (auth == UniversalAiAuth.customHeader && entry.key.toLowerCase() == customName!.toLowerCase())) {
         throw const FormatException('Invalid additional provider header');
       }
     }
@@ -113,6 +126,7 @@ class UniversalAiProviderDefinition {
         UniversalAiAuth.bearer => {'Authorization': 'Bearer $key'},
         UniversalAiAuth.apiKeyHeader => {'x-api-key': key},
         UniversalAiAuth.googleApiKeyHeader => {'x-goog-api-key': key},
+        UniversalAiAuth.customHeader => {customName!: '$customAuthPrefix$key'},
       },
     };
   }
