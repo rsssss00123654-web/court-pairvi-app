@@ -98,6 +98,29 @@ void main() {
       slotId: entries.single.credentialSlotId, provider: UniversalAiProviderRegistry()['openrouter']!), key);
   });
 
+  testWidgets('API connection test uses only the chosen provider and model', (tester) async {
+    final store = _Store();
+    final transport = _Transport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(
+      store: store, transport: transport)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-key')),
+      'sk-or-v1-${List.filled(64, 'a').join()}');
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), 'model-test');
+    final testButton = find.byKey(const ValueKey('universal-ai-test-connection'));
+    await tester.ensureVisible(testButton);
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+    expect(transport.calls, 1);
+    expect(transport.bodyText, contains('model-test'));
+    expect(transport.bodyText, contains('Reply with OK only.'));
+    expect(transport.bodyText, isNot(contains('123/2026')));
+    expect(find.text('API connection सफल है।'), findsOneWidget);
+    expect(await UniversalAiCatalog(store: store).read(), isEmpty);
+  });
+
   testWidgets('selected universal model runs only after destination consent', (tester) async {
     final store = _Store();
     final provider = UniversalAiProviderRegistry()['openai']!;

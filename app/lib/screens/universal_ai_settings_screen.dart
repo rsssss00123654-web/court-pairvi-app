@@ -251,6 +251,49 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     }
   }
 
+  /// Sends one minimal, non-document request only after the user explicitly
+  /// taps API test. Providers without a verified model-list endpoint can still
+  /// be checked with a manually supplied model ID.
+  Future<void> _testConnection() async {
+    if (_busy) return;
+    final provider = _registry[_providerId ?? ''];
+    final apiKey = _key.text.trim();
+    final modelId = _model.text.trim();
+    if (provider == null || modelId.isEmpty ||
+        !RegExp(r'^[!-~]{12,4096}$').hasMatch(apiKey)) {
+      setState(() => _status = 'सेवा, API Key और Model ID भरें।');
+      return;
+    }
+    final accountId = provider.baseUrl.contains('{account_id}')
+        ? _accountId.text.trim() : null;
+    setState(() { _busy = true; _status = ''; });
+    try {
+      await const UniversalAiGateway().execute(
+        provider: provider,
+        apiKey: apiKey,
+        request: UniversalAiRequest(model: modelId,
+          instruction: 'Reply with OK only.', prompt: 'Reply with OK only.'),
+        transport: widget.transport ?? const UniversalAiIoTransport(),
+        accountId: accountId,
+        timeout: const Duration(seconds: 20),
+        maxResponseBytes: 64000,
+      );
+      if (mounted) setState(() => _status = 'API connection सफल है।');
+    } on UniversalAiException catch (error) {
+      if (mounted) setState(() => _status = switch (error.statusCode) {
+        401 => 'API Key स्वीकार नहीं हुई।',
+        403 => 'इस Key को चुने model की अनुमति नहीं है।',
+        404 => 'Endpoint या Model ID उपलब्ध नहीं है।',
+        429 => 'Provider की rate limit या quota लागू है।',
+        _ => 'API connection सफल नहीं हुआ: ${error.message}',
+      });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'API connection सफल नहीं हुआ। Provider और Model ID जाँचें।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _save() async {
     if (_busy) return;
     FocusManager.instance.primaryFocus?.unfocus();
@@ -346,6 +389,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
               onTap: () => setState(() => _model.text = _models[index].id)))),
         TextField(key: const ValueKey('universal-ai-model'), controller: _model, enabled: !_busy, autocorrect: false, enableSuggestions: false,
           decoration: const InputDecoration(labelText: 'Model ID')),
+        OutlinedButton(key: const ValueKey('universal-ai-test-connection'),
+          onPressed: _busy ? null : _testConnection, child: const Text('API connection test')),
         CheckboxListTile(value: _free, onChanged: _busy ? null : (value) => setState(() => _free = value ?? false),
           title: const Text('मैंने इस मॉडल का निःशुल्क होना जाँचा है')),
         FilledButton(onPressed: _busy ? null : _save, child: const Text('सुरक्षित करें')),
