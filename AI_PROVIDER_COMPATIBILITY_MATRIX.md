@@ -1,0 +1,63 @@
+# AI Provider Compatibility Matrix
+
+Snapshot: 2026-12-31. “Docs verified” means official documentation was located for the endpoint/protocol/authentication listed. It does not mean a live request was made or that the preset is already shipped in the app. No provider was contacted with a real key, and no unknown key was probed.
+
+## Verified protocol profiles
+
+| Provider | Officially documented interface | Authentication | Model discovery | App status |
+|---|---|---|---|---|
+| OpenAI | Chat Completions `/v1/chat/completions`; Responses `/v1/responses` | Bearer API key | `/v1/models` | Chat profile in gateway; Responses adapter; live access untested |
+| Google Gemini | `generateContent` | `x-goog-api-key` | `GET /v1beta/models` | Existing primary client plus gateway profile; live access untested |
+| Anthropic | Messages `/v1/messages` | `x-api-key`, `anthropic-version` | `/v1/models` | Gateway profile; no app-flow migration yet |
+| OpenRouter | OpenAI-compatible Chat and Responses | Bearer API key | `/api/v1/models` | Existing fallback and gateway profile; existing UI remains fixed |
+| Groq | OpenAI-compatible Chat and Responses | Bearer API key | `/openai/v1/models` | Existing fallback and gateway profile; model-specific limits still apply |
+| DeepSeek | OpenAI-compatible Chat `/chat/completions` | Bearer API key | `/models` | Gateway profile; no app-flow migration yet |
+| Cloudflare Workers AI | Account-scoped OpenAI-compatible `/ai/v1/chat/completions` | Bearer API token + account ID in URL | Account/model catalog APIs are separate | Existing fallback and gateway template; account-specific availability untested |
+| Cohere | Native v2 Chat `/v2/chat` | Bearer API key | No universal caller model-list endpoint established here | Gateway profile; no app-flow migration yet |
+| Vaaya AI | OpenAI-compatible Chat, Responses, embeddings at documented `/api/llm/v1` | Bearer key | Provider-specific catalog documented | Docs verified; preset not yet added; paid usage requires explicit user action |
+| Sybil AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer key | `/v1/models` | Docs verified; preset not yet added; account/rate limits apply |
+| Gonka Broker | OpenAI-compatible Chat; documented Anthropic-compatible route | Bearer key | Broker-specific catalog | Docs verified; preset not yet added; broker service is distinct from local Gonka deployment |
+| NVIDIA NIM | OpenAI-compatible deployment API; endpoint depends on hosted/deployed NIM | Deployment-dependent | `/v1/models` on the deployed service | Self-hosted profile docs verified; no universal cloud host preset |
+| Alibaba Qwen / Model Studio | OpenAI-compatible Chat | API key; workspace and region-specific URL | Region/workspace dependent | Docs verified; no global URL preset; require explicit region/workspace configuration |
+| Mistral AI | Native Chat and OpenAI-compatible Chat preview | Bearer API key | `/v1/models` | Docs verified; profile not yet added; OpenAI-compatible interface is documented as preview |
+| Cerebras | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Model catalog documented | Docs verified; profile not yet added |
+| Together AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Provider catalog documented | Docs verified; profile not yet added |
+| Fireworks AI | OpenAI-compatible Chat `/inference/v1/chat/completions` | Bearer API key | Provider model catalog | Docs verified; profile not yet added |
+| Hugging Face Inference Providers | OpenAI-compatible Chat at `router.huggingface.co/v1` | Fine-grained HF token | Inference Provider catalog; model IDs may include provider suffix | Docs verified; profile not yet added; routing/cost is provider/model-specific |
+| SambaNova | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Official API/model catalog | Docs verified; profile not yet added |
+| xAI | Official REST API docs found; endpoint and capability-specific review remains | Provider key scheme must be confirmed against exact route | Official model listing is documented | Not enabled pending endpoint/auth/profile verification in this matrix |
+
+## Unverified brands and generic custom targets
+
+| Requested name | Status | Handling |
+|---|---|---|
+| PiRouter | UNVERIFIED | No official docs with a stable API endpoint, auth contract, and catalog were verified. Do not add a preset. |
+| Arka AI | UNVERIFIED | Brand/API identity was ambiguous; no endpoint or key pattern guessed. Use Custom only after operator verifies documentation. |
+| Spro AI | UNVERIFIED | No official API contract verified. Do not add a preset. |
+| Custom AI Provider | Generic protocol only | Explicit endpoint, protocol, auth and model must be supplied by the user; this is not a provider preset. |
+| Local/self-hosted OpenAI-compatible | Generic protocol only | User-supplied endpoint/model. Current gateway endpoint validator requires HTTPS and therefore does not yet support loopback/plain HTTP local servers; no credential is forwarded automatically. |
+
+The first gateway registry currently contains verified fixed profiles for OpenAI Chat, Gemini, Anthropic, OpenRouter, Groq, DeepSeek, Cloudflare Workers AI and Cohere. Provider documentation coverage above is broader than shipped presets. A provider's catalog metadata must not be treated as model-level capability proof; vision/PDF/structured-output routing still needs per-model discovery and validation.
+
+## Official documentation references
+
+- [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [Responses migration and `/v1/responses`](https://developers.openai.com/api/docs/guides/migrate-to-responses?api-mode=responses.html)
+- [Gemini API reference](https://ai.google.dev/api/generate-content), [Gemini models](https://ai.google.dev/api/models)
+- [Anthropic Messages](https://docs.anthropic.com/en/api/messages), [Anthropic models](https://docs.anthropic.com/en/api/models-list)
+- [OpenRouter authentication](https://openrouter.ai/docs/api_reference/authentication), [OpenRouter models](https://openrouter.ai/docs/api_reference/models)
+- [Groq OpenAI compatibility](https://console.groq.com/docs/openai), [Groq models API](https://console.groq.com/docs/models)
+- [DeepSeek chat](https://api-docs.deepseek.com/api/create-chat-completion), [DeepSeek auth](https://api-docs.deepseek.com/api/deepseek-api/)
+- [Cloudflare Workers AI OpenAI-compatible endpoints](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
+- [Cohere v2 Chat](https://docs.cohere.com/v2/reference/chat)
+- [Vaaya LLM API](https://vaaya.ai/docs/reference/llm), [Vaaya authentication](https://vaaya.ai/docs/reference/authentication)
+- [Sybil getting started](https://docs.sybil.com/guides/getting-started)
+- [Gonka Broker quickstart](https://gonka.ai/docs/developer/quickstart/)
+- [NVIDIA NIM API reference](https://docs.nvidia.com/nim/large-language-models/reference/api-reference), [NIM quickstart](https://docs.nvidia.com/nim/large-language-models/get-started/quickstart)
+- [Alibaba Model Studio OpenAI-compatible Chat](https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions)
+- [Mistral OpenAI-compatible Chat](https://docs.mistral.ai/inference/conversations/chat-completion)
+- [Cerebras authentication](https://inference-docs.cerebras.ai/api-reference/authentication)
+- [Together AI Chat](https://docs.together.ai/docs/inference/chat/overview)
+- [Fireworks OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility)
+- [Hugging Face Chat Completion](https://huggingface.co/docs/inference-providers/en/tasks/chat-completion)
+- [SambaNova Chat Completions](https://docs.sambanova.ai/docs/api-reference/chat-completions/create-chat-based-completion)
+- [xAI API reference](https://api.x.ai/docs/)

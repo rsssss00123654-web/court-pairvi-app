@@ -1,0 +1,143 @@
+import 'dart:convert';
+
+import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _Transport implements UniversalAiTransport {
+  _Transport(this.status, this.reply);
+  final int status;
+  final Object reply;
+  Uri? endpoint;
+  Map<String, String>? headers;
+  Map? body;
+  @override
+  Future<UniversalAiHttpResponse> send({required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    this.endpoint = endpoint;
+    this.headers = headers;
+    this.body = jsonDecode(utf8.decode(body)) as Map;
+    return UniversalAiHttpResponse(status, utf8.encode(jsonEncode(reply)));
+  }
+}
+
+void main() {
+  const adapter = UniversalAiProtocolAdapter();
+  const request = UniversalAiRequest(
+    model: 'model-x', instruction: 'Return only supported facts.',
+    prompt: 'Case 12/2026', jsonSchema: {'type': 'object'},
+  );
+
+  test('verified provider registry has unique protocol and endpoint metadata', () {
+    final registry = UniversalAiProviderRegistry();
+    expect(registry.all.map((item) => item.id).toSet().length, registry.all.length);
+    expect(registry['gemini']!.endpoint('model-x').path,
+        '/v1beta/models/model-x:generateContent');
+    expect(registry['openrouter']!.endpoint('m').path, '/api/v1/chat/completions');
+    expect(registry['anthropic']!.headers('secret')['x-api-key'], 'secret');
+    expect(registry['gemini']!.headers('secret'), {'x-goog-api-key': 'secret'});
+    expect(registry['anthropic']!.headers('secret')['anthropic-version'], '2023-06-01');
+    expect(registry['cohere']!.endpoint('m').path, '/v2/chat');
+  });
+
+  test('registry is extensible and refuses duplicate identifiers', () {
+    final registry = UniversalAiProviderRegistry();
+    registry.add(const UniversalAiProviderDefinition(
+      id: 'private_gateway', name: 'Private Gateway',
+      baseUrl: 'https://ai.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null,
+    ));
+    expect(registry['private_gateway']!.verified, isFalse);
+    expect(() => registry.add(registry['private_gateway']!), throwsFormatException);
+  });
+
+  test('endpoint refuses credential-bearing, cleartext and query URLs', () {
+    for (final url in [
+      'http://ai.example.net/v1',
+      'https://user:pass@ai.example.net/v1',
+      'https://ai.example.net/v1?route=other',
+    ]) {
+      final provider = UniversalAiProviderDefinition(
+        id: 'custom', name: 'Custom', baseUrl: url,
+        protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+        auth: UniversalAiAuth.bearer, modelListPath: null,
+      );
+      expect(() => provider.endpoint('m'), throwsFormatException);
+    }
+  });
+
+  test('each text protocol encodes only its documented request envelope', () {
+    final chat = adapter.encode(UniversalAiProtocol.openAiChatCompletions, request);
+    expect(chat['messages'], hasLength(2));
+    expect(chat['response_format'], isA<Map>());
+    final responses = adapter.encode(UniversalAiProtocol.openAiResponses, request);
+    expect(responses['instructions'], request.instruction);
+    expect(responses['input'], request.prompt);
+    final anthropic = adapter.encode(UniversalAiProtocol.anthropicMessages, request);
+    expect(anthropic['system'], request.instruction);
+    expect(anthropic['max_tokens'], 4096);
+    final gemini = adapter.encode(UniversalAiProtocol.geminiGenerateContent, request);
+    expect(gemini['contents'], isA<List>());
+    final cohere = adapter.encode(UniversalAiProtocol.cohereChat, request);
+    expect(cohere['stream'], false);
+  });
+
+  test('provider response envelopes normalize to text for downstream validation', () {
+    expect(adapter.decode(UniversalAiProtocol.openAiChatCompletions, {
+      'choices': [{'message': {'content': '{"ok":true}'}}],
+    }), '{"ok":true}');
+    expect(adapter.decode(UniversalAiProtocol.openAiResponses, {
+      'output': [{'content': [{'type': 'output_text', 'text': 'response'}]}],
+    }), 'response');
+    expect(adapter.decode(UniversalAiProtocol.anthropicMessages, {
+      'content': [{'type': 'text', 'text': 'message'}],
+    }), 'message');
+    expect(adapter.decode(UniversalAiProtocol.geminiGenerateContent, {
+      'candidates': [{'content': {'parts': [{'text': 'gemini'}]}}],
+    }), 'gemini');
+    expect(adapter.decode(UniversalAiProtocol.cohereChat, {
+      'message': {'content': [{'type': 'text', 'text': 'cohere'}]},
+    }), 'cohere');
+  });
+
+  test('credentials reject header injection and oversized input is rejected', () {
+    expect(() => UniversalAiProviderRegistry()['openai']!.headers('a\r\nb'),
+        throwsFormatException);
+    expect(() => adapter.encode(UniversalAiProtocol.openAiChatCompletions,
+        UniversalAiRequest(model: 'm', instruction: List.filled(24001, 'x').join(), prompt: 'p')),
+        throwsFormatException);
+    expect(() => adapter.decode(UniversalAiProtocol.anthropicMessages, {'content': []}),
+        throwsFormatException);
+  });
+
+  test('gateway couples credentials to configured destination and normalizes output', () async {
+    final transport = _Transport(200, {
+      'choices': [{'message': {'content': '{"action":"caseDraft"}'}}],
+    });
+    const provider = UniversalAiProviderDefinition(
+      id: 'test', name: 'Test', baseUrl: 'https://api.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null,
+    );
+    final result = await const UniversalAiGateway().execute(
+      provider: provider, apiKey: 'synthetic-key', request: request, transport: transport,
+    );
+    expect(result, '{"action":"caseDraft"}');
+    expect(transport.endpoint!.host, 'api.example.net');
+    expect(transport.headers!['Authorization'], 'Bearer synthetic-key');
+    expect(transport.body!['model'], 'model-x');
+  });
+
+  test('gateway reports provider status without leaking response body or key', () async {
+    final transport = _Transport(429, {'error': 'secret detail'});
+    const provider = UniversalAiProviderDefinition(
+      id: 'test', name: 'Test', baseUrl: 'https://api.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null,
+    );
+    await expectLater(const UniversalAiGateway().execute(provider: provider,
+        apiKey: 'synthetic-key', request: request, transport: transport),
+        throwsA(isA<UniversalAiException>().having((e) => e.statusCode, 'statusCode', 429)));
+  });
+}

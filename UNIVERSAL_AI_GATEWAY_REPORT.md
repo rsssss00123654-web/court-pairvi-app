@@ -1,0 +1,58 @@
+# Universal AI Gateway V2 — Source Audit and Implementation Report
+
+**Checkpoint report — not final delivery.** Updated 2026-12-31 on `feat/comprehensive-audit-fixes-v1`, based on PR #99 head `3815619d978b3746ea0d289aac2bd6625c00b7a8` plus the uncommitted Batch 1 checkpoint. No real API keys were used and no provider was contacted.
+
+Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL** means some source path exists but the full requirement is missing; **NOT IMPLEMENTED** means no adequate source implementation was found; **NOT APPLICABLE** is not used for requested gateway behavior; **LIVE VERIFICATION REQUIRED** means source support exists but requires real provider/device/CI evidence.
+
+## Task status (AI-001 to AI-150)
+
+| Task ID(s) | Status | Source evidence / current gap |
+|---|---|---|
+| AI-001 | ALREADY IMPLEMENTED | This checkpoint inspected `pairvi_ai.dart`, `pairvi_ai_fallback.dart`, `pairvi_ai_fusion.dart`, settings, registry and existing tests. Current architecture is Gemini primary plus fixed fallback adapters. |
+| AI-002–AI-005 | PARTIAL | `app/lib/services/universal_ai_gateway.dart` introduces normalized gateway, data definitions and registry; existing UI/feature flows are not routed through it and persisted registry is absent. |
+| AI-006–AI-012 | PARTIAL | Protocol request/response mapping exists for Chat, Responses, Anthropic, Gemini, Cohere and custom Chat. Cloudflare uses compatible Chat profile. Arbitrary REST mapping and provider-specific edge cases remain. |
+| AI-013–AI-016 | PARTIAL | `AI_PROVIDER_COMPATIBILITY_MATRIX.md` records docs-verified versus unverified; gateway ships eight fixed profiles, no full 25-provider preset set and no custom builder UI. |
+| AI-017 | NOT IMPLEMENTED | `GoogleApiKey` validates only Gemini key format; no safe provider-prefix detector. |
+| AI-018 | PARTIAL | Fixed presets know their endpoint; no user-key-to-provider binding/discovery wizard. |
+| AI-019 | PARTIAL | Existing settings can list/test Gemini and fallback connections; no universal per-profile auth verification. Live success is untested. |
+| AI-020–AI-021 | PARTIAL | Gemini and some fixed fallback models have provider-specific discovery/selection; universal discovery/manual catalog is absent. |
+| AI-022 | NOT IMPLEMENTED | No per-model capability catalog; provider-wide capabilities are not sufficient proof. |
+| AI-023–AI-024 | PARTIAL | Existing custom endpoint slots and AI settings are present; ambiguous-key flow and end-to-end setup wizard are absent. |
+| AI-025–AI-033 | PARTIAL | Existing finite provider slots and secure settings exist. Unlimited providers/keys, key-level health, unified catalog, select-all, export/import, and comprehensive migration are absent. |
+| AI-034–AI-035 | ALREADY IMPLEMENTED | `pairvi_ai_fusion.dart` and dispatch have single/sequential fallback modes, but only the fixed provider enum is supported. |
+| AI-036–AI-045 | PARTIAL | Combined and bounded parallel waves, cancellation/timeouts and partial results exist in current code; no dynamic model count, generic scheduler or independent provider failure isolation for an unbounded catalog. |
+| AI-046–AI-056 | PARTIAL | `PairviAiDecoder`, `PairviAiFusion` and case identity validation normalize/evidence-check and protect existing identity. Consensus, confidence, missing-field completion and all hallucination/conflict rules are not complete. |
+| AI-057–AI-063 | PARTIAL | Existing routing checks forms, attachment support and provider-level limitations. There is no model-level capability discovery, embedding/search or STT/TTS task path. |
+| AI-064–AI-075 | PARTIAL | Existing fallback and local quota/error handling exist. Key health, Retry-After, jitter/backoff, cooldown, circuit breaker, offline status routing and duplicate request protection are incomplete. |
+| AI-076–AI-084 | PARTIAL | Existing OpenRouter free preference/default and local daily cap/provider order exist. Per-provider/key/model metering, token/latency stats, spend limits and smart cost routing are absent. |
+| AI-085–AI-092 | PARTIAL | Existing Gemini/fallback settings UI is usable but fixed and spread across screens. Universal simple/advanced separation, unlimited management, all-model picker, status dashboard, custom builder, and bilingual localization are absent. |
+| AI-093–AI-106 | PARTIAL | Existing Pairvi AI/OCR/parser and court-module integrations remain in place, but still call legacy provider clients. Universal-gateway migration and explicit verification across all form/category paths remain. |
+| AI-107 | ALREADY IMPLEMENTED | Self-Learning remains always enabled; no disable toggle was added. |
+| AI-108–AI-113 | PARTIAL | Existing parser learning/correction services and backup compatibility exist; verified-only learning, dedup validation and provider/model quality history are not complete. |
+| AI-114 | ALREADY IMPLEMENTED | Existing API settings use `SecureSettings`; new gateway accepts a credential only for the provider endpoint supplied for that request. Dynamic secure catalog is not implemented yet. |
+| AI-115–AI-124 | PARTIAL | Existing redaction, secure storage, HTTPS validation, local/offline code and privacy flows exist. Export/profile isolation, unsafe redirect handling across every old adapter, and per-provider consent are incomplete. No secret was added in this checkpoint. |
+| AI-125–AI-132 | PARTIAL | Existing document size/page limits, bounded waves and cancellation exist. Dynamic task lifecycle, duplicate cache and generalized large-file routing are absent. |
+| AI-133–AI-146 | PARTIAL | Existing provider/fusion/identity tests plus new mocked gateway tests cover pieces. The new Flutter tests have not run locally; integration coverage for dynamic providers, retries, cancellation and privacy is incomplete. |
+| AI-147–AI-148 | LIVE VERIFICATION REQUIRED | Flutter/Dart are unavailable in Termux. Must be run by PR #99 GitHub Actions after push. No PASS is claimed. |
+| AI-149 | ALREADY IMPLEMENTED | `python3 .github/scripts/run_audit_checks.py`: **31/31 PASS** on this checkpoint. |
+| AI-150 | LIVE VERIFICATION REQUIRED | CI/APK jobs exist from PR #99 baseline; this source change has not yet passed a new GitHub run. |
+
+## Changed files in this checkpoint
+
+- `app/lib/services/universal_ai_gateway.dart` — initial protocol/gateway core.
+- `app/test/universal_ai_gateway_test.dart` — mocked adapter/gateway tests; not yet executed by Flutter.
+- `AI_PROVIDER_COMPATIBILITY_MATRIX.md` — official docs verification snapshot; unverified providers are named explicitly.
+- `UNIVERSAL_AI_GATEWAY_PROGRESS.md` — resume checkpoint and remaining scope.
+- `UNIVERSAL_AI_GATEWAY_REPORT.md` — this audit snapshot.
+
+## Test evidence
+
+- Python/source-hygiene runner: **31/31 PASS**.
+- `git diff --check`: PASS.
+- Flutter analyze, Flutter tests and APK: **not run locally**; current gateway changes await PR CI.
+- Mocked test source was added but is not test evidence until CI executes it.
+- Live providers and Android devices: **not tested**; no user key/device was available and no paid request was made.
+
+## Constraints and remaining work
+
+No database schema or columns changed. Existing Self-Learning remains ON. No App Lock or Screenshot Protection was added. Existing AI/OCR/provider paths were not removed or rewritten. The most important code gap is integration: the new gateway is currently isolated, while existing court workflows still execute through fixed legacy Gemini/fallback clients. The reports must be updated after each implementation batch, then a fresh AI-001..AI-150 audit and final CI/device/live evidence split is required before calling the work complete.
