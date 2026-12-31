@@ -897,6 +897,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 chosen.clear();
                 if (value == true) chosen.addAll(List.generate(models.length, (index) => index));
               })),
+            Text('चुने मॉडल: ${chosen.length} / ${models.length} · अधिकतम 3 साथ में'),
             SizedBox(height: 220, child: ListView.builder(shrinkWrap: true,
               itemCount: models.length, itemBuilder: (_, i) =>
                 CheckboxListTile(value: chosen.contains(i), onChanged: (value) => update(() {

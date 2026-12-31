@@ -2,6 +2,12 @@
 
 ## Active resume checkpoint — 2026-12-31
 
+### Current state after resume batches
+
+Latest pushed HEAD: `440ed1267fee781727c1b2ebb5e31acd79666b1a`. PR #99 is OPEN. Push run `52984254099` and PR run `52984264323` are queued/pending; earlier runs for superseded commits are being cancelled. `cancel-in-progress: true` and a 45-minute job timeout already exist in `.github/workflows/main.yml`; the queue was held by stale in-progress runs and was freed using GitHub's force-cancel API. No workflow source change was needed.
+
+Commits since resume: `04ada7b` enables separately keyed models for one provider with 401 slot isolation and shared provider 429 cooldown; `24fdf7b` adds a safe custom request path; `a479728` adds custom-provider editing, v4 endpoint/protocol/path-bound credentials and in-flight duplicate suppression; `440ed12` uses OpenRouter's docs-verified account-accessible model list endpoint. All local Python/source hygiene reruns were 31/31 PASS; Flutter results for these commits remain pending. Current uncommitted change only adds selected/available model count UI plus widget assertion.
+
 ### Batch: same-provider independent key slots
 
 Starting from pushed `4aa5aeffe5020899131bef744b424b680545d18c`, allowed the model picker and `UniversalAiPairviBatch` to execute distinct models for one provider using separately selected endpoint-bound key slots. A 401 invalidates only that key slot; 429 cooldown remains provider-wide, so sequential fallback cannot use another key to evade rate limits. Added mocked fallback regression coverage for 401 on key A followed by a valid selected key B. Report rows AI-026/038/040/072 were corrected; status remains PARTIAL until remaining management/quota gaps and CI evidence are resolved. Changes are in the current worktree; run `git diff --check`, local Python suite, then commit/push. CI for starting HEAD is still running.

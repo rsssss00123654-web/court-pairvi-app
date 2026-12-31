@@ -154,7 +154,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-085 | PARTIAL | Universal settings support key/provider/model setup and Pairvi flow includes endpoint consent and execution modes. | Task-specific verification incomplete; see checkpoint. |
 | AI-086 | PARTIAL | Basic setup and advanced custom provider builder exist; budget/mapping/retry settings are incomplete. | Task-specific verification incomplete; see checkpoint. |
 | AI-087 | PARTIAL | Model add, enable/disable, prioritize and remove exist; complete key/provider lifecycle UI is absent. | Task-specific verification incomplete; see checkpoint. |
-| AI-088 | PARTIAL | Consent picker supports individual/Select All and four execution modes. | Task-specific verification incomplete; see checkpoint. |
+| AI-088 | PARTIAL | Consent picker supports individual/Select All, all four modes, and displays selected/available count with the bounded parallel limit. | Widget selection-count regression added; latest CI pending. |
 | AI-089 | PARTIAL | Local model usage and latency appear in settings; provider health/token/spend dashboard is incomplete. | Task-specific verification incomplete; see checkpoint. |
 | AI-090 | PARTIAL | Custom HTTPS provider UI accepts a safe request path and can edit saved custom provider metadata; arbitrary REST mapping and endpoint migration workflow remain incomplete. | Custom-provider/edit and endpoint-binding tests added; CI pending. |
 | AI-091 | PARTIAL | New settings and consent labels are Hindi; full bilingual localization is incomplete. | Task-specific verification incomplete; see checkpoint. |

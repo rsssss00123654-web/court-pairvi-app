@@ -109,8 +109,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
     await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
     expect(transport.calls, 0);
+    expect(find.text('चुने मॉडल: 0 / 1 · अधिकतम 3 साथ में'), findsOneWidget);
     expect(find.textContaining('api.openai.com'), findsOneWidget);
     await tester.tap(find.textContaining('OpenAI · model-a'));
+    expect(find.text('चुने मॉडल: 1 / 1 · अधिकतम 3 साथ में'), findsOneWidget);
     await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.pumpAndSettle();
