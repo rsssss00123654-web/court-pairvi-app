@@ -6,7 +6,7 @@
 
 The AI-001..AI-150 evidence rows below have been refreshed against the current gateway and app code. Status totals: **3 IMPLEMENTED, 136 PARTIAL, 8 NOT IMPLEMENTED, 3 LIVE VERIFICATION REQUIRED, 0 NOT APPLICABLE, 0 BLOCKED**. “Live verification” here includes Flutter analyze/tests/APK pending latest PR CI; Android-device and real-provider tests have not been run. The report remains a checkpoint because source gaps remain.
 
-The latest source adds safe parsing of malformed Retry-After headers, explicit migration of legacy Gemini/Groq/OpenRouter/Cloudflare credentials, serialized model-catalog updates, additional local Groq/Hugging Face key hints, custom HTTPS non-default ports, offline command fallback, and normalized transient network errors. Python/source hygiene is 31/31. Latest PR CI runs for `cd5dc0b` are pending; do not count Flutter/APK as passing until those runs finish.
+The latest committed source adds safe parsing of malformed Retry-After headers, explicit migration of legacy Gemini/Groq/OpenRouter/Cloudflare credentials, serialized model-catalog updates, additional local Groq/Hugging Face key hints, custom HTTPS non-default ports, offline command fallback, and normalized transient network errors. Python/source hygiene is 31/31. A follow-up worktree change extends migration to custom legacy provider endpoints/model/capability metadata; it is not in the PR head yet. Latest PR CI runs for `cd4213f` are pending; do not count Flutter/APK as passing until those runs finish.
 
 Cost policy: until monetary budget enforcement exists, the new app flow blocks models whose free status has not been explicitly confirmed by the user. This is not verified pricing and is not a substitute for spending controls; paid/unknown-cost app requests remain open work. Synthetic test awaits CI.
 
@@ -99,7 +99,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-030 | PARTIAL | Pairvi consent picker supports Select All across eligible text models. | Task-specific verification incomplete; see checkpoint. |
 | AI-031 | PARTIAL | Duplicate provider definitions and provider/model/slot catalog entries are rejected. | Task-specific verification incomplete; see checkpoint. |
 | AI-032 | PARTIAL | Metadata export omits credentials; import does not create key slots. | Task-specific verification incomplete; see checkpoint. |
-| AI-033 | PARTIAL | Explicit migration copies Gemini, Groq, OpenRouter and Cloudflare settings without deleting legacy values; custom legacy configs remain. | Task-specific verification incomplete; see checkpoint. |
+| AI-033 | PARTIAL | Committed migration copies Gemini, Groq, OpenRouter and Cloudflare settings without deleting legacy values. Current worktree extends it to custom legacy configs and capability metadata; Flutter verification is pending. | Migration mock tests are written; latest CI is pending. |
 | AI-034 | PARTIAL | Single mode is wired through PairviAiScreen and UniversalAiPairviBatch. | Task-specific verification incomplete; see checkpoint. |
 | AI-035 | PARTIAL | Fallback runs selected models sequentially; rate-limited destinations are skipped. | Task-specific verification incomplete; see checkpoint. |
 | AI-036 | PARTIAL | Parallel mode runs selected models under bounded concurrency and validates each independently. | Task-specific verification incomplete; see checkpoint. |
@@ -172,7 +172,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-103 | PARTIAL | Smart Parser and local parser remain; full gateway migration is not done. | Task-specific verification incomplete; see checkpoint. |
 | AI-104 | PARTIAL | Self-Learning remains enabled; learned-rule validation/provider quality history remain partial. | Task-specific verification incomplete; see checkpoint. |
 | AI-105 | PARTIAL | Offline OCR and local parsing remain; cloud failure uses local fallback. | Task-specific verification incomplete; see checkpoint. |
-| AI-106 | PARTIAL | Gemini/Groq/OpenRouter/Cloudflare credentials migrate by explicit copy; custom legacy migration and direct old call sites remain. | Task-specific verification incomplete; see checkpoint. |
+| AI-106 | PARTIAL | Gemini/Groq/OpenRouter/Cloudflare migration is committed; custom legacy migration is in the worktree. Legacy direct call sites remain available for compatibility. | Migration mock tests are written; latest CI is pending. |
 | AI-107 | IMPLEMENTED | Self-Learning remains always enabled; no disable toggle was added. | Task-specific verification incomplete; see checkpoint. |
 | AI-108 | PARTIAL | Existing parser learning/correction services and backup compatibility exist; verified-only learning, dedup validation and provider/model quality history are not complete. | Task-specific verification incomplete; see checkpoint. |
 | AI-109 | PARTIAL | Existing parser learning/correction services and backup compatibility exist; verified-only learning, dedup validation and provider/model quality history are not complete. | Task-specific verification incomplete; see checkpoint. |

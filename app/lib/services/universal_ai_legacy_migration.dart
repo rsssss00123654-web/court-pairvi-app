@@ -11,11 +11,14 @@ class UniversalAiLegacyMigration {
   final UniversalAiVaultStore? vaultStore;
 
   Future<int> copy() async {
-    final candidates = <({String provider, String model, String key, String? account, bool free})>[];
+    final candidates = <({String provider, String model, String key, String? account, bool free,
+      Set<UniversalAiCapability> capabilities})>[];
+    const textOnly = {UniversalAiCapability.text};
     final geminiKey = await PairviAiSettings.readKey(store: legacyStore);
     final geminiModel = await PairviAiSettings.readModel(store: legacyStore);
     if (geminiKey != null && geminiModel != null) {
-      candidates.add((provider: 'gemini', model: geminiModel, key: geminiKey, account: null, free: false));
+      candidates.add((provider: 'gemini', model: geminiModel, key: geminiKey, account: null,
+        free: false, capabilities: textOnly));
     }
     for (final item in [PairviFallbackProvider.groq, PairviFallbackProvider.openRouter]) {
       final key = await PairviFallbackSettings.read(item, store: legacyStore);
@@ -24,14 +27,55 @@ class UniversalAiLegacyMigration {
           ? await PairviFallbackSettings.readOpenRouterModel(store: legacyStore) : item.model;
       candidates.add((provider: item == PairviFallbackProvider.groq ? 'groq' : 'openrouter',
         model: model, key: key, account: null,
-        free: item == PairviFallbackProvider.openRouter && model.endsWith(':free')));
+        free: item == PairviFallbackProvider.openRouter && model.endsWith(':free'), capabilities: textOnly));
     }
     final cloud = await PairviFallbackSettings.readCloudflare(store: legacyStore);
     if (cloud != null) {
       candidates.add((provider: 'cloudflare_workers_ai', model: PairviFallbackProvider.cloudflare.model,
-        key: cloud.token, account: cloud.accountId, free: false));
+        key: cloud.token, account: cloud.accountId, free: false, capabilities: textOnly));
     }
     final registry = UniversalAiProviderRegistry();
+    final customStore = UniversalAiCustomProviders(store: vaultStore);
+    final customDefinitions = (await customStore.read()).toList();
+    var definitionsChanged = false;
+    for (final legacyId in [PairviFallbackProvider.custom1, PairviFallbackProvider.custom2]) {
+      final config = await PairviFallbackSettings.readCustom(legacyId, store: legacyStore);
+      if (config == null) continue;
+      final endpoint = config.endpoint!;
+      final baseUrl = endpoint.replace(path: endpoint.path.replaceFirst(RegExp(r'/chat/completions$'), '')).toString();
+      final capabilities = <UniversalAiCapability>{
+        UniversalAiCapability.text,
+        if (config.vision) UniversalAiCapability.vision,
+        if (config.jsonMode) UniversalAiCapability.structuredOutput,
+      };
+      UniversalAiProviderDefinition? definition;
+      for (final item in customDefinitions) {
+        if (item.name == config.name && item.baseUrl == baseUrl &&
+            item.protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
+            item.auth == UniversalAiAuth.bearer) {
+          definition = item;
+          break;
+        }
+      }
+      if (definition == null) {
+        final stem = 'legacy_pairvi_${legacyId.name}';
+        var id = stem;
+        var suffix = 2;
+        while (customDefinitions.any((item) => item.id == id) || registry[id] != null) {
+          id = '${stem}_$suffix';
+          suffix++;
+        }
+        definition = UniversalAiProviderDefinition(id: id, name: config.name, baseUrl: baseUrl,
+          protocol: UniversalAiProtocol.customOpenAiChatCompletions, auth: UniversalAiAuth.bearer,
+          modelListPath: null, capabilities: capabilities);
+        customDefinitions.add(definition);
+        definitionsChanged = true;
+      }
+      if (registry[definition.id] == null) registry.add(definition);
+      candidates.add((provider: definition.id, model: config.model, key: config.apiKey,
+        account: null, free: false, capabilities: capabilities));
+    }
+    if (definitionsChanged) await customStore.save(customDefinitions);
     final vault = vaultStore == null ? const UniversalAiCredentialVault()
         : UniversalAiCredentialVault(store: vaultStore!);
     final catalog = UniversalAiCatalog(store: vaultStore);
@@ -56,7 +100,8 @@ class UniversalAiLegacyMigration {
         final priority = entries.fold<int>(-1, (highest, entry) =>
           entry.priority > highest ? entry.priority : highest) + 1;
         final entry = UniversalAiCatalogEntry(providerId: candidate.provider, modelId: candidate.model,
-          credentialSlotId: newSlot, accountId: candidate.account, freeConfirmed: candidate.free, priority: priority);
+          credentialSlotId: newSlot, accountId: candidate.account, freeConfirmed: candidate.free,
+          priority: priority, capabilities: candidate.capabilities);
         UniversalAiCatalog.exportEntries([...entries, entry]);
         if (slot == null) {
           await vault.save(slotId: newSlot, provider: provider, apiKey: candidate.key, accountId: candidate.account);

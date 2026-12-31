@@ -82,6 +82,10 @@ void main() {
       protocol: UniversalAiProtocol.customOpenAiChatCompletions,
       auth: UniversalAiAuth.bearer, modelListPath: '/../models');
     expect(() => UniversalAiCustomProviders.exportDefinitions([traversal]), throwsFormatException);
+    final legacy = UniversalAiCustomProviders.importDefinitions(
+      '{"version":1,"providers":[{"id":"old_custom","name":"Old","baseUrl":"https://models.example.net/v1","protocol":"customOpenAiChatCompletions","auth":"bearer","modelListPath":null}]}'
+    );
+    expect(legacy.single.capabilities, {UniversalAiCapability.text});
   });
 
   test('custom credential header round-trips without exporting a key', () {
