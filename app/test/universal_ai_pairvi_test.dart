@@ -124,6 +124,18 @@ void main() {
     expect(store.values.values.any((value) => value.endsWith(':1')), isTrue);
   });
 
+  test('universal request keeps Dak and witness form-specific extraction rules', () {
+    final dak = UniversalAiPairviBridge.textRequest(model: 'model-a',
+      instruction: 'साक्षी सम्मन डाक', caseOnly: true, form: PairviAiForm.dak);
+    expect(dak.instruction, contains('Receiving form: dak'));
+    expect(dak.instruction, contains('dak_category'));
+    expect(dak.instruction, contains('Return an empty people array.'));
+    final witness = UniversalAiPairviBridge.textRequest(model: 'model-a',
+      instruction: 'साक्षी का नाम दर्ज करें', caseOnly: true, form: PairviAiForm.witness);
+    expect(witness.instruction, contains('Receiving form: witness'));
+    expect(witness.instruction, contains('witness'));
+  });
+
   test('navigation output is rejected for case-only forms', () async {
     final transport = _Transport(jsonEncode({'action': 'register', 'query': '', 'cases': []}));
     await expectLater(const UniversalAiPairviBridge().propose(

@@ -10,6 +10,8 @@ Checks: `.github/scripts/run_audit_checks.py` **31/31 PASS**; `git diff --check`
 
 Batch files: `app/lib/services/universal_ai_gateway.dart`, `app/lib/screens/universal_ai_settings_screen.dart`, `app/lib/screens/pairvi_ai_screen.dart`, `app/test/universal_ai_gateway_test.dart`, and `app/test/universal_ai_app_flow_test.dart`. Keep these together as one checkpoint; do not launch per-file CI runs.
 
+Security/integration follow-up in the same functional group: the Pairvi chooser now lists only enabled, text-capable models whose free status was explicitly confirmed, so Select All cannot include unknown-cost models. The unknown-cost-only widget path now asserts zero provider requests; universal request-builder tests check Dak category and witness-specific form instructions. Python/source-hygiene was rerun after these changes: **31/31 PASS**. These tests await final CI.
+
 ## Active resume checkpoint — 2026-12-31
 
 ### Current state after resume batches

@@ -4,6 +4,8 @@
 
 Post-checkpoint working batch adds typed OpenRouter text/vision discovery and display/persistence, plus configurable per-request bounded concurrency in the real Pairvi chooser. Tests are added but await final PR CI; source-hygiene remains 31/31 locally. This batch is not included in prior CI evidence.
 
+The chooser also excludes unknown-cost/paid entries unless explicitly marked free (no spending budget is configured), and regression coverage exercises the Dak/witness prompt form boundaries. These are grouped with the same unpushed implementation checkpoint.
+
 ## Interim source audit — 2026-12-31, latest completed source review `5086cb5`; later batches pending fresh CI
 
 Rows below are an interim task index, not a final fresh audit of the latest commits. After the 4aa5aef resume, provider key slots, custom endpoint configuration, in-flight dedupe, provider-scoped model discovery, and credential-free provider import/export received additional changes. Interim status totals: **7 IMPLEMENTED, 139 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED**. Flutter/CI pass only applies to baseline `5086cb5`; latest-head Flutter/APK evidence is pending. No real provider credentials or Android-device acceptance were tested.
@@ -144,7 +146,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-073 | PARTIAL | Network failures are isolated per model and can fall through to other approved targets. | Task-specific verification incomplete; see checkpoint. |
 | AI-074 | PARTIAL | All-cloud-failure text path falls back to the local command parser; OCR remains local when cloud is unavailable. | Task-specific verification incomplete; see checkpoint. |
 | AI-075 | PARTIAL | Identical in-flight Universal AI batch submissions share one future using a memory-only SHA-256 fingerprint; no cross-module cache or provider idempotency key exists. | Concurrent duplicate regression test added; CI pending. |
-| AI-076 | PARTIAL | Paid/unknown-cost models are blocked unless user explicitly marks them free; pricing is not verified. | Task-specific verification incomplete; see checkpoint. |
+| AI-076 | PARTIAL | The execution chooser now excludes paid/unknown-cost models unless the operator explicitly marks them free; Select All covers only that eligible set. This does not provide paid spending budgets or verified pricing. Widget regression verifies no request is sent for an unknown-cost-only catalog. |
 | AI-077 | PARTIAL | Best-effort local request/success/failure counters are stored by provider/model/key slot. | Task-specific verification incomplete; see checkpoint. |
 | AI-078 | PARTIAL | Credential-slot request counters exist as local metadata, without key or content. | Task-specific verification incomplete; see checkpoint. |
 | AI-079 | PARTIAL | Per-model request/success/failure counters persist locally. | Task-specific verification incomplete; see checkpoint. |
@@ -156,7 +158,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-085 | PARTIAL | Universal settings support key/provider/model setup and Pairvi flow includes endpoint consent and execution modes. | Task-specific verification incomplete; see checkpoint. |
 | AI-086 | PARTIAL | Basic setup and advanced custom provider builder exist; budget/mapping/retry settings are incomplete. | Task-specific verification incomplete; see checkpoint. |
 | AI-087 | PARTIAL | Model add, enable/disable, prioritize and remove exist; complete key/provider lifecycle UI is absent. | Task-specific verification incomplete; see checkpoint. |
-| AI-088 | PARTIAL | Consent picker supports individual/Select All, all four modes, and displays selected/available count with the bounded parallel limit. | Widget selection-count regression added; latest CI pending. |
+| AI-088 | PARTIAL | Consent picker supports individual/Select All, all four modes, and per-request concurrency caps of 1/2/3/4/6/8 independent of model count. Widget regression added; latest CI pending. |
 | AI-089 | PARTIAL | Local model usage and latency appear in settings; provider health/token/spend dashboard is incomplete. | Task-specific verification incomplete; see checkpoint. |
 | AI-090 | PARTIAL | Custom HTTPS provider UI accepts a safe request path and can edit saved custom provider metadata; arbitrary REST mapping and endpoint migration workflow remain incomplete. | Custom-provider/edit and endpoint-binding tests added; CI pending. |
 | AI-091 | PARTIAL | New settings and consent labels are Hindi; full bilingual localization is incomplete. | Task-specific verification incomplete; see checkpoint. |

@@ -122,7 +122,7 @@ void main() {
     expect(find.textContaining('123/2026'), findsWidgets);
   });
 
-  testWidgets('unknown-cost model is blocked until a spending budget is supported', (tester) async {
+  testWidgets('unknown-cost models are excluded from the selectable set without a budget', (tester) async {
     final store = _Store();
     final provider = UniversalAiProviderRegistry()['openai']!;
     await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
@@ -140,12 +140,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
     await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
-    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
-    await tester.tap(find.textContaining('OpenAI · model-a'));
-    await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
-    await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.textContaining('बजट सुविधा अभी उपलब्ध नहीं'), findsOneWidget);
+    await _waitFor(tester, find.textContaining('paid या अज्ञात लागत वाला model'));
     expect(transport.calls, 0);
   });
 

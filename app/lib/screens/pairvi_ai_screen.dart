@@ -870,13 +870,17 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final models = <UniversalAiCatalogEntry>[];
     for (final entry in await UniversalAiCatalog(store: widget.universalStore).read()) {
       final provider = registry[entry.providerId];
-      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) || provider == null) continue;
+      // No paid-spend budget is configured in this flow. Unknown-cost models
+      // are not selectable, so Select All means all safe eligible models.
+      if (!entry.enabled || !entry.freeConfirmed ||
+          !entry.capabilities.contains(UniversalAiCapability.text) || provider == null) continue;
       try { provider.endpoint(entry.modelId, accountId: entry.accountId); models.add(entry); }
         on FormatException { continue; }
     }
     models.sort((left, right) => left.priority.compareTo(right.priority));
     if (!mounted) return null;
-    if (models.isEmpty) throw const PairviAiException('Universal AI सेटिंग में API Key और मॉडल जोड़ें।');
+    if (models.isEmpty) throw const PairviAiException(
+      'Universal AI में चालू text model को निःशुल्क सत्यापित करें; paid या अज्ञात लागत वाला model अभी बिना budget के नहीं भेजा जा सकता।');
     final chosen = <int>{};
     var mode = UniversalAiExecutionMode.single;
     var concurrencyLimit = 3;
