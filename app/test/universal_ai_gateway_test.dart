@@ -115,7 +115,7 @@ void main() {
       'choices': [{'message': {'content': '{"ok":true}'}}],
     }), '{"ok":true}');
     expect(adapter.decode(UniversalAiProtocol.openAiResponses, {
-      'output': [{'content': [{'type': 'output_text', 'text': 'response'}]}],
+      'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'response'}]}],
     }), 'response');
     expect(adapter.decode(UniversalAiProtocol.anthropicMessages, {
       'content': [{'type': 'text', 'text': 'message'}],
@@ -126,6 +126,35 @@ void main() {
     expect(adapter.decode(UniversalAiProtocol.cohereChat, {
       'message': {'content': [{'type': 'text', 'text': 'cohere'}]},
     }), 'cohere');
+  });
+
+  test('decoder rejects truncated or refused results and excludes reasoning blocks', () {
+    expect(() => adapter.decode(UniversalAiProtocol.openAiChatCompletions, {
+      'choices': [{'finish_reason': 'length', 'message': {'content': 'partial'}}],
+    }), throwsFormatException);
+    expect(() => adapter.decode(UniversalAiProtocol.openAiChatCompletions, {
+      'choices': [{'finish_reason': 'stop', 'message': {'content': 'text', 'refusal': 'no'}}],
+    }), throwsFormatException);
+    expect(() => adapter.decode(UniversalAiProtocol.openAiResponses, {
+      'status': 'incomplete', 'output_text': 'partial',
+    }), throwsFormatException);
+    expect(() => adapter.decode(UniversalAiProtocol.anthropicMessages, {
+      'stop_reason': 'max_tokens', 'content': [{'type': 'text', 'text': 'partial'}],
+    }), throwsFormatException);
+    expect(() => adapter.decode(UniversalAiProtocol.geminiGenerateContent, {
+      'candidates': [{'finishReason': 'MAX_TOKENS', 'content': {'parts': [{'text': 'partial'}]}}],
+    }), throwsFormatException);
+    expect(adapter.decode(UniversalAiProtocol.geminiGenerateContent, {
+      'candidates': [{'finishReason': 'STOP', 'content': {'parts': [
+        {'thought': true, 'text': 'private reasoning'}, {'text': 'answer'},
+      ]}}],
+    }), 'answer');
+    expect(adapter.decode(UniversalAiProtocol.openAiResponses, {
+      'status': 'completed', 'output': [
+        {'type': 'reasoning', 'content': [{'type': 'text', 'text': 'private reasoning'}]},
+        {'type': 'message', 'content': [{'type': 'output_text', 'text': 'answer'}]},
+      ],
+    }), 'answer');
   });
 
   test('credentials reject header injection and oversized input is rejected', () {

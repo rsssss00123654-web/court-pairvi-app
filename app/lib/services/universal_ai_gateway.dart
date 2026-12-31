@@ -752,29 +752,52 @@ class UniversalAiProtocolAdapter {
       case UniversalAiProtocol.openAiChatCompletions:
       case UniversalAiProtocol.customOpenAiChatCompletions:
         final choices = raw['choices'];
-        if (choices is List && choices.isNotEmpty && choices.first is Map) {
-          text = (choices.first as Map)['message'] is Map
-              ? ((choices.first as Map)['message'] as Map)['content'] : null;
+        if (choices is List && choices.length == 1 && choices.first is Map) {
+          final choice = choices.first as Map;
+          final finish = choice['finish_reason'];
+          final message = choice['message'];
+          if (finish != null && finish != 'stop') {
+            throw const FormatException('Incomplete AI response');
+          }
+          if (message is Map && message['refusal'] != null && message['refusal'] != '') {
+            throw const FormatException('AI response refused');
+          }
+          text = message is Map ? message['content'] : null;
         }
         break;
       case UniversalAiProtocol.openAiResponses:
+        if (raw['status'] != null && raw['status'] != 'completed') {
+          throw const FormatException('Incomplete AI response');
+        }
         text = raw['output_text'];
         if (text == null && raw['output'] is List) {
           text = _textBlocks((raw['output'] as List).whereType<Map>()
+              .where((item) => item['type'] == 'message')
               .expand((item) => item['content'] is List ? item['content'] as List : const []));
         }
         break;
       case UniversalAiProtocol.anthropicMessages:
+        if (raw['stop_reason'] != null && raw['stop_reason'] != 'end_turn' &&
+            raw['stop_reason'] != 'stop_sequence') {
+          throw const FormatException('Incomplete AI response');
+        }
         text = _textBlocks(raw['content'] is List ? raw['content'] as List : const []);
         break;
       case UniversalAiProtocol.geminiGenerateContent:
         final candidates = raw['candidates'];
-        if (candidates is List && candidates.isNotEmpty && candidates.first is Map) {
-          final content = (candidates.first as Map)['content'];
+        if (candidates is List && candidates.length == 1 && candidates.first is Map) {
+          final candidate = candidates.first as Map;
+          if (candidate['finishReason'] != null && candidate['finishReason'] != 'STOP') {
+            throw const FormatException('Incomplete AI response');
+          }
+          final content = candidate['content'];
           text = content is Map ? _textBlocks(content['parts'] is List ? content['parts'] as List : const []) : null;
         }
         break;
       case UniversalAiProtocol.cohereChat:
+        if (raw['finish_reason'] != null && raw['finish_reason'] != 'COMPLETE') {
+          throw const FormatException('Incomplete AI response');
+        }
         final message = raw['message'];
         text = message is Map ? _textBlocks(message['content'] is List ? message['content'] as List : const []) : raw['text'];
         break;
@@ -788,9 +811,9 @@ class UniversalAiProtocolAdapter {
   static String? _textBlocks(Iterable blocks) {
     final values = <String>[];
     for (final block in blocks) {
-      if (block is Map && block['type'] == 'text' && block['text'] is String) {
-        values.add(block['text'] as String);
-      } else if (block is Map && block['text'] is String) {
+      if (block is Map && block['thought'] != true &&
+          (block['type'] == null || block['type'] == 'text' || block['type'] == 'output_text') &&
+          block['text'] is String) {
         values.add(block['text'] as String);
       }
     }
