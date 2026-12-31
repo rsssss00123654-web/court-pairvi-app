@@ -65,12 +65,12 @@ void main() {
     final store = _Store();
     final providers = UniversalAiCustomProviders(store: store);
     const custom = UniversalAiProviderDefinition(id: 'local_provider', name: 'Custom',
-      baseUrl: 'https://models.example.net/v1',
+      baseUrl: 'https://models.example.net',
       protocol: UniversalAiProtocol.customOpenAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: '/models');
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', customRequestPath: '/api/chat');
     await providers.save([custom]);
     final loaded = await providers.read();
-    expect(loaded.single.endpoint('m').toString(), 'https://models.example.net/v1/chat/completions');
+    expect(loaded.single.endpoint('m').toString(), 'https://models.example.net/api/chat');
     expect(loaded.single.verified, isFalse);
     final json = UniversalAiCustomProviders.exportDefinitions([custom]);
     final data = jsonDecode(json) as Map;
@@ -82,10 +82,17 @@ void main() {
       protocol: UniversalAiProtocol.customOpenAiChatCompletions,
       auth: UniversalAiAuth.bearer, modelListPath: '/../models');
     expect(() => UniversalAiCustomProviders.exportDefinitions([traversal]), throwsFormatException);
+    const unsafeRequest = UniversalAiProviderDefinition(id: 'custom3', name: 'Custom',
+      baseUrl: 'https://models.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, customRequestPath: '/../chat');
+    expect(() => UniversalAiCustomProviders.exportDefinitions([unsafeRequest]), throwsFormatException);
     final legacy = UniversalAiCustomProviders.importDefinitions(
       '{"version":1,"providers":[{"id":"old_custom","name":"Old","baseUrl":"https://models.example.net/v1","protocol":"customOpenAiChatCompletions","auth":"bearer","modelListPath":null}]}'
     );
     expect(legacy.single.capabilities, {UniversalAiCapability.text});
+    expect(legacy.single.endpoint('m').toString(),
+      'https://models.example.net/v1/chat/completions');
   });
 
   test('custom credential header round-trips without exporting a key', () {

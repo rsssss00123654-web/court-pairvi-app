@@ -43,6 +43,7 @@ class UniversalAiProviderDefinition {
     required this.protocol,
     required this.auth,
     required this.modelListPath,
+    this.customRequestPath,
     this.additionalHeaders = const {},
     this.customAuthHeader,
     this.customAuthPrefix = '',
@@ -57,6 +58,8 @@ class UniversalAiProviderDefinition {
   final UniversalAiProtocol protocol;
   final UniversalAiAuth auth;
   final String? modelListPath;
+  /// Custom OpenAI-compatible request path, relative to [baseUrl].
+  final String? customRequestPath;
   final Map<String, String> additionalHeaders;
   final String? customAuthHeader;
   final String customAuthPrefix;
@@ -94,7 +97,10 @@ class UniversalAiProviderDefinition {
     final uri = rootUri(accountId: accountId);
     final path = switch (protocol) {
       UniversalAiProtocol.openAiChatCompletions ||
-      UniversalAiProtocol.customOpenAiChatCompletions => '/chat/completions',
+      UniversalAiProtocol.customOpenAiChatCompletions =>
+        protocol == UniversalAiProtocol.customOpenAiChatCompletions
+          ? _validatedCustomPath(customRequestPath ?? '/chat/completions')
+          : '/chat/completions',
       UniversalAiProtocol.openAiResponses => '/responses',
       UniversalAiProtocol.anthropicMessages => '/messages',
       UniversalAiProtocol.geminiGenerateContent =>
@@ -102,6 +108,14 @@ class UniversalAiProviderDefinition {
       UniversalAiProtocol.cohereChat => '/v2/chat',
     };
     return uri.replace(path: '${uri.path.replaceFirst(RegExp(r'/+$'), '')}$path');
+  }
+
+  static String _validatedCustomPath(String value) {
+    if (value.length > 240 || !RegExp(r'^/[A-Za-z0-9_./-]+$').hasMatch(value) ||
+        value.split('/').any((segment) => segment == '.' || segment == '..')) {
+      throw const FormatException('Invalid custom request path');
+    }
+    return value;
   }
 
   Map<String, String> headers(String key) {

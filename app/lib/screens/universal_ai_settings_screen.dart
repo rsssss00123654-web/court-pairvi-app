@@ -23,6 +23,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _accountId = TextEditingController();
   final _customId = TextEditingController(), _customName = TextEditingController();
   final _customUrl = TextEditingController(), _customModels = TextEditingController();
+  final _customRequestPath = TextEditingController();
   final _customHeader = TextEditingController();
   UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
   UniversalAiProtocol _protocol = UniversalAiProtocol.customOpenAiChatCompletions;
@@ -70,6 +71,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       final provider = UniversalAiProviderDefinition(id: _customId.text.trim(),
         name: _customName.text.trim(), baseUrl: _customUrl.text.trim(),
         protocol: _protocol, auth: _auth, modelListPath: path.isEmpty ? null : path,
+        customRequestPath: _protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
+            _customRequestPath.text.trim().isNotEmpty ? _customRequestPath.text.trim() : null,
         customAuthHeader: _auth == UniversalAiAuth.customHeader ? _customHeader.text.trim() : null,
         customAuthPrefix: _auth == UniversalAiAuth.customHeader ? _customPrefix : '',
         allowLoopbackHttp: _allowLoopbackHttp);
@@ -79,7 +82,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       for (final item in updated) { registry.add(item); }
       if (!mounted) return;
       _key.clear();
-      _customId.clear(); _customName.clear(); _customUrl.clear(); _customModels.clear(); _customHeader.clear();
+      _customId.clear(); _customName.clear(); _customUrl.clear(); _customModels.clear();
+      _customRequestPath.clear(); _customHeader.clear();
       setState(() { _registry = registry; _providerId = provider.id; _status = 'सेवा सुरक्षित हुई।'; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सेवा सुरक्षित नहीं हुई। ID, HTTPS URL और endpoint जाँचें।');
@@ -237,7 +241,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   @override
   void dispose() {
     _key.dispose(); _model.dispose(); _accountId.dispose(); _customId.dispose(); _customName.dispose();
-    _customUrl.dispose(); _customModels.dispose(); _customHeader.dispose(); super.dispose();
+    _customUrl.dispose(); _customModels.dispose(); _customRequestPath.dispose();
+    _customHeader.dispose(); super.dispose();
   }
 
   @override
@@ -287,6 +292,11 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
             items: [for (final auth in UniversalAiAuth.values)
               DropdownMenuItem(value: auth, child: Text(auth.name))],
             onChanged: _busy ? null : (value) => setState(() => _auth = value ?? _auth)),
+          if (_protocol == UniversalAiProtocol.customOpenAiChatCompletions)
+            TextField(key: const ValueKey('universal-custom-request-path'),
+              controller: _customRequestPath, enabled: !_busy, autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Chat request path (वैकल्पिक)', hintText: '/chat/completions')),
           if (_auth == UniversalAiAuth.customHeader) ...[
             TextField(controller: _customHeader, enabled: !_busy,
               decoration: const InputDecoration(labelText: 'Credential header name')),

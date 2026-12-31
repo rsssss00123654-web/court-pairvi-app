@@ -8,11 +8,17 @@ Starting from pushed `4aa5aeffe5020899131bef744b424b680545d18c`, allowed the mod
 
 Repository branch: `feat/comprehensive-audit-fixes-v1`; PR #99 remains open against `main`. Starting HEAD: `9e584819ed254c1e869620f03a5f4bd2b3fc73d6`. Existing CI runs `52978644444` (push) and `52978650627` (PR) were still in progress at resume, running against that starting HEAD.
 
+Pushed since that historical run: `4aa5aeffe5020899131bef744b424b680545d18c` (provider-reported token usage) and `04ada7bc05f324dcf7e3fde40d2cf28d0cd0149e` (separately keyed same-provider models). The historical run `52978644444/52978650627` was cancelled as stale. CI for `4aa5aef` had started; run `52979479845` was still in progress, and the PR counterpart was cancelled. The `04ada7b` push/PR runs `52982573492/52982582110` were queued/pending at last check.
+
 This checkpoint adds provider-reported token accounting end-to-end: gateway usage extraction for Chat Completions, Responses, Gemini and Cohere response shapes; storage by provider/model/credential slot; legacy 7-field storage compatibility; UI display only when actual usage exists; mocked protocol and persistence tests. It does not estimate missing token counts or infer cost. AI-080 is PARTIAL (no pricing/spend enforcement); AI-075 and AI-084 are PARTIAL (UI blocks repeat submit while busy; no shared request cache/idempotency). Token counters saturate at the validated storage bound.
 
 Worktree changes awaiting tests/commit: gateway, usage storage, Pairvi routing, settings display, two Flutter test files and report evidence. Run all Python/source-hygiene checks, inspect result, restore generated artifacts if any, commit/push, then check latest PR CI analyze/tests/APK. Flutter/device/provider tests must not be marked passed without evidence.
 
 Current task classification: **6 IMPLEMENTED, 140 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE**. Source gaps and real-device/live-provider verification remain; no DB schema changes, Self-Learning changes, paid calls, merge, or App Lock/Screenshot Protection.
+
+### Next batch: configurable custom request path
+
+Adds an optional validated request suffix for custom OpenAI-compatible providers, persisted in custom-provider configuration and editable in Advanced Settings. Old configs with no field continue using `/chat/completions`; unsafe traversal, query and fragment forms are rejected. Model-list path remains separate. Arbitrary JSON request/response mapping is still not implemented. Regression tests cover round-trip, old-config default and unsafe path rejection. Worktree currently uncommitted; run diff/Python checks, commit and push after this batch. CI for `04ada7b` is queued/pending.
 
 Updated: 2026-12-31 UTC  
 Branch: `feat/comprehensive-audit-fixes-v1`  
