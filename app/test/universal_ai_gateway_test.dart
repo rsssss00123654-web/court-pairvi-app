@@ -8,15 +8,17 @@ class _Transport implements UniversalAiTransport {
   final int status;
   final Object reply;
   Uri? endpoint;
+  String? method;
   Map<String, String>? headers;
   Map? body;
   @override
-  Future<UniversalAiHttpResponse> send({required Uri endpoint,
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
     this.endpoint = endpoint;
+    this.method = method;
     this.headers = headers;
-    this.body = jsonDecode(utf8.decode(body)) as Map;
+    this.body = body.isEmpty ? null : jsonDecode(utf8.decode(body)) as Map;
     return UniversalAiHttpResponse(status, utf8.encode(jsonEncode(reply)));
   }
 }
@@ -30,6 +32,7 @@ void main() {
 
   test('verified provider registry has unique protocol and endpoint metadata', () {
     final registry = UniversalAiProviderRegistry();
+    expect(registry.all.length, 18);
     expect(registry.all.map((item) => item.id).toSet().length, registry.all.length);
     expect(registry['gemini']!.endpoint('model-x').path,
         '/v1beta/models/model-x:generateContent');
@@ -139,5 +142,32 @@ void main() {
     await expectLater(const UniversalAiGateway().execute(provider: provider,
         apiKey: 'synthetic-key', request: request, transport: transport),
         throwsA(isA<UniversalAiException>().having((e) => e.statusCode, 'statusCode', 429)));
+  });
+
+  test('model discovery uses only the documented endpoint and returns IDs, not server URLs', () async {
+    final transport = _Transport(200, {
+      'data': [
+        {'id': 'model-a', 'display_name': 'Model A', 'url': 'https://evil.example/steal'},
+        {'id': 'bad model'},
+        {'id': 'model-a'},
+      ],
+    });
+    final models = await const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['openai']!,
+      apiKey: 'synthetic-key', transport: transport,
+    );
+    expect(transport.method, 'GET');
+    expect(transport.endpoint.toString(), 'https://api.openai.com/v1/models');
+    expect(models.map((model) => model.id), ['model-a']);
+    expect(models.single.displayName, 'Model A');
+  });
+
+  test('model discovery refuses providers without a verified catalog endpoint', () async {
+    final transport = _Transport(200, {'data': []});
+    await expectLater(const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['cohere']!,
+      apiKey: 'synthetic-key', transport: transport,
+    ), throwsA(isA<UniversalAiException>()));
+    expect(transport.method, isNull);
   });
 }

@@ -14,18 +14,18 @@ Snapshot: 2026-12-31. “Docs verified” means official documentation was locat
 | DeepSeek | OpenAI-compatible Chat `/chat/completions` | Bearer API key | `/models` | Gateway profile; no app-flow migration yet |
 | Cloudflare Workers AI | Account-scoped OpenAI-compatible `/ai/v1/chat/completions` | Bearer API token + account ID in URL | Account/model catalog APIs are separate | Existing fallback and gateway template; account-specific availability untested |
 | Cohere | Native v2 Chat `/v2/chat` | Bearer API key | No universal caller model-list endpoint established here | Gateway profile; no app-flow migration yet |
-| Vaaya AI | OpenAI-compatible Chat, Responses, embeddings at documented `/api/llm/v1` | Bearer key | Provider-specific catalog documented | Docs verified; preset not yet added; paid usage requires explicit user action |
-| Sybil AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer key | `/v1/models` | Docs verified; preset not yet added; account/rate limits apply |
+| Vaaya AI | OpenAI-compatible Chat, Responses, embeddings at documented `/api/llm/v1` | Bearer key | Provider-specific catalog documented | Gateway profile added; model catalog is not an assumed `/models` route; paid usage requires explicit user action |
+| Sybil AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer key | `/v1/models` | Gateway profile added; live access untested |
 | Gonka Broker | OpenAI-compatible Chat; documented Anthropic-compatible route | Bearer key | Broker-specific catalog | Docs verified; preset not yet added; broker service is distinct from local Gonka deployment |
-| NVIDIA NIM | OpenAI-compatible deployment API; endpoint depends on hosted/deployed NIM | Deployment-dependent | `/v1/models` on the deployed service | Self-hosted profile docs verified; no universal cloud host preset |
+| NVIDIA NIM | Official hosted Chat endpoint and self-hosted OpenAI-compatible NIM API | Bearer API key (hosted) or deployment configuration | Model catalog depends on hosted/deployed service | Hosted endpoint profile added; self-hosted endpoint remains user-configured |
 | Alibaba Qwen / Model Studio | OpenAI-compatible Chat | API key; workspace and region-specific URL | Region/workspace dependent | Docs verified; no global URL preset; require explicit region/workspace configuration |
-| Mistral AI | Native Chat and OpenAI-compatible Chat preview | Bearer API key | `/v1/models` | Docs verified; profile not yet added; OpenAI-compatible interface is documented as preview |
-| Cerebras | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Model catalog documented | Docs verified; profile not yet added |
-| Together AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Provider catalog documented | Docs verified; profile not yet added |
-| Fireworks AI | OpenAI-compatible Chat `/inference/v1/chat/completions` | Bearer API key | Provider model catalog | Docs verified; profile not yet added |
-| Hugging Face Inference Providers | OpenAI-compatible Chat at `router.huggingface.co/v1` | Fine-grained HF token | Inference Provider catalog; model IDs may include provider suffix | Docs verified; profile not yet added; routing/cost is provider/model-specific |
-| SambaNova | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Official API/model catalog | Docs verified; profile not yet added |
-| xAI | Official REST API docs found; endpoint and capability-specific review remains | Provider key scheme must be confirmed against exact route | Official model listing is documented | Not enabled pending endpoint/auth/profile verification in this matrix |
+| Mistral AI | Native Chat and OpenAI-compatible Chat preview | Bearer API key | `/v1/models` | Gateway profile added; OpenAI-compatible interface is documented as preview |
+| Cerebras | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Model catalog documented | Gateway profile added; live access untested |
+| Together AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Provider catalog documented | Gateway profile added; no catalog endpoint guessed |
+| Fireworks AI | OpenAI-compatible Chat `/inference/v1/chat/completions` | Bearer API key | Provider model catalog | Gateway profile added; no catalog endpoint guessed |
+| Hugging Face Inference Providers | OpenAI-compatible Chat at `router.huggingface.co/v1` | Fine-grained HF token | Inference Provider catalog; model IDs may include provider suffix | Gateway profile added; routing/cost is provider/model-specific |
+| SambaNova | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Official API/model catalog | Gateway profile added; no catalog endpoint guessed |
+| xAI | OpenAI Responses API `/v1/responses` | Bearer API key | `/v1/models` | Gateway Responses profile added; live access untested |
 
 ## Unverified brands and generic custom targets
 
@@ -37,7 +37,7 @@ Snapshot: 2026-12-31. “Docs verified” means official documentation was locat
 | Custom AI Provider | Generic protocol only | Explicit endpoint, protocol, auth and model must be supplied by the user; this is not a provider preset. |
 | Local/self-hosted OpenAI-compatible | Generic protocol only | User-supplied endpoint/model. Current gateway endpoint validator requires HTTPS and therefore does not yet support loopback/plain HTTP local servers; no credential is forwarded automatically. |
 
-The first gateway registry currently contains verified fixed profiles for OpenAI Chat, Gemini, Anthropic, OpenRouter, Groq, DeepSeek, Cloudflare Workers AI and Cohere. Provider documentation coverage above is broader than shipped presets. A provider's catalog metadata must not be treated as model-level capability proof; vision/PDF/structured-output routing still needs per-model discovery and validation.
+The gateway registry currently contains 18 fixed, documentation-verified profiles for OpenAI Chat, Gemini, Anthropic, OpenRouter, Groq, DeepSeek, Cloudflare Workers AI, Cohere, Vaaya, Sybil, xAI Responses, Mistral, Cerebras, Together, Fireworks, Hugging Face, SambaNova and NVIDIA NIM. Alibaba requires a user-selected workspace/region URL; Gonka Broker uses independent broker URLs; these must not be hardcoded as one provider host. A provider's catalog metadata must not be treated as model-level capability proof; vision/PDF/structured-output routing still needs per-model discovery and validation.
 
 ## Official documentation references
 

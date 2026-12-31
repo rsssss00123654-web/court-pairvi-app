@@ -55,7 +55,7 @@ class UniversalAiProviderDefinition {
   final Set<UniversalAiCapability> capabilities;
   final bool verified;
 
-  Uri endpoint(String model, {String? accountId}) {
+  Uri rootUri({String? accountId}) {
     if (baseUrl.contains('{account_id}')) {
       if (accountId == null || !RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(accountId)) {
         throw const FormatException('A verified account ID is required for this provider');
@@ -68,6 +68,11 @@ class UniversalAiProviderDefinition {
         !RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(uri.host)) {
       throw const FormatException('Provider endpoint must be a fixed HTTPS URL');
     }
+    return uri;
+  }
+
+  Uri endpoint(String model, {String? accountId}) {
+    final uri = rootUri(accountId: accountId);
     final path = switch (protocol) {
       UniversalAiProtocol.openAiChatCompletions ||
       UniversalAiProtocol.customOpenAiChatCompletions => '/chat/completions',
@@ -169,7 +174,7 @@ class UniversalAiProviderRegistry {
     UniversalAiProviderDefinition(
       id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com',
       protocol: UniversalAiProtocol.openAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
       capabilities: {UniversalAiCapability.text, UniversalAiCapability.structuredOutput,
         UniversalAiCapability.reasoning},
     ),
@@ -177,7 +182,7 @@ class UniversalAiProviderRegistry {
       id: 'cloudflare_workers_ai', name: 'Cloudflare Workers AI',
       baseUrl: 'https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1',
       protocol: UniversalAiProtocol.openAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
       capabilities: {UniversalAiCapability.text, UniversalAiCapability.vision,
         UniversalAiCapability.structuredOutput, UniversalAiCapability.embeddings},
     ),
@@ -187,6 +192,58 @@ class UniversalAiProviderRegistry {
       auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
       capabilities: {UniversalAiCapability.text, UniversalAiCapability.structuredOutput,
         UniversalAiCapability.embeddings, UniversalAiCapability.reranking},
+    ),
+    UniversalAiProviderDefinition(
+      id: 'vaaya', name: 'Vaaya AI', baseUrl: 'https://vaaya.ai/api/llm/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'sybil', name: 'Sybil AI', baseUrl: 'https://api.hub.sybil.com/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'xai', name: 'xAI', baseUrl: 'https://api.x.ai/v1',
+      protocol: UniversalAiProtocol.openAiResponses,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'mistral', name: 'Mistral AI', baseUrl: 'https://api.mistral.ai/openai/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'cerebras', name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'together', name: 'Together AI', baseUrl: 'https://api.together.ai/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'fireworks', name: 'Fireworks AI', baseUrl: 'https://api.fireworks.ai/inference/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'huggingface', name: 'Hugging Face Inference Providers',
+      baseUrl: 'https://router.huggingface.co/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'sambanova', name: 'SambaNova', baseUrl: 'https://api.sambanova.ai/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+    ),
+    UniversalAiProviderDefinition(
+      id: 'nvidia_nim', name: 'NVIDIA NIM',
+      baseUrl: 'https://integrate.api.nvidia.com/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
     ),
   ];
 }
@@ -208,6 +265,7 @@ class UniversalAiHttpResponse {
 
 abstract interface class UniversalAiTransport {
   Future<UniversalAiHttpResponse> send({
+    required String method,
     required Uri endpoint,
     required Map<String, String> headers,
     required List<int> body,
@@ -245,6 +303,7 @@ class UniversalAiGateway {
     final endpoint = provider.endpoint(request.model, accountId: accountId);
     final payload = adapter.encode(provider.protocol, request);
     final response = await transport.send(
+      method: 'POST',
       endpoint: endpoint,
       headers: {
         ...provider.headers(apiKey),
@@ -257,8 +316,81 @@ class UniversalAiGateway {
     if (response.body.length > maxResponseBytes) {
       throw const UniversalAiException('Provider response exceeded the local size limit.', null);
     }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      final status = response.statusCode;
+    _checkStatus(response.statusCode);
+    try {
+      return adapter.decode(provider.protocol,
+          jsonDecode(utf8.decode(response.body, allowMalformed: false)));
+    } on FormatException {
+      throw const UniversalAiException('Provider returned an invalid response.', null);
+    }
+  }
+
+  Future<List<UniversalAiModelDefinition>> discoverModels({
+    required UniversalAiProviderDefinition provider,
+    required String apiKey,
+    required UniversalAiTransport transport,
+    String? accountId,
+    Duration timeout = const Duration(seconds: 45),
+    int maxResponseBytes = 1000000,
+  }) async {
+    final relativePath = provider.modelListPath;
+    if (relativePath == null) {
+      throw const UniversalAiException('This provider does not expose a verified model-list endpoint.', null);
+    }
+    final base = provider.rootUri(accountId: accountId);
+    final endpoint = base.replace(path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}$relativePath');
+    final response = await transport.send(
+      method: 'GET', endpoint: endpoint, headers: provider.headers(apiKey),
+      body: const [], timeout: timeout, maxResponseBytes: maxResponseBytes,
+    ).timeout(timeout);
+    if (response.body.length > maxResponseBytes) {
+      throw const UniversalAiException('Model catalog exceeded the local size limit.', null);
+    }
+    _checkStatus(response.statusCode);
+    final decoded = jsonDecode(utf8.decode(response.body, allowMalformed: false));
+    final models = <UniversalAiModelDefinition>[];
+    if (provider.protocol == UniversalAiProtocol.geminiGenerateContent) {
+      if (decoded is! Map || decoded['models'] is! List) {
+        throw const UniversalAiException('Provider returned an invalid model catalog.', null);
+      }
+      for (final item in decoded['models'] as List) {
+        if (item is! Map || item['name'] is! String ||
+            item['supportedGenerationMethods'] is! List ||
+            !(item['supportedGenerationMethods'] as List).contains('generateContent')) continue;
+        final id = (item['name'] as String).replaceFirst(RegExp(r'^models/'), '');
+        final label = item['displayName'] is String ? item['displayName'] as String : id;
+        if (_validModelId(id)) models.add(UniversalAiModelDefinition(id: id, displayName: label));
+      }
+    } else {
+      final values = decoded is Map ? (decoded['data'] ?? decoded['models']) : null;
+      if (values is! List) {
+        throw const UniversalAiException('Provider returned an invalid model catalog.', null);
+      }
+      for (final item in values) {
+        if (item is! Map) continue;
+        final id = item['id'] ?? item['name'];
+        if (id is! String || !_validModelId(id)) continue;
+        final name = item['display_name'] ?? item['displayName'] ?? id;
+        models.add(UniversalAiModelDefinition(
+          id: id, displayName: name is String && name.length <= 160 ? name : id,
+        ));
+      }
+    }
+    final distinct = <String, UniversalAiModelDefinition>{};
+    for (final model in models) {
+      distinct.putIfAbsent(model.id, () => model);
+    }
+    if (distinct.length > 5000) {
+      throw const UniversalAiException('Provider model catalog is too large.', null);
+    }
+    return List.unmodifiable(distinct.values);
+  }
+
+  static bool _validModelId(String value) => value.isNotEmpty && value.length <= 200 &&
+      RegExp(r'^[a-zA-Z0-9_@./:+-]+$').hasMatch(value);
+
+  static void _checkStatus(int status) {
+    if (status < 200 || status >= 300) {
       final message = switch (status) {
         400 => 'Provider rejected the request or model parameters.',
         401 => 'Provider credentials were rejected.',
@@ -270,12 +402,6 @@ class UniversalAiGateway {
       };
       throw UniversalAiException(message, status);
     }
-    try {
-      return adapter.decode(provider.protocol,
-          jsonDecode(utf8.decode(response.body, allowMalformed: false)));
-    } on FormatException {
-      throw const UniversalAiException('Provider returned an invalid response.', null);
-    }
   }
 }
 
@@ -284,16 +410,18 @@ class UniversalAiIoTransport implements UniversalAiTransport {
   const UniversalAiIoTransport();
 
   @override
-  Future<UniversalAiHttpResponse> send({required Uri endpoint,
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
     final client = HttpClient()..connectionTimeout = timeout;
     try {
-      final request = await client.postUrl(endpoint).timeout(timeout);
+      final request = await client.openUrl(method, endpoint).timeout(timeout);
       request.followRedirects = false;
       headers.forEach(request.headers.set);
-      request.headers.contentType = ContentType.json;
-      request.add(body);
+      if (method == 'POST') {
+        request.headers.contentType = ContentType.json;
+        request.add(body);
+      }
       final response = await request.close().timeout(timeout);
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response.timeout(timeout)) {
@@ -307,6 +435,12 @@ class UniversalAiIoTransport implements UniversalAiTransport {
       client.close(force: true);
     }
   }
+}
+
+class UniversalAiModelDefinition {
+  const UniversalAiModelDefinition({required this.id, required this.displayName});
+  final String id;
+  final String displayName;
 }
 
 /// Converts normalized tasks to/from documented provider wire envelopes.

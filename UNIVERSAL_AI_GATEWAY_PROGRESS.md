@@ -3,17 +3,17 @@
 Updated: 2026-12-31 UTC  
 Branch: `feat/comprehensive-audit-fixes-v1`  
 PR: [#99](https://github.com/rsssss00123654-web/court-pairvi-app/pull/99)  
-Baseline: `3815619d978b3746ea0d289aac2bd6625c00b7a8`
+Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
-Batch 1 has a first-pass protocol core and mocked regression tests. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
+Batch 1's first-pass protocol core is committed and pushed. Batch 2 now extends the docs-verified registry and adds safe model-list discovery only when a documented catalog endpoint is known. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
 
 Changed in this checkpoint:
 
-- `app/lib/services/universal_ai_gateway.dart`: data-driven provider definitions, HTTPS endpoint validation, auth-header construction, normalized request/response adapter for OpenAI Chat, Responses, Anthropic Messages, Gemini Generate Content, Cohere Chat and custom OpenAI-compatible Chat; bounded response handling and non-followed redirects.
-- `app/test/universal_ai_gateway_test.dart`: mocked tests for registry, envelope mapping, normalized response parsing, endpoint validation, secret/header input boundaries and HTTP status behavior. Flutter test execution is pending because Flutter/Dart are not installed in this Termux workspace.
-- `AI_PROVIDER_COMPATIBILITY_MATRIX.md`: official-document review for requested brands, shipped-profile distinction, and providers left unverified rather than guessed.
+- `app/lib/services/universal_ai_gateway.dart`: data-driven definitions, 18 docs-verified provider profiles, HTTPS endpoint validation, auth-header construction, normalized request/response adapters, and bounded model discovery for documented catalog shapes. Unsupported/unverified catalog routes are not guessed.
+- `app/test/universal_ai_gateway_test.dart`: mocked tests for registry, envelope mapping, model discovery, response parsing, endpoint validation, secret/header input boundaries and HTTP status behavior. Flutter test execution is pending because Flutter/Dart are not installed in this Termux workspace.
+- `AI_PROVIDER_COMPATIBILITY_MATRIX.md`: official-document review for requested brands, shipped profile distinction, and unverified or user-configured providers.
 
 Checks this checkpoint:
 
@@ -27,8 +27,8 @@ Checks this checkpoint:
 
 | Batch | Scope | Status | Commit |
 |---|---|---|---|
-| 1 | Universal gateway and protocol adapters | In progress; initial core and mocked tests prepared | Pending local checkpoint commit |
-| 2 | Provider registry, detection and discovery | Not started | — |
+| 1 | Universal gateway and protocol adapters | Core committed/pushed; CI running | `8039527` |
+| 2 | Provider registry, detection and discovery | In progress; 18 verified profiles and bounded model-list path implemented; key detection/secure persistence still absent | Pending |
 | 3 | Multiple keys and dynamic multi-model execution | Not started | — |
 | 4 | Consensus, fallback and reliability | Not started | — |
 | 5 | Settings and custom provider UI | Not started | — |
@@ -47,8 +47,8 @@ Checks this checkpoint:
 ## Known gaps at checkpoint
 
 - No API-key prefix detection or safe automatic provider selection.
-- No dynamic/multiple-key secure catalog, key-level health/quota, model discovery/manual catalog, import/export or key migration.
-- Registry currently has eight fixed documented profiles; most requested providers are matrix-only so far.
+- No dynamic/multiple-key secure catalog, key-level health/quota, manual catalog persistence, import/export or key migration.
+- Registry has 18 documented profiles; PiRouter/Arka/Spro remain unverified and no preset was guessed. Alibaba needs explicit workspace/region and Gonka Broker is operator-specific.
 - No native model capability discovery or task-specific model routing.
 - The app still uses its existing fixed Gemini + fallback provider/policy system; new gateway does not yet drive those flows.
 - Parallel execution is provider-enum-bound; no dynamic 1..N model picker, bounded task scheduler or field consensus on new gateway outputs.

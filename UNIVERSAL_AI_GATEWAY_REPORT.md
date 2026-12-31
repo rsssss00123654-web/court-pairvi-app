@@ -1,6 +1,6 @@
 # Universal AI Gateway V2 — Source Audit and Implementation Report
 
-**Checkpoint report — not final delivery.** Updated 2026-12-31 on `feat/comprehensive-audit-fixes-v1`, based on PR #99 head `3815619d978b3746ea0d289aac2bd6625c00b7a8` plus the uncommitted Batch 1 checkpoint. No real API keys were used and no provider was contacted.
+**Checkpoint report — not final delivery.** Updated 2026-12-31 on `feat/comprehensive-audit-fixes-v1`, based on PR #99 head `8039527` plus the current Batch 2 working tree. No real API keys were used and no provider was contacted.
 
 Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL** means some source path exists but the full requirement is missing; **NOT IMPLEMENTED** means no adequate source implementation was found; **NOT APPLICABLE** is not used for requested gateway behavior; **LIVE VERIFICATION REQUIRED** means source support exists but requires real provider/device/CI evidence.
 
@@ -9,13 +9,13 @@ Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL*
 | Task ID(s) | Status | Source evidence / current gap |
 |---|---|---|
 | AI-001 | ALREADY IMPLEMENTED | This checkpoint inspected `pairvi_ai.dart`, `pairvi_ai_fallback.dart`, `pairvi_ai_fusion.dart`, settings, registry and existing tests. Current architecture is Gemini primary plus fixed fallback adapters. |
-| AI-002–AI-005 | PARTIAL | `app/lib/services/universal_ai_gateway.dart` introduces normalized gateway, data definitions and registry; existing UI/feature flows are not routed through it and persisted registry is absent. |
+| AI-002–AI-005 | PARTIAL | `app/lib/services/universal_ai_gateway.dart` introduces normalized gateway, 18 data-driven provider definitions, registry and documented model discovery; existing UI/feature flows are not routed through it and persisted registry is absent. |
 | AI-006–AI-012 | PARTIAL | Protocol request/response mapping exists for Chat, Responses, Anthropic, Gemini, Cohere and custom Chat. Cloudflare uses compatible Chat profile. Arbitrary REST mapping and provider-specific edge cases remain. |
-| AI-013–AI-016 | PARTIAL | `AI_PROVIDER_COMPATIBILITY_MATRIX.md` records docs-verified versus unverified; gateway ships eight fixed profiles, no full 25-provider preset set and no custom builder UI. |
+| AI-013–AI-016 | PARTIAL | `AI_PROVIDER_COMPATIBILITY_MATRIX.md` records docs-verified versus unverified; gateway has 18 fixed profiles, no complete exact 25-provider set, no persistent unlimited custom configurations, and no custom builder UI. |
 | AI-017 | NOT IMPLEMENTED | `GoogleApiKey` validates only Gemini key format; no safe provider-prefix detector. |
 | AI-018 | PARTIAL | Fixed presets know their endpoint; no user-key-to-provider binding/discovery wizard. |
 | AI-019 | PARTIAL | Existing settings can list/test Gemini and fallback connections; no universal per-profile auth verification. Live success is untested. |
-| AI-020–AI-021 | PARTIAL | Gemini and some fixed fallback models have provider-specific discovery/selection; universal discovery/manual catalog is absent. |
+| AI-020–AI-021 | PARTIAL | Existing Gemini plus new generic catalog discovery for documented model-list shapes are present; provider catalog routes are intentionally absent when unverified, and manual model persistence/selection is absent. |
 | AI-022 | NOT IMPLEMENTED | No per-model capability catalog; provider-wide capabilities are not sufficient proof. |
 | AI-023–AI-024 | PARTIAL | Existing custom endpoint slots and AI settings are present; ambiguous-key flow and end-to-end setup wizard are absent. |
 | AI-025–AI-033 | PARTIAL | Existing finite provider slots and secure settings exist. Unlimited providers/keys, key-level health, unified catalog, select-all, export/import, and comprehensive migration are absent. |
@@ -45,12 +45,14 @@ Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL*
 - `UNIVERSAL_AI_GATEWAY_PROGRESS.md` — resume checkpoint and remaining scope.
 - `UNIVERSAL_AI_GATEWAY_REPORT.md` — this audit snapshot.
 
+The gateway core was committed and pushed as `8039527`; current provider expansion/discovery changes are not yet committed.
+
 ## Test evidence
 
 - Python/source-hygiene runner: **31/31 PASS**.
 - `git diff --check`: PASS.
 - Flutter analyze, Flutter tests and APK: **not run locally**; current gateway changes await PR CI.
-- Mocked test source was added but is not test evidence until CI executes it.
+- Mocked test source was added/extended but is not test evidence until CI executes it.
 - Live providers and Android devices: **not tested**; no user key/device was available and no paid request was made.
 
 ## Constraints and remaining work
