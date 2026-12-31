@@ -92,7 +92,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-023 | PARTIAL | Existing custom endpoint slots and AI settings are present; ambiguous-key flow and end-to-end setup wizard are absent. | Task-specific verification incomplete; see checkpoint. |
 | AI-024 | PARTIAL | Existing custom endpoint slots and AI settings are present; ambiguous-key flow and end-to-end setup wizard are absent. | Task-specific verification incomplete; see checkpoint. |
 | AI-025 | PARTIAL | Endpoint-bound encrypted key slots and a persisted model catalog are wired to settings and batch execution. | Task-specific verification incomplete; see checkpoint. |
-| AI-026 | PARTIAL | Multiple keys persist independently; same-provider multiple key slots in one task are blocked to avoid quota rotation. | Task-specific verification incomplete; see checkpoint. |
+| AI-026 | PARTIAL | Multiple endpoint-bound keys persist independently and can now be assigned to distinct selected models under the same provider. Key-level quota telemetry and management remain incomplete. | Regression test added; CI pending. |
 | AI-027 | PARTIAL | 401 rejection is tracked per credential slot in memory; per-key quota is not persisted. | Task-specific verification incomplete; see checkpoint. |
 | AI-028 | PARTIAL | Catalog stores multiple provider/model/key-slot entries and credential-free export/import. | Task-specific verification incomplete; see checkpoint. |
 | AI-029 | PARTIAL | Settings persist model enablement, ordering and removal without deleting shared key slots. | Task-specific verification incomplete; see checkpoint. |
@@ -104,9 +104,9 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-035 | PARTIAL | Fallback runs selected models sequentially; rate-limited destinations are skipped. | Task-specific verification incomplete; see checkpoint. |
 | AI-036 | PARTIAL | Parallel mode runs selected models under bounded concurrency and validates each independently. | Task-specific verification incomplete; see checkpoint. |
 | AI-037 | PARTIAL | Combined mode uses evidence-aware field consensus; conflicting values remain reviewable. | Task-specific verification incomplete; see checkpoint. |
-| AI-038 | PARTIAL | Dynamic model count is supported; picker selects individually or all. Same-provider multi-key execution is restricted. | Task-specific verification incomplete; see checkpoint. |
+| AI-038 | PARTIAL | Dynamic model count is supported; picker selects individually or all, including separately keyed models under one provider. Cost gating remains explicit. | Regression test added; CI pending. |
 | AI-039 | PARTIAL | No fixed model-count ceiling; concurrency and catalog size remain safety bounded. | Task-specific verification incomplete; see checkpoint. |
-| AI-040 | PARTIAL | Multiple models from one provider run under one selected key slot; additional slots are blocked per task. | Task-specific verification incomplete; see checkpoint. |
+| AI-040 | PARTIAL | Multiple models from one provider can use separately selected key slots. Provider-wide cooldown prevents a second key from bypassing 429; 401 rejection is isolated per slot. | Regression test added; CI pending. |
 | AI-041 | PARTIAL | Different providers can run on one task after destination consent. | Task-specific verification incomplete; see checkpoint. |
 | AI-042 | PARTIAL | Concurrency is separately bounded (scheduler 1–64; app default 3). | Task-specific verification incomplete; see checkpoint. |
 | AI-043 | PARTIAL | Per-target partial successes are retained when another selected model fails. | Task-specific verification incomplete; see checkpoint. |
@@ -138,7 +138,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-069 | PARTIAL | Provider cooldown is bounded/in-memory and honors valid Retry-After. | Task-specific verification incomplete; see checkpoint. |
 | AI-070 | PARTIAL | Three transient 5xx failures trip an in-memory breaker; restart clears it. | Task-specific verification incomplete; see checkpoint. |
 | AI-071 | PARTIAL | Request/response timeouts and normalized network errors are handled. | Task-specific verification incomplete; see checkpoint. |
-| AI-072 | PARTIAL | Independent endpoint-bound key slots exist; one slot per provider per task is enforced. | Task-specific verification incomplete; see checkpoint. |
+| AI-072 | PARTIAL | Independent endpoint-bound key slots can be selected per model; provider 429 cooldown is shared and 401 rejection is key-specific. Persistent health/quota tracking remains incomplete. | Regression test added; CI pending. |
 | AI-073 | PARTIAL | Network failures are isolated per model and can fall through to other approved targets. | Task-specific verification incomplete; see checkpoint. |
 | AI-074 | PARTIAL | All-cloud-failure text path falls back to the local command parser; OCR remains local when cloud is unavailable. | Task-specific verification incomplete; see checkpoint. |
 | AI-075 | PARTIAL | PairviAiScreen disables Send while a task is in flight. Cross-screen/in-service duplicate request caching and idempotency keys are absent. | Existing app flow/scheduler tests; token usage tests are added in this checkpoint. |

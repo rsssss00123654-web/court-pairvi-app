@@ -66,6 +66,25 @@ class _ProviderFallbackTransport implements UniversalAiTransport {
   }
 }
 
+class _CredentialScopedTransport implements UniversalAiTransport {
+  final keyIds = <String>[];
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    final key = headers['Authorization'] ?? '';
+    keyIds.add(key);
+    if (key == 'Bearer synthetic-invalid-key') return const UniversalAiHttpResponse(401, []);
+    final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0}],
+       'people': []},
+    ]});
+    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({'choices': [
+      {'finish_reason': 'stop', 'message': {'content': content}},
+    ]})));
+  }
+}
+
 void main() {
   test('text extraction uses the court decoder and drops unsupported evidence', () async {
     final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
@@ -167,6 +186,32 @@ void main() {
     expect(usage.every((item) => item.requests == 1 && item.successes == 1), isTrue);
     expect(usage.every((item) => item.inputTokens == 11 && item.outputTokens == 7 &&
       item.tokenizedRequests == 1), isTrue);
+  });
+
+  test('one provider can run selected models with independent key slots', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final storage = _Vault();
+    final vault = UniversalAiCredentialVault(store: storage);
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-invalid-key');
+    await vault.save(slotId: 'key2', provider: provider, apiKey: 'synthetic-valid-key');
+    const entries = [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'key1', freeConfirmed: true),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-b',
+        credentialSlotId: 'key2', freeConfirmed: true),
+    ];
+    final approved = {for (final entry in entries)
+      UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
+        credentialSlotId: entry.credentialSlotId).key: provider.endpoint(entry.modelId).toString()};
+    final transport = _CredentialScopedTransport();
+    final outcome = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+      entries: entries, registry: registry, vault: vault, approvedDestinations: approved,
+      mode: UniversalAiExecutionMode.fallback, instruction: 'case 123/2026', caseOnly: true,
+      transport: transport, store: _Store());
+    expect(transport.keyIds, ['Bearer synthetic-invalid-key', 'Bearer synthetic-valid-key']);
+    expect(outcome.failureCount, 1);
+    expect(outcome.selected!.cases.single.value('case_no'), '123/2026');
   });
 
   test('usage storage reads old entries and records only provider-reported tokens', () async {

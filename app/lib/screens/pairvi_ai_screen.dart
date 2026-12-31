@@ -911,22 +911,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
           FilledButton(onPressed: () {
             final entries = [for (var i = 0; i < models.length; i++) if (chosen.contains(i)) models[i]];
-            final slots = <String, String>{};
-            final accounts = <String, String?>{};
-            var conflictingCredentials = false;
-            for (final entry in entries) {
-              if (slots.containsKey(entry.providerId) &&
-                  (slots[entry.providerId] != entry.credentialSlotId || accounts[entry.providerId] != entry.accountId)) {
-                conflictingCredentials = true;
-              }
-              slots[entry.providerId] = entry.credentialSlotId;
-              accounts[entry.providerId] = entry.accountId;
-            }
             if (entries.isEmpty || (mode == UniversalAiExecutionMode.single && entries.length != 1) ||
-                entries.any((entry) => !entry.freeConfirmed) || conflictingCredentials) {
-              update(() => status = conflictingCredentials
-                ? 'एक सेवा के लिए एक ही account और key चुनें।'
-                : 'Single में एक मॉडल चुनें। शुल्क वाले या अज्ञात शुल्क के मॉडल के लिए बजट सुविधा अभी उपलब्ध नहीं है।');
+                entries.any((entry) => !entry.freeConfirmed)) {
+              update(() => status = 'Single में एक मॉडल चुनें। शुल्क वाले या अज्ञात शुल्क के मॉडल के लिए बजट सुविधा अभी उपलब्ध नहीं है।');
               return;
             }
             Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, false));

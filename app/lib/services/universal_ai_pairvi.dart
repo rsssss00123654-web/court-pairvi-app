@@ -106,7 +106,6 @@ class UniversalAiPairviBatch {
           success: success, latency: latency, tokens: tokens).timeout(const Duration(seconds: 2));
       } catch (_) { /* telemetry must not alter a completed task */ }
     }
-    final providerSlots = <String, String>{};
     for (final entry in entries) {
       if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
           (!allowUnknownCost && !entry.freeConfirmed)) {
@@ -114,11 +113,6 @@ class UniversalAiPairviBatch {
       }
       final provider = registry[entry.providerId];
       if (provider == null) throw ArgumentError('Provider is unavailable.');
-      // Do not cycle through multiple keys of a provider to evade its quota.
-      final priorSlot = providerSlots.putIfAbsent(entry.providerId, () => entry.credentialSlotId);
-      if (priorSlot != entry.credentialSlotId) {
-        throw ArgumentError('Select only one credential per provider for a task.');
-      }
       final target = UniversalAiTarget(providerId: entry.providerId,
         modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
       final accountId = accountIds[entry.providerId];
