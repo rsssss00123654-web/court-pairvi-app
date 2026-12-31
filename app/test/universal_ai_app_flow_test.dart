@@ -168,6 +168,8 @@ void main() {
     final definitions = await UniversalAiCustomProviders(store: store).read();
     expect(definitions.single.baseUrl, 'https://ai.example.test/v1');
     expect(transport.destination, isNull);
+    await tester.drag(find.byType(ListView).first, const Offset(0, 800));
+    await tester.pumpAndSettle();
     expect(tester.widget<TextField>(find.byKey(const ValueKey('universal-ai-key'))).controller!.text, isEmpty);
   });
 
