@@ -157,6 +157,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(transport.method, 'GET');
     expect(transport.destination?.host, 'openrouter.ai');
+    expect(transport.destination?.path, '/api/v1/models/user');
     expect(find.text('model-discovered'), findsWidgets);
   });
 

@@ -9,7 +9,7 @@ Snapshot: 2026-12-31. “Docs verified” means official documentation was locat
 | OpenAI | Chat Completions `/v1/chat/completions`; Responses `/v1/responses` | Bearer API key | `/v1/models` | Chat profile in gateway; Responses adapter; live access untested |
 | Google Gemini | `generateContent` | `x-goog-api-key` | `GET /v1beta/models` | Existing primary client plus gateway profile; live access untested |
 | Anthropic | Messages `/v1/messages` | `x-api-key`, `anthropic-version` | `/v1/models` | Gateway profile; no app-flow migration yet |
-| OpenRouter | OpenAI-compatible Chat and Responses | Bearer API key | `/api/v1/models` | Existing fallback and gateway profile; existing UI remains fixed |
+| OpenRouter | OpenAI-compatible Chat and Responses | Bearer API key | `/api/v1/models/user` for API-key-accessible catalog | Gateway discovers the account-filtered catalog; public catalog/capability metadata remains manual. [Official Models API](https://openrouter.ai/docs/api_reference/models) |
 | Groq | OpenAI-compatible Chat and Responses | Bearer API key | `/openai/v1/models` | Existing fallback and gateway profile; model-specific limits still apply |
 | DeepSeek | OpenAI-compatible Chat `/chat/completions` | Bearer API key | `/models` | Gateway profile; no app-flow migration yet |
 | Cloudflare Workers AI | Account-scoped OpenAI-compatible `/ai/v1/chat/completions` | Bearer API token + account ID in URL | Account/model catalog APIs are separate | Existing fallback and account-bound gateway settings; new path awaits CI and account-specific live verification |

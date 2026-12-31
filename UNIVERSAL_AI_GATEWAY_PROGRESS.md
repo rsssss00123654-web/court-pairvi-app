@@ -28,6 +28,10 @@ The Advanced provider list now exposes edit for saved custom entries (provider I
 
 `UniversalAiPairviBatch` now hashes a canonical snapshot of instruction, form, mode, selected model/key-slot IDs and approved endpoints in memory and shares only identical in-flight work. It does not persist fingerprints, cache completed results, log document text, or create provider idempotency claims. Added concurrency test asserting one network call and one usage record for two simultaneous identical submissions. Report AI-075/084 remain PARTIAL because other modules are not globally deduplicated. Include this in the pending batch after diff/Python checks.
 
+### Provider-scoped discovery correction
+
+Official OpenRouter docs identify `GET /api/v1/models/user` as the authenticated catalog filtered to models accessible by the API key, while `/models` is a public catalog. The verified preset now uses `/models/user`; a mocked app-flow test asserts exact host and path. Compatibility matrix and AI-020 evidence updated. No real key or network request was used. Source: https://openrouter.ai/docs/api_reference/models. This change awaits Python checks/commit; CI remains queued behind older runs.
+
 Updated: 2026-12-31 UTC  
 Branch: `feat/comprehensive-audit-fixes-v1`  
 PR: [#99](https://github.com/rsssss00123654-web/court-pairvi-app/pull/99)  

@@ -234,7 +234,7 @@ class UniversalAiProviderRegistry {
     UniversalAiProviderDefinition(
       id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1',
       protocol: UniversalAiProtocol.openAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models/user', verified: true,
       capabilities: {UniversalAiCapability.text, UniversalAiCapability.vision,
         UniversalAiCapability.structuredOutput, UniversalAiCapability.reasoning},
     ),

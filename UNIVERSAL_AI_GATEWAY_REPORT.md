@@ -86,7 +86,7 @@ This index expands the earlier grouped source review so every requirement is tra
 | AI-017 | PARTIAL | Local-only shape hints cover OpenRouter, Vaaya, Groq and Hugging Face. Unknown keys are never probed; hints do not authenticate keys. | Task-specific verification incomplete; see checkpoint. |
 | AI-018 | PARTIAL | A unique hint selects its fixed provider preset/Base URL; ambiguous keys require manual selection. | Task-specific verification incomplete; see checkpoint. |
 | AI-019 | PARTIAL | Explicit model discovery performs an authenticated GET only to the selected provider. There is no universal provider test route and live auth is untested. | Task-specific verification incomplete; see checkpoint. |
-| AI-020 | PARTIAL | Settings discover models on explicit user action where a verified list endpoint exists. | Task-specific verification incomplete; see checkpoint. |
+| AI-020 | PARTIAL | Settings discover models on explicit user action where a verified list endpoint exists. OpenRouter now uses the authenticated `/models/user` route for key-accessible models; several providers still require manual IDs. | Mocked exact-route test added; CI pending. |
 | AI-021 | PARTIAL | Manual model IDs remain supported where no verified catalog endpoint exists. | Task-specific verification incomplete; see checkpoint. |
 | AI-022 | PARTIAL | The catalog can persist explicit per-model capability metadata; automatic model-level capability discovery is not implemented. | Task-specific verification incomplete; see checkpoint. |
 | AI-023 | PARTIAL | Existing custom endpoint slots and AI settings are present; ambiguous-key flow and end-to-end setup wizard are absent. | Task-specific verification incomplete; see checkpoint. |
