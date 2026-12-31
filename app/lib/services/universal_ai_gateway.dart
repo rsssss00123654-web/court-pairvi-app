@@ -106,7 +106,8 @@ class UniversalAiProviderDefinition {
     final customName = customAuthHeader;
     if (auth == UniversalAiAuth.customHeader &&
         (customName == null || !RegExp(r'^[A-Za-z0-9-]{1,80}$').hasMatch(customName) ||
-         const {'host', 'content-length', 'transfer-encoding', 'cookie', 'connection'}
+         const {'host', 'content-length', 'transfer-encoding', 'cookie', 'connection',
+           'accept', 'content-type', 'accept-encoding', 'proxy-authorization', 'te', 'trailer', 'upgrade'}
              .contains(customName.toLowerCase()) ||
          !const {'', 'Bearer ', 'Token '}.contains(customAuthPrefix))) {
       throw const FormatException('Invalid custom authentication header');
@@ -475,7 +476,8 @@ class UniversalAiHealth {
 
   void _setCooldown(String providerEndpoint, Duration duration, {bool untilReset = false}) {
     final seconds = duration.inSeconds.clamp(1, 31536000).toInt();
-    final next = untilReset ? DateTime.utc(9999) : _clock().add(Duration(seconds: seconds));
+    final next = untilReset || duration.inSeconds > 31536000
+        ? DateTime.utc(9999) : _clock().add(Duration(seconds: seconds));
     if (_cooldowns.length >= 10000 && !_cooldowns.containsKey(providerEndpoint)) {
       _cooldowns.removeWhere((_, deadline) => !_clock().isBefore(deadline));
       if (_cooldowns.length >= 10000) {
@@ -603,7 +605,8 @@ class UniversalAiGateway {
       RegExp(r'^[a-zA-Z0-9_@./:+-]+$').hasMatch(value);
 
   static ({Duration? delay, bool requiresReset}) _parseRetryAfter(String? value, {DateTime? now}) {
-    if (value == null || value.length > 80) return (delay: null, requiresReset: false);
+    if (value == null) return (delay: null, requiresReset: false);
+    if (value.length > 80) return (delay: null, requiresReset: true);
     final seconds = int.tryParse(value.trim());
     int delay;
     if (seconds != null) {

@@ -49,6 +49,8 @@ Batch follow-up adds a synthetic parallel test for two models under one provider
 
 Reliability follow-up retains only the provider's `Retry-After` response header for 429/503 errors and parses seconds or HTTP dates. Delays up to one year are honored; longer or unrepresentable numeric delays suspend the in-memory provider until reset rather than retrying early. It performs no automatic retries or paid requests. Exponential backoff and persistent key-level health remain open. Dart tests await CI; Python/source-hygiene checks passed 31/31.
 
+Oversized `Retry-After` headers also fail closed instead of being treated as a short delay. Custom authentication cannot occupy transport-controlled headers such as Host, Content-Type or proxy authorization. Cooldowns are currently in memory and are cleared on application restart; persistent cooldown is still open.
+
 Latest reliability work adds a bounded in-memory provider cooldown (429 and three 5xx responses), used by the new text batch service. Concurrent success does not clear an active cooldown. It does not yet track per-key health, persist state across restarts, implement retries/backoff, or affect the existing app dispatch. Mocked tests await CI; local Python/source-hygiene remains 31/31.
 
 The report now expands the earlier grouped review to an interim AI-001..AI-150 index. Current conservative counts: 3 implemented, 131 partial, 13 not implemented and 3 awaiting current-HEAD CI/device verification. These are tracking classifications, not a fresh completed audit. A limited scan of changed files found no private-key, AWS access-key, OpenAI project-key or GitHub token patterns; this is not a comprehensive secret scan.

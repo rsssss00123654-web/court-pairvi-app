@@ -80,12 +80,14 @@ void main() {
   });
 
   test('very long Retry-After suspends the provider instead of retrying early', () async {
-    final transport = _Transport(429, {}, retryAfter: '99999999999999999999');
-    await expectLater(const UniversalAiGateway().execute(
-      provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
-      request: request, transport: transport,
-    ), throwsA(isA<UniversalAiException>()
-        .having((error) => error.retryAfterRequiresReset, 'requires reset', isTrue)));
+    for (final value in ['99999999999999999999', List.filled(100, '9').join()]) {
+      final transport = _Transport(429, {}, retryAfter: value);
+      await expectLater(const UniversalAiGateway().execute(
+        provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
+        request: request, transport: transport,
+      ), throwsA(isA<UniversalAiException>()
+          .having((error) => error.retryAfterRequiresReset, 'requires reset', isTrue)));
+    }
     var now = DateTime.utc(2026, 1, 1);
     final health = UniversalAiHealth(clock: () => now);
     health.failure('provider', const UniversalAiException('rate limit', 429,
