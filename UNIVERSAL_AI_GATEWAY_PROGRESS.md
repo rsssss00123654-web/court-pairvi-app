@@ -7,6 +7,8 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
+Latest resume: `78dae2659def1d9f1386bb802223f7226f16ea5c` push run [52914398715](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52914398715) passed Flutter analyze, Flutter tests, and split APK build. Native device acceptance was skipped. A model catalog is now added in `app/lib/services/universal_ai_catalog.dart`: encrypted persistence, manually supplied model IDs, duplicate detection by provider/model/key slot, capability and explicit free-cost filters, and strict credential-free JSON import/export. Catalog tests are added in `app/test/universal_ai_catalog_test.dart`; they require fresh CI. Catalog/provider settings and execution still have no UI or app-flow wiring. Unknown-cost entries are excluded unless caller explicitly permits them.
+
 Resume checkpoint: `cbdffd86a26577f79794518276679e564c3edbe7`. Push run [52911536592](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52911536592) succeeded, including Flutter analyze, tests and split APK build. PR run [52911544928](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52911544928) was still in progress when checked. Native acceptance was skipped and no device or live-provider test was run.
 
 Security fix in this checkpoint: the gateway vault now saves each credential and its endpoint binding in one encrypted record, preventing a failed second write from binding an old key to a newly selected endpoint. Legacy v2 slots remain readable; deletion invalidates their binding before removing the current record. Regression tests cover interrupted replacement and legacy removal. These new Flutter tests await CI; local Python/source hygiene is 31/31.
