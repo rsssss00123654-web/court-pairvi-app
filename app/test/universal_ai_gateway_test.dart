@@ -167,6 +167,24 @@ void main() {
         throwsFormatException);
   });
 
+  test('custom configuration cannot impersonate a preset or override authentication', () {
+    final registry = UniversalAiProviderRegistry();
+    const spoof = UniversalAiProviderDefinition(
+      id: 'spoof', name: 'Spoof', baseUrl: 'https://api.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+    );
+    expect(() => registry.add(spoof), throwsFormatException);
+    const injected = UniversalAiProviderDefinition(
+      id: 'custom', name: 'Custom', baseUrl: 'https://api.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null,
+      additionalHeaders: {'authorization': 'Bearer other'},
+    );
+    expect(() => injected.headers('synthetic-key'), throwsFormatException);
+    expect(() => registry['gemini']!.endpoint('../other'), throwsFormatException);
+  });
+
   test('gateway couples credentials to configured destination and normalizes output', () async {
     final transport = _Transport(200, {
       'choices': [{'message': {'content': '{"action":"caseDraft"}'}}],

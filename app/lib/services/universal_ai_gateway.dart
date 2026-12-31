@@ -68,13 +68,19 @@ class UniversalAiProviderDefinition {
     final uri = Uri.parse(resolvedBase);
     if (uri.scheme != 'https' || !uri.hasAuthority || uri.userInfo.isNotEmpty ||
         uri.hasQuery || uri.hasFragment || uri.port != 443 ||
-        !RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(uri.host)) {
+        !RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(uri.host) ||
+        uri.pathSegments.any((segment) => segment == '.' || segment == '..' ||
+            segment.contains('/') || segment.contains('\\'))) {
       throw const FormatException('Provider endpoint must be a fixed HTTPS URL');
     }
     return uri;
   }
 
   Uri endpoint(String model, {String? accountId}) {
+    if (protocol == UniversalAiProtocol.geminiGenerateContent &&
+        !RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$').hasMatch(model)) {
+      throw const FormatException('Invalid Gemini model ID');
+    }
     final uri = rootUri(accountId: accountId);
     final path = switch (protocol) {
       UniversalAiProtocol.openAiChatCompletions ||
@@ -92,6 +98,14 @@ class UniversalAiProviderDefinition {
     if (key.trim().isEmpty || key.length > 4096 ||
         RegExp(r'[\r\n]').hasMatch(key)) {
       throw const FormatException('Invalid provider credential');
+    }
+    for (final entry in additionalHeaders.entries) {
+      if (!RegExp(r'^[A-Za-z0-9-]+$').hasMatch(entry.key) ||
+          RegExp(r'[\r\n]').hasMatch(entry.value) ||
+          const {'authorization', 'x-api-key', 'x-goog-api-key', 'host',
+            'content-length', 'transfer-encoding', 'cookie'}.contains(entry.key.toLowerCase())) {
+        throw const FormatException('Invalid additional provider header');
+      }
     }
     return {
       ...additionalHeaders,
@@ -144,6 +158,8 @@ class UniversalAiProviderRegistry {
     if (_items.containsKey(id)) throw const FormatException('Provider already exists');
     // Custom configuration is always marked unverified until separately
     // tested by the user. It cannot silently inherit a trusted preset status.
+    if (definition.verified) throw const FormatException('Custom providers cannot be marked verified');
+    definition.rootUri();
     _items[id] = definition;
   }
 

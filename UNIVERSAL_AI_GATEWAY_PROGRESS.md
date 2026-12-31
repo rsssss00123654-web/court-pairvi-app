@@ -13,6 +13,8 @@ Security fix in this checkpoint: the gateway vault now saves each credential and
 
 Follow-up: gateway response decoding rejects explicitly truncated/refused responses and excludes reasoning/thought blocks before returning text. Regression fixtures cover Chat, Responses, Anthropic and Gemini. The existing app still uses legacy clients; this decoder hardening does not establish app-flow integration.
 
+Custom provider validation now rejects self-declared verified profiles, unsafe additional authentication/transport headers, and invalid Gemini model path components. Added mocked regression coverage; Flutter execution pending CI. Existing custom legacy settings are untouched.
+
 Batch 1's protocol core and Batch 2's provider profiles/model discovery are committed and pushed. Batch 3's generic bounded multi-target scheduler is committed and pushed. A secure credential vault is now in Batch 7 work: independent encrypted key slots are pinned to exact provider/base URL, but provider configurations, UI, and legacy settings migration are not done. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
 
 Changed in this checkpoint:
