@@ -324,7 +324,7 @@ void main() {
       final confirm = find.byKey(const ValueKey('pairvi-ai-review-confirm'));
       expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
       final person = find.byKey(const ValueKey('pairvi-ai-review-person-0'));
-      final sections = find.byKey(const ValueKey('pairvi-ai-review-field-2'));
+      final sections = find.byKey(const ValueKey('pairvi-ai-review-field-5'));
       expect(
         find.byKey(const ValueKey('pairvi-ai-review-person-1')),
         findsNothing,

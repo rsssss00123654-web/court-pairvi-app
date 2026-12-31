@@ -25,7 +25,7 @@
 ### Flutter test result and correction
 
 - Run `52890170054` passed dependency lock validation and `flutter analyze`; `flutter test` reported 1,115 passed and one failure in `pairvi_ai_chat_screen_test.dart`'s combined-provider disagreement fixture.
-- The test initially supplied only case number and court; after the fixture was expanded, the decoder still rejected its invented identity fields because page-0 evidence must occur in operator text. The prompt fixture now explicitly contains the full case number/court/crime number/year/police-station composite, satisfying both evidence provenance and CP-016. Unrelated Groq case remains conflicting and separate.
+- The test initially supplied only case number and court; after the fixture was expanded, the decoder correctly required page-0 evidence in operator text. The prompt now contains the full identity composite. The next run reached the selection assertion, which still tapped positional review key 2 (crime number) while expecting sections; it now taps key 5 (sections). Unrelated Groq case remains conflicting and separate.
 - After this correction, local lightweight checks remain **31/31 PASS**. Next CI run must confirm the Flutter suite and proceed to APK build.
 
 - Branch: `feat/comprehensive-audit-fixes-v1`; baseline `55d50e6`; latest source/test commit **`467ddcf`**.
