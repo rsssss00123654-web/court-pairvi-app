@@ -1,6 +1,6 @@
 # Universal AI Gateway V2 — Source Audit and Implementation Report
 
-**Checkpoint report — not final delivery.** Updated 2026-12-31 on `feat/comprehensive-audit-fixes-v1`, based on PR #99 head `8039527` plus the current Batch 2 working tree. No real API keys were used and no provider was contacted.
+**Checkpoint report — not final delivery.** Resumed at PR #99 head `cbdffd86a26577f79794518276679e564c3edbe7`. No real API keys were used and no provider was contacted.
 
 Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL** means some source path exists but the full requirement is missing; **NOT IMPLEMENTED** means no adequate source implementation was found; **NOT APPLICABLE** is not used for requested gateway behavior; **LIVE VERIFICATION REQUIRED** means source support exists but requires real provider/device/CI evidence.
 
@@ -29,7 +29,7 @@ Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL*
 | AI-093–AI-106 | PARTIAL | Existing Pairvi AI/OCR/parser and court-module integrations remain in place, but still call legacy provider clients. Universal-gateway migration and explicit verification across all form/category paths remain. |
 | AI-107 | ALREADY IMPLEMENTED | Self-Learning remains always enabled; no disable toggle was added. |
 | AI-108–AI-113 | PARTIAL | Existing parser learning/correction services and backup compatibility exist; verified-only learning, dedup validation and provider/model quality history are not complete. |
-| AI-114 | ALREADY IMPLEMENTED | Existing API settings use `SecureSettings`; `UniversalAiCredentialVault` stores each gateway key in encrypted storage and pins it to the exact provider/base URL. |
+| AI-114 | PARTIAL | Existing API settings use `SecureSettings`; gateway vault uses an encrypted single record for key and endpoint binding, with legacy slot compatibility. The gateway is not yet integrated into application flows and device storage needs verification. |
 | AI-115–AI-124 | PARTIAL | Existing redaction, secure storage, HTTPS validation, local/offline code and privacy flows exist. Export/profile isolation, unsafe redirect handling across every old adapter, and per-provider consent are incomplete. No real secret was added. |
 | AI-125–AI-132 | PARTIAL | Existing document size/page limits, bounded waves and cancellation exist. Dynamic task lifecycle, duplicate cache and generalized large-file routing are absent. |
 | AI-133–AI-146 | PARTIAL | Existing provider/fusion/identity tests plus new mocked gateway tests cover pieces. The new Flutter tests have not run locally; integration coverage for dynamic providers, retries, cancellation and privacy is incomplete. |
@@ -51,8 +51,8 @@ The gateway core was committed and pushed as `8039527`; current provider expansi
 
 - Python/source-hygiene runner: **31/31 PASS**.
 - `git diff --check`: PASS.
-- Flutter analyze, Flutter tests and APK: **not run locally**; current gateway changes await PR CI.
-- Mocked test source was added/extended but is not test evidence until CI executes it.
+- Run `52911536592` passed Flutter analyze, Flutter tests and split APK build on `cbdffd8`; PR run `52911544928` was in progress at this checkpoint. New vault regression tests await a fresh CI run.
+- Flutter/Dart are unavailable locally. Native/device and live-provider verification were not performed.
 - Live providers and Android devices: **not tested**; no user key/device was available and no paid request was made.
 
 ## Constraints and remaining work

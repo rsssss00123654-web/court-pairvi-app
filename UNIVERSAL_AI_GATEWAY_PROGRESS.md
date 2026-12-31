@@ -7,6 +7,10 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
+Resume checkpoint: `cbdffd86a26577f79794518276679e564c3edbe7`. Push run [52911536592](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52911536592) succeeded, including Flutter analyze, tests and split APK build. PR run [52911544928](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52911544928) was still in progress when checked. Native acceptance was skipped and no device or live-provider test was run.
+
+Security fix in this checkpoint: the gateway vault now saves each credential and its endpoint binding in one encrypted record, preventing a failed second write from binding an old key to a newly selected endpoint. Legacy v2 slots remain readable; deletion invalidates their binding before removing the current record. Regression tests cover interrupted replacement and legacy removal. These new Flutter tests await CI; local Python/source hygiene is 31/31.
+
 Batch 1's protocol core and Batch 2's provider profiles/model discovery are committed and pushed. Batch 3's generic bounded multi-target scheduler is committed and pushed. A secure credential vault is now in Batch 7 work: independent encrypted key slots are pinned to exact provider/base URL, but provider configurations, UI, and legacy settings migration are not done. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
 
 Changed in this checkpoint:

@@ -26,10 +26,14 @@ class _Transport implements UniversalAiTransport {
 
 class _Vault implements UniversalAiVaultStore {
   final values = <String, String>{};
+  bool failWrites = false;
   @override
   Future<String?> read(String name) async => values[name];
   @override
-  Future<void> write(String name, String value) async => values[name] = value;
+  Future<void> write(String name, String value) async {
+    if (failWrites) throw StateError('simulated storage failure');
+    values[name] = value;
+  }
   @override
   Future<void> delete(String name) async => values.remove(name);
 }
@@ -289,5 +293,35 @@ void main() {
     await vault.remove('secondary');
     expect(await vault.read(slotId: 'secondary', provider: registry['groq']!), isNull);
     expect(await vault.read(slotId: 'primary', provider: openai), 'synthetic-openai-key');
+  });
+
+  test('failed credential replacement cannot bind the previous key to a new host', () async {
+    final store = _Vault();
+    final vault = UniversalAiCredentialVault(store: store);
+    final original = UniversalAiProviderRegistry()['openai']!;
+    const changed = UniversalAiProviderDefinition(
+      id: 'openai', name: 'OpenAI', baseUrl: 'https://other.example.net/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models',
+    );
+    await vault.save(slotId: 'slot', provider: original, apiKey: 'old-synthetic-key');
+    store.failWrites = true;
+    await expectLater(vault.save(slotId: 'slot', provider: changed,
+      apiKey: 'new-synthetic-key'), throwsStateError);
+    expect(await vault.read(slotId: 'slot', provider: changed), isNull);
+    expect(await vault.read(slotId: 'slot', provider: original), 'old-synthetic-key');
+  });
+
+  test('legacy slots remain readable and removal cannot restore legacy values', () async {
+    final store = _Vault();
+    final vault = UniversalAiCredentialVault(store: store);
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    store.values['universal_ai_binding_v2_slot'] = 'openai\nhttps://api.openai.com/v1';
+    store.values['universal_ai_credential_v2_slot'] = 'old-synthetic-key';
+    expect(await vault.read(slotId: 'slot', provider: provider), 'old-synthetic-key');
+    await vault.save(slotId: 'slot', provider: provider, apiKey: 'new-synthetic-key');
+    expect(await vault.read(slotId: 'slot', provider: provider), 'new-synthetic-key');
+    await vault.remove('slot');
+    expect(await vault.read(slotId: 'slot', provider: provider), isNull);
   });
 }
