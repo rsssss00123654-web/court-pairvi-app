@@ -57,6 +57,17 @@ class _DiscoveryTransport implements UniversalAiTransport {
   }
 }
 
+Future<void> _waitFor(WidgetTester tester, Finder finder) async {
+  for (var attempt = 0; attempt < 40; attempt++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    if (finder.evaluate().isNotEmpty) {
+      await tester.pump(const Duration(milliseconds: 300));
+      return;
+    }
+  }
+  expect(finder, findsWidgets);
+}
+
 void main() {
   testWidgets('settings saves detected provider and manual model without a network call', (tester) async {
     final store = _Store();
@@ -96,7 +107,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
     await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
-    await tester.pumpAndSettle();
+    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
     expect(transport.calls, 0);
     expect(find.textContaining('api.openai.com'), findsOneWidget);
     await tester.tap(find.textContaining('OpenAI · model-a'));
@@ -125,11 +136,11 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
     await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
-    await tester.pumpAndSettle();
+    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
     await tester.tap(find.textContaining('OpenAI · model-a'));
     await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
     expect(find.textContaining('बजट सुविधा अभी उपलब्ध नहीं'), findsOneWidget);
     expect(transport.calls, 0);
   });
@@ -229,7 +240,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'दस्तावेज़ की समीक्षा करें');
     await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
-    await tester.pumpAndSettle();
+    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
     expect(transport.calls, 0);
     expect(find.textContaining('केवल निकाला हुआ OCR पाठ'), findsOneWidget);
     await tester.tap(find.textContaining('OpenAI · model-a'));
