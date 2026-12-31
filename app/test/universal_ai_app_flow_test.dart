@@ -70,6 +70,14 @@ Future<void> _waitFor(WidgetTester tester, Finder finder) async {
   expect(finder, findsWidgets);
 }
 
+Future<void> _openAdvancedIfClosed(WidgetTester tester) async {
+  if (find.byKey(const ValueKey('universal-provider-import-json')).evaluate().isNotEmpty) return;
+  final header = find.text('Advanced: Custom Provider');
+  await tester.ensureVisible(header);
+  await tester.tap(header);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('settings saves detected provider and manual model without a network call', (tester) async {
     final store = _Store();
@@ -247,14 +255,16 @@ void main() {
     expect(definitions.single.baseUrl, 'https://ai.example.test/v1');
     expect(definitions.single.endpoint('model-x').path, '/v1/custom/chat');
     expect(transport.destination, isNull);
-    await tester.ensureVisible(find.text('Advanced: Custom Provider'));
-    await tester.tap(find.text('Advanced: Custom Provider'));
-    await tester.pumpAndSettle();
+    await _openAdvancedIfClosed(tester);
     final customTile = find.byKey(const ValueKey('universal-custom-provider-private_ai'));
     await tester.ensureVisible(customTile);
-    await tester.tap(find.descendant(of: customTile, matching: find.byIcon(Icons.edit_outlined)));
+    final edit = find.descendant(of: customTile, matching: find.byTooltip('सेवा संपादित करें'));
+    expect(edit, findsOneWidget);
+    await tester.tap(edit);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('universal-custom-name')), 'Private AI Edited');
+    final editedName = find.byKey(const ValueKey('universal-custom-name'));
+    await tester.ensureVisible(editedName);
+    await tester.enterText(editedName, 'Private AI Edited');
     await tester.ensureVisible(find.text('सेवा अपडेट करें'));
     await tester.tap(find.text('सेवा अपडेट करें'));
     await tester.pumpAndSettle();
@@ -270,9 +280,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Advanced: Custom Provider'));
-    await tester.tap(find.text('Advanced: Custom Provider'));
-    await tester.pumpAndSettle();
+    await _openAdvancedIfClosed(tester);
     final json = jsonEncode({'version': 1, 'providers': [{
       'id': 'imported_ai', 'name': 'Imported AI', 'baseUrl': 'https://imported.example.test/v1',
       'protocol': 'customOpenAiChatCompletions', 'auth': 'bearer', 'modelListPath': '/models',
@@ -290,7 +298,7 @@ void main() {
     await tester.ensureVisible(find.text('Provider config export करें'));
     await tester.tap(find.text('Provider config export करें'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Imported AI'), findsOneWidget);
+    expect(find.text('Imported AI'), findsOneWidget);
     expect(find.textContaining('apiKey'), findsNothing);
   });
 

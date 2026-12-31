@@ -10,6 +10,8 @@ Latest prior-HEAD CI (`52985115039`, `52985106615`) failed only at Flutter tests
 
 CI for `2f9015f5ca10cc03147c17621f1678b86fc99832` then reported 1,182 passed / 4 widget failures, including a selection state assertion, `pumpAndSettle` timeout and Advanced Provider section re-open. A second focused test correction is committed next; no APK was produced by either failed test run.
 
+The third CI on `fdd324f8b57f30ff2d8122ee81b1be0fe87ad42f` passed both gateway picker tests but had 1,184 passed / 2 custom-provider widget failures from toggling an already-open Advanced section and a non-unique text assertion. Tests now detect section state before opening and target the edit tooltip/exact text. No APK from that run; final CI remains required.
+
 ## Interim source audit — 2026-12-31, latest completed source review `5086cb5`; later batches pending fresh CI
 
 Rows below are an interim task index, not a final fresh audit of the latest commits. After the 4aa5aef resume, provider key slots, custom endpoint configuration, in-flight dedupe, provider-scoped model discovery, and credential-free provider import/export received additional changes. Interim status totals: **7 IMPLEMENTED, 139 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED**. Flutter/CI pass only applies to baseline `5086cb5`; latest-head Flutter/APK evidence is pending. No real provider credentials or Android-device acceptance were tested.

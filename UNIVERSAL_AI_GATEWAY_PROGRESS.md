@@ -16,6 +16,8 @@ Observed CI failure on superseded pushed HEAD `2b6688485259fb2cc95916976f8160938
 
 First CI for consolidated `2f9015f5ca10cc03147c17621f1678b86fc99832` runs `52987389813` and `52987382759` reached Flutter tests but failed **1,182 passed / 4 failed**. Logs isolated failures to the same picker selection and custom ExpansionTile re-open/setup, plus a `pumpAndSettle` timeout. Follow-up now uses checkbox child taps/state assertions, a keyed mode dropdown with bounded pumps, and explicitly reopens Advanced Provider after save/import. Flutter tests still require one fresh push/CI run; no APK was built from the failed run.
 
+The next CI (`fdd324f8b57f30ff2d8122ee81b1be0fe87ad42f`, runs `52988636412`/`52988630907`) passed the two picker tests; 1,184 total passed and 2 provider-settings widgets failed because the test reopened an already-open section and expected one match where the export modal and retained input both contained the same text. Latest test changes open the section only when its controls are absent, target the edit tooltip, and use exact result text. Latest failed run made no APK; these fixes need the next CI batch.
+
 ## Active resume checkpoint — 2026-12-31
 
 ### Current state after resume batches
