@@ -313,7 +313,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
                 item.modelId == entry.modelId && item.credentialSlotId == entry.credentialSlotId).firstOrNull;
               return ListTile(title: Text(entry.modelId),
                 subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'
-                  '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · नेटवर्क औसत ${stats.averageLatencyMs.round()} ms"}'),
+                  '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · नेटवर्क औसत ${stats.averageLatencyMs.round()} ms"}'
+                  '${stats == null || stats.tokenizedRequests == 0 ? "" : " · Tokens ${stats.inputTokens + stats.outputTokens}"}'),
                 trailing: PopupMenuButton<String>(key: ValueKey('universal-model-menu-$index'), enabled: !_busy,
                   onSelected: (action) => _changeModel(entry, action), itemBuilder: (_) => [
                     PopupMenuItem(value: 'toggle', child: Text(entry.enabled ? 'बंद करें' : 'चालू करें')),

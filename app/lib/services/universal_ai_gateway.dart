@@ -441,6 +441,13 @@ class UniversalAiException implements Exception {
   String toString() => message;
 }
 
+/// Provider-reported usage only. Missing token data stays absent; no estimates
+/// or price inference are made from request size.
+class UniversalAiTokenUsage {
+  const UniversalAiTokenUsage({this.inputTokens, this.outputTokens});
+  final int? inputTokens, outputTokens;
+}
+
 /// In-memory provider cooldown; never stores credentials or response bodies.
 /// An instance may be shared across tasks. No request is retried by this class.
 class UniversalAiHealth {
@@ -530,6 +537,7 @@ class UniversalAiGateway {
     Duration timeout = const Duration(seconds: 60),
     int maxResponseBytes = 1000000,
     UniversalAiRunCancellation? cancellation,
+    void Function(UniversalAiTokenUsage usage)? onUsage,
   }) async {
     if (timeout <= Duration.zero || maxResponseBytes < 1) {
       throw ArgumentError('Invalid local request limits');
@@ -566,11 +574,35 @@ class UniversalAiGateway {
     }
     _checkStatus(response);
     try {
-      return adapter.decode(provider.protocol,
-          jsonDecode(utf8.decode(response.body, allowMalformed: false)));
+      final decoded = jsonDecode(utf8.decode(response.body, allowMalformed: false));
+      final usage = _reportedUsage(provider.protocol, decoded);
+      if (usage != null) onUsage?.call(usage);
+      return adapter.decode(provider.protocol, decoded);
     } on FormatException {
       throw const UniversalAiException('Provider returned an invalid response.', null);
     }
+  }
+
+  static UniversalAiTokenUsage? _reportedUsage(UniversalAiProtocol protocol, Object? raw) {
+    if (raw is! Map) return null;
+    final usage = switch (protocol) {
+      UniversalAiProtocol.geminiGenerateContent => raw['usageMetadata'],
+      UniversalAiProtocol.cohereChat => raw['usage'] is Map
+        ? (raw['usage'] as Map)['tokens'] ?? raw['usage'] : null,
+      _ => raw['usage'],
+    };
+    if (usage is! Map) return null;
+    int? count(List<String> keys) {
+      for (final key in keys) {
+        final value = usage[key];
+        if (value is int && value >= 0 && value <= 1000000000) return value;
+      }
+      return null;
+    }
+    final input = count(const ['prompt_tokens', 'input_tokens', 'promptTokenCount']);
+    final output = count(const ['completion_tokens', 'output_tokens', 'candidatesTokenCount']);
+    return input == null && output == null ? null
+      : UniversalAiTokenUsage(inputTokens: input, outputTokens: output);
   }
 
   Future<List<UniversalAiModelDefinition>> discoverModels({

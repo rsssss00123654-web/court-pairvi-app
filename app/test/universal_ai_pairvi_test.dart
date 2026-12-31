@@ -18,9 +18,10 @@ class _Store implements PairviAiSettingsStore {
 }
 
 class _Transport implements UniversalAiTransport {
-  _Transport(this.content, {this.status = 200});
+  _Transport(this.content, {this.status = 200, this.usage});
   final String content;
   final int status;
+  final Map<String, Object?>? usage;
   int calls = 0;
   Uri? uri;
   @override
@@ -31,6 +32,7 @@ class _Transport implements UniversalAiTransport {
     calls++;
     return UniversalAiHttpResponse(status, utf8.encode(jsonEncode({
       'choices': [{'finish_reason': 'stop', 'message': {'content': content}}],
+      if (usage != null) 'usage': usage,
     })));
   }
 }
@@ -151,7 +153,7 @@ void main() {
         {'key': 'crime_no', 'value': '999/2026', 'evidence': '999/2026', 'page': 0},
       ], 'people': []},
     ]});
-    final transport = _Transport(content);
+    final transport = _Transport(content, usage: const {'prompt_tokens': 11, 'completion_tokens': 7});
     final result = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(entries: entries,
       registry: registry, vault: vault, approvedDestinations: approved,
       mode: UniversalAiExecutionMode.parallel, instruction: 'case 123/2026',
@@ -163,6 +165,26 @@ void main() {
     final usage = await UniversalAiUsage(store: storage).read();
     expect(usage, hasLength(2));
     expect(usage.every((item) => item.requests == 1 && item.successes == 1), isTrue);
+    expect(usage.every((item) => item.inputTokens == 11 && item.outputTokens == 7 &&
+      item.tokenizedRequests == 1), isTrue);
+  });
+
+  test('usage storage reads old entries and records only provider-reported tokens', () async {
+    final store = _Vault();
+    const target = UniversalAiTarget(providerId: 'openai', modelId: 'model-x', credentialSlotId: 'key1');
+    store.values['universal_ai_usage_v1'] = jsonEncode({'version': 1, 'stats': [
+      {'providerId': 'openai', 'modelId': 'old-model', 'credentialSlotId': 'key1',
+       'requests': 1, 'successes': 1, 'failures': 0, 'totalLatencyMs': 12},
+    ]});
+    final usage = UniversalAiUsage(store: store);
+    expect((await usage.read()).single.inputTokens, 0);
+    await usage.record(target, success: true, latency: const Duration(milliseconds: 20),
+      tokens: const UniversalAiTokenUsage(inputTokens: 13, outputTokens: 5));
+    final entries = await usage.read();
+    final current = entries.singleWhere((entry) => entry.modelId == 'model-x');
+    expect(current.inputTokens, 13);
+    expect(current.outputTokens, 5);
+    expect(current.tokenizedRequests, 1);
   });
 
   test('429 falls back only to another approved provider', () async {

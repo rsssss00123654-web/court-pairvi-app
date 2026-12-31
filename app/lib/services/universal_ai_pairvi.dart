@@ -98,10 +98,12 @@ class UniversalAiPairviBatch {
     final destinations = <String, UniversalAiProviderDefinition>{};
     final accounts = <String, String?>{};
     final latencies = <String, Duration>{};
-    Future<void> record(UniversalAiTarget target, bool success, Duration latency) async {
+    final tokenUsage = <String, UniversalAiTokenUsage>{};
+    Future<void> record(UniversalAiTarget target, bool success, Duration latency,
+        {UniversalAiTokenUsage? tokens}) async {
       try {
         await UniversalAiUsage(store: vault.store).record(target,
-          success: success, latency: latency).timeout(const Duration(seconds: 2));
+          success: success, latency: latency, tokens: tokens).timeout(const Duration(seconds: 2));
       } catch (_) { /* telemetry must not alter a completed task */ }
     }
     final providerSlots = <String, String>{};
@@ -160,7 +162,8 @@ class UniversalAiPairviBatch {
         var delivered = false;
         try {
           final response = await gateway.execute(provider: provider, apiKey: key, request: request,
-            transport: transport, accountId: accountId, cancellation: token);
+            transport: transport, accountId: accountId, cancellation: token,
+            onUsage: (usage) => tokenUsage[target.key] = usage);
           healthTracker.success(providerEndpoint);
           delivered = true;
           return response;
@@ -182,7 +185,8 @@ class UniversalAiPairviBatch {
           valid = true;
           return result;
         } finally {
-          await record(target, valid, latencies.remove(target.key) ?? Duration.zero);
+          await record(target, valid, latencies.remove(target.key) ?? Duration.zero,
+            tokens: tokenUsage.remove(target.key));
         }
       },
       score: (plan) => plan.cases.fold<int>(0, (sum, item) => sum + item.fields.length),

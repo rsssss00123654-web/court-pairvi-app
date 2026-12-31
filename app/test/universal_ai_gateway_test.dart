@@ -95,6 +95,38 @@ void main() {
       throwsA(isA<UniversalAiException>().having((error) => error.statusCode, 'status', 503)));
   });
 
+  test('token usage is normalized only from provider response metadata', () async {
+    final registry = UniversalAiProviderRegistry();
+    final fixtures = <({String provider, Map<String, Object?> response,
+        int input, int output})>[
+      (provider: 'openai', response: {
+        'usage': {'prompt_tokens': 12, 'completion_tokens': 4},
+        'choices': [{'finish_reason': 'stop', 'message': {'content': 'ok'}}],
+      }, input: 12, output: 4),
+      (provider: 'xai', response: {
+        'usage': {'input_tokens': 7, 'output_tokens': 3}, 'output_text': 'ok',
+      }, input: 7, output: 3),
+      (provider: 'gemini', response: {
+        'usageMetadata': {'promptTokenCount': 9, 'candidatesTokenCount': 2},
+        'candidates': [{'finishReason': 'STOP', 'content': {'parts': [{'text': 'ok'}]}}],
+      }, input: 9, output: 2),
+    ];
+    for (final fixture in fixtures) {
+      UniversalAiTokenUsage? reported;
+      await const UniversalAiGateway().execute(provider: registry[fixture.provider]!,
+        apiKey: 'synthetic-key', request: request, transport: _Transport(200, fixture.response),
+        onUsage: (usage) => reported = usage);
+      expect(reported?.inputTokens, fixture.input);
+      expect(reported?.outputTokens, fixture.output);
+    }
+    UniversalAiTokenUsage? absent;
+    await const UniversalAiGateway().execute(provider: registry['openai']!, apiKey: 'synthetic-key',
+      request: request, transport: _Transport(200, {
+        'choices': [{'finish_reason': 'stop', 'message': {'content': 'ok'}}],
+      }), onUsage: (usage) => absent = usage);
+    expect(absent, isNull);
+  });
+
   test('very long Retry-After suspends the provider instead of retrying early', () async {
     for (final value in ['99999999999999999999', List.filled(100, '9').join()]) {
       final transport = _Transport(429, {}, retryAfter: value);

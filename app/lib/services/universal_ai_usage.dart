@@ -8,33 +8,44 @@ import 'universal_ai_gateway.dart';
 class UniversalAiUsageEntry {
   const UniversalAiUsageEntry({required this.providerId, required this.modelId,
     required this.credentialSlotId, required this.requests, required this.successes,
-    required this.failures, required this.totalLatencyMs});
+    required this.failures, required this.totalLatencyMs, this.inputTokens = 0,
+    this.outputTokens = 0, this.tokenizedRequests = 0});
   final String providerId, modelId, credentialSlotId;
   final int requests, successes, failures, totalLatencyMs;
+  final int inputTokens, outputTokens, tokenizedRequests;
   double get averageLatencyMs => requests == 0 ? 0 : totalLatencyMs / requests;
   String get key => jsonEncode([providerId, modelId, credentialSlotId]);
   Map<String, Object> toJson() => {'providerId': providerId, 'modelId': modelId,
     'credentialSlotId': credentialSlotId, 'requests': requests, 'successes': successes,
-    'failures': failures, 'totalLatencyMs': totalLatencyMs};
+    'failures': failures, 'totalLatencyMs': totalLatencyMs, 'inputTokens': inputTokens,
+    'outputTokens': outputTokens, 'tokenizedRequests': tokenizedRequests};
 
   static UniversalAiUsageEntry fromJson(Object? raw) {
-    if (raw is! Map || raw.length != 7 || raw['providerId'] is! String ||
+    if (raw is! Map || !const {7, 10}.contains(raw.length) || raw['providerId'] is! String ||
         raw['modelId'] is! String || raw['credentialSlotId'] is! String ||
         raw['requests'] is! int || raw['successes'] is! int || raw['failures'] is! int ||
-        raw['totalLatencyMs'] is! int) throw const FormatException('Invalid usage');
+        raw['totalLatencyMs'] is! int || (raw.length == 10 &&
+          (raw['inputTokens'] is! int || raw['outputTokens'] is! int ||
+           raw['tokenizedRequests'] is! int))) throw const FormatException('Invalid usage');
     final provider = raw['providerId'] as String, model = raw['modelId'] as String;
     final slot = raw['credentialSlotId'] as String;
     final requests = raw['requests'] as int, successes = raw['successes'] as int;
     final failures = raw['failures'] as int, latency = raw['totalLatencyMs'] as int;
+    final inputTokens = raw['inputTokens'] as int? ?? 0;
+    final outputTokens = raw['outputTokens'] as int? ?? 0;
+    final tokenizedRequests = raw['tokenizedRequests'] as int? ?? 0;
     if (!RegExp(r'^[a-z][a-z0-9_-]{0,63}$').hasMatch(provider) ||
         !RegExp(r'^[a-zA-Z0-9_@./:+-]{1,200}$').hasMatch(model) ||
         !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(slot) || requests < 0 ||
         successes < 0 || failures < 0 || latency < 0 || successes + failures != requests ||
-        requests > 1000000000 || latency > 9000000000000000) {
+        inputTokens < 0 || outputTokens < 0 || tokenizedRequests < 0 || tokenizedRequests > requests ||
+        requests > 1000000000 || latency > 9000000000000000 ||
+        inputTokens > 9000000000000000 || outputTokens > 9000000000000000) {
       throw const FormatException('Invalid usage');
     }
     return UniversalAiUsageEntry(providerId: provider, modelId: model, credentialSlotId: slot,
-      requests: requests, successes: successes, failures: failures, totalLatencyMs: latency);
+      requests: requests, successes: successes, failures: failures, totalLatencyMs: latency,
+      inputTokens: inputTokens, outputTokens: outputTokens, tokenizedRequests: tokenizedRequests);
   }
 }
 
@@ -67,7 +78,8 @@ class UniversalAiUsage {
     return List.unmodifiable(entries);
   }
 
-  Future<void> record(UniversalAiTarget target, {required bool success, required Duration latency}) async {
+  Future<void> record(UniversalAiTarget target, {required bool success, required Duration latency,
+      UniversalAiTokenUsage? tokens}) async {
     final previous = _tail;
     final complete = Completer<void>();
     _tail = complete.future;
@@ -78,10 +90,15 @@ class UniversalAiUsage {
       final old = index < 0 ? UniversalAiUsageEntry(providerId: target.providerId,
         modelId: target.modelId, credentialSlotId: target.credentialSlotId,
         requests: 0, successes: 0, failures: 0, totalLatencyMs: 0) : entries[index];
+      int addBounded(int current, int increment) =>
+          current > 9000000000000000 - increment ? 9000000000000000 : current + increment;
       final next = UniversalAiUsageEntry(providerId: old.providerId, modelId: old.modelId,
         credentialSlotId: old.credentialSlotId, requests: old.requests + 1,
         successes: old.successes + (success ? 1 : 0), failures: old.failures + (success ? 0 : 1),
-        totalLatencyMs: old.totalLatencyMs + latency.inMilliseconds.clamp(0, 3600000).toInt());
+        totalLatencyMs: old.totalLatencyMs + latency.inMilliseconds.clamp(0, 3600000).toInt(),
+        inputTokens: addBounded(old.inputTokens, tokens?.inputTokens ?? 0),
+        outputTokens: addBounded(old.outputTokens, tokens?.outputTokens ?? 0),
+        tokenizedRequests: old.tokenizedRequests + (tokens == null ? 0 : 1));
       UniversalAiUsageEntry.fromJson(next.toJson());
       if (index < 0) { entries.add(next); } else { entries[index] = next; }
       final json = jsonEncode({'version': 1, 'stats': entries.map((item) => item.toJson()).toList()});
