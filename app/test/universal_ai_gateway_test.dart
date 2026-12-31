@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
+import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Transport implements UniversalAiTransport {
@@ -116,14 +117,27 @@ void main() {
     expect(budgetReservations, 2);
   });
 
+  test('cancellation during 429 backoff prevents the next network attempt', () async {
+    final transport = _SequenceTransport([
+      UniversalAiHttpResponse(429, utf8.encode('{}'), retryAfter: '1'),
+    ]);
+    final cancellation = UniversalAiRunCancellation();
+    Timer(const Duration(milliseconds: 10), cancellation.cancel);
+    await expectLater(const UniversalAiGateway().execute(
+      provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
+      request: request, transport: transport, cancellation: cancellation),
+      throwsA(isA<UniversalAiException>()));
+    expect(transport.calls, 1);
+  });
+
   test('custom REST request and response mappings preserve typed JSON values', () async {
     final provider = UniversalAiProviderDefinition(id: 'custom_test', name: 'Custom test',
       baseUrl: 'https://custom.example.test/v1', protocol: UniversalAiProtocol.customOpenAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: null,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models',
       customRequestTemplate: jsonEncode({'deployment': r'${model}', 'task': {
         'system': r'${instruction}', 'text': r'${prompt}',
       }}),
-      customResponseTextPath: '/result/0/text', modelListPath: '/models',
+      customResponseTextPath: '/result/0/text',
       modelListItemsPath: '/payload/items', modelIdPath: '/key', modelNamePath: '/label');
     final transport = _Transport(200, {'result': [{'text': 'mapped'}]});
     final answer = await const UniversalAiGateway().execute(provider: provider,

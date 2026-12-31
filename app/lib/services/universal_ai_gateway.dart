@@ -694,7 +694,12 @@ class UniversalAiGateway {
         if (baseMs > 2000) rethrow;
         final jitterMs = (DateTime.now().microsecondsSinceEpoch.abs() % 101);
         final delayMs = (baseMs + jitterMs).clamp(1, 2000).toInt();
-        await Future<void>.delayed(Duration(milliseconds: delayMs));
+        final backoff = Future<void>.delayed(Duration(milliseconds: delayMs));
+        if (cancellation == null) {
+          await backoff;
+        } else {
+          await cancellation.wait(backoff);
+        }
       }
     }
     if (response.body.length > maxResponseBytes) {
