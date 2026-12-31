@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../utils/secure_settings.dart';
+
 /// Wire protocols supported by the Universal AI Gateway. Provider identity is
 /// deliberately separate from protocol so compatible providers can be added
 /// as data without growing an enum or changing the database schema.
@@ -247,6 +249,68 @@ class UniversalAiProviderRegistry {
       auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
     ),
   ];
+}
+
+abstract interface class UniversalAiVaultStore {
+  Future<String?> read(String name);
+  Future<void> write(String name, String value);
+  Future<void> delete(String name);
+}
+
+class _UniversalAiSecureVaultStore implements UniversalAiVaultStore {
+  const _UniversalAiSecureVaultStore();
+  @override
+  Future<String?> read(String name) => SecureSettings.read(name);
+  @override
+  Future<void> write(String name, String value) => SecureSettings.write(name, value);
+  @override
+  Future<void> delete(String name) => SecureSettings.delete(name);
+}
+
+/// Unlimited independent key slots backed by encrypted platform storage. Each
+/// slot is pinned to a provider ID and exact base URL; editing the destination
+/// makes the old credential unavailable until the user saves it again.
+class UniversalAiCredentialVault {
+  const UniversalAiCredentialVault({this.store = const _UniversalAiSecureVaultStore()});
+  final UniversalAiVaultStore store;
+
+  static String _slot(String id) {
+    if (!RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(id)) {
+      throw const FormatException('Invalid credential slot ID');
+    }
+    return id;
+  }
+
+  static String _keyName(String id) => 'universal_ai_credential_v2_${_slot(id)}';
+  static String _bindingName(String id) => 'universal_ai_binding_v2_${_slot(id)}';
+  static String _binding(UniversalAiProviderDefinition provider, {String? accountId}) =>
+      '${provider.id}\n${provider.rootUri(accountId: accountId)}';
+
+  Future<void> save({required String slotId,
+      required UniversalAiProviderDefinition provider, required String apiKey,
+      String? accountId}) async {
+    if (apiKey.trim().length < 12 || apiKey.length > 4096 ||
+        !RegExp(r'^[!-~]+$').hasMatch(apiKey)) {
+      throw const FormatException('Invalid API key format');
+    }
+    final binding = _binding(provider, accountId: accountId);
+    await store.write(_bindingName(slotId), binding);
+    await store.write(_keyName(slotId), apiKey);
+  }
+
+  Future<String?> read({required String slotId,
+      required UniversalAiProviderDefinition provider, String? accountId}) async {
+    final binding = await store.read(_bindingName(slotId));
+    if (binding != _binding(provider, accountId: accountId)) return null;
+    final key = await store.read(_keyName(slotId));
+    return key != null && key.length <= 4096 && RegExp(r'^[!-~]{12,4096}$').hasMatch(key)
+        ? key : null;
+  }
+
+  Future<void> remove(String slotId) async {
+    await store.delete(_keyName(slotId));
+    await store.delete(_bindingName(slotId));
+  }
 }
 
 class UniversalAiRequest {

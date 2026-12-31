@@ -24,6 +24,16 @@ class _Transport implements UniversalAiTransport {
   }
 }
 
+class _Vault implements UniversalAiVaultStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String name) async => values[name];
+  @override
+  Future<void> write(String name, String value) async => values[name] = value;
+  @override
+  Future<void> delete(String name) async => values.remove(name);
+}
+
 void main() {
   const adapter = UniversalAiProtocolAdapter();
   const request = UniversalAiRequest(
@@ -250,5 +260,25 @@ void main() {
       score: (_) => 0,
     );
     expect(single.results.map((result) => result.target), [target]);
+  });
+
+  test('credential slots are isolated and pinned to provider plus exact endpoint', () async {
+    final vaultStore = _Vault();
+    final vault = UniversalAiCredentialVault(store: vaultStore);
+    final registry = UniversalAiProviderRegistry();
+    final openai = registry['openai']!;
+    await vault.save(slotId: 'primary', provider: openai, apiKey: 'synthetic-openai-key');
+    await vault.save(slotId: 'secondary', provider: registry['groq']!, apiKey: 'synthetic-groq-key');
+    expect(await vault.read(slotId: 'primary', provider: openai), 'synthetic-openai-key');
+    expect(await vault.read(slotId: 'secondary', provider: registry['groq']!), 'synthetic-groq-key');
+    final moved = UniversalAiProviderDefinition(
+      id: 'openai', name: 'OpenAI', baseUrl: 'https://mirror.example.net/v1',
+      protocol: UniversalAiProtocol.openAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
+    );
+    expect(await vault.read(slotId: 'primary', provider: moved), isNull);
+    await vault.remove('secondary');
+    expect(await vault.read(slotId: 'secondary', provider: registry['groq']!), isNull);
+    expect(await vault.read(slotId: 'primary', provider: openai), 'synthetic-openai-key');
   });
 }

@@ -7,13 +7,14 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
-Batch 1's protocol core and Batch 2's provider profiles/model discovery are committed and pushed. Batch 3 now adds a generic bounded multi-target scheduler with single/fallback/parallel/combined modes and per-target result isolation. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
+Batch 1's protocol core and Batch 2's provider profiles/model discovery are committed and pushed. Batch 3's generic bounded multi-target scheduler is committed and pushed. A secure credential vault is now in Batch 7 work: independent encrypted key slots are pinned to exact provider/base URL, but provider configurations, UI, and legacy settings migration are not done. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
 
 Changed in this checkpoint:
 
 - `app/lib/services/universal_ai_gateway.dart`: data-driven definitions, 18 docs-verified provider profiles, HTTPS endpoint validation, auth-header construction, normalized request/response adapters, and bounded model discovery for documented catalog shapes. Unsupported/unverified catalog routes are not guessed.
 - `app/test/universal_ai_gateway_test.dart`: mocked tests for registry, envelope mapping, model discovery, response parsing, endpoint validation, secret/header input boundaries and HTTP status behavior. Flutter test execution is pending because Flutter/Dart are not installed in this Termux workspace.
 - `app/lib/services/universal_ai_gateway.dart`: generic dynamic selection execution now supports single, sequential fallback, bounded parallel winner selection and caller-provided validated combined output. It caps concurrency independently from target count and carries cancellation/progress callbacks.
+- `app/lib/services/universal_ai_gateway.dart`: `UniversalAiCredentialVault` adds unlimited independent encrypted slots and exact provider/base-URL binding through the existing secure settings service; no DB columns or API-key export path were added.
 - `app/test/universal_ai_gateway_test.dart`: scheduler fixtures cover bounded concurrency, partial model failure, fallback order, validated combined inputs, single selection and cancellation.
 - `AI_PROVIDER_COMPATIBILITY_MATRIX.md`: official-document review for requested brands, shipped profile distinction, and unverified or user-configured providers.
 
@@ -31,7 +32,7 @@ Checks this checkpoint:
 |---|---|---|---|
 | 1 | Universal gateway and protocol adapters | Core committed/pushed; CI running | `8039527` |
 | 2 | Provider registry, detection and discovery | Profiles and bounded model-list path committed; key detection/secure persistence still absent | `1fbc0dc` |
-| 3 | Multiple keys and dynamic multi-model execution | Generic scheduler in progress; dynamic UI, credentials and persistence absent | Pending |
+| 3 | Multiple keys and dynamic multi-model execution | Generic scheduler committed; credential slot vault added in worktree; model picker and integration absent | `2feb047` |
 | 4 | Consensus, fallback and reliability | Not started | — |
 | 5 | Settings and custom provider UI | Not started | — |
 | 6 | Court modules and Self-Learning integration | Not started | — |
@@ -49,7 +50,7 @@ Checks this checkpoint:
 ## Known gaps at checkpoint
 
 - No API-key prefix detection or safe automatic provider selection.
-- No dynamic/multiple-key secure catalog, key-level health/quota, manual catalog persistence, import/export or key migration.
+- Key slots now exist in encrypted storage and are endpoint-bound; dynamic provider configuration persistence, key-level health/quota, manual catalog persistence, import/export and legacy key migration remain.
 - Registry has 18 documented profiles; PiRouter/Arka/Spro remain unverified and no preset was guessed. Alibaba needs explicit workspace/region and Gonka Broker is operator-specific.
 - No native model capability discovery or task-specific model routing.
 - The app still uses its existing fixed Gemini + fallback provider/policy system; new gateway does not yet drive those flows.
