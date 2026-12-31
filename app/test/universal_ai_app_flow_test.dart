@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
 import 'package:court_pairvi_register/screens/universal_ai_settings_screen.dart';
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
 import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
+import 'package:court_pairvi_register/services/ocr_ai_evidence.dart';
+import 'package:court_pairvi_register/services/unified_ocr.dart';
+import 'package:court_pairvi_register/utils/printed_ocr_parser.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20,11 +24,13 @@ class _Store implements UniversalAiVaultStore, PairviAiSettingsStore {
 
 class _Transport implements UniversalAiTransport {
   int calls = 0;
+  String? bodyText;
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
     calls++;
+    bodyText = utf8.decode(body);
     final text = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
       {'fields': [
         {'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0},
@@ -166,5 +172,44 @@ void main() {
     entries = await UniversalAiCatalog(store: store).read();
     expect(entries.first.enabled, isFalse);
     expect(await vault.read(slotId: 'slot1', provider: provider), 'synthetic-key-12345');
+  });
+
+  testWidgets('document flow sends OCR text only after endpoint consent', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
+      apiKey: 'synthetic-key-12345');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'slot1', freeConfirmed: true),
+    ]);
+    final evidence = OcrAiEvidence.fromDraft(PrintedOcrParser.parseAlternatives([
+      ['मुकदमा संख्या: 123/2026'],
+    ]), form: PairviAiForm.caseDraft);
+    final attachment = PairviAiAttachment(name: 'scan.png', bytes: Uint8List.fromList([1, 2, 3]),
+      mimeType: 'image/png', pages: 1);
+    final transport = _Transport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
+      settingsStore: store, universalStore: store, universalTransport: transport,
+      initialAttachments: [attachment], initialOcrEvidence: evidence,
+      initialOcrMode: UnifiedOcrMode.combined)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
+    await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'दस्तावेज़ की समीक्षा करें');
+    await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.pumpAndSettle();
+    expect(transport.calls, 0);
+    expect(find.textContaining('केवल निकाला हुआ OCR पाठ'), findsOneWidget);
+    await tester.tap(find.textContaining('OpenAI · model-a'));
+    await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.pumpAndSettle();
+    expect(transport.calls, 1);
+    expect(transport.bodyText, contains('123/2026'));
+    expect(transport.bodyText, isNot(contains('inlineData')));
+    expect(transport.bodyText, isNot(contains('data:image')));
   });
 }

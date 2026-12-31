@@ -22,6 +22,7 @@ import '../utils/printed_ocr_parser.dart';
 import 'ocr_session_access.dart';
 import '../services/pairvi_ai_context.dart';
 import '../services/universal_ai_catalog.dart';
+import '../services/universal_ai_consensus.dart';
 import '../services/universal_ai_gateway.dart';
 import '../services/universal_ai_pairvi.dart';
 import '../ui/app_actions.dart';
@@ -816,9 +817,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final history = navigation || blankDraft
         ? <PairviAiHistoryTurn>[]
         : _history;
-    if (_nextUniversal && (_documents.isNotEmpty || history.isNotEmpty ||
-        (_turns.isEmpty && widget.initialOcrEvidence != null))) {
-      setState(() => _notice = 'Universal AI में अभी केवल नया टेक्स्ट अनुरोध चुनें; दस्तावेज़ या पुराना संदर्भ हटाएँ।');
+    if (_nextUniversal && history.isNotEmpty) {
+      setState(() => _notice = 'Universal AI के लिए पहले नई बातचीत शुरू करें; पिछला संदर्भ नहीं भेजा जाएगा।');
       return;
     }
     final needsReasoning = RegExp(
@@ -860,7 +860,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     await _run(turn);
   }
 
-  Future<_UniversalSelection?> _chooseUniversalTargets() async {
+  Future<_UniversalSelection?> _chooseUniversalTargets({required bool usingOcr}) async {
     final registry = UniversalAiProviderRegistry();
     for (final provider in await UniversalAiCustomProviders(store: widget.universalStore).read()) {
       registry.add(provider);
@@ -885,6 +885,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         content: SizedBox(width: 560, child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (usingOcr) const Text('केवल निकाला हुआ OCR पाठ भेजा जाएगा; मूल फोटो/PDF नहीं।'),
             DropdownButton<UniversalAiExecutionMode>(value: mode, isExpanded: true,
               items: const [
                 DropdownMenuItem(value: UniversalAiExecutionMode.single, child: Text('Single')),
@@ -977,19 +978,25 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           final online = ocrMode.usesCloud &&
               (ocrMode.allEngines || evidence.needsAi);
           final augmented = evidence.instruction(request.instruction,
-              withAttachments: request.attachments.isNotEmpty);
-          final send = online && (augmented != null || request.attachments.isNotEmpty);
+              withAttachments: !request.universal && request.attachments.isNotEmpty);
+          final send = request.universal
+              ? online && evidence.hasText && augmented != null
+              : online && (augmented != null || request.attachments.isNotEmpty);
           request = _AiRequest(instruction: augmented ?? request.instruction,
             cloud: send, segment: request.segment, attachments: request.attachments,
             history: const [],
             localPlan: evidence.localPlan(withAttachments: request.attachments.isNotEmpty),
-            policy: request.policy, ocrMode: ocrMode, ocrEvidence: evidence);
+            policy: request.policy, ocrMode: ocrMode, ocrEvidence: evidence,
+            universal: request.universal);
           turn.usedCloud = false;
           turn.providerNotes = evidence.warnings.take(40).toList();
         }
       }
       if (request.cloud && cachedDakPlan == null && request.universal) {
-        final selection = await _chooseUniversalTargets();
+        if (request.attachments.isNotEmpty && evidence?.hasText != true) {
+          throw const PairviAiException('दस्तावेज़ से OCR पाठ उपलब्ध नहीं है।');
+        }
+        final selection = await _chooseUniversalTargets(usingOcr: evidence?.hasText == true);
         if (!current()) return;
         if (selection == null) {
           setState(() { turn.status = _TurnStatus.stopped; turn.message = 'भेजना रद्द किया गया।'; });
@@ -1015,7 +1022,27 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             store: widget.settingsStore, allowUnknownCost: selection.allowUnknownCost,
             cancellation: gatewayCancellation);
           if (!current()) return;
-          plan = outcome.selected ?? outcome.combined ?? outcome.offline;
+          if (evidence != null) {
+            final withAttachments = request.attachments.isNotEmpty;
+            final mapped = [for (final result in outcome.results)
+              if (result.value != null)
+                evidence.mapTextReview(result.value!, withAttachments: withAttachments)];
+            if (mapped.isEmpty) {
+              plan = evidence.localPlan(withAttachments: withAttachments);
+            } else if (selection.mode == UniversalAiExecutionMode.combined) {
+              plan = UniversalAiPairviConsensus.combine(mapped, form: widget.form);
+            } else if (selection.mode == UniversalAiExecutionMode.parallel) {
+              int score(PairviAiPlan item) => item.cases.fold<int>(0,
+                (sum, record) => sum + record.fields.length + record.people.length);
+              plan = mapped.reduce((left, right) => score(right) > score(left) ? right : left);
+            } else {
+              plan = mapped.first;
+            }
+            if (plan != null) plan = evidence.constrain(plan,
+              withAttachments: withAttachments, providerPlans: mapped);
+          } else {
+            plan = outcome.selected ?? outcome.combined ?? outcome.offline;
+          }
           turn.usedCloud = outcome.successCount > 0;
           turn.providerLabel = outcome.successCount > 0 ? 'Universal AI' : 'स्थानीय परिणाम';
           turn.providerNotes = [
