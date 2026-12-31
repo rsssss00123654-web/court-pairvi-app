@@ -872,6 +872,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           provider == null || provider.baseUrl.contains('{account_id}')) continue;
       try { provider.endpoint(entry.modelId); models.add(entry); } on FormatException { continue; }
     }
+    models.sort((left, right) => left.priority.compareTo(right.priority));
     if (!mounted) return null;
     if (models.isEmpty) throw const PairviAiException('Universal AI सेटिंग में API Key और मॉडल जोड़ें।');
     final chosen = <int>{};

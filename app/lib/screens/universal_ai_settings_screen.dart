@@ -40,7 +40,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       for (final provider in await UniversalAiCustomProviders(store: widget.store).read()) {
         registry.add(provider);
       }
-      final entries = await _catalog.read();
+      final entries = (await _catalog.read()).toList()
+        ..sort((left, right) => left.priority.compareTo(right.priority));
       if (mounted) setState(() { _entries = entries; _registry = registry; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सुरक्षित मॉडल सूची पढ़ी नहीं जा सकी।');
@@ -68,6 +69,44 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       setState(() { _registry = registry; _providerId = provider.id; _status = 'सेवा सुरक्षित हुई।'; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सेवा सुरक्षित नहीं हुई। ID, HTTPS URL और endpoint जाँचें।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  UniversalAiCatalogEntry _copy(UniversalAiCatalogEntry entry, {bool? enabled, int? priority}) =>
+    UniversalAiCatalogEntry(providerId: entry.providerId, modelId: entry.modelId,
+      credentialSlotId: entry.credentialSlotId, enabled: enabled ?? entry.enabled,
+      priority: priority ?? entry.priority, freeConfirmed: entry.freeConfirmed,
+      capabilities: entry.capabilities);
+
+  Future<void> _changeModel(UniversalAiCatalogEntry item, String action) async {
+    if (_busy) return;
+    setState(() { _busy = true; _status = ''; });
+    try {
+      final entries = (await _catalog.read()).toList()
+        ..sort((left, right) => left.priority.compareTo(right.priority));
+      final index = entries.indexWhere((entry) => entry.providerId == item.providerId &&
+        entry.modelId == item.modelId && entry.credentialSlotId == item.credentialSlotId);
+      if (index < 0) throw const FormatException('Model changed');
+      if (action == 'toggle') {
+        entries[index] = _copy(entries[index], enabled: !entries[index].enabled);
+      } else if (action == 'remove') {
+        // A credential may be shared by other models or an in-flight task.
+        // Remove only this model; never silently delete the key slot.
+        entries.removeAt(index);
+      } else {
+        final destination = index + (action == 'up' ? -1 : 1);
+        if (destination >= 0 && destination < entries.length) {
+          final entry = entries.removeAt(index);
+          entries.insert(destination, entry);
+        }
+      }
+      final ordered = [for (var i = 0; i < entries.length; i++) _copy(entries[i], priority: i)];
+      await _catalog.save(ordered);
+      if (mounted) setState(() { _entries = ordered; _status = 'मॉडल सूची सुरक्षित हुई।'; });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'मॉडल सूची सुरक्षित नहीं हुई।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -136,8 +175,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           entry.modelId == modelId && entry.credentialSlotId == slot)) {
         throw const FormatException('duplicate');
       }
-      final next = [...entries, UniversalAiCatalogEntry(providerId: provider.id,
-        modelId: modelId, credentialSlotId: slot, freeConfirmed: _free)];
+      final ordered = entries.toList()..sort((left, right) => left.priority.compareTo(right.priority));
+      final next = [for (var i = 0; i < ordered.length; i++) _copy(ordered[i], priority: i),
+        UniversalAiCatalogEntry(providerId: provider.id, modelId: modelId,
+          credentialSlotId: slot, freeConfirmed: _free, priority: ordered.length)];
       // Validate all metadata before creating a credential slot.
       UniversalAiCatalog.exportEntries(next);
       if (existingSlot == null) {
@@ -212,7 +253,14 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
             itemBuilder: (_, index) {
               final entry = _entries[index];
               return ListTile(title: Text(entry.modelId),
-                subtitle: Text(_registry[entry.providerId]?.name ?? entry.providerId));
+                subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'),
+                trailing: PopupMenuButton<String>(key: ValueKey('universal-model-menu-$index'), enabled: !_busy,
+                  onSelected: (action) => _changeModel(entry, action), items: [
+                    PopupMenuItem(value: 'toggle', child: Text(entry.enabled ? 'बंद करें' : 'चालू करें')),
+                    const PopupMenuItem(value: 'up', child: Text('प्राथमिकता बढ़ाएँ')),
+                    const PopupMenuItem(value: 'down', child: Text('प्राथमिकता घटाएँ')),
+                    const PopupMenuItem(value: 'remove', child: Text('मॉडल हटाएँ')),
+                  ]));
             })),
       ]),
     );

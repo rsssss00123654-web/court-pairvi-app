@@ -137,4 +137,34 @@ void main() {
     expect(transport.destination, isNull);
     expect(tester.widget<TextField>(find.byKey(const ValueKey('universal-ai-key'))).controller!.text, isEmpty);
   });
+
+  testWidgets('model settings persist enablement and priority without deleting credentials', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    final vault = UniversalAiCredentialVault(store: store);
+    await vault.save(slotId: 'slot1', provider: provider, apiKey: 'synthetic-key-12345');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a', credentialSlotId: 'slot1', priority: 0),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-b', credentialSlotId: 'slot1', priority: 1),
+    ]);
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    final second = find.byKey(const ValueKey('universal-model-menu-1'));
+    await tester.ensureVisible(second);
+    await tester.tap(second);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('प्राथमिकता बढ़ाएँ'));
+    await tester.pumpAndSettle();
+    var entries = await UniversalAiCatalog(store: store).read();
+    expect(entries.first.modelId, 'model-b');
+    await tester.tap(find.byKey(const ValueKey('universal-model-menu-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('बंद करें'));
+    await tester.pumpAndSettle();
+    entries = await UniversalAiCatalog(store: store).read();
+    expect(entries.first.enabled, isFalse);
+    expect(await vault.read(slotId: 'slot1', provider: provider), 'synthetic-key-12345');
+  });
 }
