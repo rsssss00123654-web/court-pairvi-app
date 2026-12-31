@@ -638,6 +638,7 @@ class UniversalAiIoTransport implements UniversalAiCancelableTransport {
     cancellation?.throwIfCancelled();
     final client = HttpClient()..connectionTimeout = timeout;
     final unlisten = cancellation?.onCancel(() => client.close(force: true));
+    final timeoutTimer = Timer(timeout, () => client.close(force: true));
     try {
       final request = await client.openUrl(method, endpoint).timeout(timeout);
       request.followRedirects = false;
@@ -655,8 +656,9 @@ class UniversalAiIoTransport implements UniversalAiCancelableTransport {
         bytes.add(chunk);
       }
       return UniversalAiHttpResponse(response.statusCode, bytes.takeBytes(),
-        retryAfter: response.headers.value('retry-after'));
+        retryAfter: response.headers['retry-after']?.firstOrNull);
     } finally {
+      timeoutTimer.cancel();
       unlisten?.call();
       client.close(force: true);
     }

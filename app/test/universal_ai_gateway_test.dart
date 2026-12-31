@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -104,6 +105,32 @@ void main() {
     cancellation.cancel();
     await expectLater(pending, throwsA(isA<UniversalAiException>()));
     expect(transport.aborted, isTrue);
+  });
+
+  test('built-in IO aborts a trickling response at the overall deadline', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    Timer? writer;
+    server.listen((request) {
+      request.response.write('x');
+      unawaited(request.response.flush().catchError((_) {}));
+      writer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+        try {
+          request.response.write('x');
+          unawaited(request.response.flush().catchError((_) {}));
+        } catch (_) { writer?.cancel(); }
+      });
+    });
+    final elapsed = Stopwatch()..start();
+    try {
+      await expectLater(const UniversalAiIoTransport().send(method: 'GET',
+        endpoint: Uri.parse('http://127.0.0.1:${server.port}/'), headers: const {},
+        body: const [], timeout: const Duration(milliseconds: 350), maxResponseBytes: 100000),
+        throwsA(isA<Object>()));
+      expect(elapsed.elapsed, lessThan(const Duration(seconds: 2)));
+    } finally {
+      writer?.cancel();
+      await server.close(force: true);
+    }
   });
 
   test('verified provider registry has unique protocol and endpoint metadata', () {

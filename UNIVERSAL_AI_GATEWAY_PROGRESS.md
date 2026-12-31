@@ -27,6 +27,8 @@ The service-only dynamic text batch path requires explicit approval of each exac
 
 Cancellation follow-up: gateway and text batch propagate a cancellation token; built-in IO closes its client and unregisters listeners. Mocked tests await CI. A request already received by a provider may still count toward quota. Python/source-hygiene checks: 31/31 passed.
 
+HTTP deadline follow-up adds an absolute timer that closes the built-in client even if a server trickles bytes continuously. A loopback-only Flutter test is added; it does not contact a provider and has not yet run in CI.
+
 Offline follow-up: after every selected cloud target fails, the text batch can return the existing local parser's result in a separate `offline` field while preserving cloud errors. Cancellation does not trigger this fallback. This is source-level service behavior only; no UI integration or offline OCR device verification is claimed. Mocked Dart test awaits CI.
 
 Batch follow-up adds a synthetic parallel test for two models under one provider and checks that source-unsupported fields are dropped. Runs `52924750711` and `52924755219` cover bridge commit `6f0a7d1`; runs `52925056634` and `52925062452` cover batch commit `ec7a869`. Check their actual conclusions and run CI again for this follow-up; no pending run counts as a pass.
