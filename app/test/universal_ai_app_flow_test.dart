@@ -1,0 +1,88 @@
+import 'dart:convert';
+
+import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
+import 'package:court_pairvi_register/screens/universal_ai_settings_screen.dart';
+import 'package:court_pairvi_register/services/pairvi_ai.dart';
+import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
+import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _Store implements UniversalAiVaultStore, PairviAiSettingsStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String value) async { values[key] = value; }
+  @override
+  Future<void> delete(String key) async { values.remove(key); }
+}
+
+class _Transport implements UniversalAiTransport {
+  int calls = 0;
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    calls++;
+    final text = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [
+        {'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0},
+      ], 'people': []},
+    ]});
+    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
+      'choices': [{'finish_reason': 'stop', 'message': {'content': text}}],
+    })));
+  }
+}
+
+void main() {
+  testWidgets('settings saves detected provider and manual model without a network call', (tester) async {
+    final store = _Store();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    final key = 'sk-or-v1-${List.filled(64, 'a').join()}';
+    await tester.enterText(find.byType(TextField).first, key);
+    await tester.enterText(find.byType(TextField).last, 'test-model');
+    await tester.tap(find.text('सुरक्षित करें'));
+    await tester.pumpAndSettle();
+    final entries = await UniversalAiCatalog(store: store).read();
+    expect(entries, hasLength(1));
+    expect(entries.single.providerId, 'openrouter');
+    expect(entries.single.modelId, 'test-model');
+    expect(await UniversalAiCredentialVault(store: store).read(
+      slotId: entries.single.credentialSlotId, provider: UniversalAiProviderRegistry()['openrouter']!), key);
+  });
+
+  testWidgets('selected universal model runs only after destination consent', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
+      apiKey: 'synthetic-key-12345');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'slot1', freeConfirmed: true),
+    ]);
+    final transport = _Transport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
+      settingsStore: store, universalStore: store, universalTransport: transport)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
+    await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
+    await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.pumpAndSettle();
+    expect(transport.calls, 0);
+    expect(find.textContaining('api.openai.com'), findsOneWidget);
+    await tester.tap(find.textContaining('OpenAI · model-a'));
+    await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.pumpAndSettle();
+    expect(transport.calls, 1);
+    expect(find.textContaining('123/2026'), findsWidgets);
+  });
+}

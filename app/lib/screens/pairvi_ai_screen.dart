@@ -21,6 +21,9 @@ import '../services/ocr_ai_evidence.dart';
 import '../utils/printed_ocr_parser.dart';
 import 'ocr_session_access.dart';
 import '../services/pairvi_ai_context.dart';
+import '../services/universal_ai_catalog.dart';
+import '../services/universal_ai_gateway.dart';
+import '../services/universal_ai_pairvi.dart';
 import '../ui/app_actions.dart';
 import '../utils/pdf_ocr_document.dart';
 import '../utils/dak_page_selection.dart';
@@ -70,6 +73,7 @@ class _AiRequest {
     this.policy,
     this.ocrMode,
     this.ocrEvidence,
+    this.universal = false,
   }) : attachments = List.unmodifiable(attachments),
        history = List.unmodifiable(history);
   final String instruction;
@@ -81,6 +85,7 @@ class _AiRequest {
   final PairviAiPolicy? policy;
   final UnifiedOcrMode? ocrMode;
   final OcrAiEvidence? ocrEvidence;
+  final bool universal;
 }
 
 class _AiTurn {
@@ -104,6 +109,14 @@ class _AiTurn {
   PairviProviderResult? recheck;
 }
 
+class _UniversalSelection {
+  const _UniversalSelection(this.entries, this.registry, this.mode, this.allowUnknownCost);
+  final List<UniversalAiCatalogEntry> entries;
+  final UniversalAiProviderRegistry registry;
+  final UniversalAiExecutionMode mode;
+  final bool allowUnknownCost;
+}
+
 /// A session-only conversation. Form context stays on the phone; only explicit
 /// operator messages and the displayed attachment set enter a cloud request.
 class PairviAiScreen extends StatefulWidget {
@@ -119,6 +132,8 @@ class PairviAiScreen extends StatefulWidget {
     this.aiContext,
     this.settingsStore,
     this.transport,
+    this.universalStore,
+    this.universalTransport,
     this.chatGptService,
     this.initialAttachments = const [],
     this.onDakRequest,
@@ -139,6 +154,8 @@ class PairviAiScreen extends StatefulWidget {
   final PairviAiContext? aiContext;
   final PairviAiSettingsStore? settingsStore;
   final PairviAiTransport? transport;
+  final UniversalAiVaultStore? universalStore;
+  final UniversalAiTransport? universalTransport;
   final ChatGptPlanService? chatGptService;
   final List<PairviAiAttachment> initialAttachments;
 
@@ -172,6 +189,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
   PairviAiCancellation? _cancellation;
   _AiTurn? _activeTurn;
   PairviAiPolicy? _nextPolicy;
+  bool _nextUniversal = false;
   late bool _explicitAiReview;
 
   bool get _disabled => _busy || _listening;
@@ -798,6 +816,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final history = navigation || blankDraft
         ? <PairviAiHistoryTurn>[]
         : _history;
+    if (_nextUniversal && (_documents.isNotEmpty || history.isNotEmpty ||
+        (_turns.isEmpty && widget.initialOcrEvidence != null))) {
+      setState(() => _notice = 'Universal AI में अभी केवल नया टेक्स्ट अनुरोध चुनें; दस्तावेज़ या पुराना संदर्भ हटाएँ।');
+      return;
+    }
     final needsReasoning = RegExp(
       r'पिछल|इसमें|इसको|उसमें|बदल|सुधार|मिलाकर|जोड़कर|तुलना|previous|change|correct|replace|compare',
       caseSensitive: false,
@@ -806,7 +829,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       navigation: navigation, blankDraft: blankDraft,
       hasDocuments: _documents.isNotEmpty, hasLocalPlan: local != null,
       hasHistory: history.isNotEmpty, needsReasoning: needsReasoning,
-      explicitAi: _explicitAiReview || _nextPolicy != null,
+      explicitAi: _explicitAiReview || _nextPolicy != null || _nextUniversal,
     );
     final sameInitialSources = _turns.isEmpty &&
         _documents.length == widget.initialAttachments.length &&
@@ -822,17 +845,83 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       policy: _nextPolicy,
       ocrMode: sameInitialSources ? widget.initialOcrMode : null,
       ocrEvidence: sameInitialSources ? widget.initialOcrEvidence : null,
+      universal: _nextUniversal && cloud,
     );
     final turn = _AiTurn(_nextId++, request);
     setState(() {
       _turns.add(turn);
       if (cloud) _nextPolicy = null;
+      if (cloud) _nextUniversal = false;
       _instruction.clear();
       _notice = '';
     });
     _inputFocus.unfocus();
     _scrollToLatest();
     await _run(turn);
+  }
+
+  Future<_UniversalSelection?> _chooseUniversalTargets() async {
+    final registry = UniversalAiProviderRegistry();
+    for (final provider in await UniversalAiCustomProviders(store: widget.universalStore).read()) {
+      registry.add(provider);
+    }
+    final models = <UniversalAiCatalogEntry>[];
+    for (final entry in await UniversalAiCatalog(store: widget.universalStore).read()) {
+      final provider = registry[entry.providerId];
+      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
+          provider == null || provider.baseUrl.contains('{account_id}')) continue;
+      try { provider.endpoint(entry.modelId); models.add(entry); } on FormatException { continue; }
+    }
+    if (!mounted) return null;
+    if (models.isEmpty) throw const PairviAiException('Universal AI सेटिंग में API Key और मॉडल जोड़ें।');
+    final chosen = <int>{};
+    var mode = UniversalAiExecutionMode.single;
+    var allowUnknownCost = false;
+    var status = '';
+    return showDialog<_UniversalSelection>(context: context, builder: (ctx) =>
+      StatefulBuilder(builder: (ctx, update) => AlertDialog(
+        title: const Text('पाठ भेजने के मॉडल चुनें'),
+        content: SizedBox(width: 560, child: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButton<UniversalAiExecutionMode>(value: mode, isExpanded: true,
+              items: const [
+                DropdownMenuItem(value: UniversalAiExecutionMode.single, child: Text('Single')),
+                DropdownMenuItem(value: UniversalAiExecutionMode.fallback, child: Text('Fallback')),
+                DropdownMenuItem(value: UniversalAiExecutionMode.parallel, child: Text('Parallel')),
+                DropdownMenuItem(value: UniversalAiExecutionMode.combined, child: Text('Combined')),
+              ], onChanged: (value) => update(() => mode = value ?? mode)),
+            CheckboxListTile(value: chosen.length == models.length,
+              title: const Text('सभी मॉडल चुनें'), onChanged: (value) => update(() {
+                chosen.clear();
+                if (value == true) chosen.addAll(List.generate(models.length, (index) => index));
+              })),
+            SizedBox(height: 220, child: ListView.builder(shrinkWrap: true,
+              itemCount: models.length, itemBuilder: (_, i) =>
+                CheckboxListTile(value: chosen.contains(i), onChanged: (value) => update(() {
+                  if (value == true) { chosen.add(i); } else { chosen.remove(i); }
+                }), title: Text('${registry[models[i].providerId]!.name} · ${models[i].modelId}'),
+                  subtitle: Text(registry[models[i].providerId]!.endpoint(models[i].modelId).toString())))),
+            CheckboxListTile(value: allowUnknownCost,
+              title: const Text('शुल्क वाले या अज्ञात शुल्क वाले मॉडल की अनुमति'),
+              onChanged: (value) => update(() => allowUnknownCost = value ?? false)),
+            if (status.isNotEmpty) Text(status),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+          FilledButton(onPressed: () {
+            final entries = [for (var i = 0; i < models.length; i++) if (chosen.contains(i)) models[i]];
+            if (entries.isEmpty || (mode == UniversalAiExecutionMode.single && entries.length != 1) ||
+                (!allowUnknownCost && entries.any((entry) => !entry.freeConfirmed))) {
+              update(() => status = 'मॉडल, Single चयन और शुल्क अनुमति जाँचें।');
+              return;
+            }
+            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, allowUnknownCost));
+          }, child: const Text('चुने मॉडल को पाठ भेजें')),
+        ],
+      )),
+    );
   }
 
   Future<void> _run(_AiTurn turn) async {
@@ -898,7 +987,45 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           turn.providerNotes = evidence.warnings.take(40).toList();
         }
       }
-      if (request.cloud && cachedDakPlan == null) {
+      if (request.cloud && cachedDakPlan == null && request.universal) {
+        final selection = await _chooseUniversalTargets();
+        if (!current()) return;
+        if (selection == null) {
+          setState(() { turn.status = _TurnStatus.stopped; turn.message = 'भेजना रद्द किया गया।'; });
+          return;
+        }
+        final approved = <String, String>{};
+        for (final entry in selection.entries) {
+          final target = UniversalAiTarget(providerId: entry.providerId,
+            modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
+          approved[target.key] = selection.registry[entry.providerId]!.endpoint(entry.modelId).toString();
+        }
+        final gatewayCancellation = UniversalAiRunCancellation();
+        final unlisten = token.onCancel(gatewayCancellation.cancel);
+        try {
+          final outcome = await const UniversalAiPairviBatch().run(
+            entries: selection.entries, registry: selection.registry,
+            vault: widget.universalStore == null ? const UniversalAiCredentialVault()
+              : UniversalAiCredentialVault(store: widget.universalStore!),
+            approvedDestinations: approved, mode: selection.mode,
+            instruction: request.instruction, caseOnly: widget.caseOnly,
+            form: widget.form, eventKind: widget.eventKind,
+            transport: widget.universalTransport ?? const UniversalAiIoTransport(),
+            store: widget.settingsStore, allowUnknownCost: selection.allowUnknownCost,
+            cancellation: gatewayCancellation);
+          if (!current()) return;
+          plan = outcome.selected ?? outcome.combined ?? outcome.offline;
+          turn.usedCloud = outcome.successCount > 0;
+          turn.providerLabel = outcome.successCount > 0 ? 'Universal AI' : 'स्थानीय परिणाम';
+          turn.providerNotes = [
+            if (outcome.failureCount > 0) '${outcome.failureCount} मॉडल का अनुरोध पूरा नहीं हुआ।',
+            ...?plan?.recognitionWarnings,
+          ];
+          if (plan == null) throw const PairviAiException('कोई चुना मॉडल या स्थानीय परिणाम उपलब्ध नहीं हुआ।');
+        } finally {
+          unlisten();
+        }
+      } else if (request.cloud && cachedDakPlan == null) {
         try {
         // Validate the bounded payload before prompting or reserving usage.
         PairviAiClient.requestBody(
@@ -1461,6 +1588,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       _segment++;
       _explicitAiReview = widget.preferAiReview;
       _nextPolicy = null;
+      _nextUniversal = false;
       _notice = '';
     });
   }
@@ -2120,7 +2248,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           ),
         ),
       );
-      if (mounted && selected != null) setState(() => _nextPolicy = selected);
+      if (mounted && selected != null) setState(() { _nextPolicy = selected; _nextUniversal = false; });
     } on PairviAiException catch (e) {
       if (mounted) setState(() => _notice = e.message);
     }
@@ -2147,7 +2275,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     onSelected: _disabled ? null : (value) =>
                       setState(() => _explicitAiReview = value),
                   ),
-                  if (_nextPolicy != null)
+                  if (_nextUniversal)
+                    Text('अगला AI अनुरोध: Universal AI', style: Theme.of(context).textTheme.bodySmall)
+                  else if (_nextPolicy != null)
                     Text('अगला AI अनुरोध: ${_nextPolicy!.mode.label}',
                       style: Theme.of(context).textTheme.bodySmall)
                   else
@@ -2283,6 +2413,15 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         title: const Text('Pairvi AI'),
         actions: [
           IconButton(
+            key: const ValueKey('pairvi-ai-universal-review'),
+            tooltip: 'Universal AI चुनें',
+            icon: Icon(_nextUniversal ? Icons.hub : Icons.hub_outlined),
+            onPressed: _disabled ? null : () => setState(() {
+              _nextUniversal = !_nextUniversal;
+              if (_nextUniversal) _nextPolicy = null;
+            }),
+          ),
+          IconButton(
             key: const ValueKey('pairvi-ai-request-mode'),
             tooltip: _nextPolicy == null
                 ? 'अगले अनुरोध का AI मोड'
@@ -2307,6 +2446,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                       builder: (_) => PairviAiSettingsScreen(
                         store: widget.settingsStore,
                         transport: widget.transport,
+                        universalStore: widget.universalStore,
                       ),
                     ),
                   ),

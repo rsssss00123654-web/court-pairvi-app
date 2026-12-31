@@ -7,6 +7,8 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
+Text-flow integration checkpoint: `PairviAiScreen` now offers an explicit Universal AI choice for a new text-only request. The selection dialog shows each provider/model and exact endpoint before sharing; it supports individual/select-all model choices and the four execution modes. Endpoint-bound keys and manual model IDs can be saved offline through the new settings screen. The path uses the existing court decoder, identity-safe text consensus, daily limit, cancellation and local fallback. Widget tests use synthetic transport/storage. Flutter CI for this change is still required. Camera, gallery, PDF, OCR evidence, existing conversation history, full provider setup/discovery, custom builder, model management, cost accounting and other requested integration paths remain incomplete; the old flows are retained.
+
 Verified checkpoint `96014e9`: PR run [52925604170](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52925604170) and push run [52925597763](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52925597763) succeeded, including Flutter analysis, tests and split APK build. Native acceptance and live providers were not run. Subsequent consensus changes need fresh CI.
 
 The latest text-batch change adds identity-based combination of decoded proposals: only reciprocal unique case matches are combined, conflicting fields and differing people are omitted with review warnings, and unmatched cases / different correspondence pages remain separate. Unit tests are added but await CI. This is still not wired into the app UI or document/OCR paths; conflict review UI and complete fresh audit remain open.
