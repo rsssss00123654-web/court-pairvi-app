@@ -902,7 +902,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 CheckboxListTile(value: chosen.contains(i), onChanged: (value) => update(() {
                   if (value == true) { chosen.add(i); } else { chosen.remove(i); }
                 }), title: Text('${registry[models[i].providerId]!.name} · ${models[i].modelId}'),
-                  subtitle: Text(registry[models[i].providerId]!.endpoint(models[i].modelId).toString())))),
+                  subtitle: Text('${registry[models[i].providerId]!.endpoint(models[i].modelId)}'
+                    '${const {'openrouter', 'huggingface'}.contains(models[i].providerId) ? "\nयह सेवा मॉडल के संबद्ध provider को भी पाठ भेज सकती है।" : ""}')))),
             if (status.isNotEmpty) Text(status),
           ],
         ))),

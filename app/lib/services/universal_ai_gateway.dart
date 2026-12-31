@@ -490,6 +490,11 @@ class UniversalAiGateway {
     }
     final endpoint = provider.endpoint(request.model, accountId: accountId);
     final payload = adapter.encode(provider.protocol, request);
+    if (provider.id == 'openrouter' && provider.verified) {
+      // Preserve the existing OpenRouter privacy policy when migrating text
+      // requests to the gateway. Model availability may be narrower.
+      payload['provider'] = {'data_collection': 'deny', 'zdr': true, 'require_parameters': true};
+    }
     cancellation?.throwIfCancelled();
     final headers = {...provider.headers(apiKey), 'Accept': 'application/json'};
     final body = utf8.encode(jsonEncode(payload));

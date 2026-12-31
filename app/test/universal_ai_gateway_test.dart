@@ -216,6 +216,18 @@ void main() {
     }), 'cohere');
   });
 
+  test('OpenRouter gateway request keeps existing privacy routing restrictions', () async {
+    final transport = _Transport(200, {
+      'choices': [{'message': {'content': '{"ok":true}'}}],
+    });
+    await const UniversalAiGateway().execute(
+      provider: UniversalAiProviderRegistry()['openrouter']!, apiKey: 'synthetic-key',
+      request: request, transport: transport);
+    expect(transport.body?['provider'], {
+      'data_collection': 'deny', 'zdr': true, 'require_parameters': true,
+    });
+  });
+
   test('decoder rejects truncated or refused results and excludes reasoning blocks', () {
     expect(() => adapter.decode(UniversalAiProtocol.openAiChatCompletions, {
       'choices': [{'finish_reason': 'length', 'message': {'content': 'partial'}}],
