@@ -2,7 +2,7 @@
 
 **Checkpoint report — not final delivery.** Resumed at PR #99 head `cbdffd86a26577f79794518276679e564c3edbe7`. No real API keys were used and no provider was contacted.
 
-Text-only app integration has since been added to `pairvi_ai_screen.dart` and `universal_ai_settings_screen.dart`: an explicit model/endpoint consent dialog leads to the gateway batch, and offline settings support local provider detection and manual model/key storage. Synthetic widget tests await CI. This path is limited to new text requests; camera/gallery/PDF/OCR, context history, discovery UI, custom builder, provider usage/budget dashboard and complete model management remain open.
+Text-only app integration has since been added to `pairvi_ai_screen.dart` and `universal_ai_settings_screen.dart`: an explicit model/endpoint consent dialog leads to the gateway batch, and offline settings support local provider detection and manual model/key storage. An explicit discovery button lists models where the selected provider has a verified catalog endpoint. Synthetic widget tests await CI. This path is limited to new text requests; camera/gallery/PDF/OCR, context history, automatic discovery, custom builder, provider usage/budget dashboard and complete model management remain open.
 
 Verified `96014e9` CI: [PR run 52925604170](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52925604170) and [push run 52925597763](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52925597763) passed Flutter analysis, tests and split APK build. Native/device and live-provider verification were skipped. Later work adds service-only identity-based consensus with mock tests; it is not yet integrated into application flows and requires fresh CI.
 

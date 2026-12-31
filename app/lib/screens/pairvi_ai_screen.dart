@@ -2447,6 +2447,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                         store: widget.settingsStore,
                         transport: widget.transport,
                         universalStore: widget.universalStore,
+                        universalTransport: widget.universalTransport,
                       ),
                     ),
                   ),

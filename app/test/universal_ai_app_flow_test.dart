@@ -36,6 +36,21 @@ class _Transport implements UniversalAiTransport {
   }
 }
 
+class _DiscoveryTransport implements UniversalAiTransport {
+  Uri? destination;
+  String? method;
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    this.method = method;
+    destination = endpoint;
+    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
+      'data': [{'id': 'model-discovered'}],
+    })));
+  }
+}
+
 void main() {
   testWidgets('settings saves detected provider and manual model without a network call', (tester) async {
     final store = _Store();
@@ -84,5 +99,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(transport.calls, 1);
     expect(find.textContaining('123/2026'), findsWidgets);
+  });
+
+  testWidgets('model discovery contacts only the explicitly selected provider', (tester) async {
+    final store = _Store();
+    final transport = _DiscoveryTransport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store, transport: transport)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'sk-or-v1-${List.filled(64, 'a').join()}');
+    await tester.tap(find.text('उपलब्ध मॉडल देखें'));
+    await tester.pumpAndSettle();
+    expect(transport.method, 'GET');
+    expect(transport.destination?.host, 'openrouter.ai');
+    expect(find.text('model-discovered'), findsWidgets);
   });
 }

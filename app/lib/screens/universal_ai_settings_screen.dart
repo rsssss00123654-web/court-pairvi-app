@@ -6,8 +6,9 @@ import '../services/universal_ai_gateway.dart';
 
 /// Offline configuration: saving never contacts a provider or tests a key.
 class UniversalAiSettingsScreen extends StatefulWidget {
-  const UniversalAiSettingsScreen({super.key, this.store});
+  const UniversalAiSettingsScreen({super.key, this.store, this.transport});
   final UniversalAiVaultStore? store;
+  final UniversalAiTransport? transport;
   @override
   State<UniversalAiSettingsScreen> createState() => _UniversalAiSettingsScreenState();
 }
@@ -20,6 +21,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   bool _free = false, _busy = false;
   String _status = '';
   List<UniversalAiCatalogEntry> _entries = const [];
+  List<UniversalAiModelDefinition> _models = const [];
 
   UniversalAiCatalog get _catalog => UniversalAiCatalog(store: widget.store);
   UniversalAiCredentialVault get _vault => widget.store == null
@@ -39,8 +41,39 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
 
   void _detect(String value) {
     final candidate = _registry.detectUniqueKeyProvider(value.trim());
-    setState(() => _providerId = candidate != null && !candidate.baseUrl.contains('{account_id}')
-      ? candidate.id : null);
+    setState(() {
+      _models = const [];
+      _providerId = candidate != null && !candidate.baseUrl.contains('{account_id}')
+        ? candidate.id : null;
+    });
+  }
+
+  Future<void> _discover() async {
+    final provider = _registry[_providerId ?? ''];
+    final apiKey = _key.text.trim();
+    if (provider == null || !RegExp(r'^[!-~]{12,4096}$').hasMatch(apiKey)) {
+      setState(() => _status = 'पहले सेवा और मान्य API Key चुनें।');
+      return;
+    }
+    setState(() { _busy = true; _status = ''; _models = const []; });
+    try {
+      final models = await const UniversalAiGateway().discoverModels(provider: provider,
+        apiKey: apiKey, transport: widget.transport ?? const UniversalAiIoTransport());
+      if (mounted) setState(() { _models = models; _status = '${models.length} मॉडल मिले।'; });
+    } on UniversalAiException catch (error) {
+      final message = switch (error.statusCode) {
+        401 => 'API Key स्वीकार नहीं हुई।',
+        403 => 'इस Key को मॉडल सूची की अनुमति नहीं है।',
+        404 => 'मॉडल सूची का endpoint उपलब्ध नहीं है।',
+        429 => 'सेवा की अनुरोध सीमा पूरी हुई। बाद में पुनः प्रयास करें।',
+        _ => 'मॉडल सूची नहीं मिली; Model ID स्वयं लिखें।',
+      };
+      if (mounted) setState(() => _status = message);
+    } catch (_) {
+      if (mounted) setState(() => _status = 'मॉडल सूची नहीं मिली; Model ID स्वयं लिखें।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _save() async {
@@ -97,7 +130,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Universal AI मॉडल')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        TextField(controller: _key, obscureText: true, autocorrect: false,
+        TextField(controller: _key, enabled: !_busy, obscureText: true, autocorrect: false,
           enableSuggestions: false, enableIMEPersonalizedLearning: false,
           maxLengthEnforcement: MaxLengthEnforcement.none,
           onChanged: _detect, decoration: const InputDecoration(labelText: 'API Key')),
@@ -105,8 +138,13 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           decoration: const InputDecoration(labelText: 'सेवा / Provider'),
           items: [for (final item in providers)
             DropdownMenuItem(value: item.id, child: Text(item.name))],
-          onChanged: _busy ? null : (value) => setState(() => _providerId = value)),
-        TextField(controller: _model, autocorrect: false, enableSuggestions: false,
+          onChanged: _busy ? null : (value) => setState(() { _providerId = value; _models = const []; })),
+        OutlinedButton(onPressed: _busy ? null : _discover, child: const Text('उपलब्ध मॉडल देखें')),
+        if (_models.isNotEmpty)
+          SizedBox(height: 180, child: ListView.builder(itemCount: _models.length,
+            itemBuilder: (_, index) => ListTile(title: Text(_models[index].displayName),
+              subtitle: Text(_models[index].id), onTap: () => setState(() => _model.text = _models[index].id)))),
+        TextField(controller: _model, enabled: !_busy, autocorrect: false, enableSuggestions: false,
           decoration: const InputDecoration(labelText: 'Model ID')),
         CheckboxListTile(value: _free, onChanged: _busy ? null : (value) => setState(() => _free = value ?? false),
           title: const Text('मैंने इस मॉडल का निःशुल्क होना जाँचा है')),

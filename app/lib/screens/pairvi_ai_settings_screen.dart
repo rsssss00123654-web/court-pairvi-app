@@ -17,12 +17,13 @@ import '../ui/app_choices.dart';
 /// request can show the verified state; it is never restored from storage.
 class PairviAiSettingsScreen extends StatefulWidget {
   const PairviAiSettingsScreen({super.key, this.store, this.transport, this.chatGptActions,
-    this.universalStore});
+    this.universalStore, this.universalTransport});
 
   final PairviAiSettingsStore? store;
   final PairviAiTransport? transport;
   final ChatGptPlanSettingsActions? chatGptActions;
   final UniversalAiVaultStore? universalStore;
+  final UniversalAiTransport? universalTransport;
 
   @override
   State<PairviAiSettingsScreen> createState() => _PairviAiSettingsScreenState();
@@ -473,7 +474,8 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
               OutlinedButton.icon(
                 key: const ValueKey('universal-ai-settings'),
                 onPressed: _busy ? null : () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(builder: (_) => UniversalAiSettingsScreen(store: widget.universalStore)),
+                  MaterialPageRoute(builder: (_) => UniversalAiSettingsScreen(
+                    store: widget.universalStore, transport: widget.universalTransport)),
                 ),
                 icon: const Icon(Icons.hub_outlined),
                 label: const Text('API Key और मॉडल जोड़ें'),
