@@ -32,6 +32,14 @@ class BuildInputsTest(unittest.TestCase):
         self.assertIn('configure_vault_crypto.py', configuration)
         self.assertNotIn('ANDROID_KEYSTORE', configuration)
         self.assertIn('--require-lock', workflow)
+    def test_ci_resolves_and_enforces_lock_and_builds_feature_branch(self):
+        workflow = (ROOT / '.github/workflows/main.yml').read_text()
+        self.assertIn("'feat/comprehensive-audit-fixes-v1'", workflow)
+        self.assertIn('flutter pub get --enforce-lockfile', workflow)
+        self.assertIn('test -s pubspec.lock', workflow)
+        self.assertIn('flutter analyze --no-fatal-infos', workflow)
+        self.assertIn('flutter test', workflow)
+        self.assertIn('flutter build apk --release --split-per-abi', workflow)
     def test_missing_step_fails(self):
         with self.assertRaises(ValueError):
             bootstrap_android.run_block('', 'missing')

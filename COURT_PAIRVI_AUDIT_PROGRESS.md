@@ -1,5 +1,13 @@
 # Current implementation checkpoint — 2026-12-31
 
+## Final build/CI preparation — active
+
+- Reviewed the six batch commits plus documentation checkpoint against the final branch diff; `git diff --check` clean.
+- CI fix: feature branch added to push triggers; pinned Flutter now generates the absent lock, checks it exists, re-runs dependency resolution with `--enforce-lockfile`, and verifies the lock bytes stay unchanged. Existing committed lock remains enforced. Workflow artifact preserves the resolved lock for review. Added workflow wiring assertions to existing Python build-input test.
+- 31/31 Python/source-hygiene checks PASS after these changes. No local Flutter/Dart SDK; do not label analyzer, Flutter tests, native/device, or live-provider tests PASS until CI/device evidence exists.
+- Database diff reviewed: no database columns added. Self-Learning implementation remains always-on; no disable preference/control added. No credential/signing/private data files among changed/tracked files.
+- Next: commit these CI changes/checkpoint on `feat/comprehensive-audit-fixes-v1`, push, create PR to `main`, inspect CI and resolved-lock artifact, fix genuine errors in the same PR, then update this checkpoint and fix report. Never merge.
+
 - Branch: `feat/comprehensive-audit-fixes-v1`; baseline `55d50e6`; latest source/test commit **`467ddcf`**.
 - All six authorized batches committed locally: `ef186ba`, `3dcbca5`, `0692f58`, `713192a`, `79f52d9`, `467ddcf`. No push or main merge.
 - Fresh CP-001..CP-021 status: **13 FIXED / 7 LIVE VERIFICATION REQUIRED / 1 PARTIAL (CP-008) / 0 OPEN**. FIXED denotes source remediation, not an unrun Flutter/native PASS.

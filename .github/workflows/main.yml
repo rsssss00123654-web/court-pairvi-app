@@ -17,7 +17,7 @@ on:
         required: false
         type: string
   push:
-    branches: [main, master, 'feat/unified-smart-parser-v3', 'feat/advanced-universal-parser-v4']
+    branches: [main, master, 'feat/unified-smart-parser-v3', 'feat/advanced-universal-parser-v4', 'feat/comprehensive-audit-fixes-v1']
   pull_request:
     branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery', 'feat/dak-register']
 
@@ -486,7 +486,7 @@ jobs:
           python3 .github/scripts/test_comprehensive_audit_fixes.py
           python3 .github/scripts/test_build_inputs.py
 
-      - name: Analyze, test and build APK
+      - name: Resolve and verify dependency lock
         shell: bash
         run: |
           set -euo pipefail
@@ -495,7 +495,18 @@ jobs:
             flutter pub get --enforce-lockfile
           else
             flutter pub get
+            test -s pubspec.lock || { echo "Flutter did not generate pubspec.lock"; exit 1; }
+            before="$(sha256sum pubspec.lock | cut -d' ' -f1)"
+            flutter pub get --enforce-lockfile
+            after="$(sha256sum pubspec.lock | cut -d' ' -f1)"
+            test "$before" = "$after" || { echo "Lock changed during enforced verification"; exit 1; }
           fi
+
+      - name: Analyze, test and build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd app
           python3 ../.github/scripts/check_source_hygiene.py
           flutter analyze --no-fatal-infos
           flutter test

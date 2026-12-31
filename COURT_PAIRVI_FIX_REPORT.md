@@ -144,3 +144,12 @@ Final lightweight runner: **31/31 PASS** (30 Python regression scripts + source 
 ## Final repository checkpoint
 
 All six requested batch commits exist locally; latest source/test commit `467ddcf`. Final documentation checkpoint records the complete list. Working branch is `feat/comprehensive-audit-fixes-v1`; no push or main merge. To resume: address CP-008 with the real pinned SDK, then run the unexecuted Flutter/native/live checklist; treat analyzer/device failures as new evidence requiring fixes rather than assuming this source audit proves runtime correctness.
+
+## CI preparation checkpoint — 2026-12-31
+
+- Added the feature branch to push triggers so branch pushes receive the same Flutter CI as PRs.
+- CI now generates `app/pubspec.lock` with pinned Flutter when absent, verifies it with `flutter pub get --enforce-lockfile`, checks it did not change during enforcement, and retains the resolved lock as a short-lived workflow artifact. A lock already committed is enforced directly. Tagged release still requires a reviewed committed lock.
+- Added source-hygiene coverage for branch trigger, lock generation/enforcement, analyzer, tests, and split APK build wiring.
+- Local lightweight validation after the workflow edit: 31/31 Python/source-hygiene checks PASS. `git diff --check` clean. Flutter/Dart unavailable locally; PR CI must supply the actual analyzer, test, lock, and APK results.
+- Credentials and signing material remain GitHub-secret-only: no key files, environment files, database files, or credentials were found among tracked additions. No DB columns were added. Self-Learning remains always-on.
+- Push/PR and CI outcomes are recorded in `COURT_PAIRVI_AUDIT_PROGRESS.md` when available; do not merge main.
