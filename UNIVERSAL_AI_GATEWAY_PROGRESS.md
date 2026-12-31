@@ -56,3 +56,4 @@ Outstanding code review targets before the final audit include direct CNR/eCourt
 - Custom REST model discovery now accepts explicit JSON Pointer paths for the list array, model ID and display name. Existing provider response shapes keep their current defaults; no capability is inferred from a model name.
 - Provider/model/key usage history now exposes the share of responses that passed the local structured and evidence decoder. This is validation history, not truth probability or user correction rate.
 - Regression coverage includes custom model-list mapping and persisted quality percentage. Python/source-hygiene remains 31/31 PASS; Flutter/APK CI is still pending until this grouped source set is pushed.
+- Daily request reservations now occur per actual gateway attempt, so an explicit 429 retry consumes the same local safety budget and cannot bypass the configured request cap.

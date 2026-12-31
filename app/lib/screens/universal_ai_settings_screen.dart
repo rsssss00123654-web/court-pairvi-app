@@ -323,6 +323,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         accountId: accountId,
         timeout: const Duration(seconds: 20),
         maxResponseBytes: 64000,
+        beforeAttempt: () => PairviAiSettings.reserveRequest(store: _settingsStore),
       );
       if (mounted) setState(() => _status = 'API connection सफल है।');
     } on UniversalAiException catch (error) {

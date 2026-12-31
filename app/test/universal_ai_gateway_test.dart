@@ -106,11 +106,14 @@ void main() {
         {'finish_reason': 'stop', 'message': {'content': 'ok'}},
       ]}))),
     ]);
+    var budgetReservations = 0;
     final response = await const UniversalAiGateway().execute(
       provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
-      request: request, transport: transport);
+      request: request, transport: transport,
+      beforeAttempt: () async { budgetReservations++; });
     expect(response, 'ok');
     expect(transport.calls, 2);
+    expect(budgetReservations, 2);
   });
 
   test('custom REST request and response mappings preserve typed JSON values', () async {

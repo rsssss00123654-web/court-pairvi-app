@@ -49,14 +49,14 @@ class UniversalAiPairviBridge {
     cancellation?.throwIfCancelled();
     final request = textRequest(model: model, instruction: instruction,
       caseOnly: caseOnly, form: form, eventKind: eventKind);
-    await PairviAiSettings.reserveRequest(store: store);
     cancellation?.throwIfCancelled();
     final gatewayCancellation = UniversalAiRunCancellation();
     final unlisten = cancellation?.onCancel(gatewayCancellation.cancel);
     try {
       final pending = gateway.execute(provider: provider, apiKey: apiKey,
         request: request, transport: transport, accountId: accountId,
-        cancellation: gatewayCancellation);
+        cancellation: gatewayCancellation,
+        beforeAttempt: () => PairviAiSettings.reserveRequest(store: store));
       final text = await (cancellation?.waitFor(pending) ?? pending);
       cancellation?.throwIfCancelled();
       return PairviAiDecoder.decode(text, instruction: instruction,
@@ -201,13 +201,12 @@ class UniversalAiPairviBatch {
           provider: provider, accountId: accountId);
         if (key == null) throw const UniversalAiException('Credential unavailable for destination.', null);
         token.throwIfCancelled();
-        await PairviAiSettings.reserveRequest(store: store);
-        token.throwIfCancelled();
         final elapsed = Stopwatch()..start();
         var delivered = false;
         try {
           final response = await gateway.execute(provider: provider, apiKey: key, request: request,
             transport: transport, accountId: accountId, cancellation: token,
+            beforeAttempt: () => PairviAiSettings.reserveRequest(store: store),
             onUsage: (usage) => tokenUsage[target.key] = usage);
           healthTracker.success(providerEndpoint);
           await healthTracker.persist();

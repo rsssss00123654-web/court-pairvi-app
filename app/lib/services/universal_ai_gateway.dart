@@ -641,6 +641,7 @@ class UniversalAiGateway {
     int maxResponseBytes = 1000000,
     UniversalAiRunCancellation? cancellation,
     void Function(UniversalAiTokenUsage usage)? onUsage,
+    Future<void> Function()? beforeAttempt,
   }) async {
     if (timeout <= Duration.zero || maxResponseBytes < 1) {
       throw ArgumentError('Invalid local request limits');
@@ -663,6 +664,8 @@ class UniversalAiGateway {
     for (var attempt = 0;; attempt++) {
       cancellation?.throwIfCancelled();
       try {
+        await beforeAttempt?.call();
+        cancellation?.throwIfCancelled();
         final pending = cancellation != null && transport is UniversalAiCancelableTransport
             ? transport.sendCancelable(method: 'POST', endpoint: endpoint, headers: headers,
                 body: body, timeout: timeout, maxResponseBytes: maxResponseBytes,
