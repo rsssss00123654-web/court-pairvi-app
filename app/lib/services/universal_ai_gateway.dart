@@ -550,7 +550,16 @@ class UniversalAiGateway {
             cancellation: cancellation)
         : transport.send(method: 'POST', endpoint: endpoint, headers: headers,
             body: body, timeout: timeout, maxResponseBytes: maxResponseBytes);
-    final response = await (cancellation?.wait(pending.timeout(timeout)) ?? pending.timeout(timeout));
+    UniversalAiHttpResponse response;
+    try {
+      response = await (cancellation?.wait(pending.timeout(timeout)) ?? pending.timeout(timeout));
+    } on TimeoutException {
+      cancellation?.throwIfCancelled();
+      throw const UniversalAiException('Provider connection timed out.', 503);
+    } on IOException {
+      cancellation?.throwIfCancelled();
+      throw const UniversalAiException('Provider connection failed.', 503);
+    }
     cancellation?.throwIfCancelled();
     if (response.body.length > maxResponseBytes) {
       throw const UniversalAiException('Provider response exceeded the local size limit.', null);

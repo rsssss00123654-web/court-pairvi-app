@@ -62,6 +62,15 @@ class _CancelableTransport implements UniversalAiCancelableTransport {
   }
 }
 
+class _OfflineTransport implements UniversalAiTransport {
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    throw const SocketException('synthetic offline');
+  }
+}
+
 void main() {
   const adapter = UniversalAiProtocolAdapter();
   const request = UniversalAiRequest(
@@ -77,6 +86,13 @@ void main() {
     ), throwsA(isA<UniversalAiException>().having((error) => error.statusCode, 'status', 429)
         .having((error) => error.retryAfter, 'Retry-After', const Duration(seconds: 999999))));
     expect(transport.calls, 1);
+  });
+
+  test('network failures become safe transient provider errors', () async {
+    await expectLater(const UniversalAiGateway().execute(
+      provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
+      request: request, transport: _OfflineTransport()),
+      throwsA(isA<UniversalAiException>().having((error) => error.statusCode, 'status', 503)));
   });
 
   test('very long Retry-After suspends the provider instead of retrying early', () async {
