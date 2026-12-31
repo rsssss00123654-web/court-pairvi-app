@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
@@ -79,6 +80,23 @@ class _CredentialScopedTransport implements UniversalAiTransport {
       {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0}],
        'people': []},
     ]});
+    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({'choices': [
+      {'finish_reason': 'stop', 'message': {'content': content}},
+    ]})));
+  }
+}
+
+class _DelayedTransport implements UniversalAiTransport {
+  _DelayedTransport(this.content);
+  final String content;
+  final release = Completer<void>();
+  int calls = 0;
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    calls++;
+    await release.future;
     return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({'choices': [
       {'finish_reason': 'stop', 'message': {'content': content}},
     ]})));
@@ -212,6 +230,38 @@ void main() {
     expect(transport.keyIds, ['Bearer synthetic-invalid-key', 'Bearer synthetic-valid-key']);
     expect(outcome.failureCount, 1);
     expect(outcome.selected!.cases.single.value('case_no'), '123/2026');
+  });
+
+  test('identical concurrent batch submissions share one provider request', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final storage = _Vault();
+    final vault = UniversalAiCredentialVault(store: storage);
+    await vault.save(slotId: 'dedupe-key', provider: provider, apiKey: 'synthetic-dedupe-key');
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-dedupe',
+      credentialSlotId: 'dedupe-key', freeConfirmed: true);
+    const target = UniversalAiTarget(providerId: 'openai', modelId: 'model-dedupe',
+      credentialSlotId: 'dedupe-key');
+    final transport = _DelayedTransport(jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0}],
+       'people': []},
+    ]}));
+    final batch = UniversalAiPairviBatch(health: UniversalAiHealth());
+    Future<UniversalAiExecutionOutcome<PairviAiPlan>> submit() => batch.run(
+      entries: const [entry], registry: registry, vault: vault,
+      approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+      mode: UniversalAiExecutionMode.single, instruction: 'duplicate check 123/2026',
+      caseOnly: true, transport: transport, store: _Store());
+    final first = submit();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    final second = submit();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(transport.calls, 1);
+    transport.release.complete();
+    final results = await Future.wait([first, second]);
+    expect(results.every((result) => result.successCount == 1), isTrue);
+    expect(transport.calls, 1);
+    expect((await UniversalAiUsage(store: storage).read()).single.requests, 1);
   });
 
   test('usage storage reads old entries and records only provider-reported tokens', () async {

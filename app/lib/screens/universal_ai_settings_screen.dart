@@ -34,6 +34,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   bool _allowLoopbackHttp = false;
   String _status = '';
   List<UniversalAiCatalogEntry> _entries = const [];
+  List<UniversalAiProviderDefinition> _customProviders = const [];
+  String? _editingCustomId;
   List<UniversalAiModelDefinition> _models = const [];
   List<UniversalAiUsageEntry> _usage = const [];
 
@@ -47,14 +49,16 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   Future<void> _load() async {
     try {
       final registry = UniversalAiProviderRegistry();
-      for (final provider in await UniversalAiCustomProviders(store: widget.store).read()) {
+      final customProviders = await UniversalAiCustomProviders(store: widget.store).read();
+      for (final provider in customProviders) {
         registry.add(provider);
       }
       final entries = (await _catalog.read()).toList()
         ..sort((left, right) => left.priority.compareTo(right.priority));
       List<UniversalAiUsageEntry> usage = const [];
       try { usage = await UniversalAiUsage(store: widget.store).read(); } catch (_) { /* keep existing statistics untouched */ }
-      if (mounted) setState(() { _entries = entries; _registry = registry; _usage = usage; });
+      if (mounted) setState(() { _entries = entries; _registry = registry;
+        _customProviders = customProviders; _usage = usage; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सुरक्षित मॉडल सूची पढ़ी नहीं जा सकी।');
     } finally {
@@ -76,7 +80,15 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         customAuthHeader: _auth == UniversalAiAuth.customHeader ? _customHeader.text.trim() : null,
         customAuthPrefix: _auth == UniversalAiAuth.customHeader ? _customPrefix : '',
         allowLoopbackHttp: _allowLoopbackHttp);
-      final updated = [...definitions, provider];
+      final updated = [...definitions];
+      final editingId = _editingCustomId;
+      if (editingId != null) {
+        final index = updated.indexWhere((item) => item.id == editingId);
+        if (index < 0 || provider.id != editingId) throw const FormatException('Provider changed');
+        updated[index] = provider;
+      } else {
+        updated.add(provider);
+      }
       await UniversalAiCustomProviders(store: widget.store).save(updated);
       final registry = UniversalAiProviderRegistry();
       for (final item in updated) { registry.add(item); }
@@ -84,12 +96,29 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       _key.clear();
       _customId.clear(); _customName.clear(); _customUrl.clear(); _customModels.clear();
       _customRequestPath.clear(); _customHeader.clear();
-      setState(() { _registry = registry; _providerId = provider.id; _status = 'सेवा सुरक्षित हुई।'; });
+      setState(() { _registry = registry; _customProviders = updated; _providerId = provider.id;
+        _editingCustomId = null; _status = 'सेवा सुरक्षित हुई।'; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सेवा सुरक्षित नहीं हुई। ID, HTTPS URL और endpoint जाँचें।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _editCustom(UniversalAiProviderDefinition provider) {
+    setState(() {
+      _editingCustomId = provider.id;
+      _customId.text = provider.id;
+      _customName.text = provider.name;
+      _customUrl.text = provider.baseUrl;
+      _customModels.text = provider.modelListPath ?? '';
+      _customRequestPath.text = provider.customRequestPath ?? '';
+      _customHeader.text = provider.customAuthHeader ?? '';
+      _customPrefix = provider.customAuthPrefix;
+      _protocol = provider.protocol;
+      _auth = provider.auth;
+      _allowLoopbackHttp = provider.allowLoopbackHttp;
+    });
   }
 
   Future<void> _copyLegacy() async {
@@ -278,20 +307,24 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         OutlinedButton(onPressed: _busy ? null : _copyLegacy,
           child: const Text('पुरानी API सेटिंग आयात करें')),
         ExpansionTile(title: const Text('Advanced: Custom Provider'), children: [
-          TextField(key: const ValueKey('universal-custom-id'), controller: _customId, enabled: !_busy,
+          TextField(key: const ValueKey('universal-custom-id'), controller: _customId,
+            enabled: !_busy && _editingCustomId == null,
             decoration: const InputDecoration(labelText: 'Provider ID')),
           TextField(key: const ValueKey('universal-custom-name'), controller: _customName, enabled: !_busy,
             decoration: const InputDecoration(labelText: 'Provider नाम')),
-          TextField(key: const ValueKey('universal-custom-url'), controller: _customUrl, enabled: !_busy,
+          TextField(key: const ValueKey('universal-custom-url'), controller: _customUrl,
+            enabled: !_busy && _editingCustomId == null,
             decoration: const InputDecoration(labelText: 'HTTPS Base URL')),
           DropdownButton<UniversalAiProtocol>(value: _protocol, isExpanded: true,
             items: [for (final protocol in UniversalAiProtocol.values)
               DropdownMenuItem(value: protocol, child: Text(protocol.name))],
-            onChanged: _busy ? null : (value) => setState(() => _protocol = value ?? _protocol)),
+            onChanged: _busy || _editingCustomId != null ? null
+              : (value) => setState(() => _protocol = value ?? _protocol)),
           DropdownButton<UniversalAiAuth>(value: _auth, isExpanded: true,
             items: [for (final auth in UniversalAiAuth.values)
               DropdownMenuItem(value: auth, child: Text(auth.name))],
-            onChanged: _busy ? null : (value) => setState(() => _auth = value ?? _auth)),
+            onChanged: _busy || _editingCustomId != null ? null
+              : (value) => setState(() => _auth = value ?? _auth)),
           if (_protocol == UniversalAiProtocol.customOpenAiChatCompletions)
             TextField(key: const ValueKey('universal-custom-request-path'),
               controller: _customRequestPath, enabled: !_busy, autocorrect: false,
@@ -312,7 +345,13 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           CheckboxListTile(value: _allowLoopbackHttp,
             title: const Text('इसी फोन के loopback पर HTTP की अनुमति'),
             onChanged: _busy ? null : (value) => setState(() => _allowLoopbackHttp = value ?? false)),
-          OutlinedButton(onPressed: _busy ? null : _saveCustom, child: const Text('सेवा जोड़ें')),
+          OutlinedButton(onPressed: _busy ? null : _saveCustom,
+            child: Text(_editingCustomId == null ? 'सेवा जोड़ें' : 'सेवा अपडेट करें')),
+          for (final provider in _customProviders)
+            ListTile(key: ValueKey('universal-custom-provider-${provider.id}'),
+              title: Text(provider.name), subtitle: Text(provider.baseUrl),
+              trailing: IconButton(tooltip: 'सेवा संपादित करें', icon: const Icon(Icons.edit_outlined),
+                onPressed: _busy ? null : () => _editCustom(provider))),
         ]),
         const SizedBox(height: 12),
         if (_entries.isNotEmpty)

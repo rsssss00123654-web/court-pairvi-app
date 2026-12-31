@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'pairvi_ai.dart';
 import 'universal_ai_catalog.dart';
@@ -75,8 +78,55 @@ class UniversalAiPairviBatch {
   final UniversalAiExecution execution;
   final UniversalAiHealth? health;
   static final _sharedHealth = UniversalAiHealth();
+  static final Map<String, Future<UniversalAiExecutionOutcome<PairviAiPlan>>> _inFlight = {};
 
   Future<UniversalAiExecutionOutcome<PairviAiPlan>> run({
+    required List<UniversalAiCatalogEntry> entries,
+    required UniversalAiProviderRegistry registry,
+    required UniversalAiCredentialVault vault,
+    required Map<String, String> approvedDestinations,
+    required UniversalAiExecutionMode mode,
+    required String instruction,
+    required bool caseOnly,
+    required UniversalAiTransport transport,
+    Map<String, String> accountIds = const {},
+    bool allowUnknownCost = false,
+    PairviAiForm form = PairviAiForm.caseDraft,
+    String? eventKind,
+    PairviAiSettingsStore? store,
+    UniversalAiRunCancellation? cancellation,
+    int concurrencyLimit = 3,
+    void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
+  }) async {
+    final selection = entries.map((entry) => [entry.providerId,
+      registry[entry.providerId]?.protocol.name, entry.modelId,
+      entry.credentialSlotId, entry.accountId,
+      approvedDestinations[UniversalAiTarget(providerId: entry.providerId,
+        modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key]]).toList()
+      ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b)));
+    final fingerprint = sha256.convert(utf8.encode(jsonEncode([
+      instruction, caseOnly, form.name, eventKind, mode.name, selection,
+      allowUnknownCost, concurrencyLimit,
+    ]))).toString();
+    final pending = _inFlight[fingerprint];
+    if (pending != null) return pending;
+    final shared = Completer<UniversalAiExecutionOutcome<PairviAiPlan>>();
+    _inFlight[fingerprint] = shared.future;
+    try {
+      shared.complete(await _runInternal(entries: entries, registry: registry, vault: vault,
+        approvedDestinations: approvedDestinations, mode: mode, instruction: instruction,
+        caseOnly: caseOnly, transport: transport, accountIds: accountIds,
+        allowUnknownCost: allowUnknownCost, form: form, eventKind: eventKind, store: store,
+        cancellation: cancellation, concurrencyLimit: concurrencyLimit, onProgress: onProgress));
+    } catch (error, stack) {
+      shared.completeError(error, stack);
+    } finally {
+      if (identical(_inFlight[fingerprint], shared.future)) _inFlight.remove(fingerprint);
+    }
+    return shared.future;
+  }
+
+  Future<UniversalAiExecutionOutcome<PairviAiPlan>> _runInternal({
     required List<UniversalAiCatalogEntry> entries,
     required UniversalAiProviderRegistry registry,
     required UniversalAiCredentialVault vault,

@@ -354,8 +354,12 @@ class UniversalAiCredentialVault {
 
   static String _keyName(String id) => 'universal_ai_credential_v2_${_slot(id)}';
   static String _bindingName(String id) => 'universal_ai_binding_v2_${_slot(id)}';
-  static String _recordName(String id) => 'universal_ai_bound_credential_v3_${_slot(id)}';
+  static String _recordName(String id) => 'universal_ai_bound_credential_v4_${_slot(id)}';
+  static String _v3RecordName(String id) => 'universal_ai_bound_credential_v3_${_slot(id)}';
   static String _binding(UniversalAiProviderDefinition provider, {String? accountId}) =>
+      '${provider.id}\n${provider.rootUri(accountId: accountId)}\n${provider.protocol.name}\n'
+      '${provider.customRequestPath ?? ''}';
+  static String _legacyBinding(UniversalAiProviderDefinition provider, {String? accountId}) =>
       '${provider.id}\n${provider.rootUri(accountId: accountId)}';
 
   Future<void> save({required String slotId,
@@ -385,19 +389,31 @@ class UniversalAiCredentialVault {
         return null;
       }
     } else {
-      // Read existing v2 slots without changing or deleting user data.
-      if (await store.read(_bindingName(slotId)) != expected) return null;
-      key = await store.read(_keyName(slotId));
+      final v3 = await store.read(_v3RecordName(slotId));
+      if (v3 != null) {
+        try {
+          final value = jsonDecode(v3);
+          if (value is! Map || value['binding'] != _legacyBinding(provider, accountId: accountId) ||
+              value['key'] is! String || provider.customRequestPath != null) return null;
+          key = value['key'] as String;
+        } on FormatException { return null; }
+      } else {
+        // Read existing v2 slots without changing or deleting user data.
+        if (await store.read(_bindingName(slotId)) != _legacyBinding(provider, accountId: accountId) ||
+            provider.customRequestPath != null) return null;
+        key = await store.read(_keyName(slotId));
+      }
     }
     return key != null && key.length <= 4096 && RegExp(r'^[!-~]{12,4096}$').hasMatch(key)
         ? key : null;
   }
 
   Future<void> remove(String slotId) async {
-    // Invalidate the old binding first so interrupted deletion cannot revive
-    // an obsolete v2 credential after the v3 record is removed.
+    // Invalidate legacy bindings first so interrupted deletion cannot revive
+    // an obsolete credential after the current record is removed.
     await store.delete(_bindingName(slotId));
     await store.delete(_recordName(slotId));
+    await store.delete(_v3RecordName(slotId));
     await store.delete(_keyName(slotId));
   }
 }

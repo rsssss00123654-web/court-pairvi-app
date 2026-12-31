@@ -20,6 +20,14 @@ Current task classification: **6 IMPLEMENTED, 140 PARTIAL, 2 NOT IMPLEMENTED, 0 
 
 Adds an optional validated request suffix for custom OpenAI-compatible providers, persisted in custom-provider configuration and editable in Advanced Settings. Old configs with no field continue using `/chat/completions`; unsafe traversal, query and fragment forms are rejected. Model-list path remains separate. Arbitrary JSON request/response mapping is still not implemented. Regression tests cover round-trip, old-config default and unsafe path rejection. Worktree currently uncommitted; run diff/Python checks, commit and push after this batch. CI for `04ada7b` is queued/pending.
 
+### Follow-up: custom provider editing and credential binding
+
+The Advanced provider list now exposes edit for saved custom entries (provider ID, root URL, protocol and auth remain fixed while editing to avoid silent credential rebind; name and supported paths can be adjusted). Gateway credential records moved to v4 binding provider ID, root URL, protocol and custom request path. Existing v2/v3 records are read only under their legacy binding and only when no new custom path is configured. Added a test that a changed request path cannot reuse the old key. This work is part of the same uncommitted batch; run diff/Python checks and push with the custom-path batch.
+
+### Next independent gap: duplicate in-flight batches
+
+`UniversalAiPairviBatch` now hashes a canonical snapshot of instruction, form, mode, selected model/key-slot IDs and approved endpoints in memory and shares only identical in-flight work. It does not persist fingerprints, cache completed results, log document text, or create provider idempotency claims. Added concurrency test asserting one network call and one usage record for two simultaneous identical submissions. Report AI-075/084 remain PARTIAL because other modules are not globally deduplicated. Include this in the pending batch after diff/Python checks.
+
 Updated: 2026-12-31 UTC  
 Branch: `feat/comprehensive-audit-fixes-v1`  
 PR: [#99](https://github.com/rsssss00123654-web/court-pairvi-app/pull/99)  

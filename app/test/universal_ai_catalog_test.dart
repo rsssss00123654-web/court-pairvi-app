@@ -95,6 +95,22 @@ void main() {
       'https://models.example.net/v1/chat/completions');
   });
 
+  test('custom request endpoint edits require a credential bound to the new path', () async {
+    final store = _Store();
+    final vault = UniversalAiCredentialVault(store: store);
+    const original = UniversalAiProviderDefinition(id: 'custom_path', name: 'Custom',
+      baseUrl: 'https://models.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, customRequestPath: '/chat');
+    const edited = UniversalAiProviderDefinition(id: 'custom_path', name: 'Custom',
+      baseUrl: 'https://models.example.net/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, customRequestPath: '/generate');
+    await vault.save(slotId: 'slot-path', provider: original, apiKey: 'synthetic-custom-key');
+    expect(await vault.read(slotId: 'slot-path', provider: edited), isNull);
+    expect(await vault.read(slotId: 'slot-path', provider: original), 'synthetic-custom-key');
+  });
+
   test('custom credential header round-trips without exporting a key', () {
     const custom = UniversalAiProviderDefinition(id: 'private', name: 'Private',
       baseUrl: 'https://models.example.net/v1',
