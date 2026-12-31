@@ -877,7 +877,6 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     if (models.isEmpty) throw const PairviAiException('Universal AI सेटिंग में API Key और मॉडल जोड़ें।');
     final chosen = <int>{};
     var mode = UniversalAiExecutionMode.single;
-    var allowUnknownCost = false;
     var status = '';
     return showDialog<_UniversalSelection>(context: context, builder: (ctx) =>
       StatefulBuilder(builder: (ctx, update) => AlertDialog(
@@ -904,9 +903,6 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   if (value == true) { chosen.add(i); } else { chosen.remove(i); }
                 }), title: Text('${registry[models[i].providerId]!.name} · ${models[i].modelId}'),
                   subtitle: Text(registry[models[i].providerId]!.endpoint(models[i].modelId).toString())))),
-            CheckboxListTile(value: allowUnknownCost,
-              title: const Text('शुल्क वाले या अज्ञात शुल्क वाले मॉडल की अनुमति'),
-              onChanged: (value) => update(() => allowUnknownCost = value ?? false)),
             if (status.isNotEmpty) Text(status),
           ],
         ))),
@@ -915,11 +911,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           FilledButton(onPressed: () {
             final entries = [for (var i = 0; i < models.length; i++) if (chosen.contains(i)) models[i]];
             if (entries.isEmpty || (mode == UniversalAiExecutionMode.single && entries.length != 1) ||
-                (!allowUnknownCost && entries.any((entry) => !entry.freeConfirmed))) {
-              update(() => status = 'मॉडल, Single चयन और शुल्क अनुमति जाँचें।');
+                entries.any((entry) => !entry.freeConfirmed)) {
+              update(() => status = 'Single में एक मॉडल चुनें। शुल्क वाले या अज्ञात शुल्क के मॉडल के लिए बजट सुविधा अभी उपलब्ध नहीं है।');
               return;
             }
-            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, allowUnknownCost));
+            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, false));
           }, child: const Text('चुने मॉडल को पाठ भेजें')),
         ],
       )),

@@ -107,6 +107,33 @@ void main() {
     expect(find.textContaining('123/2026'), findsWidgets);
   });
 
+  testWidgets('unknown-cost model is blocked until a spending budget is supported', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
+      apiKey: 'synthetic-key-12345');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a', credentialSlotId: 'slot1'),
+    ]);
+    final transport = _Transport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
+      settingsStore: store, universalStore: store, universalTransport: transport)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
+    await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
+    await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('OpenAI · model-a'));
+    await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('बजट सुविधा अभी उपलब्ध नहीं'), findsOneWidget);
+    expect(transport.calls, 0);
+  });
+
   testWidgets('model discovery contacts only the explicitly selected provider', (tester) async {
     final store = _Store();
     final transport = _DiscoveryTransport();
