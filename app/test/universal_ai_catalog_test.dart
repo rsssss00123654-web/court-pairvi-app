@@ -109,4 +109,26 @@ void main() {
     expect(await vault.read(slotId: 'slot1', provider: provider, accountId: account),
       'synthetic-cloudflare-token');
   });
+
+  test('local HTTP requires explicit loopback permission and binds credentials to origin', () async {
+    const local = UniversalAiProviderDefinition(id: 'local', name: 'Local',
+      baseUrl: 'http://127.0.0.1:12345/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', allowLoopbackHttp: true);
+    final encoded = UniversalAiCustomProviders.exportDefinitions(const [local]);
+    final restored = UniversalAiCustomProviders.importDefinitions(encoded).single;
+    expect(restored.endpoint('model').toString(), 'http://127.0.0.1:12345/v1/chat/completions');
+    const remote = UniversalAiProviderDefinition(id: 'remote', name: 'Remote',
+      baseUrl: 'http://192.168.1.20:12345/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, allowLoopbackHttp: true);
+    expect(() => UniversalAiCustomProviders.exportDefinitions(const [remote]), throwsFormatException);
+    final vault = UniversalAiCredentialVault(store: _Store());
+    await vault.save(slotId: 'slot1', provider: restored, apiKey: 'synthetic-local-key');
+    const otherPort = UniversalAiProviderDefinition(id: 'local', name: 'Local',
+      baseUrl: 'http://127.0.0.1:12346/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', allowLoopbackHttp: true);
+    expect(await vault.read(slotId: 'slot1', provider: otherPort), isNull);
+  });
 }

@@ -128,6 +128,7 @@ class UniversalAiCustomProviders {
       }
       entries.add({'id': item.id, 'name': item.name, 'baseUrl': item.baseUrl,
         'protocol': item.protocol.name, 'auth': item.auth.name, 'modelListPath': item.modelListPath,
+        if (item.allowLoopbackHttp) 'allowLoopbackHttp': true,
         if (item.auth == UniversalAiAuth.customHeader) ...{
           'customAuthHeader': item.customAuthHeader, 'customAuthPrefix': item.customAuthPrefix,
         }});
@@ -149,12 +150,13 @@ class UniversalAiCustomProviders {
     }
     final definitions = <UniversalAiProviderDefinition>[];
     for (final value in raw['providers'] as List) {
-      if (value is! Map || (value.length != 6 && value.length != 8) || value.keys.any((key) => !const {
-        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customAuthHeader', 'customAuthPrefix',
+      if (value is! Map || value.length < 6 || value.length > 9 || value.keys.any((key) => !const {
+        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customAuthHeader', 'customAuthPrefix', 'allowLoopbackHttp',
       }.contains(key)) || value['id'] is! String || value['name'] is! String ||
           value['baseUrl'] is! String || value['protocol'] is! String || value['auth'] is! String ||
           !const {'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath'}.every(value.containsKey) ||
           (value['modelListPath'] != null && value['modelListPath'] is! String) ||
+          (value.containsKey('allowLoopbackHttp') && value['allowLoopbackHttp'] is! bool) ||
           (value.containsKey('customAuthHeader') && value['customAuthHeader'] is! String) ||
           (value.containsKey('customAuthPrefix') && value['customAuthPrefix'] is! String)) {
         throw const FormatException('Invalid provider configuration');
@@ -164,14 +166,17 @@ class UniversalAiCustomProviders {
       if (protocols.length != 1 || auth.length != 1) {
         throw const FormatException('Invalid provider protocol');
       }
-      if ((auth.single == UniversalAiAuth.customHeader) != (value.length == 8)) {
+      if ((auth.single == UniversalAiAuth.customHeader) !=
+          (value.containsKey('customAuthHeader') && value.containsKey('customAuthPrefix')) ||
+          value.containsKey('customAuthHeader') != value.containsKey('customAuthPrefix')) {
         throw const FormatException('Invalid custom authentication configuration');
       }
       definitions.add(UniversalAiProviderDefinition(id: value['id'] as String,
         name: value['name'] as String, baseUrl: value['baseUrl'] as String,
         protocol: protocols.single, auth: auth.single, modelListPath: value['modelListPath'] as String?,
         customAuthHeader: value['customAuthHeader'] as String?,
-        customAuthPrefix: value['customAuthPrefix'] as String? ?? ''));
+        customAuthPrefix: value['customAuthPrefix'] as String? ?? '',
+        allowLoopbackHttp: value['allowLoopbackHttp'] as bool? ?? false));
     }
     exportDefinitions(definitions); // Revalidate endpoints and uniqueness.
     return List.unmodifiable(definitions);

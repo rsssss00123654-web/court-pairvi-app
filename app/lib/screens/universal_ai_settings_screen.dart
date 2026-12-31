@@ -27,6 +27,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   String _customPrefix = '';
   String? _providerId;
   bool _free = false, _busy = true;
+  bool _allowLoopbackHttp = false;
   String _status = '';
   List<UniversalAiCatalogEntry> _entries = const [];
   List<UniversalAiModelDefinition> _models = const [];
@@ -67,7 +68,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         name: _customName.text.trim(), baseUrl: _customUrl.text.trim(),
         protocol: _protocol, auth: _auth, modelListPath: path.isEmpty ? null : path,
         customAuthHeader: _auth == UniversalAiAuth.customHeader ? _customHeader.text.trim() : null,
-        customAuthPrefix: _auth == UniversalAiAuth.customHeader ? _customPrefix : '');
+        customAuthPrefix: _auth == UniversalAiAuth.customHeader ? _customPrefix : '',
+        allowLoopbackHttp: _allowLoopbackHttp);
       final updated = [...definitions, provider];
       await UniversalAiCustomProviders(store: widget.store).save(updated);
       final registry = UniversalAiProviderRegistry();
@@ -273,6 +275,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           ],
           TextField(controller: _customModels, enabled: !_busy,
             decoration: const InputDecoration(labelText: 'Model list path (वैकल्पिक)')),
+          CheckboxListTile(value: _allowLoopbackHttp,
+            title: const Text('इसी फोन के loopback पर HTTP की अनुमति'),
+            onChanged: _busy ? null : (value) => setState(() => _allowLoopbackHttp = value ?? false)),
           OutlinedButton(onPressed: _busy ? null : _saveCustom, child: const Text('सेवा जोड़ें')),
         ]),
         const SizedBox(height: 12),

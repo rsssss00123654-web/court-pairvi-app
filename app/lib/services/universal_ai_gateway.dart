@@ -46,6 +46,7 @@ class UniversalAiProviderDefinition {
     this.additionalHeaders = const {},
     this.customAuthHeader,
     this.customAuthPrefix = '',
+    this.allowLoopbackHttp = false,
     this.capabilities = const {UniversalAiCapability.text},
     this.verified = false,
   });
@@ -59,6 +60,7 @@ class UniversalAiProviderDefinition {
   final Map<String, String> additionalHeaders;
   final String? customAuthHeader;
   final String customAuthPrefix;
+  final bool allowLoopbackHttp;
   final Set<UniversalAiCapability> capabilities;
   final bool verified;
 
@@ -70,12 +72,16 @@ class UniversalAiProviderDefinition {
     }
     final resolvedBase = baseUrl.replaceAll('{account_id}', accountId ?? '');
     final uri = Uri.parse(resolvedBase);
-    if (uri.scheme != 'https' || !uri.hasAuthority || uri.userInfo.isNotEmpty ||
-        uri.hasQuery || uri.hasFragment || uri.port != 443 ||
-        !RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(uri.host) ||
+    final loopback = uri.host == '127.0.0.1' || uri.host == '::1';
+    final secureRemote = uri.scheme == 'https' && uri.port == 443;
+    final localHttp = allowLoopbackHttp && uri.scheme == 'http' && loopback &&
+        uri.port >= 1 && uri.port <= 65535;
+    if ((!secureRemote && !localHttp) || !uri.hasAuthority || uri.userInfo.isNotEmpty ||
+        uri.hasQuery || uri.hasFragment ||
+        (!RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(uri.host) && uri.host != '::1') ||
         uri.pathSegments.any((segment) => segment == '.' || segment == '..' ||
             segment.contains('/') || segment.contains('\\'))) {
-      throw const FormatException('Provider endpoint must be a fixed HTTPS URL');
+      throw const FormatException('Provider endpoint must be HTTPS or explicitly approved loopback HTTP');
     }
     return uri;
   }

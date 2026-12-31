@@ -35,7 +35,7 @@ Snapshot: 2026-12-31. “Docs verified” means official documentation was locat
 | Arka AI | UNVERIFIED | Brand/API identity was ambiguous; no endpoint or key pattern guessed. Use Custom only after operator verifies documentation. |
 | Spro AI | UNVERIFIED | No official API contract verified. Do not add a preset. |
 | Custom AI Provider | Generic protocol only | Explicit endpoint, protocol, auth and model must be supplied by the user; this is not a provider preset. |
-| Local/self-hosted OpenAI-compatible | Generic protocol only | User-supplied endpoint/model. Current gateway endpoint validator requires HTTPS and therefore does not yet support loopback/plain HTTP local servers; no credential is forwarded automatically. |
+| Local/self-hosted OpenAI-compatible | Generic protocol only | User-supplied endpoint/model. Explicitly enabled HTTP is limited to literal loopback addresses; other hosts require HTTPS. Credentials remain origin-bound. New source path awaits CI and device verification. |
 
 The gateway registry currently contains 18 fixed, documentation-verified profiles for OpenAI Chat, Gemini, Anthropic, OpenRouter, Groq, DeepSeek, Cloudflare Workers AI, Cohere, Vaaya, Sybil, xAI Responses, Mistral, Cerebras, Together, Fireworks, Hugging Face, SambaNova and NVIDIA NIM. Alibaba requires a user-selected workspace/region URL; Gonka Broker uses independent broker URLs; these must not be hardcoded as one provider host. A provider's catalog metadata must not be treated as model-level capability proof; vision/PDF/structured-output routing still needs per-model discovery and validation.
 
