@@ -14,6 +14,8 @@ Security/integration follow-up in the same functional group: the Pairvi chooser 
 
 Observed CI failure on superseded pushed HEAD `2b6688485259fb2cc95916976f81609389de61d8`: PR run `52985115039` and push run `52985106615` each reached Flutter tests and reported **1,180 passed / 3 failed**. The failures were test interaction setup (a selection counter asserted before reliably toggling the row, and Advanced Settings fields/buttons tapped while off-screen); the generated APK step was skipped after the test command failed. Updated the model chooser with stable control keys and changed widget tests to ensure visibility/tap the controls directly. This fix is in the next unpushed checkpoint; fresh CI still required.
 
+First CI for consolidated `2f9015f5ca10cc03147c17621f1678b86fc99832` runs `52987389813` and `52987382759` reached Flutter tests but failed **1,182 passed / 4 failed**. Logs isolated failures to the same picker selection and custom ExpansionTile re-open/setup, plus a `pumpAndSettle` timeout. Follow-up now uses checkbox child taps/state assertions, a keyed mode dropdown with bounded pumps, and explicitly reopens Advanced Provider after save/import. Flutter tests still require one fresh push/CI run; no APK was built from the failed run.
+
 ## Active resume checkpoint — 2026-12-31
 
 ### Current state after resume batches

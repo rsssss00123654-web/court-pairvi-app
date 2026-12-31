@@ -892,7 +892,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (usingOcr) const Text('केवल निकाला हुआ OCR पाठ भेजा जाएगा; मूल फोटो/PDF नहीं।'),
-            DropdownButton<UniversalAiExecutionMode>(value: mode, isExpanded: true,
+            DropdownButton<UniversalAiExecutionMode>(key: const ValueKey('universal-ai-mode'),
+              value: mode, isExpanded: true,
               items: const [
                 DropdownMenuItem(value: UniversalAiExecutionMode.single, child: Text('Single')),
                 DropdownMenuItem(value: UniversalAiExecutionMode.fallback, child: Text('Fallback')),
