@@ -6,6 +6,8 @@ Post-checkpoint working batch adds typed OpenRouter text/vision discovery and di
 
 The chooser also excludes unknown-cost/paid entries unless explicitly marked free (no spending budget is configured), and regression coverage exercises the Dak/witness prompt form boundaries. These are grouped with the same unpushed implementation checkpoint.
 
+Latest prior-HEAD CI (`52985115039`, `52985106615`) failed only at Flutter tests: 1,180 passed, 3 widget interaction tests failed; no APK was built. The source was updated to use stable model selection keys and ensure custom-settings controls are visible before tapping. Fresh analyze/test/APK evidence is pending on the consolidated new HEAD; prior failure is not a code PASS.
+
 ## Interim source audit — 2026-12-31, latest completed source review `5086cb5`; later batches pending fresh CI
 
 Rows below are an interim task index, not a final fresh audit of the latest commits. After the 4aa5aef resume, provider key slots, custom endpoint configuration, in-flight dedupe, provider-scoped model discovery, and credential-free provider import/export received additional changes. Interim status totals: **7 IMPLEMENTED, 139 PARTIAL, 2 NOT IMPLEMENTED, 0 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED**. Flutter/CI pass only applies to baseline `5086cb5`; latest-head Flutter/APK evidence is pending. No real provider credentials or Android-device acceptance were tested.

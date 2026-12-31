@@ -906,7 +906,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 items: [for (final limit in const [1, 2, 3, 4, 6, 8])
                   DropdownMenuItem(value: limit, child: Text('$limit'))],
                 onChanged: (value) => update(() => concurrencyLimit = value ?? concurrencyLimit)),
-            CheckboxListTile(value: chosen.length == models.length,
+            CheckboxListTile(key: const ValueKey('universal-ai-select-all'),
+              value: chosen.length == models.length,
               title: const Text('सभी मॉडल चुनें'), onChanged: (value) => update(() {
                 chosen.clear();
                 if (value == true) chosen.addAll(List.generate(models.length, (index) => index));
@@ -914,7 +915,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             Text('चुने मॉडल: ${chosen.length} / ${models.length} · अधिकतम $concurrencyLimit साथ में'),
             SizedBox(height: 220, child: ListView.builder(shrinkWrap: true,
               itemCount: models.length, itemBuilder: (_, i) =>
-                CheckboxListTile(value: chosen.contains(i), onChanged: (value) => update(() {
+                CheckboxListTile(key: ValueKey('universal-ai-target-$i'),
+                  value: chosen.contains(i), onChanged: (value) => update(() {
                   if (value == true) { chosen.add(i); } else { chosen.remove(i); }
                 }), title: Text('${registry[models[i].providerId]!.name} · ${models[i].modelId}'),
                   subtitle: Text('${registry[models[i].providerId]!.endpoint(models[i].modelId, accountId: models[i].accountId)}'

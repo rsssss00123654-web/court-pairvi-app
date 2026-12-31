@@ -113,7 +113,9 @@ void main() {
     expect(transport.calls, 0);
     expect(find.text('चुने मॉडल: 0 / 1 · अधिकतम 3 साथ में'), findsOneWidget);
     expect(find.textContaining('api.openai.com'), findsOneWidget);
-    await tester.tap(find.textContaining('OpenAI · model-a'));
+    final firstTarget = find.byKey(const ValueKey('universal-ai-target-0'));
+    await tester.ensureVisible(firstTarget);
+    await tester.tap(firstTarget);
     expect(find.text('चुने मॉडल: 1 / 1 · अधिकतम 3 साथ में'), findsOneWidget);
     await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
@@ -170,7 +172,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Parallel').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('सभी मॉडल चुनें'));
+    final selectAll = find.byKey(const ValueKey('universal-ai-select-all'));
+    await tester.ensureVisible(selectAll);
+    await tester.tap(selectAll);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('universal-ai-concurrency')));
     await tester.pumpAndSettle();
@@ -216,11 +220,18 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store, transport: transport)));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('universal-ai-key')), 'synthetic-previous-key');
+    await tester.ensureVisible(find.text('Advanced: Custom Provider'));
     await tester.tap(find.text('Advanced: Custom Provider'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('universal-custom-id')), 'private_ai');
-    await tester.enterText(find.byKey(const ValueKey('universal-custom-name')), 'Private AI');
-    await tester.enterText(find.byKey(const ValueKey('universal-custom-url')), 'https://ai.example.test/v1');
+    final customId = find.byKey(const ValueKey('universal-custom-id'));
+    final customName = find.byKey(const ValueKey('universal-custom-name'));
+    final customUrl = find.byKey(const ValueKey('universal-custom-url'));
+    await tester.ensureVisible(customId);
+    await tester.enterText(customId, 'private_ai');
+    await tester.ensureVisible(customName);
+    await tester.enterText(customName, 'Private AI');
+    await tester.ensureVisible(customUrl);
+    await tester.enterText(customUrl, 'https://ai.example.test/v1');
     final requestPath = find.byKey(const ValueKey('universal-custom-request-path'));
     await tester.ensureVisible(requestPath);
     await tester.enterText(requestPath, '/custom/chat');
@@ -251,6 +262,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Advanced: Custom Provider'));
     await tester.tap(find.text('Advanced: Custom Provider'));
     await tester.pumpAndSettle();
     final json = jsonEncode({'version': 1, 'providers': [{

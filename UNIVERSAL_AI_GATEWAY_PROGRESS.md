@@ -12,6 +12,8 @@ Batch files: `app/lib/services/universal_ai_gateway.dart`, `app/lib/screens/univ
 
 Security/integration follow-up in the same functional group: the Pairvi chooser now lists only enabled, text-capable models whose free status was explicitly confirmed, so Select All cannot include unknown-cost models. The unknown-cost-only widget path now asserts zero provider requests; universal request-builder tests check Dak category and witness-specific form instructions. Python/source-hygiene was rerun after these changes: **31/31 PASS**. These tests await final CI.
 
+Observed CI failure on superseded pushed HEAD `2b6688485259fb2cc95916976f81609389de61d8`: PR run `52985115039` and push run `52985106615` each reached Flutter tests and reported **1,180 passed / 3 failed**. The failures were test interaction setup (a selection counter asserted before reliably toggling the row, and Advanced Settings fields/buttons tapped while off-screen); the generated APK step was skipped after the test command failed. Updated the model chooser with stable control keys and changed widget tests to ensure visibility/tap the controls directly. This fix is in the next unpushed checkpoint; fresh CI still required.
+
 ## Active resume checkpoint — 2026-12-31
 
 ### Current state after resume batches
