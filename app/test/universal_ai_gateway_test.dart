@@ -5,9 +5,11 @@ import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Transport implements UniversalAiTransport {
-  _Transport(this.status, this.reply);
+  _Transport(this.status, this.reply, {this.retryAfter});
   final int status;
   final Object reply;
+  final String? retryAfter;
+  int calls = 0;
   Uri? endpoint;
   String? method;
   Map<String, String>? headers;
@@ -17,10 +19,11 @@ class _Transport implements UniversalAiTransport {
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
     this.endpoint = endpoint;
+    calls++;
     this.method = method;
     this.headers = headers;
     this.body = body.isEmpty ? null : jsonDecode(utf8.decode(body)) as Map;
-    return UniversalAiHttpResponse(status, utf8.encode(jsonEncode(reply)));
+    return UniversalAiHttpResponse(status, utf8.encode(jsonEncode(reply)), retryAfter: retryAfter);
   }
 }
 
@@ -44,6 +47,16 @@ void main() {
     model: 'model-x', instruction: 'Return only supported facts.',
     prompt: 'Case 12/2026', jsonSchema: {'type': 'object'},
   );
+
+  test('rate-limit retry delay is bounded and never triggers an automatic call', () async {
+    final transport = _Transport(429, {}, retryAfter: '999999');
+    await expectLater(const UniversalAiGateway().execute(
+      provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
+      request: request, transport: transport,
+    ), throwsA(isA<UniversalAiException>().having((error) => error.statusCode, 'status', 429)
+        .having((error) => error.retryAfter, 'bounded Retry-After', const Duration(hours: 1))));
+    expect(transport.calls, 1);
+  });
 
   test('verified provider registry has unique protocol and endpoint metadata', () {
     final registry = UniversalAiProviderRegistry();

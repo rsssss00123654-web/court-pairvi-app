@@ -375,9 +375,11 @@ class UniversalAiRequest {
 }
 
 class UniversalAiHttpResponse {
-  const UniversalAiHttpResponse(this.statusCode, this.body);
+  const UniversalAiHttpResponse(this.statusCode, this.body, {this.retryAfter});
   final int statusCode;
   final List<int> body;
+  /// The only response header retained; never persist provider-supplied headers.
+  final String? retryAfter;
 }
 
 abstract interface class UniversalAiTransport {
@@ -392,9 +394,10 @@ abstract interface class UniversalAiTransport {
 }
 
 class UniversalAiException implements Exception {
-  const UniversalAiException(this.message, this.statusCode);
+  const UniversalAiException(this.message, this.statusCode, {this.retryAfter});
   final String message;
   final int? statusCode;
+  final Duration? retryAfter;
   @override
   String toString() => message;
 }
@@ -433,7 +436,7 @@ class UniversalAiGateway {
     if (response.body.length > maxResponseBytes) {
       throw const UniversalAiException('Provider response exceeded the local size limit.', null);
     }
-    _checkStatus(response.statusCode);
+    _checkStatus(response);
     try {
       return adapter.decode(provider.protocol,
           jsonDecode(utf8.decode(response.body, allowMalformed: false)));
@@ -463,7 +466,7 @@ class UniversalAiGateway {
     if (response.body.length > maxResponseBytes) {
       throw const UniversalAiException('Model catalog exceeded the local size limit.', null);
     }
-    _checkStatus(response.statusCode);
+    _checkStatus(response);
     final decoded = jsonDecode(utf8.decode(response.body, allowMalformed: false));
     final models = <UniversalAiModelDefinition>[];
     if (provider.protocol == UniversalAiProtocol.geminiGenerateContent) {
@@ -506,7 +509,25 @@ class UniversalAiGateway {
   static bool _validModelId(String value) => value.isNotEmpty && value.length <= 200 &&
       RegExp(r'^[a-zA-Z0-9_@./:+-]+$').hasMatch(value);
 
-  static void _checkStatus(int status) {
+  static Duration? _parseRetryAfter(String? value, {DateTime? now}) {
+    if (value == null || value.length > 80) return null;
+    final seconds = int.tryParse(value.trim());
+    int delay;
+    if (seconds != null) {
+      delay = seconds;
+    } else {
+      try {
+        delay = HttpDate.parse(value).difference(now ?? DateTime.now().toUtc()).inSeconds;
+      } on FormatException {
+        return null;
+      }
+    }
+    if (delay < 0) return Duration.zero;
+    return Duration(seconds: delay > 3600 ? 3600 : delay);
+  }
+
+  static void _checkStatus(UniversalAiHttpResponse response) {
+    final status = response.statusCode;
     if (status < 200 || status >= 300) {
       final message = switch (status) {
         400 => 'Provider rejected the request or model parameters.',
@@ -517,7 +538,8 @@ class UniversalAiGateway {
         >= 500 => 'Provider is temporarily unavailable.',
         _ => 'Provider request failed.',
       };
-      throw UniversalAiException(message, status);
+      throw UniversalAiException(message, status,
+        retryAfter: status == 429 || status == 503 ? _parseRetryAfter(response.retryAfter) : null);
     }
   }
 }
@@ -547,7 +569,8 @@ class UniversalAiIoTransport implements UniversalAiTransport {
         }
         bytes.add(chunk);
       }
-      return UniversalAiHttpResponse(response.statusCode, bytes.takeBytes());
+      return UniversalAiHttpResponse(response.statusCode, bytes.takeBytes(),
+        retryAfter: response.headers.value('retry-after'));
     } finally {
       client.close(force: true);
     }
