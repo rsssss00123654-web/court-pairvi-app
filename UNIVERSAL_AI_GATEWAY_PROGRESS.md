@@ -1,5 +1,15 @@
 # Universal AI Gateway V2 — Progress Checkpoint
 
+## Consolidated implementation checkpoint — 2026-12-31
+
+The settings/execution batch now carries typed OpenRouter model text/vision metadata from authenticated model discovery through the displayed Settings catalog into persisted model capability tags. Unknown metadata stays unknown; no PDF/reasoning capability is inferred from names or descriptions. Gemini generation-capable discoveries are marked text-capable. The actual Pairvi model chooser also accepts a per-request network concurrency cap (1/2/3/4/6/8) independently of how many eligible entries are selected; the chosen cap is passed to the existing bounded scheduler. Regression coverage covers typed capability persistence, fake-name non-inference, Select All and concurrency choice.
+
+Existing Case/Dak/witness/document entry points share the consent-gated `PairviAiScreen` path already; Dak proposals still return through the existing category mapper and reconciliation pipeline. This batch adds no new document-data path, database field, or provider request.
+
+Checks: `.github/scripts/run_audit_checks.py` **31/31 PASS**; `git diff --check` PASS. Flutter is not installed locally, so new Dart/widget tests await final PR CI. Prior pushed HEAD `2b6688485259fb2cc95916976f81609389de61d8` has push run `52985106615` and PR run `52985115039`; check actual conclusions during final verification. No live-provider requests or Android-device tests were run.
+
+Batch files: `app/lib/services/universal_ai_gateway.dart`, `app/lib/screens/universal_ai_settings_screen.dart`, `app/lib/screens/pairvi_ai_screen.dart`, `app/test/universal_ai_gateway_test.dart`, and `app/test/universal_ai_app_flow_test.dart`. Keep these together as one checkpoint; do not launch per-file CI runs.
+
 ## Active resume checkpoint — 2026-12-31
 
 ### Current state after resume batches

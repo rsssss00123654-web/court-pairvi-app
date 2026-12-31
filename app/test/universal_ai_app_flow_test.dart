@@ -52,7 +52,9 @@ class _DiscoveryTransport implements UniversalAiTransport {
     this.method = method;
     destination = endpoint;
     return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
-      'data': [{'id': 'model-discovered'}],
+      'data': [{'id': 'model-discovered', 'architecture': {
+        'input_modalities': ['text', 'image'], 'output_modalities': ['text'],
+      }}],
     })));
   }
 }
@@ -147,6 +149,46 @@ void main() {
     expect(transport.calls, 0);
   });
 
+  testWidgets('parallel picker can select all models and cap network concurrency', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
+      apiKey: 'synthetic-key-12345');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'slot1', freeConfirmed: true),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-b',
+        credentialSlotId: 'slot1', freeConfirmed: true),
+    ]);
+    final transport = _Transport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
+      settingsStore: store, universalStore: store, universalTransport: transport)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
+    await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
+    await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
+    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
+    await tester.tap(find.text('Single'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Parallel').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('सभी मॉडल चुनें'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('universal-ai-concurrency')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2').last);
+    await tester.pumpAndSettle();
+    expect(find.text('चुने मॉडल: 2 / 2 · अधिकतम 2 साथ में'), findsOneWidget);
+    await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.pumpAndSettle();
+    expect(transport.calls, 2);
+    expect(find.textContaining('123/2026'), findsWidgets);
+  });
+
   testWidgets('model discovery contacts only the explicitly selected provider', (tester) async {
     final store = _Store();
     final transport = _DiscoveryTransport();
@@ -161,6 +203,14 @@ void main() {
     expect(transport.destination?.host, 'openrouter.ai');
     expect(transport.destination?.path, '/api/v1/models/user');
     expect(find.text('model-discovered'), findsWidgets);
+    await tester.tap(find.ancestor(of: find.text('model-discovered'), matching: find.byType(ListTile)).first);
+    await tester.ensureVisible(find.text('सुरक्षित करें'));
+    await tester.tap(find.text('सुरक्षित करें'));
+    await tester.pumpAndSettle();
+    final models = await UniversalAiCatalog(store: store).read();
+    expect(models.single.capabilities, {
+      UniversalAiCapability.text, UniversalAiCapability.vision,
+    });
   });
 
   testWidgets('custom provider is persisted without sending an existing key', (tester) async {

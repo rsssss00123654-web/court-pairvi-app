@@ -111,11 +111,13 @@ class _AiTurn {
 }
 
 class _UniversalSelection {
-  const _UniversalSelection(this.entries, this.registry, this.mode, this.allowUnknownCost);
+  const _UniversalSelection(this.entries, this.registry, this.mode, this.allowUnknownCost,
+      this.concurrencyLimit);
   final List<UniversalAiCatalogEntry> entries;
   final UniversalAiProviderRegistry registry;
   final UniversalAiExecutionMode mode;
   final bool allowUnknownCost;
+  final int concurrencyLimit;
 }
 
 /// A session-only conversation. Form context stays on the phone; only explicit
@@ -877,6 +879,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     if (models.isEmpty) throw const PairviAiException('Universal AI सेटिंग में API Key और मॉडल जोड़ें।');
     final chosen = <int>{};
     var mode = UniversalAiExecutionMode.single;
+    var concurrencyLimit = 3;
     var status = '';
     return showDialog<_UniversalSelection>(context: context, builder: (ctx) =>
       StatefulBuilder(builder: (ctx, update) => AlertDialog(
@@ -892,12 +895,19 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 DropdownMenuItem(value: UniversalAiExecutionMode.parallel, child: Text('Parallel')),
                 DropdownMenuItem(value: UniversalAiExecutionMode.combined, child: Text('Combined')),
               ], onChanged: (value) => update(() => mode = value ?? mode)),
+            if (mode == UniversalAiExecutionMode.parallel || mode == UniversalAiExecutionMode.combined)
+              DropdownButtonFormField<int>(
+                key: const ValueKey('universal-ai-concurrency'), value: concurrencyLimit,
+                decoration: const InputDecoration(labelText: 'एक साथ network requests'),
+                items: [for (final limit in const [1, 2, 3, 4, 6, 8])
+                  DropdownMenuItem(value: limit, child: Text('$limit'))],
+                onChanged: (value) => update(() => concurrencyLimit = value ?? concurrencyLimit)),
             CheckboxListTile(value: chosen.length == models.length,
               title: const Text('सभी मॉडल चुनें'), onChanged: (value) => update(() {
                 chosen.clear();
                 if (value == true) chosen.addAll(List.generate(models.length, (index) => index));
               })),
-            Text('चुने मॉडल: ${chosen.length} / ${models.length} · अधिकतम 3 साथ में'),
+            Text('चुने मॉडल: ${chosen.length} / ${models.length} · अधिकतम $concurrencyLimit साथ में'),
             SizedBox(height: 220, child: ListView.builder(shrinkWrap: true,
               itemCount: models.length, itemBuilder: (_, i) =>
                 CheckboxListTile(value: chosen.contains(i), onChanged: (value) => update(() {
@@ -917,7 +927,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               update(() => status = 'Single में एक मॉडल चुनें। शुल्क वाले या अज्ञात शुल्क के मॉडल के लिए बजट सुविधा अभी उपलब्ध नहीं है।');
               return;
             }
-            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, false));
+            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, false, concurrencyLimit));
           }, child: const Text('चुने मॉडल को पाठ भेजें')),
         ],
       )),
@@ -1022,6 +1032,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             store: widget.settingsStore, allowUnknownCost: selection.allowUnknownCost,
             accountIds: {for (final entry in selection.entries)
               if (entry.accountId != null) entry.providerId: entry.accountId!},
+            concurrencyLimit: selection.concurrencyLimit,
             cancellation: gatewayCancellation,
             onProgress: (completed, total, _) {
               if (current()) setState(() => turn.providerLabel = 'Universal AI · $completed/$total');

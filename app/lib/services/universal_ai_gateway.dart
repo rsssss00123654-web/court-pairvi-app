@@ -669,7 +669,8 @@ class UniversalAiGateway {
             !(item['supportedGenerationMethods'] as List).contains('generateContent')) continue;
         final id = (item['name'] as String).replaceFirst(RegExp(r'^models/'), '');
         final label = item['displayName'] is String ? item['displayName'] as String : id;
-        if (_validModelId(id)) models.add(UniversalAiModelDefinition(id: id, displayName: label));
+        if (_validModelId(id)) models.add(UniversalAiModelDefinition(
+          id: id, displayName: label, capabilities: const {UniversalAiCapability.text}));
       }
     } else {
       final values = decoded is Map ? (decoded['data'] ?? decoded['models']) : null;
@@ -683,6 +684,8 @@ class UniversalAiGateway {
         final name = item['display_name'] ?? item['displayName'] ?? id;
         models.add(UniversalAiModelDefinition(
           id: id, displayName: name is String && name.length <= 160 ? name : id,
+          capabilities: provider.id == 'openrouter' && provider.verified
+              ? _openRouterCapabilities(item) : null,
         ));
       }
     }
@@ -698,6 +701,25 @@ class UniversalAiGateway {
 
   static bool _validModelId(String value) => value.isNotEmpty && value.length <= 200 &&
       RegExp(r'^[a-zA-Z0-9_@./:+-]+$').hasMatch(value);
+
+  /// OpenRouter's documented account catalog carries typed architecture
+  /// metadata. Only exact modality values are trusted; names/descriptions are
+  /// intentionally not used to infer support.
+  static Set<UniversalAiCapability>? _openRouterCapabilities(Map item) {
+    final architecture = item['architecture'];
+    if (architecture is! Map) return null;
+    final rawInput = architecture['input_modalities'];
+    final rawOutput = architecture['output_modalities'];
+    final inputs = rawInput is List ? rawInput.whereType<String>().toSet() : <String>{};
+    final outputs = rawOutput is List ? rawOutput.whereType<String>().toSet() : <String>{};
+    if (inputs.isEmpty && outputs.isEmpty) return null;
+    final capabilities = <UniversalAiCapability>{};
+    if (inputs.contains('text') || outputs.contains('text')) {
+      capabilities.add(UniversalAiCapability.text);
+    }
+    if (inputs.contains('image')) capabilities.add(UniversalAiCapability.vision);
+    return Set.unmodifiable(capabilities);
+  }
 
   static ({Duration? delay, bool requiresReset}) _parseRetryAfter(String? value, {DateTime? now}) {
     if (value == null) return (delay: null, requiresReset: false);
@@ -793,9 +815,11 @@ class UniversalAiIoTransport implements UniversalAiCancelableTransport {
 }
 
 class UniversalAiModelDefinition {
-  const UniversalAiModelDefinition({required this.id, required this.displayName});
+  const UniversalAiModelDefinition({required this.id, required this.displayName, this.capabilities});
   final String id;
   final String displayName;
+  /// Null means the provider did not supply enough typed metadata to verify.
+  final Set<UniversalAiCapability>? capabilities;
 }
 
 enum UniversalAiExecutionMode { single, fallback, parallel, combined }

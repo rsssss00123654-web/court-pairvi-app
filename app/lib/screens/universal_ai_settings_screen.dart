@@ -266,6 +266,11 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       return;
     }
     final accountId = provider.baseUrl.contains('{account_id}') ? _accountId.text.trim() : null;
+    UniversalAiModelDefinition? discoveredModel;
+    for (final candidate in _models) {
+      if (candidate.id == modelId) { discoveredModel = candidate; break; }
+    }
+    final modelCapabilities = discoveredModel?.capabilities ?? const {UniversalAiCapability.text};
     setState(() { _busy = true; _status = ''; });
     try {
       final next = await _catalog.update((entries) async {
@@ -285,7 +290,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         final ordered = entries.toList()..sort((left, right) => left.priority.compareTo(right.priority));
         final updated = [for (var i = 0; i < ordered.length; i++) _copy(ordered[i], priority: i),
           UniversalAiCatalogEntry(providerId: provider.id, modelId: modelId,
-            credentialSlotId: slot, freeConfirmed: _free, priority: ordered.length, accountId: accountId)];
+            credentialSlotId: slot, freeConfirmed: _free, priority: ordered.length,
+            capabilities: modelCapabilities, accountId: accountId)];
         // Validate metadata before creating a credential slot. A failed catalog
         // write can leave only an unreachable secure slot, never lose old data.
         UniversalAiCatalog.exportEntries(updated);
@@ -335,7 +341,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         if (_models.isNotEmpty)
           SizedBox(height: 180, child: ListView.builder(itemCount: _models.length,
             itemBuilder: (_, index) => ListTile(title: Text(_models[index].displayName),
-              subtitle: Text(_models[index].id), onTap: () => setState(() => _model.text = _models[index].id)))),
+              subtitle: Text('${_models[index].id}\n${_capabilityLabel(_models[index].capabilities)}'),
+              isThreeLine: true,
+              onTap: () => setState(() => _model.text = _models[index].id)))),
         TextField(key: const ValueKey('universal-ai-model'), controller: _model, enabled: !_busy, autocorrect: false, enableSuggestions: false,
           decoration: const InputDecoration(labelText: 'Model ID')),
         CheckboxListTile(value: _free, onChanged: _busy ? null : (value) => setState(() => _free = value ?? false),
@@ -421,4 +429,23 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       ]),
     );
   }
+}
+
+String _capabilityLabel(Set<UniversalAiCapability>? capabilities) {
+  if (capabilities == null) return 'क्षमता की पुष्टि उपलब्ध नहीं';
+  const labels = {
+    UniversalAiCapability.text: 'Text',
+    UniversalAiCapability.vision: 'Vision',
+    UniversalAiCapability.structuredOutput: 'Structured output',
+    UniversalAiCapability.reasoning: 'Reasoning',
+    UniversalAiCapability.embeddings: 'Embeddings',
+    UniversalAiCapability.semanticSearch: 'Semantic search',
+    UniversalAiCapability.reranking: 'Reranking',
+    UniversalAiCapability.speechToText: 'Speech-to-text',
+    UniversalAiCapability.textToSpeech: 'Text-to-speech',
+    UniversalAiCapability.translation: 'Translation',
+    UniversalAiCapability.pdf: 'PDF',
+  };
+  return capabilities.isEmpty ? 'प्रदाता ने क्षमता नहीं बताई'
+      : capabilities.map((item) => labels[item]!).join(' · ');
 }

@@ -418,6 +418,38 @@ void main() {
     expect(models.single.displayName, 'Model A');
   });
 
+  test('OpenRouter discovery preserves only typed text and image capabilities', () async {
+    final transport = _Transport(200, {
+      'data': [
+        {
+          'id': 'vision-model', 'name': 'Vision model',
+          'architecture': {
+            'input_modalities': ['text', 'image'],
+            'output_modalities': ['text'],
+          },
+          'supported_parameters': ['response_format'],
+        },
+        {
+          'id': 'text-only', 'name': 'Vision in model name',
+          'architecture': {
+            'input_modalities': ['text'],
+            'output_modalities': ['text'],
+          },
+        },
+        {'id': 'unknown-capabilities'},
+      ],
+    });
+    final models = await const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['openrouter']!,
+      apiKey: 'synthetic-key', transport: transport,
+    );
+    expect(models[0].capabilities, {
+      UniversalAiCapability.text, UniversalAiCapability.vision,
+    });
+    expect(models[1].capabilities, {UniversalAiCapability.text});
+    expect(models[2].capabilities, isNull);
+  });
+
   test('model discovery refuses providers without a verified catalog endpoint', () async {
     final transport = _Transport(200, {'data': []});
     await expectLater(const UniversalAiGateway().discoverModels(
