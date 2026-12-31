@@ -4,6 +4,8 @@
 
 Cost policy: until monetary budget enforcement exists, the new app flow blocks models whose free status has not been explicitly confirmed by the user. This is not verified pricing and is not a substitute for spending controls; paid/unknown-cost app requests remain open work. Synthetic test awaits CI.
 
+The gateway now records best-effort local request, validation success/failure and network latency counters per provider/model/credential slot, without storing request content or secrets. It does not yet record token usage or spending; CI verification is pending.
+
 The latest unverified source change also routes OCR-derived text through the gateway when the user's existing OCR policy permits cloud review. It maps text evidence to source pages and reapplies OCR conflict constraints; original image/PDF bytes stay local. Synthetic widget coverage awaits CI. Device OCR, model-native vision/PDF support and full category verification remain open.
 
 App integration has since been added to `pairvi_ai_screen.dart` and `universal_ai_settings_screen.dart`: an explicit model/endpoint consent dialog leads to the gateway batch, and offline settings support local provider detection and manual model/key storage. An explicit discovery button lists models where the selected provider has a verified catalog endpoint; an offline builder adds custom HTTPS protocol/auth profiles. The gateway can receive text from existing document intake via local OCR. Synthetic widget tests await CI. Native vision/PDF, context history, automatic discovery, arbitrary REST mapping, provider usage/budget dashboard and complete model management remain open.

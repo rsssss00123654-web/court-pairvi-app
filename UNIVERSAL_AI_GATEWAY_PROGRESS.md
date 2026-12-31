@@ -7,6 +7,8 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
+Credential-health follow-up isolates 401-rejected credential slots in memory so other models do not repeatedly send the same rejected key. Other slots are independent; rejection state clears on restart or explicit reset and does not currently survive process death. Safe status-specific errors are shown in model notes without raw provider bodies. Synthetic tests await CI.
+
 CI correction: [run 52945511509](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52945511509) passed analysis but failed three new widget tests because `pumpAndSettle` waited on the indeterminate progress indicator behind the consent dialog. Tests now wait for the actual dialog using bounded pumps; consent/no-request assertions remain. Run stopped before APK build. The correction awaits fresh CI.
 
 Usage follow-up records bounded local request/success/failure and aggregate latency metadata per provider/model/credential slot, and shows model totals in settings. It records no key, prompt, document or response content. Updates are serialized in one isolate and best effort; interrupted requests can be missing. Token usage, provider-wide dashboard and monetary billing limits are still open. Synthetic tests are written and await CI.

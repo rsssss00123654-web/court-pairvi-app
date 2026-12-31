@@ -113,6 +113,15 @@ void main() {
     expect(health.available(endpoint), isFalse);
   });
 
+  test('credential health isolates a rejected key slot from other slots', () {
+    final health = UniversalAiHealth();
+    health.invalidateCredential('provider-slot-1');
+    expect(health.credentialAvailable('provider-slot-1'), isFalse);
+    expect(health.credentialAvailable('provider-slot-2'), isTrue);
+    health.resetCredential('provider-slot-1');
+    expect(health.credentialAvailable('provider-slot-1'), isTrue);
+  });
+
   test('gateway passes cancellation to a transport capable of aborting IO', () async {
     final transport = _CancelableTransport();
     final cancellation = UniversalAiRunCancellation();

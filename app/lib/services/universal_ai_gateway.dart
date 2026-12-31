@@ -440,6 +440,8 @@ class UniversalAiHealth {
   final DateTime Function() _clock;
   final Map<String, DateTime> _cooldowns = {};
   final Map<String, int> _failures = {};
+  final Set<String> _invalidCredentials = {};
+  bool _credentialOverflow = false;
   DateTime? _overflowUntil;
 
   bool available(String providerEndpoint) {
@@ -452,6 +454,20 @@ class UniversalAiHealth {
     }
     return false;
   }
+
+  bool credentialAvailable(String credentialId) =>
+      !_credentialOverflow && !_invalidCredentials.contains(credentialId);
+
+  void invalidateCredential(String credentialId) {
+    if (_invalidCredentials.length >= 10000 && !_invalidCredentials.contains(credentialId)) {
+      _credentialOverflow = true;
+    } else {
+      _invalidCredentials.add(credentialId);
+    }
+  }
+
+  /// Call only after an explicit credential update or revalidation.
+  void resetCredential(String credentialId) => _invalidCredentials.remove(credentialId);
 
   void success(String providerEndpoint) {
     _failures.remove(providerEndpoint);

@@ -1062,8 +1062,21 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           }
           turn.usedCloud = outcome.successCount > 0;
           turn.providerLabel = outcome.successCount > 0 ? 'Universal AI' : 'स्थानीय परिणाम';
+          String failureLabel(Object? error) {
+            final code = error is UniversalAiException ? error.statusCode : null;
+            return switch (code) {
+              400 => 'अनुरोध या मॉडल मान्य नहीं है।',
+              401 => 'API Key स्वीकार नहीं हुई।',
+              403 => 'मॉडल या सेवा की अनुमति नहीं है।',
+              404 => 'मॉडल या endpoint नहीं मिला।',
+              429 => 'सेवा की सीमा पूरी हुई; cooldown लागू है।',
+              >= 500 => 'सेवा अस्थायी रूप से उपलब्ध नहीं है।',
+              _ => 'अनुरोध पूरा नहीं हुआ।',
+            };
+          }
           turn.providerNotes = [
-            if (outcome.failureCount > 0) '${outcome.failureCount} मॉडल का अनुरोध पूरा नहीं हुआ।',
+            for (final result in outcome.results)
+              if (!result.succeeded) '${result.target.modelId}: ${failureLabel(result.error)}',
             ...?plan?.recognitionWarnings,
           ];
           if (plan == null) throw const PairviAiException('कोई चुना मॉडल या स्थानीय परिणाम उपलब्ध नहीं हुआ।');

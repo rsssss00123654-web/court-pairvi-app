@@ -141,6 +141,10 @@ class UniversalAiPairviBatch {
         final accountId = accounts[target.key];
         final providerEndpoint = provider.rootUri(accountId: accountId).toString();
         final healthTracker = health ?? _sharedHealth;
+        final credentialId = jsonEncode([providerEndpoint, target.credentialSlotId]);
+        if (!healthTracker.credentialAvailable(credentialId)) {
+          throw const UniversalAiException('Provider credential was rejected.', 401);
+        }
         if (!healthTracker.available(providerEndpoint)) {
           throw const UniversalAiException('Provider is cooling down.', 429);
         }
@@ -161,6 +165,7 @@ class UniversalAiPairviBatch {
           delivered = true;
           return response;
         } on UniversalAiException catch (error) {
+          if (error.statusCode == 401) healthTracker.invalidateCredential(credentialId);
           healthTracker.failure(providerEndpoint, error);
           rethrow;
         } finally {
