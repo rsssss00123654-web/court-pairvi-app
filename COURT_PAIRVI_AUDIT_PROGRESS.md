@@ -8,12 +8,19 @@
 - Database diff reviewed: no database columns added. Self-Learning implementation remains always-on; no disable preference/control added. No credential/signing/private data files among changed/tracked files.
 - Next: commit these CI changes/checkpoint on `feat/comprehensive-audit-fixes-v1`, push, create PR to `main`, inspect CI and resolved-lock artifact, fix genuine errors in the same PR, then update this checkpoint and fix report. Never merge.
 
+### First GitHub Actions result and correction
+
+- PR #99 opened against `main`: https://github.com/rsssss00123654-web/court-pairvi-app/pull/99
+- Run `52888043387` passed Flutter setup, Android generation/configuration, source checks, and real pinned-SDK lock generation plus `--enforce-lockfile` verification. The lock artifact was reviewed and copied to tracked `app/pubspec.lock`; CP-008 is now FIXED.
+- The analyzer then failed on a real warning: unused `utils/notification_helper.dart` import at `app/lib/main.dart:33`. Removed the import. Because the step stops at analyze, Flutter tests and APK build did not run in that attempt.
+- Current next action: rerun the 31 lightweight checks, commit the lock/import/report update and push; inspect analyzer/test/build results in the same PR. Do not merge.
+
 - Branch: `feat/comprehensive-audit-fixes-v1`; baseline `55d50e6`; latest source/test commit **`467ddcf`**.
 - All six authorized batches committed locally: `ef186ba`, `3dcbca5`, `0692f58`, `713192a`, `79f52d9`, `467ddcf`. No push or main merge.
-- Fresh CP-001..CP-021 status: **13 FIXED / 7 LIVE VERIFICATION REQUIRED / 1 PARTIAL (CP-008) / 0 OPEN**. FIXED denotes source remediation, not an unrun Flutter/native PASS.
+- Current CP-001..CP-021 status: **14 FIXED / 7 LIVE VERIFICATION REQUIRED / 0 PARTIAL / 0 OPEN**. FIXED denotes addressed source requirements; it is not a claim that every native/device/live behavior passed.
 - Final available host checks: **31/31 PASS** (30 Python scripts + source hygiene); `git diff --check` PASS. Logs: `COURT_PAIRVI_TEST_RESULTS.json` and `.txt`.
 - Flutter/Dart unavailable. ADB binary exists; no device connectivity/installed APK acceptance was probed. All Flutter/analyzer/build/native/live tests remain NOT RUN.
-- **Resume:** use actual pinned Flutter to resolve/review/test/commit `app/pubspec.lock` (CP-008); then execute `docs/AUDIT_DEVICE_VERIFICATION.md`, including the SDK-only integration suite. No heavy SDK was downloaded here. All findings, source paths/lines, fixes, commits and remaining gaps: `COURT_PAIRVI_FIX_REPORT.md`.
+- **Resume:** run Flutter CI after the analyzer warning fix, commit CI evidence, then execute `docs/AUDIT_DEVICE_VERIFICATION.md`, including the SDK-only integration suite. No heavy SDK was downloaded locally. All findings, source paths/lines, fixes, commits and remaining gaps: `COURT_PAIRVI_FIX_REPORT.md`.
 - Recovery activation is next-start only: verified pointer published; old isolate retains its generation, completion closes the activity; next app startup adopts the candidate. Original DB/vault/keys retained. Optional preferences deferred until publication. No DB columns added; Self-Learning ON; no App Lock/Screenshot Protection/extra AI warning flows.
 
 ---

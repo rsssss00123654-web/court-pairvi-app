@@ -2,7 +2,7 @@
 
 2026-12-31 • branch `feat/comprehensive-audit-fixes-v1` • baseline `55d50e604d1fcbb97a4818afec56f904573b6b6e`.
 
-CP-001–CP-021 का वास्तविक source से मिलान करके छह requested batches में remediation और regression coverage जोड़ी गई। Fresh classification: **13 FIXED, 7 LIVE VERIFICATION REQUIRED, 1 PARTIAL, 0 OPEN**. CP-008 का resolved dependency lock बाकी है; सभी findings को पूर्ण runtime PASS घोषित नहीं किया गया है।
+CP-001–CP-021 का वास्तविक source से मिलान करके छह requested batches में remediation और regression coverage जोड़ी गई। Current source classification: **14 FIXED, 7 LIVE VERIFICATION REQUIRED, 0 PARTIAL, 0 OPEN**. CP-008 के लिए pinned Flutter से बना और उसी SDK पर enforce-verified lock अब committed है; runtime/device acceptance अलग है।
 
 `FIXED` का अर्थ source-level gap addressed है; यह unrun Dart/native tests का PASS नहीं है। `LIVE VERIFICATION REQUIRED` में source remediation मौजूद है, लेकिन finding की native/mobile acceptance अभी प्रमाणित नहीं हुई। `PARTIAL` में स्पष्ट implementation/release prerequisite बाकी है। Original severities: Critical 0 / High 2 / Medium 17 / Low 2; ये historical severities हैं, नई unresolved severity counts नहीं।
 
@@ -17,7 +17,7 @@ CP-001–CP-021 का वास्तविक source से मिलान �
 | CP-005 | Medium | FIXED | `app/lib/utils/notification_helper.dart:35` | Recurring count-free body; instant test count retained। |
 | CP-006 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/services/update_transfer.dart:23` | Idle/total deadlines, cancel/abort, partial cleanup and length/hash checks; native signed upgrade/network tests बाकी। |
 | CP-007 | Medium | FIXED | `app/lib/utils/bounded_csv.dart:3` | Incremental row/column/cell bounds + paged CSV export; 8MiB preview still bounded in-memory, device profiling बाकी। |
-| CP-008 | Medium | PARTIAL | `.github/scripts/verify_build_inputs.py:21` | Fonts pinned/vendored/checksummed; publication lock guard added. Actual resolved/reviewed app/pubspec.lock अभी बनाना/commit करना बाकी। |
+| CP-008 | Medium | FIXED | `app/pubspec.lock:1` | Pinned Flutter 3.50.2 CI ने lock resolve किया; enforced-lock resolution सफल और artifact review/commit हुआ। Analyzer/tests/build फिर भी स्वतंत्र CI checks हैं। |
 | CP-009 | Medium | LIVE VERIFICATION REQUIRED | `app/integration_test/audit_acceptance_test.dart:16` | Native SQLCipher/Tink restore/rollback/legacy suites + dedicated-device CI/checklist added; actual execution/evidence बाकी। |
 | CP-010 | Low | FIXED | `docs/BUILDING.md:1` | README canonical bootstrap से linked; same native CI recipe, fonts, lock/signing limits documented। |
 | CP-011 | Medium | LIVE VERIFICATION REQUIRED | `app/lib/screens/backup_screen.dart:328` | Nonempty/audit-only restore का explicit isolated route; audit rows नहीं हटते। Native activation check बाकी। |
@@ -64,7 +64,7 @@ Git author configuration absent थी; commits में explicit local `Codex 
 
 ## Remaining work and verification checklist
 
-1. **CP-008:** pinned Flutter environment में actual `app/pubspec.lock` resolve करें, transitive/SDK graph review करें, analyze/tests/build चलाएँ और reviewed lock commit करें। Fake lock नहीं बनाया गया। Fonts अब immutable/vendored हैं; tagged publication missing lock पर blocked है। उसके बाद enforced-lock clean-build comparison करें।
+1. CP-008 का वास्तविक pinned-SDK lock generate/enforce/review/commit पूरा है। CI run में lock verification पास हुआ; अगला run committed lock को enforced mode में जाँचेगा।
 2. Flutter analyzer, सभी unit/widget regressions और `app/integration_test/audit_acceptance_test.dart` चलाएँ। Native publication/restart, corruption, missing keys, kill boundaries, low disk, vault viewer/persistence और original generation preservation की evidence लें।
 3. Task/witness/Dak reminder reboot/resume/permission/OEM/Doze and failure reconciliation, CSV spreadsheet behavior/memory, signed APK compatibility/network failures का real-device acceptance करें।
 4. Authorized synthetic live OCR/AI single/fallback/parallel/combined, all ten Dak categories/subject mappings, CNR/eCourts existing-case guards, API secret non-export और offline/cross-module workflows verify करें।
@@ -153,3 +153,4 @@ All six requested batch commits exist locally; latest source/test commit `467ddc
 - Local lightweight validation after the workflow edit: 31/31 Python/source-hygiene checks PASS. `git diff --check` clean. Flutter/Dart unavailable locally; PR CI must supply the actual analyzer, test, lock, and APK results.
 - Credentials and signing material remain GitHub-secret-only: no key files, environment files, database files, or credentials were found among tracked additions. No DB columns were added. Self-Learning remains always-on.
 - Push/PR and CI outcomes are recorded in `COURT_PAIRVI_AUDIT_PROGRESS.md` when available; do not merge main.
+- First GitHub Actions run generated and enforced the real lock successfully. Analyzer then failed on one warning, `app/lib/main.dart:33` unused `notification_helper.dart` import; that import was removed for the next run. The first run's analyze/test/APK step stopped before Flutter tests or APK build, so those remain pending.
