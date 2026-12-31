@@ -6,7 +6,7 @@
 - CI fix: feature branch added to push triggers; pinned Flutter now generates the absent lock, checks it exists, re-runs dependency resolution with `--enforce-lockfile`, and verifies the lock bytes stay unchanged. Existing committed lock remains enforced. Workflow artifact preserves the resolved lock for review. Added workflow wiring assertions to existing Python build-input test.
 - 31/31 Python/source-hygiene checks PASS after these changes. No local Flutter/Dart SDK; do not label analyzer, Flutter tests, native/device, or live-provider tests PASS until CI/device evidence exists.
 - Database diff reviewed: no database columns added. Self-Learning implementation remains always-on; no disable preference/control added. No credential/signing/private data files among changed/tracked files.
-- Next: commit these CI changes/checkpoint on `feat/comprehensive-audit-fixes-v1`, push, create PR to `main`, inspect CI and resolved-lock artifact, fix genuine errors in the same PR, then update this checkpoint and fix report. Never merge.
+- PR #99 is open against `main`; do not merge.
 
 ### First GitHub Actions result and correction
 
@@ -21,6 +21,14 @@
 - Updated CI to always resolve with pinned Flutter first, enforce the resulting lock, check the enforced pass leaves it byte-identical, and fail with the retained artifact if a tracked lock differs from the resolved graph. This makes stale-lock refresh visible and reviewable instead of silently accepting drift.
 - Run `52889900275` passed both resolution modes, then hit the lock-drift guard. The retained artifact matched the committed lock bytes, so the guard now uses Git's direct tracked-file diff instead of shell hash comparison.
 - Final local lightweight run after this change: **31/31 PASS**. Next: commit/push the workflow and test update, then continue through actual analyzer, Flutter tests and APK build.
+
+### Final source CI verification — PASS
+
+- Final source/test commit verified: `f0282e003450b06e3969bab24180fc27a460464b`.
+- Push run `52892778470` and PR run `52892785910` both **SUCCESS**. Pinned Flutter lock resolution and enforced verification, Flutter analyze, complete Flutter test suite, split-per-ABI release APK build and APK size checks passed. Split APK + size report artifact uploaded; artifact bundle reports 84,507,632 bytes. Release-only universal/public APK/signing step was skipped on this feature branch as intended.
+- The 31/31 Python/source-hygiene checks passed locally after source/test corrections. Database columns unchanged; Self-Learning always ON. Secret scan found no tracked credential/signing/private-data files or credential-like added lines.
+- Native/device integration and live OCR/AI/eCourts/provider verification remain **NOT RUN / LIVE VERIFICATION REQUIRED**. The opt-in self-hosted device job was skipped; no real Android device was available in this run.
+- Exact PR: https://github.com/rsssss00123654-web/court-pairvi-app/pull/99. PR remains OPEN; no merge performed.
 
 ### Flutter test result and correction
 

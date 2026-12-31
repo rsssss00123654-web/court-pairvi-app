@@ -156,3 +156,12 @@ All six requested batch commits exist locally; latest source/test commit `467ddc
 - First GitHub Actions run generated and enforced the real lock successfully. Analyzer then failed on one warning, `app/lib/main.dart:33` unused `notification_helper.dart` import; that import was removed for the next run. The first run's analyze/test/APK step stopped before Flutter tests or APK build, so those remain pending.
 - A later run passed both resolution modes but tripped the lock-drift guard; its retained artifact matched the committed bytes. The guard now compares the tracked lock directly with Git after enforced resolution. This correction is queued for CI.
 - Run `52890170054` passed lock validation and Flutter analyze, then exposed a stale combined-AI widget fixture. It now supplies full CP-016 identity and page-0 evidence; the test selection key was also updated from crime-number position 2 to sections position 5. Production identity protection remains unchanged. Flutter tests and APK build require the next CI run.
+
+## Final GitHub CI verification — 2026-12-31
+
+- Final source/test HEAD verified: `f0282e003450b06e3969bab24180fc27a460464b`.
+- Both final-HEAD workflows passed: push run `52892778470` and PR run `52892785910`. The committed lock resolved/enforced under pinned Flutter 3.50.2; analyzer, full Flutter test suite, split-per-ABI release APK build and APK size audit all passed.
+- Split APK and size report artifact uploaded (`court-pairvi-register-split-apks`, 84,507,632-byte artifact bundle). The release-only universal APK, keystore setup, signing and publication steps were skipped for this feature-branch PR. No APK was published as a release.
+- Local Python/source-hygiene checks: **31/31 PASS**. No database columns added; Self-Learning remains always-on. Credential/signing/private-data scan found no tracked secret files or key-like diff additions.
+- Native/device acceptance and live OCR/AI/CNR/eCourts/provider verification were not run. The opt-in self-hosted Android job was skipped and must not be treated as PASS.
+- PR #99: https://github.com/rsssss00123654-web/court-pairvi-app/pull/99 (OPEN, not merged).
