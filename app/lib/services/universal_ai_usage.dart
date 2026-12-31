@@ -1,0 +1,95 @@
+import 'dart:async';
+import 'dart:convert';
+
+import '../utils/secure_settings.dart';
+import 'universal_ai_gateway.dart';
+
+/// Bounded metadata only: no API key, prompt, document or response content.
+class UniversalAiUsageEntry {
+  const UniversalAiUsageEntry({required this.providerId, required this.modelId,
+    required this.credentialSlotId, required this.requests, required this.successes,
+    required this.failures, required this.totalLatencyMs});
+  final String providerId, modelId, credentialSlotId;
+  final int requests, successes, failures, totalLatencyMs;
+  double get averageLatencyMs => requests == 0 ? 0 : totalLatencyMs / requests;
+  String get key => jsonEncode([providerId, modelId, credentialSlotId]);
+  Map<String, Object> toJson() => {'providerId': providerId, 'modelId': modelId,
+    'credentialSlotId': credentialSlotId, 'requests': requests, 'successes': successes,
+    'failures': failures, 'totalLatencyMs': totalLatencyMs};
+
+  static UniversalAiUsageEntry fromJson(Object? raw) {
+    if (raw is! Map || raw.length != 7 || raw['providerId'] is! String ||
+        raw['modelId'] is! String || raw['credentialSlotId'] is! String ||
+        raw['requests'] is! int || raw['successes'] is! int || raw['failures'] is! int ||
+        raw['totalLatencyMs'] is! int) throw const FormatException('Invalid usage');
+    final provider = raw['providerId'] as String, model = raw['modelId'] as String;
+    final slot = raw['credentialSlotId'] as String;
+    final requests = raw['requests'] as int, successes = raw['successes'] as int;
+    final failures = raw['failures'] as int, latency = raw['totalLatencyMs'] as int;
+    if (!RegExp(r'^[a-z][a-z0-9_-]{0,63}$').hasMatch(provider) ||
+        !RegExp(r'^[a-zA-Z0-9_@./:+-]{1,200}$').hasMatch(model) ||
+        !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(slot) || requests < 0 ||
+        successes < 0 || failures < 0 || latency < 0 || successes + failures != requests ||
+        requests > 1000000000 || latency > 9000000000000000) {
+      throw const FormatException('Invalid usage');
+    }
+    return UniversalAiUsageEntry(providerId: provider, modelId: model, credentialSlotId: slot,
+      requests: requests, successes: successes, failures: failures, totalLatencyMs: latency);
+  }
+}
+
+/// Serializes updates in this isolate. Interrupted requests may be absent;
+/// these counters are not billing records or a monetary spending limit.
+class UniversalAiUsage {
+  UniversalAiUsage({this.store});
+  final UniversalAiVaultStore? store;
+  static const _key = 'universal_ai_usage_v1';
+  static const _maxBytes = 1000000;
+  static Future<void>? _tail;
+  Future<String?> _read() => store?.read(_key) ?? SecureSettings.read(_key);
+  Future<void> _write(String value) => store?.write(_key, value) ?? SecureSettings.write(_key, value);
+
+  Future<List<UniversalAiUsageEntry>> read() async {
+    final json = await _read();
+    if (json == null) return const [];
+    if (utf8.encode(json).length > _maxBytes) throw const FormatException('Usage too large');
+    final raw = jsonDecode(json);
+    if (raw is! Map || raw.length != 2 || raw['version'] != 1 || raw['stats'] is! List) {
+      throw const FormatException('Invalid usage');
+    }
+    final entries = <UniversalAiUsageEntry>[];
+    final seen = <String>{};
+    for (final item in raw['stats'] as List) {
+      final entry = UniversalAiUsageEntry.fromJson(item);
+      if (!seen.add(entry.key)) throw const FormatException('Duplicate usage');
+      entries.add(entry);
+    }
+    return List.unmodifiable(entries);
+  }
+
+  Future<void> record(UniversalAiTarget target, {required bool success, required Duration latency}) async {
+    final previous = _tail;
+    final complete = Completer<void>();
+    _tail = complete.future;
+    if (previous != null) await previous;
+    try {
+      final entries = (await read().timeout(const Duration(seconds: 2))).toList();
+      final index = entries.indexWhere((item) => item.key == target.key);
+      final old = index < 0 ? UniversalAiUsageEntry(providerId: target.providerId,
+        modelId: target.modelId, credentialSlotId: target.credentialSlotId,
+        requests: 0, successes: 0, failures: 0, totalLatencyMs: 0) : entries[index];
+      final next = UniversalAiUsageEntry(providerId: old.providerId, modelId: old.modelId,
+        credentialSlotId: old.credentialSlotId, requests: old.requests + 1,
+        successes: old.successes + (success ? 1 : 0), failures: old.failures + (success ? 0 : 1),
+        totalLatencyMs: old.totalLatencyMs + latency.inMilliseconds.clamp(0, 3600000).toInt());
+      UniversalAiUsageEntry.fromJson(next.toJson());
+      if (index < 0) { entries.add(next); } else { entries[index] = next; }
+      final json = jsonEncode({'version': 1, 'stats': entries.map((item) => item.toJson()).toList()});
+      if (utf8.encode(json).length > _maxBytes) throw const FormatException('Usage too large');
+      await _write(json).timeout(const Duration(seconds: 2));
+    } finally {
+      complete.complete();
+      if (identical(_tail, complete.future)) _tail = null;
+    }
+  }
+}

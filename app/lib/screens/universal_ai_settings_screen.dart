@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../services/universal_ai_catalog.dart';
 import '../services/universal_ai_gateway.dart';
+import '../services/universal_ai_usage.dart';
 
 /// Offline configuration: saving never contacts a provider or tests a key.
 class UniversalAiSettingsScreen extends StatefulWidget {
@@ -29,6 +30,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   String _status = '';
   List<UniversalAiCatalogEntry> _entries = const [];
   List<UniversalAiModelDefinition> _models = const [];
+  List<UniversalAiUsageEntry> _usage = const [];
 
   UniversalAiCatalog get _catalog => UniversalAiCatalog(store: widget.store);
   UniversalAiCredentialVault get _vault => widget.store == null
@@ -45,7 +47,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       }
       final entries = (await _catalog.read()).toList()
         ..sort((left, right) => left.priority.compareTo(right.priority));
-      if (mounted) setState(() { _entries = entries; _registry = registry; });
+      List<UniversalAiUsageEntry> usage = const [];
+      try { usage = await UniversalAiUsage(store: widget.store).read(); } catch (_) { /* keep existing statistics untouched */ }
+      if (mounted) setState(() { _entries = entries; _registry = registry; _usage = usage; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सुरक्षित मॉडल सूची पढ़ी नहीं जा सकी।');
     } finally {
@@ -164,6 +168,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     }
     final apiKey = _key.text.trim();
     final modelId = _model.text.trim();
+    if (apiKey.isNotEmpty && modelId == apiKey) {
+      setState(() => _status = 'Model ID में API Key न भरें।');
+      return;
+    }
     final accountId = provider.baseUrl.contains('{account_id}') ? _accountId.text.trim() : null;
     setState(() { _busy = true; _status = ''; });
     try {
@@ -272,8 +280,11 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           SizedBox(height: 240, child: ListView.builder(itemCount: _entries.length,
             itemBuilder: (_, index) {
               final entry = _entries[index];
+              final stats = _usage.where((item) => item.providerId == entry.providerId &&
+                item.modelId == entry.modelId && item.credentialSlotId == entry.credentialSlotId).firstOrNull;
               return ListTile(title: Text(entry.modelId),
-                subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'),
+                subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'
+                  '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · नेटवर्क औसत ${stats.averageLatencyMs.round()} ms"}'),
                 trailing: PopupMenuButton<String>(key: ValueKey('universal-model-menu-$index'), enabled: !_busy,
                   onSelected: (action) => _changeModel(entry, action), itemBuilder: (_) => [
                     PopupMenuItem(value: 'toggle', child: Text(entry.enabled ? 'बंद करें' : 'चालू करें')),

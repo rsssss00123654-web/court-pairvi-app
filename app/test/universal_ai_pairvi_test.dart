@@ -4,6 +4,7 @@ import 'package:court_pairvi_register/services/pairvi_ai.dart';
 import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:court_pairvi_register/services/universal_ai_pairvi.dart';
+import 'package:court_pairvi_register/services/universal_ai_usage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Store implements PairviAiSettingsStore {
@@ -132,7 +133,8 @@ void main() {
   test('parallel batch runs multiple models with individually validated text', () async {
     final registry = UniversalAiProviderRegistry();
     final provider = registry['openai']!;
-    final vault = UniversalAiCredentialVault(store: _Vault());
+    final storage = _Vault();
+    final vault = UniversalAiCredentialVault(store: storage);
     await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-key-12345');
     const entries = [
       UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
@@ -158,6 +160,9 @@ void main() {
     expect(transport.calls, 2);
     expect(result.selected!.cases.single.value('case_no'), '123/2026');
     expect(result.selected!.cases.single.value('crime_no'), isEmpty);
+    final usage = await UniversalAiUsage(store: storage).read();
+    expect(usage, hasLength(2));
+    expect(usage.every((item) => item.requests == 1 && item.successes == 1), isTrue);
   });
 
   test('429 falls back only to another approved provider', () async {

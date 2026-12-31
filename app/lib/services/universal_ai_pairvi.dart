@@ -4,6 +4,7 @@ import 'pairvi_ai.dart';
 import 'universal_ai_catalog.dart';
 import 'universal_ai_consensus.dart';
 import 'universal_ai_gateway.dart';
+import 'universal_ai_usage.dart';
 
 /// Text-only court extraction bridge. The caller must obtain destination and
 /// cost consent before calling this service. It does not send attachments or
@@ -96,6 +97,13 @@ class UniversalAiPairviBatch {
     final targets = <UniversalAiTarget>[];
     final destinations = <String, UniversalAiProviderDefinition>{};
     final accounts = <String, String?>{};
+    final latencies = <String, Duration>{};
+    Future<void> record(UniversalAiTarget target, bool success, Duration latency) async {
+      try {
+        await UniversalAiUsage(store: vault.store).record(target,
+          success: success, latency: latency).timeout(const Duration(seconds: 2));
+      } catch (_) { /* telemetry must not alter a completed task */ }
+    }
     final providerSlots = <String, String>{};
     for (final entry in entries) {
       if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
@@ -144,18 +152,34 @@ class UniversalAiPairviBatch {
         token.throwIfCancelled();
         await PairviAiSettings.reserveRequest(store: store);
         token.throwIfCancelled();
+        final elapsed = Stopwatch()..start();
+        var delivered = false;
         try {
           final response = await gateway.execute(provider: provider, apiKey: key, request: request,
             transport: transport, accountId: accountId, cancellation: token);
           healthTracker.success(providerEndpoint);
+          delivered = true;
           return response;
         } on UniversalAiException catch (error) {
           healthTracker.failure(providerEndpoint, error);
           rethrow;
+        } finally {
+          elapsed.stop();
+          if (delivered) { latencies[target.key] = elapsed.elapsed; }
+          else { await record(target, false, elapsed.elapsed); }
         }
       },
-      validate: (_, text) => PairviAiDecoder.decode(text, instruction: instruction,
-        hasDocument: false, caseOnly: caseOnly, documentPages: 0, form: form, eventKind: eventKind),
+      validate: (target, text) async {
+        var valid = false;
+        try {
+          final result = PairviAiDecoder.decode(text, instruction: instruction,
+            hasDocument: false, caseOnly: caseOnly, documentPages: 0, form: form, eventKind: eventKind);
+          valid = true;
+          return result;
+        } finally {
+          await record(target, valid, latencies.remove(target.key) ?? Duration.zero);
+        }
+      },
       score: (plan) => plan.cases.fold<int>(0, (sum, item) => sum + item.fields.length),
       combine: (plans) => UniversalAiPairviConsensus.combine(plans, form: form),
       shouldContinueFallback: (result) {
