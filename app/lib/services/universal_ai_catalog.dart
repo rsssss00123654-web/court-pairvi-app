@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import '../utils/secure_settings.dart';
@@ -59,6 +60,7 @@ class UniversalAiCatalog {
   final UniversalAiVaultStore? store;
   static const _key = 'universal_ai_model_catalog_v1';
   static const maxEncodedBytes = 1000000;
+  static Future<void>? _updateTail;
 
   Future<String?> _read() => store?.read(_key) ?? SecureSettings.read(_key);
   Future<void> _write(String value) => store?.write(_key, value) ?? SecureSettings.write(_key, value);
@@ -92,7 +94,31 @@ class UniversalAiCatalog {
     return json == null ? const [] : importEntries(json);
   }
 
-  Future<void> save(List<UniversalAiCatalogEntry> entries) => _write(exportEntries(entries));
+  Future<T> _locked<T>(Future<T> Function() operation) async {
+    final previous = _updateTail;
+    final done = Completer<void>();
+    final pending = done.future;
+    _updateTail = pending;
+    if (previous != null) await previous;
+    try { return await operation(); } finally {
+      done.complete();
+      if (identical(_updateTail, pending)) _updateTail = null;
+    }
+  }
+
+  Future<void> save(List<UniversalAiCatalogEntry> entries) =>
+      _locked(() => _write(exportEntries(entries)));
+
+  /// Read-modify-write within this isolate, so simultaneous settings pages
+  /// do not silently overwrite each other's model changes.
+  Future<List<UniversalAiCatalogEntry>> update(
+      Future<List<UniversalAiCatalogEntry>> Function(List<UniversalAiCatalogEntry>) transform) =>
+    _locked(() async {
+      final current = await read();
+      final next = await transform(current);
+      await _write(exportEntries(next));
+      return List.unmodifiable(next);
+    });
 
   static List<UniversalAiCatalogEntry> eligible(List<UniversalAiCatalogEntry> entries, {
     required UniversalAiCapability capability, bool allowUnknownCost = false,

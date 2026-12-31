@@ -35,6 +35,20 @@ void main() {
         .map((item) => item.credentialSlotId), ['one']);
   });
 
+  test('concurrent catalog updates preserve both model changes', () async {
+    final store = _Store();
+    final catalog = UniversalAiCatalog(store: store);
+    await Future.wait([
+      catalog.update((current) async {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        return [...current, first];
+      }),
+      catalog.update((current) async => [...current, second]),
+    ]);
+    final saved = await catalog.read();
+    expect(saved.map((entry) => entry.credentialSlotId).toSet(), {'one', 'two'});
+  });
+
   test('export rejects duplicates and imported secrets or invalid capability names', () {
     final json = UniversalAiCatalog.exportEntries([first]);
     expect(json, isNot(contains('apiKey')));

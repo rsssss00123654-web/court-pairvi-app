@@ -139,3 +139,16 @@ Checks this checkpoint:
 - Custom protocol mapping is limited to Chat Completions; arbitrary REST request/response mapping is absent.
 - Local/self-hosted plain HTTP/loopback endpoints are intentionally not enabled in this initial HTTPS-only profile.
 - No CI result for the new Dart files yet and no real API/device checks.
+
+## Resume checkpoint — 2026-12-31 (authoritative latest entry)
+
+Current branch HEAD before this checkpoint: `7864c58df6024281b68332de779a3c99b31e7901`. PR #99 runs `52948800578` and `52948793918` failed the same Flutter test: an oversized numeric `Retry-After` header caused `HttpDate.parse` to throw `HttpException`, which escaped the gateway. The parser now catches malformed provider header exceptions and treats oversized numeric values as requiring reset; it does not shorten a server delay.
+
+Implemented in this worktree:
+
+- `universal_ai_legacy_migration.dart` copies saved Gemini, Groq, OpenRouter and Cloudflare settings into endpoint-bound secure credential slots and the model catalog. It makes no provider requests and leaves all legacy values untouched. OpenRouter is marked free only when its configured model ID ends with the documented `:free` suffix; other imports keep unknown cost blocked.
+- Universal AI settings expose an explicit legacy-settings import action. Model creation and reordering/removal/enable changes now use serialized catalog read-modify-write so concurrent updates do not silently discard entries. A failed catalog write may leave an unreachable encrypted credential slot, but does not damage existing settings.
+- Mocked Flutter tests cover repeatable import, legacy-value preservation on success/failure, and concurrent catalog updates.
+- The Retry-After parsing failure is covered by the existing gateway regression test.
+
+Evidence so far: Python/source-hygiene runner **31/31 PASS**; `git diff --check` PASS. Flutter is unavailable locally; CI has not yet tested this checkpoint. No database/schema files or Self-Learning behavior changed. No live provider call, paid request, native/device test, or APK test was performed locally. Run PR CI after push and continue from its actual result.

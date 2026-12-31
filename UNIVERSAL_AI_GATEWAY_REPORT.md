@@ -230,6 +230,12 @@ The gateway core was committed and pushed as `8039527`; current provider expansi
 - Flutter/Dart are unavailable locally. Native/device and live-provider verification were not performed.
 - Live providers and Android devices: **not tested**; no user key/device was available and no paid request was made.
 
+### Resume update (2026-12-31)
+
+The prior CI failure on oversized malformed `Retry-After` headers is fixed in the gateway parser. Existing legacy Gemini, Groq, OpenRouter and Cloudflare credentials can now be copied into the gateway's endpoint-bound encrypted vault and model catalog from an explicit settings action; the migration retains legacy values and performs no network request. Catalog read-modify-write operations for gateway model changes are serialized. OpenRouter's imported model is marked free only when its model ID ends in `:free`.
+
+Regression tests cover migration repeatability, failure preservation and concurrent catalog updates. The Python/source-hygiene suite passed 31/31 and `git diff --check` passed before this documentation update. Flutter analyze/tests/APK for these changes remain pending a fresh PR run. This update does not close the broad integration gaps in the AI-001..AI-150 matrix; live provider and Android-device checks remain unverified.
+
 ## Constraints and remaining work
 
 No database schema or columns changed. Existing Self-Learning remains ON. No App Lock or Screenshot Protection was added. Existing AI/OCR/provider paths were not removed or rewritten. The most important code gap is integration: the new gateway is currently isolated, while existing court workflows still execute through fixed legacy Gemini/fallback clients. The reports must be updated after each implementation batch, then a fresh AI-001..AI-150 audit and final CI/device/live evidence split is required before calling the work complete.

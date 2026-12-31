@@ -475,7 +475,8 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
                 key: const ValueKey('universal-ai-settings'),
                 onPressed: _busy ? null : () => Navigator.of(context).push<void>(
                   MaterialPageRoute(builder: (_) => UniversalAiSettingsScreen(
-                    store: widget.universalStore, transport: widget.universalTransport)),
+                    store: widget.universalStore, transport: widget.universalTransport,
+                    legacyStore: widget.store)),
                 ),
                 icon: const Icon(Icons.hub_outlined),
                 label: const Text('API Key और मॉडल जोड़ें'),

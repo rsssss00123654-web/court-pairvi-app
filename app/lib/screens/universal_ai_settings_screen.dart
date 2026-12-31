@@ -4,12 +4,15 @@ import 'package:flutter/services.dart';
 import '../services/universal_ai_catalog.dart';
 import '../services/universal_ai_gateway.dart';
 import '../services/universal_ai_usage.dart';
+import '../services/universal_ai_legacy_migration.dart';
+import '../services/pairvi_ai.dart';
 
 /// Offline configuration: saving never contacts a provider or tests a key.
 class UniversalAiSettingsScreen extends StatefulWidget {
-  const UniversalAiSettingsScreen({super.key, this.store, this.transport});
+  const UniversalAiSettingsScreen({super.key, this.store, this.transport, this.legacyStore});
   final UniversalAiVaultStore? store;
   final UniversalAiTransport? transport;
+  final PairviAiSettingsStore? legacyStore;
   @override
   State<UniversalAiSettingsScreen> createState() => _UniversalAiSettingsScreenState();
 }
@@ -85,6 +88,22 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     }
   }
 
+  Future<void> _copyLegacy() async {
+    if (_busy) return;
+    setState(() { _busy = true; _status = ''; });
+    try {
+      final count = await UniversalAiLegacyMigration(legacyStore: widget.legacyStore,
+        vaultStore: widget.store).copy();
+      final entries = (await _catalog.read()).toList()
+        ..sort((left, right) => left.priority.compareTo(right.priority));
+      if (mounted) setState(() { _entries = entries; _status = '$count पुरानी मॉडल सेटिंग जोड़ी गईं।'; });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'पुरानी सेटिंग आयात नहीं हुई। मौजूदा सेटिंग सुरक्षित है।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   UniversalAiCatalogEntry _copy(UniversalAiCatalogEntry entry, {bool? enabled, int? priority}) =>
     UniversalAiCatalogEntry(providerId: entry.providerId, modelId: entry.modelId,
       credentialSlotId: entry.credentialSlotId, enabled: enabled ?? entry.enabled,
@@ -95,7 +114,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     if (_busy) return;
     setState(() { _busy = true; _status = ''; });
     try {
-      final entries = (await _catalog.read()).toList()
+      final ordered = await _catalog.update((current) async {
+      final entries = current.toList()
         ..sort((left, right) => left.priority.compareTo(right.priority));
       final index = entries.indexWhere((entry) => entry.providerId == item.providerId &&
         entry.modelId == item.modelId && entry.credentialSlotId == item.credentialSlotId);
@@ -113,8 +133,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           entries.insert(destination, entry);
         }
       }
-      final ordered = [for (var i = 0; i < entries.length; i++) _copy(entries[i], priority: i)];
-      await _catalog.save(ordered);
+      return [for (var i = 0; i < entries.length; i++) _copy(entries[i], priority: i)];
+      });
       if (mounted) setState(() { _entries = ordered; _status = 'मॉडल सूची सुरक्षित हुई।'; });
     } catch (_) {
       if (mounted) setState(() => _status = 'मॉडल सूची सुरक्षित नहीं हुई।');
@@ -177,30 +197,32 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     final accountId = provider.baseUrl.contains('{account_id}') ? _accountId.text.trim() : null;
     setState(() { _busy = true; _status = ''; });
     try {
-      final entries = await _catalog.read();
-      String? existingSlot;
-      for (final slot in entries.where((entry) => entry.providerId == provider.id && entry.accountId == accountId)
-          .map((entry) => entry.credentialSlotId).toSet()) {
-        if (await _vault.read(slotId: slot, provider: provider, accountId: accountId) == apiKey) {
-          existingSlot = slot;
-          break;
+      final next = await _catalog.update((entries) async {
+        String? existingSlot;
+        for (final slot in entries.where((entry) => entry.providerId == provider.id && entry.accountId == accountId)
+            .map((entry) => entry.credentialSlotId).toSet()) {
+          if (await _vault.read(slotId: slot, provider: provider, accountId: accountId) == apiKey) {
+            existingSlot = slot;
+            break;
+          }
         }
-      }
-      final slot = existingSlot ?? 'slot_${DateTime.now().microsecondsSinceEpoch}';
-      if (entries.any((entry) => entry.providerId == provider.id &&
-          entry.modelId == modelId && entry.credentialSlotId == slot)) {
-        throw const FormatException('duplicate');
-      }
-      final ordered = entries.toList()..sort((left, right) => left.priority.compareTo(right.priority));
-      final next = [for (var i = 0; i < ordered.length; i++) _copy(ordered[i], priority: i),
-        UniversalAiCatalogEntry(providerId: provider.id, modelId: modelId,
-          credentialSlotId: slot, freeConfirmed: _free, priority: ordered.length, accountId: accountId)];
-      // Validate all metadata before creating a credential slot.
-      UniversalAiCatalog.exportEntries(next);
-      if (existingSlot == null) {
-        await _vault.save(slotId: slot, provider: provider, apiKey: apiKey, accountId: accountId);
-      }
-      await _catalog.save(next);
+        final slot = existingSlot ?? 'slot_${DateTime.now().microsecondsSinceEpoch}';
+        if (entries.any((entry) => entry.providerId == provider.id &&
+            entry.modelId == modelId && entry.credentialSlotId == slot)) {
+          throw const FormatException('duplicate');
+        }
+        final ordered = entries.toList()..sort((left, right) => left.priority.compareTo(right.priority));
+        final updated = [for (var i = 0; i < ordered.length; i++) _copy(ordered[i], priority: i),
+          UniversalAiCatalogEntry(providerId: provider.id, modelId: modelId,
+            credentialSlotId: slot, freeConfirmed: _free, priority: ordered.length, accountId: accountId)];
+        // Validate metadata before creating a credential slot. A failed catalog
+        // write can leave only an unreachable secure slot, never lose old data.
+        UniversalAiCatalog.exportEntries(updated);
+        if (existingSlot == null) {
+          await _vault.save(slotId: slot, provider: provider, apiKey: apiKey, accountId: accountId);
+        }
+        return updated;
+      });
       if (!mounted) return;
       _key.clear();
       _model.clear();
@@ -248,6 +270,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           title: const Text('मैंने इस मॉडल का निःशुल्क होना जाँचा है')),
         FilledButton(onPressed: _busy ? null : _save, child: const Text('सुरक्षित करें')),
         if (_status.isNotEmpty) Text(_status),
+        OutlinedButton(onPressed: _busy ? null : _copyLegacy,
+          child: const Text('पुरानी API सेटिंग आयात करें')),
         ExpansionTile(title: const Text('Advanced: Custom Provider'), children: [
           TextField(key: const ValueKey('universal-custom-id'), controller: _customId, enabled: !_busy,
             decoration: const InputDecoration(labelText: 'Provider ID')),

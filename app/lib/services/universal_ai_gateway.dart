@@ -636,7 +636,7 @@ class UniversalAiGateway {
     } else {
       try {
         delay = HttpDate.parse(value).difference(now ?? DateTime.now().toUtc()).inSeconds;
-      } on FormatException {
+      } catch (_) {
         // An all-digit value too large for an integer represents a long delay.
         return (delay: null, requiresReset: RegExp(r'^\d+$').hasMatch(value.trim()));
       }
