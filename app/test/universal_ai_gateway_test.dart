@@ -130,6 +130,19 @@ void main() {
     expect(transport.calls, 1);
   });
 
+  test('automatic retry has a hard upper bound on rate-limit attempts', () async {
+    final transport = _SequenceTransport(List.generate(4,
+      (_) => UniversalAiHttpResponse(429, utf8.encode('{}'))));
+    var reservations = 0;
+    await expectLater(const UniversalAiGateway().execute(
+      provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
+      request: request, transport: transport,
+      beforeAttempt: () async { reservations++; }),
+      throwsA(isA<UniversalAiException>().having((error) => error.statusCode, 'status', 429)));
+    expect(transport.calls, 3);
+    expect(reservations, 3);
+  });
+
   test('custom REST request and response mappings preserve typed JSON values', () async {
     final provider = UniversalAiProviderDefinition(id: 'custom_test', name: 'Custom test',
       baseUrl: 'https://custom.example.test/v1', protocol: UniversalAiProtocol.customOpenAiChatCompletions,
@@ -156,6 +169,20 @@ void main() {
       ]}}));
     expect(discovered.single.id, 'deployment-1');
     expect(discovered.single.displayName, 'Deployment One');
+  });
+
+  test('custom mappings cannot duplicate sensitive prompt into an oversized request', () async {
+    final requestTemplate = jsonEncode({for (var i = 0; i < 60; i++) 'prompt_$i': r'${prompt}'});
+    final provider = UniversalAiProviderDefinition(id: 'custom_size', name: 'Custom size',
+      baseUrl: 'https://custom.example.test/v1', protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null, customRequestTemplate: requestTemplate);
+    final oversized = UniversalAiRequest(model: 'model-x', instruction: 'i',
+      prompt: List.filled(24000, 'x').join());
+    final transport = _Transport(200, {'choices': []});
+    await expectLater(const UniversalAiGateway().execute(provider: provider,
+      apiKey: 'synthetic-key', request: oversized, transport: transport),
+      throwsA(isA<UniversalAiException>()));
+    expect(transport.calls, 0);
   });
 
   test('network failures become safe transient provider errors', () async {

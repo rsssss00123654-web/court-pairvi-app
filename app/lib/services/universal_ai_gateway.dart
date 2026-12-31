@@ -638,12 +638,13 @@ class UniversalAiGateway {
     required UniversalAiTransport transport,
     String? accountId,
     Duration timeout = const Duration(seconds: 60),
+    int maxRequestBytes = 1000000,
     int maxResponseBytes = 1000000,
     UniversalAiRunCancellation? cancellation,
     void Function(UniversalAiTokenUsage usage)? onUsage,
     Future<void> Function()? beforeAttempt,
   }) async {
-    if (timeout <= Duration.zero || maxResponseBytes < 1) {
+    if (timeout <= Duration.zero || maxRequestBytes < 1 || maxResponseBytes < 1) {
       throw ArgumentError('Invalid local request limits');
     }
     final endpoint = provider.endpoint(request.model, accountId: accountId);
@@ -657,6 +658,9 @@ class UniversalAiGateway {
     cancellation?.throwIfCancelled();
     final headers = {...provider.headers(apiKey), 'Accept': 'application/json'};
     final body = utf8.encode(jsonEncode(payload));
+    if (body.length > maxRequestBytes) {
+      throw const UniversalAiException('Provider request exceeded the local size limit.', null);
+    }
     UniversalAiHttpResponse response;
     // Retry only an explicit HTTP 429 rejection, where the server has told us
     // this attempt was not accepted. Never replay after a timeout, socket
