@@ -16,6 +16,7 @@ import '../utils/legal_alias_parser.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/smart_parser_core.dart';
 import '../utils/secure_settings.dart';
+import 'universal_ai_gateway.dart';
 
 
 part 'pairvi_ai_decoder.dart';
@@ -860,6 +861,18 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
   }) async {
     try {
       cancellation?.throwIfCancelled();
+      // Resolve the primary provider through the same verified registry used
+      // by the gateway. Never attach a Gemini key to another origin, including
+      // when a future caller accidentally supplies a different request URI.
+      final provider = UniversalAiProviderRegistry()['gemini']!;
+      final origin = provider.rootUri();
+      if (uri.scheme != origin.scheme || uri.host != origin.host ||
+          uri.port != origin.port || uri.userInfo.isNotEmpty ||
+          uri.hasFragment || !(uri.path == '${origin.path}/models' ||
+              uri.path.startsWith('${origin.path}/models/'))) {
+        throw const PairviAiException('Gemini endpoint अमान्य है।',
+          code: PairviAiErrorCode.requestRejected);
+      }
       final pending =
           (transport ??
                   (cancellation == null
@@ -868,7 +881,7 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
               .send(
                 method: method,
                 uri: uri,
-                headers: {'x-goog-api-key': apiKey},
+                headers: provider.headers(apiKey),
                 body: body,
                 timeout: timeout,
                 maxResponseBytes: maxResponseBytes,

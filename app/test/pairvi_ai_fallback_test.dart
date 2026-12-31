@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
 import 'package:court_pairvi_register/services/pairvi_ai_fallback.dart';
+import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Store implements PairviAiSettingsStore {
@@ -77,6 +78,16 @@ Map _compatibleSchema(Map body) {
 }
 
 void main() {
+  test('existing fallback routes resolve through verified gateway providers', () {
+    final registry = UniversalAiProviderRegistry();
+    expect(PairviFallbackProvider.groq.endpointFor(), registry['groq']!.endpoint(''));
+    expect(PairviFallbackProvider.openRouter.endpointFor(), registry['openrouter']!.endpoint(''));
+    const account = '0123456789abcdef0123456789abcdef';
+    expect(PairviFallbackProvider.cloudflare.endpointFor(accountId: account),
+      registry['cloudflare_workers_ai']!.endpoint('', accountId: account));
+    expect(() => PairviFallbackProvider.cloudflare.endpointFor(accountId: 'invalid'),
+      throwsA(isA<PairviAiException>()));
+  });
   test('draft-only schema matches decoder restrictions for every receiving form', () {
     final photo = PairviAiAttachment(name: 'synthetic.png', bytes: Uint8List(3),
       mimeType: 'image/png', pages: 1);
