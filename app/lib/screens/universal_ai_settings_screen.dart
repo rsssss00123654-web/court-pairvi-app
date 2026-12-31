@@ -36,6 +36,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _customRequestPath = TextEditingController();
   final _customRequestTemplate = TextEditingController();
   final _customResponseTextPath = TextEditingController();
+  final _customModelItemsPath = TextEditingController();
+  final _customModelIdPath = TextEditingController();
+  final _customModelNamePath = TextEditingController();
   final _customHeader = TextEditingController();
   final _providerImportJson = TextEditingController();
   UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
@@ -99,6 +102,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
             _customRequestTemplate.text.trim().isNotEmpty ? _customRequestTemplate.text.trim() : null,
         customResponseTextPath: _protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
             _customResponseTextPath.text.trim().isNotEmpty ? _customResponseTextPath.text.trim() : null,
+        modelListItemsPath: _customModelItemsPath.text.trim().isEmpty ? null : _customModelItemsPath.text.trim(),
+        modelIdPath: _customModelIdPath.text.trim().isEmpty ? null : _customModelIdPath.text.trim(),
+        modelNamePath: _customModelNamePath.text.trim().isEmpty ? null : _customModelNamePath.text.trim(),
         customAuthHeader: _auth == UniversalAiAuth.customHeader ? _customHeader.text.trim() : null,
         customAuthPrefix: _auth == UniversalAiAuth.customHeader ? _customPrefix : '',
         allowLoopbackHttp: _allowLoopbackHttp);
@@ -119,6 +125,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       _customId.clear(); _customName.clear(); _customUrl.clear(); _customModels.clear();
       _customRequestPath.clear(); _customHeader.clear();
       _customRequestTemplate.clear(); _customResponseTextPath.clear();
+      _customModelItemsPath.clear(); _customModelIdPath.clear(); _customModelNamePath.clear();
       setState(() { _registry = registry; _customProviders = updated; _providerId = provider.id;
         _editingCustomId = null; _status = 'सेवा सुरक्षित हुई।'; });
     } catch (_) {
@@ -138,6 +145,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       _customRequestPath.text = provider.customRequestPath ?? '';
       _customRequestTemplate.text = provider.customRequestTemplate ?? '';
       _customResponseTextPath.text = provider.customResponseTextPath ?? '';
+      _customModelItemsPath.text = provider.modelListItemsPath ?? '';
+      _customModelIdPath.text = provider.modelIdPath ?? '';
+      _customModelNamePath.text = provider.modelNamePath ?? '';
       _customHeader.text = provider.customAuthHeader ?? '';
       _customPrefix = provider.customAuthPrefix;
       _protocol = provider.protocol;
@@ -409,6 +419,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     _key.dispose(); _model.dispose(); _accountId.dispose(); _customId.dispose(); _customName.dispose();
     _customUrl.dispose(); _customModels.dispose(); _customRequestPath.dispose();
     _customRequestTemplate.dispose(); _customResponseTextPath.dispose();
+    _customModelItemsPath.dispose(); _customModelIdPath.dispose(); _customModelNamePath.dispose();
     _customHeader.dispose(); _providerImportJson.dispose(); super.dispose();
   }
 
@@ -498,8 +509,17 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
                 DropdownMenuItem(value: 'Token ', child: Text('Token')),
               ], onChanged: _busy ? null : (value) => setState(() => _customPrefix = value ?? '')),
           ],
-          TextField(controller: _customModels, enabled: !_busy,
+          TextField(key: const ValueKey('universal-custom-model-list-path'), controller: _customModels, enabled: !_busy,
             decoration: const InputDecoration(labelText: 'Model list path (वैकल्पिक)')),
+          TextField(key: const ValueKey('universal-custom-model-items-path'),
+            controller: _customModelItemsPath, enabled: !_busy, autocorrect: false,
+            decoration: const InputDecoration(labelText: 'Model list items JSON Pointer (वैकल्पिक)', hintText: '/data')),
+          TextField(key: const ValueKey('universal-custom-model-id-path'),
+            controller: _customModelIdPath, enabled: !_busy, autocorrect: false,
+            decoration: const InputDecoration(labelText: 'Model ID JSON Pointer (वैकल्पिक)', hintText: '/id')),
+          TextField(key: const ValueKey('universal-custom-model-name-path'),
+            controller: _customModelNamePath, enabled: !_busy, autocorrect: false,
+            decoration: const InputDecoration(labelText: 'Model name JSON Pointer (वैकल्पिक)', hintText: '/name')),
           CheckboxListTile(value: _allowLoopbackHttp,
             title: const Text('इसी फोन के loopback पर HTTP की अनुमति'),
             onChanged: _busy ? null : (value) => setState(() => _allowLoopbackHttp = value ?? false)),
@@ -528,7 +548,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
                 item.modelId == entry.modelId && item.credentialSlotId == entry.credentialSlotId).firstOrNull;
               return ListTile(title: Text(entry.modelId),
                 subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'
-                  '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · नेटवर्क औसत ${stats.averageLatencyMs.round()} ms"}'
+                  '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · प्रमाण-जाँच पास ${stats.validatedResponsePercent}% · औसत ${stats.averageLatencyMs.round()} ms"}'
                   '${stats == null || stats.tokenizedRequests == 0 ? "" : " · Tokens ${stats.inputTokens + stats.outputTokens}"}'),
                 trailing: PopupMenuButton<String>(key: ValueKey('universal-model-menu-$index'), enabled: !_busy,
                   onSelected: (action) => _changeModel(entry, action), itemBuilder: (_) => [

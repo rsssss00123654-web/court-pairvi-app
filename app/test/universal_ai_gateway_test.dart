@@ -120,7 +120,8 @@ void main() {
       customRequestTemplate: jsonEncode({'deployment': r'${model}', 'task': {
         'system': r'${instruction}', 'text': r'${prompt}',
       }}),
-      customResponseTextPath: '/result/0/text');
+      customResponseTextPath: '/result/0/text', modelListPath: '/models',
+      modelListItemsPath: '/payload/items', modelIdPath: '/key', modelNamePath: '/label');
     final transport = _Transport(200, {'result': [{'text': 'mapped'}]});
     final answer = await const UniversalAiGateway().execute(provider: provider,
       apiKey: 'synthetic-key', request: request, transport: transport);
@@ -131,6 +132,13 @@ void main() {
     final imported = UniversalAiCustomProviders.importDefinitions(
       UniversalAiCustomProviders.exportDefinitions([provider])).single;
     expect(imported.customResponseTextPath, '/result/0/text');
+    expect(imported.modelIdPath, '/key');
+    final discovered = await const UniversalAiGateway().discoverModels(provider: imported,
+      apiKey: 'synthetic-key', transport: _Transport(200, {'payload': {'items': [
+        {'key': 'deployment-1', 'label': 'Deployment One'},
+      ]}}));
+    expect(discovered.single.id, 'deployment-1');
+    expect(discovered.single.displayName, 'Deployment One');
   });
 
   test('network failures become safe transient provider errors', () async {

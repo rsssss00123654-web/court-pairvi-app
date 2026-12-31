@@ -50,3 +50,9 @@ Grouped source work currently staged in the working tree (not yet pushed):
 Local evidence: 31/31 Python/source-hygiene checks passed and `git diff --check` passed. Flutter/Dart are unavailable in this Termux session; mocked Flutter tests and APK build remain to be verified in PR CI after the source batch is committed and pushed. No database source or schema was changed. Self-Learning remains enabled.
 
 Outstanding code review targets before the final audit include direct CNR/eCourts gateway coverage, exhaustive category/person/OCR acceptance across existing forms, broader capability metadata only where provider documentation verifies it, and a user-configurable monetary cap only where reliable provider/model price and usage data can support enforcement. Live provider, Android lifecycle/secure-storage and device checks remain external verification.
+
+### Follow-on model catalog and quality checkpoint
+
+- Custom REST model discovery now accepts explicit JSON Pointer paths for the list array, model ID and display name. Existing provider response shapes keep their current defaults; no capability is inferred from a model name.
+- Provider/model/key usage history now exposes the share of responses that passed the local structured and evidence decoder. This is validation history, not truth probability or user correction rate.
+- Regression coverage includes custom model-list mapping and persisted quality percentage. Python/source-hygiene remains 31/31 PASS; Flutter/APK CI is still pending until this grouped source set is pushed.

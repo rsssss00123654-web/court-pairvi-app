@@ -162,6 +162,11 @@ class UniversalAiCustomProviders {
            !item.customResponseTextPath!.startsWith('/'))) {
         throw const FormatException('Invalid custom response mapping');
       }
+      for (final path in [item.modelListItemsPath, item.modelIdPath, item.modelNamePath]) {
+        if (path != null && (path.length > 500 || !path.startsWith('/'))) {
+          throw const FormatException('Invalid model-list response mapping');
+        }
+      }
       item.endpoint('synthetic_model');
       if (item.modelListPath != null &&
           (!RegExp(r'^/[A-Za-z0-9_./-]+$').hasMatch(item.modelListPath!) ||
@@ -173,6 +178,9 @@ class UniversalAiCustomProviders {
         if (item.customRequestPath != null) 'customRequestPath': item.customRequestPath!,
         if (item.customRequestTemplate != null) 'customRequestTemplate': item.customRequestTemplate!,
         if (item.customResponseTextPath != null) 'customResponseTextPath': item.customResponseTextPath!,
+        if (item.modelListItemsPath != null) 'modelListItemsPath': item.modelListItemsPath!,
+        if (item.modelIdPath != null) 'modelIdPath': item.modelIdPath!,
+        if (item.modelNamePath != null) 'modelNamePath': item.modelNamePath!,
         'capabilities': item.capabilities.map((capability) => capability.name).toList()..sort(),
         if (item.allowLoopbackHttp) 'allowLoopbackHttp': true,
         if (item.auth == UniversalAiAuth.customHeader) ...{
@@ -196,8 +204,8 @@ class UniversalAiCustomProviders {
     }
     final definitions = <UniversalAiProviderDefinition>[];
     for (final value in raw['providers'] as List) {
-      if (value is! Map || value.length < 6 || value.length > 13 || value.keys.any((key) => !const {
-        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customRequestPath', 'customRequestTemplate', 'customResponseTextPath', 'customAuthHeader', 'customAuthPrefix', 'allowLoopbackHttp', 'capabilities',
+      if (value is! Map || value.length < 6 || value.length > 16 || value.keys.any((key) => !const {
+        'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath', 'customRequestPath', 'customRequestTemplate', 'customResponseTextPath', 'modelListItemsPath', 'modelIdPath', 'modelNamePath', 'customAuthHeader', 'customAuthPrefix', 'allowLoopbackHttp', 'capabilities',
       }.contains(key)) || value['id'] is! String || value['name'] is! String ||
           value['baseUrl'] is! String || value['protocol'] is! String || value['auth'] is! String ||
           !const {'id', 'name', 'baseUrl', 'protocol', 'auth', 'modelListPath'}.every(value.containsKey) ||
@@ -205,6 +213,9 @@ class UniversalAiCustomProviders {
           (value['customRequestPath'] != null && value['customRequestPath'] is! String) ||
           (value['customRequestTemplate'] != null && value['customRequestTemplate'] is! String) ||
           (value['customResponseTextPath'] != null && value['customResponseTextPath'] is! String) ||
+          (value['modelListItemsPath'] != null && value['modelListItemsPath'] is! String) ||
+          (value['modelIdPath'] != null && value['modelIdPath'] is! String) ||
+          (value['modelNamePath'] != null && value['modelNamePath'] is! String) ||
           (value.containsKey('allowLoopbackHttp') && value['allowLoopbackHttp'] is! bool) ||
           (value.containsKey('capabilities') && (value['capabilities'] is! List ||
             (value['capabilities'] as List).any((capability) => capability is! String))) ||
@@ -240,6 +251,9 @@ class UniversalAiCustomProviders {
         customRequestPath: value['customRequestPath'] as String?,
         customRequestTemplate: value['customRequestTemplate'] as String?,
         customResponseTextPath: value['customResponseTextPath'] as String?,
+        modelListItemsPath: value['modelListItemsPath'] as String?,
+        modelIdPath: value['modelIdPath'] as String?,
+        modelNamePath: value['modelNamePath'] as String?,
         customAuthHeader: value['customAuthHeader'] as String?,
         customAuthPrefix: value['customAuthPrefix'] as String? ?? '', capabilities: Set.unmodifiable(capabilities),
         allowLoopbackHttp: value['allowLoopbackHttp'] as bool? ?? false));

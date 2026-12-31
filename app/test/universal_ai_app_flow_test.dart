@@ -301,6 +301,9 @@ void main() {
     await tester.enterText(customName, 'Private AI');
     await tester.ensureVisible(customUrl);
     await tester.enterText(customUrl, 'https://ai.example.test/v1');
+    final modelEndpoint = find.byKey(const ValueKey('universal-custom-model-list-path'));
+    await tester.ensureVisible(modelEndpoint);
+    await tester.enterText(modelEndpoint, '/models');
     final requestPath = find.byKey(const ValueKey('universal-custom-request-path'));
     await tester.ensureVisible(requestPath);
     await tester.enterText(requestPath, '/custom/chat');
@@ -312,6 +315,10 @@ void main() {
     final responseMapping = find.byKey(const ValueKey('universal-custom-response-path'));
     await tester.ensureVisible(responseMapping);
     await tester.enterText(responseMapping, '/result/text');
+    await tester.ensureVisible(find.byKey(const ValueKey('universal-custom-model-items-path')));
+    await tester.enterText(find.byKey(const ValueKey('universal-custom-model-items-path')), '/payload/items');
+    await tester.ensureVisible(find.byKey(const ValueKey('universal-custom-model-id-path')));
+    await tester.enterText(find.byKey(const ValueKey('universal-custom-model-id-path')), '/key');
     await tester.ensureVisible(find.text('सेवा जोड़ें'));
     await tester.tap(find.text('सेवा जोड़ें'));
     await tester.pumpAndSettle();
@@ -320,6 +327,8 @@ void main() {
     expect(definitions.single.endpoint('model-x').path, '/v1/custom/chat');
     expect(definitions.single.customResponseTextPath, '/result/text');
     expect(definitions.single.customRequestTemplate, contains(r'${model}'));
+    expect(definitions.single.modelListItemsPath, '/payload/items');
+    expect(definitions.single.modelIdPath, '/key');
     expect(transport.destination, isNull);
     await _openAdvancedIfClosed(tester);
     final customTile = find.byKey(const ValueKey('universal-custom-provider-private_ai'));

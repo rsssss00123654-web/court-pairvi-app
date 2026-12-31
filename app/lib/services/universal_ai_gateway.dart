@@ -33,6 +33,23 @@ enum UniversalAiCapability {
   pdf,
 }
 
+Object? _readJsonPointer(Object? root, String pointer) {
+  if (pointer.isEmpty || pointer.length > 500 || !pointer.startsWith('/')) return null;
+  Object? current = root;
+  for (final token in pointer.substring(1).split('/')) {
+    final key = token.replaceAll('~1', '/').replaceAll('~0', '~');
+    if (current is Map) {
+      current = current[key];
+    } else if (current is List) {
+      final index = int.tryParse(key);
+      current = index != null && index >= 0 && index < current.length ? current[index] : null;
+    } else {
+      return null;
+    }
+  }
+  return current;
+}
+
 /// Verified service metadata. `baseUrl` is an explicit origin/path supplied
 /// by a preset or the user. It is never learned from an API response.
 class UniversalAiProviderDefinition {
@@ -46,6 +63,9 @@ class UniversalAiProviderDefinition {
     this.customRequestPath,
     this.customRequestTemplate,
     this.customResponseTextPath,
+    this.modelListItemsPath,
+    this.modelIdPath,
+    this.modelNamePath,
     this.additionalHeaders = const {},
     this.customAuthHeader,
     this.customAuthPrefix = '',
@@ -67,6 +87,8 @@ class UniversalAiProviderDefinition {
   final String? customRequestTemplate;
   /// RFC 6901 pointer to a text value in a custom REST response.
   final String? customResponseTextPath;
+  /// Optional JSON Pointer mappings for non-standard model-list responses.
+  final String? modelListItemsPath, modelIdPath, modelNamePath;
   final Map<String, String> additionalHeaders;
   final String? customAuthHeader;
   final String customAuthPrefix;
@@ -747,15 +769,20 @@ class UniversalAiGateway {
           id: id, displayName: label, capabilities: const {UniversalAiCapability.text}));
       }
     } else {
-      final values = decoded is Map ? (decoded['data'] ?? decoded['models']) : null;
+      final values = provider.modelListItemsPath == null
+          ? (decoded is Map ? (decoded['data'] ?? decoded['models']) : null)
+          : _readJsonPointer(decoded, provider.modelListItemsPath!);
       if (values is! List) {
         throw const UniversalAiException('Provider returned an invalid model catalog.', null);
       }
       for (final item in values) {
         if (item is! Map) continue;
-        final id = item['id'] ?? item['name'];
+        final id = provider.modelIdPath == null
+            ? (item['id'] ?? item['name']) : _readJsonPointer(item, provider.modelIdPath!);
         if (id is! String || !_validModelId(id)) continue;
-        final name = item['display_name'] ?? item['displayName'] ?? id;
+        final name = provider.modelNamePath == null
+            ? (item['display_name'] ?? item['displayName'] ?? id)
+            : _readJsonPointer(item, provider.modelNamePath!) ?? id;
         models.add(UniversalAiModelDefinition(
           id: id, displayName: name is String && name.length <= 160 ? name : id,
           capabilities: provider.id == 'openrouter' && provider.verified

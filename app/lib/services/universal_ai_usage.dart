@@ -14,6 +14,9 @@ class UniversalAiUsageEntry {
   final int requests, successes, failures, totalLatencyMs;
   final int inputTokens, outputTokens, tokenizedRequests;
   double get averageLatencyMs => requests == 0 ? 0 : totalLatencyMs / requests;
+  /// Share of responses that passed the app's local structured/evidence
+  /// decoder. It is not an end-user correction rate or a truth probability.
+  int get validatedResponsePercent => requests == 0 ? 0 : (successes * 100 / requests).round();
   String get key => jsonEncode([providerId, modelId, credentialSlotId]);
   Map<String, Object> toJson() => {'providerId': providerId, 'modelId': modelId,
     'credentialSlotId': credentialSlotId, 'requests': requests, 'successes': successes,

@@ -23,6 +23,7 @@ void main() {
     expect(stats.requests, 20);
     expect(stats.successes, 10);
     expect(stats.failures, 10);
+    expect(stats.validatedResponsePercent, 50);
     expect(stats.averageLatencyMs, 100);
     expect(store.values.values.single, isNot(contains('synthetic-secret')));
     expect(store.values.values.single, isNot(contains('court-document-text')));
