@@ -7,12 +7,14 @@ Baseline: `8039527` (`feat: add universal AI gateway protocol core`)
 
 ## Current state
 
-Batch 1's first-pass protocol core is committed and pushed. Batch 2 now extends the docs-verified registry and adds safe model-list discovery only when a documented catalog endpoint is known. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
+Batch 1's protocol core and Batch 2's provider profiles/model discovery are committed and pushed. Batch 3 now adds a generic bounded multi-target scheduler with single/fallback/parallel/combined modes and per-target result isolation. This is a checkpoint, not a completed Universal AI Gateway delivery. The new gateway is not yet wired into the existing Pairvi AI, OCR, dak, case, and Smart Parser call paths. Do not represent this implementation as production-complete.
 
 Changed in this checkpoint:
 
 - `app/lib/services/universal_ai_gateway.dart`: data-driven definitions, 18 docs-verified provider profiles, HTTPS endpoint validation, auth-header construction, normalized request/response adapters, and bounded model discovery for documented catalog shapes. Unsupported/unverified catalog routes are not guessed.
 - `app/test/universal_ai_gateway_test.dart`: mocked tests for registry, envelope mapping, model discovery, response parsing, endpoint validation, secret/header input boundaries and HTTP status behavior. Flutter test execution is pending because Flutter/Dart are not installed in this Termux workspace.
+- `app/lib/services/universal_ai_gateway.dart`: generic dynamic selection execution now supports single, sequential fallback, bounded parallel winner selection and caller-provided validated combined output. It caps concurrency independently from target count and carries cancellation/progress callbacks.
+- `app/test/universal_ai_gateway_test.dart`: scheduler fixtures cover bounded concurrency, partial model failure, fallback order, validated combined inputs, single selection and cancellation.
 - `AI_PROVIDER_COMPATIBILITY_MATRIX.md`: official-document review for requested brands, shipped profile distinction, and unverified or user-configured providers.
 
 Checks this checkpoint:
@@ -28,8 +30,8 @@ Checks this checkpoint:
 | Batch | Scope | Status | Commit |
 |---|---|---|---|
 | 1 | Universal gateway and protocol adapters | Core committed/pushed; CI running | `8039527` |
-| 2 | Provider registry, detection and discovery | In progress; 18 verified profiles and bounded model-list path implemented; key detection/secure persistence still absent | Pending |
-| 3 | Multiple keys and dynamic multi-model execution | Not started | — |
+| 2 | Provider registry, detection and discovery | Profiles and bounded model-list path committed; key detection/secure persistence still absent | `1fbc0dc` |
+| 3 | Multiple keys and dynamic multi-model execution | Generic scheduler in progress; dynamic UI, credentials and persistence absent | Pending |
 | 4 | Consensus, fallback and reliability | Not started | — |
 | 5 | Settings and custom provider UI | Not started | — |
 | 6 | Court modules and Self-Learning integration | Not started | — |

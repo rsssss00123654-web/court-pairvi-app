@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
@@ -169,5 +170,85 @@ void main() {
       apiKey: 'synthetic-key', transport: transport,
     ), throwsA(isA<UniversalAiException>()));
     expect(transport.method, isNull);
+  });
+
+  test('dynamic execution bounds real concurrency and keeps independent successes', () async {
+    const targets = [
+      UniversalAiTarget(providerId: 'one', modelId: 'm1'),
+      UniversalAiTarget(providerId: 'one', modelId: 'm2'),
+      UniversalAiTarget(providerId: 'two', modelId: 'm3'),
+      UniversalAiTarget(providerId: 'two', modelId: 'm4'),
+    ];
+    var active = 0;
+    var maximum = 0;
+    final outcome = await const UniversalAiExecution().run<int>(
+      mode: UniversalAiExecutionMode.parallel, targets: targets,
+      concurrencyLimit: 2,
+      execute: (target, _) async {
+        active++;
+        if (active > maximum) maximum = active;
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+        active--;
+        if (target.modelId == 'm2') throw StateError('one model failed');
+        return target.modelId.substring(1);
+      },
+      validate: (_, text) => int.tryParse(text),
+      score: (value) => value,
+    );
+    expect(maximum, 2);
+    expect(outcome.results, hasLength(4));
+    expect(outcome.successCount, 3);
+    expect(outcome.failureCount, 1);
+    expect(outcome.selected, 4);
+  });
+
+  test('fallback stops at first validated result; combined receives only validated values', () async {
+    const targets = [
+      UniversalAiTarget(providerId: 'p', modelId: 'bad'),
+      UniversalAiTarget(providerId: 'p', modelId: 'good'),
+      UniversalAiTarget(providerId: 'q', modelId: 'good2'),
+    ];
+    final fallback = await const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.fallback, targets: targets,
+      execute: (target, _) async => target.modelId,
+      validate: (_, text) => text == 'bad' ? null : text,
+      score: (_) => 0,
+    );
+    expect(fallback.results.map((result) => result.target.modelId), ['bad', 'good']);
+    expect(fallback.selected, 'good');
+
+    final combined = await const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.combined, targets: targets,
+      concurrencyLimit: 2,
+      execute: (target, _) async => target.modelId,
+      validate: (_, text) => text == 'bad' ? null : text,
+      score: (_) => 0,
+      combine: (values) => values.join('|'),
+    );
+    expect(combined.combined, 'good|good2');
+    expect(combined.successCount, 2);
+  });
+
+  test('single mode chooses one target and cancellation is bounded', () async {
+    const target = UniversalAiTarget(providerId: 'one', modelId: 'm1');
+    final cancellation = UniversalAiRunCancellation();
+    final pending = const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.parallel, targets: [target],
+      cancellation: cancellation,
+      execute: (_, _) => Completer<String>().future,
+      validate: (_, text) => text,
+      score: (_) => 1,
+    );
+    cancellation.cancel();
+    final outcome = await pending;
+    expect(outcome.successCount, 0);
+    final single = await const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.single,
+      targets: [target, const UniversalAiTarget(providerId: 'two', modelId: 'm2')],
+      execute: (candidate, _) async => candidate.modelId,
+      validate: (_, text) => text,
+      score: (_) => 0,
+    );
+    expect(single.results.map((result) => result.target), [target]);
   });
 }

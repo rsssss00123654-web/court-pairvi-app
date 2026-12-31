@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -441,6 +442,152 @@ class UniversalAiModelDefinition {
   const UniversalAiModelDefinition({required this.id, required this.displayName});
   final String id;
   final String displayName;
+}
+
+enum UniversalAiExecutionMode { single, fallback, parallel, combined }
+
+class UniversalAiTarget {
+  const UniversalAiTarget({required this.providerId, required this.modelId});
+  final String providerId;
+  final String modelId;
+  String get key => '$providerId\u0000$modelId';
+}
+
+class UniversalAiRunCancellation {
+  final Completer<void> _done = Completer<void>();
+  bool get isCancelled => _done.isCompleted;
+  void cancel() {
+    if (!isCancelled) _done.complete();
+  }
+
+  void throwIfCancelled() {
+    if (isCancelled) {
+      throw const UniversalAiException('Execution cancelled.', null);
+    }
+  }
+
+  Future<T> wait<T>(Future<T> pending) => Future.any<T>([
+    pending,
+    _done.future.then<T>((_) => throw const UniversalAiException('Execution cancelled.', null)),
+  ]);
+}
+
+class UniversalAiRunResult<T> {
+  const UniversalAiRunResult({required this.target, this.value, this.error});
+  final UniversalAiTarget target;
+  final T? value;
+  final Object? error;
+  bool get succeeded => value != null && error == null;
+}
+
+class UniversalAiExecutionOutcome<T> {
+  const UniversalAiExecutionOutcome({required this.results, this.selected, this.combined});
+  final List<UniversalAiRunResult<T>> results;
+  final T? selected;
+  final T? combined;
+  int get successCount => results.where((item) => item.succeeded).length;
+  int get failureCount => results.where((item) => !item.succeeded).length;
+}
+
+/// Executes a dynamic list of provider/model targets. Network work is bounded
+/// independently from selection count. Callers must validate every model
+/// response (for Court Pairvi, with the source-evidence decoder) before a
+/// value can be selected or combined.
+class UniversalAiExecution {
+  const UniversalAiExecution();
+
+  Future<UniversalAiExecutionOutcome<T>> run<T>({
+    required UniversalAiExecutionMode mode,
+    required List<UniversalAiTarget> targets,
+    required Future<String> Function(UniversalAiTarget, UniversalAiRunCancellation) execute,
+    required FutureOr<T?> Function(UniversalAiTarget, String) validate,
+    required num Function(T) score,
+    FutureOr<T?> Function(List<T>)? combine,
+    UniversalAiRunCancellation? cancellation,
+    int concurrencyLimit = 3,
+    void Function(int completed, int total, UniversalAiRunResult<T> result)? onProgress,
+  }) async {
+    if (targets.isEmpty || concurrencyLimit < 1 || concurrencyLimit > 64) {
+      throw ArgumentError('Select eligible targets and a concurrency limit from 1 to 64.');
+    }
+    final unique = <String>{};
+    for (final target in targets) {
+      if (target.providerId.isEmpty || target.modelId.isEmpty ||
+          !unique.add(target.key)) {
+        throw ArgumentError('Provider/model targets must be nonempty and unique.');
+      }
+    }
+    final token = cancellation ?? UniversalAiRunCancellation();
+    final selectedTargets = mode == UniversalAiExecutionMode.single
+        ? targets.take(1).toList() : targets;
+    final results = <UniversalAiRunResult<T>>[];
+    var completed = 0;
+
+    Future<UniversalAiRunResult<T>> invoke(UniversalAiTarget target) async {
+      try {
+        token.throwIfCancelled();
+        final text = await token.wait(execute(target, token));
+        token.throwIfCancelled();
+        final value = await validate(target, text);
+        if (value == null) {
+          return UniversalAiRunResult(target: target,
+            error: const UniversalAiException('Response failed local validation.', null));
+        }
+        return UniversalAiRunResult(target: target, value: value);
+      } catch (error) {
+        return UniversalAiRunResult(target: target, error: error);
+      }
+    }
+
+    if (mode == UniversalAiExecutionMode.single || mode == UniversalAiExecutionMode.fallback) {
+      for (final target in selectedTargets) {
+        final result = await invoke(target);
+        results.add(result);
+        onProgress?.call(++completed, selectedTargets.length, result);
+        if (mode == UniversalAiExecutionMode.single || result.succeeded || token.isCancelled) break;
+      }
+    } else {
+      final slots = List<UniversalAiRunResult<T>?>.filled(selectedTargets.length, null);
+      var next = 0;
+      Future<void> worker() async {
+        while (true) {
+          if (token.isCancelled) return;
+          final index = next++;
+          if (index >= selectedTargets.length) return;
+          final result = await invoke(selectedTargets[index]);
+          slots[index] = result;
+          onProgress?.call(++completed, selectedTargets.length, result);
+        }
+      }
+      await Future.wait(List.generate(
+        selectedTargets.length < concurrencyLimit ? selectedTargets.length : concurrencyLimit,
+        (_) => worker(),
+      ));
+      for (final result in slots) {
+        if (result != null) results.add(result);
+      }
+    }
+
+    final successes = results.where((item) => item.succeeded).toList();
+    final values = successes.map((item) => item.value as T).toList();
+    T? selected;
+    T? combined;
+    if (mode == UniversalAiExecutionMode.parallel && values.isNotEmpty) {
+      var best = values.first;
+      for (final candidate in values.skip(1)) {
+        if (score(candidate) > score(best)) best = candidate;
+      }
+      selected = best;
+    } else if (mode == UniversalAiExecutionMode.single || mode == UniversalAiExecutionMode.fallback) {
+      selected = values.isEmpty ? null : values.first;
+    } else if (mode == UniversalAiExecutionMode.combined && values.isNotEmpty) {
+      if (combine == null) throw ArgumentError('Combined mode requires a validation-aware combiner.');
+      combined = await combine(List.unmodifiable(values));
+    }
+    return UniversalAiExecutionOutcome(
+      results: List.unmodifiable(results), selected: selected, combined: combined,
+    );
+  }
 }
 
 /// Converts normalized tasks to/from documented provider wire envelopes.
