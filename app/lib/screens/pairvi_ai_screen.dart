@@ -1008,6 +1008,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         final gatewayCancellation = UniversalAiRunCancellation();
         final unlisten = token.onCancel(gatewayCancellation.cancel);
         try {
+          setState(() => turn.providerLabel = 'Universal AI · 0/${selection.entries.length}');
           final outcome = await const UniversalAiPairviBatch().run(
             entries: selection.entries, registry: selection.registry,
             vault: widget.universalStore == null ? const UniversalAiCredentialVault()
@@ -1017,7 +1018,10 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             form: widget.form, eventKind: widget.eventKind,
             transport: widget.universalTransport ?? const UniversalAiIoTransport(),
             store: widget.settingsStore, allowUnknownCost: selection.allowUnknownCost,
-            cancellation: gatewayCancellation);
+            cancellation: gatewayCancellation,
+            onProgress: (completed, total, _) {
+              if (current()) setState(() => turn.providerLabel = 'Universal AI · $completed/$total');
+            });
           if (!current()) return;
           if (evidence != null) {
             final withAttachments = request.attachments.isNotEmpty;
