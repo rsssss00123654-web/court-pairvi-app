@@ -16,9 +16,13 @@ class UniversalAiSettingsScreen extends StatefulWidget {
 class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _key = TextEditingController();
   final _model = TextEditingController();
-  final _registry = UniversalAiProviderRegistry();
+  final _customId = TextEditingController(), _customName = TextEditingController();
+  final _customUrl = TextEditingController(), _customModels = TextEditingController();
+  UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
+  UniversalAiProtocol _protocol = UniversalAiProtocol.customOpenAiChatCompletions;
+  UniversalAiAuth _auth = UniversalAiAuth.bearer;
   String? _providerId;
-  bool _free = false, _busy = false;
+  bool _free = false, _busy = true;
   String _status = '';
   List<UniversalAiCatalogEntry> _entries = const [];
   List<UniversalAiModelDefinition> _models = const [];
@@ -32,10 +36,40 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
 
   Future<void> _load() async {
     try {
+      final registry = UniversalAiProviderRegistry();
+      for (final provider in await UniversalAiCustomProviders(store: widget.store).read()) {
+        registry.add(provider);
+      }
       final entries = await _catalog.read();
-      if (mounted) setState(() => _entries = entries);
+      if (mounted) setState(() { _entries = entries; _registry = registry; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सुरक्षित मॉडल सूची पढ़ी नहीं जा सकी।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _saveCustom() async {
+    if (_busy) return;
+    setState(() { _busy = true; _status = ''; });
+    try {
+      final definitions = await UniversalAiCustomProviders(store: widget.store).read();
+      final path = _customModels.text.trim();
+      final provider = UniversalAiProviderDefinition(id: _customId.text.trim(),
+        name: _customName.text.trim(), baseUrl: _customUrl.text.trim(),
+        protocol: _protocol, auth: _auth, modelListPath: path.isEmpty ? null : path);
+      final updated = [...definitions, provider];
+      await UniversalAiCustomProviders(store: widget.store).save(updated);
+      final registry = UniversalAiProviderRegistry();
+      for (final item in updated) { registry.add(item); }
+      if (!mounted) return;
+      _key.clear();
+      _customId.clear(); _customName.clear(); _customUrl.clear(); _customModels.clear();
+      setState(() { _registry = registry; _providerId = provider.id; _status = 'सेवा सुरक्षित हुई।'; });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'सेवा सुरक्षित नहीं हुई। ID, HTTPS URL और endpoint जाँचें।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -122,7 +156,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   }
 
   @override
-  void dispose() { _key.dispose(); _model.dispose(); super.dispose(); }
+  void dispose() {
+    _key.dispose(); _model.dispose(); _customId.dispose(); _customName.dispose();
+    _customUrl.dispose(); _customModels.dispose(); super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -130,7 +167,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Universal AI मॉडल')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        TextField(controller: _key, enabled: !_busy, obscureText: true, autocorrect: false,
+        TextField(key: const ValueKey('universal-ai-key'), controller: _key, enabled: !_busy, obscureText: true, autocorrect: false,
           enableSuggestions: false, enableIMEPersonalizedLearning: false,
           maxLengthEnforcement: MaxLengthEnforcement.none,
           onChanged: _detect, decoration: const InputDecoration(labelText: 'API Key')),
@@ -144,12 +181,31 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           SizedBox(height: 180, child: ListView.builder(itemCount: _models.length,
             itemBuilder: (_, index) => ListTile(title: Text(_models[index].displayName),
               subtitle: Text(_models[index].id), onTap: () => setState(() => _model.text = _models[index].id)))),
-        TextField(controller: _model, enabled: !_busy, autocorrect: false, enableSuggestions: false,
+        TextField(key: const ValueKey('universal-ai-model'), controller: _model, enabled: !_busy, autocorrect: false, enableSuggestions: false,
           decoration: const InputDecoration(labelText: 'Model ID')),
         CheckboxListTile(value: _free, onChanged: _busy ? null : (value) => setState(() => _free = value ?? false),
           title: const Text('मैंने इस मॉडल का निःशुल्क होना जाँचा है')),
         FilledButton(onPressed: _busy ? null : _save, child: const Text('सुरक्षित करें')),
         if (_status.isNotEmpty) Text(_status),
+        ExpansionTile(title: const Text('Advanced: Custom Provider'), children: [
+          TextField(key: const ValueKey('universal-custom-id'), controller: _customId, enabled: !_busy,
+            decoration: const InputDecoration(labelText: 'Provider ID')),
+          TextField(key: const ValueKey('universal-custom-name'), controller: _customName, enabled: !_busy,
+            decoration: const InputDecoration(labelText: 'Provider नाम')),
+          TextField(key: const ValueKey('universal-custom-url'), controller: _customUrl, enabled: !_busy,
+            decoration: const InputDecoration(labelText: 'HTTPS Base URL')),
+          DropdownButton<UniversalAiProtocol>(value: _protocol, isExpanded: true,
+            items: [for (final protocol in UniversalAiProtocol.values)
+              DropdownMenuItem(value: protocol, child: Text(protocol.name))],
+            onChanged: _busy ? null : (value) => setState(() => _protocol = value ?? _protocol)),
+          DropdownButton<UniversalAiAuth>(value: _auth, isExpanded: true,
+            items: [for (final auth in UniversalAiAuth.values)
+              DropdownMenuItem(value: auth, child: Text(auth.name))],
+            onChanged: _busy ? null : (value) => setState(() => _auth = value ?? _auth)),
+          TextField(controller: _customModels, enabled: !_busy,
+            decoration: const InputDecoration(labelText: 'Model list path (वैकल्पिक)')),
+          OutlinedButton(onPressed: _busy ? null : _saveCustom, child: const Text('सेवा जोड़ें')),
+        ]),
         const SizedBox(height: 12),
         if (_entries.isNotEmpty)
           SizedBox(height: 240, child: ListView.builder(itemCount: _entries.length,

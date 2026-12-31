@@ -59,8 +59,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
     await tester.pumpAndSettle();
     final key = 'sk-or-v1-${List.filled(64, 'a').join()}';
-    await tester.enterText(find.byType(TextField).first, key);
-    await tester.enterText(find.byType(TextField).last, 'test-model');
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-key')), key);
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), 'test-model');
     await tester.tap(find.text('सुरक्षित करें'));
     await tester.pumpAndSettle();
     final entries = await UniversalAiCatalog(store: store).read();
@@ -108,11 +108,33 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store, transport: transport)));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'sk-or-v1-${List.filled(64, 'a').join()}');
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-key')), 'sk-or-v1-${List.filled(64, 'a').join()}');
     await tester.tap(find.text('उपलब्ध मॉडल देखें'));
     await tester.pumpAndSettle();
     expect(transport.method, 'GET');
     expect(transport.destination?.host, 'openrouter.ai');
     expect(find.text('model-discovered'), findsWidgets);
+  });
+
+  testWidgets('custom provider is persisted without sending an existing key', (tester) async {
+    final store = _Store();
+    final transport = _DiscoveryTransport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store, transport: transport)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-key')), 'synthetic-previous-key');
+    await tester.tap(find.text('Advanced: Custom Provider'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('universal-custom-id')), 'private_ai');
+    await tester.enterText(find.byKey(const ValueKey('universal-custom-name')), 'Private AI');
+    await tester.enterText(find.byKey(const ValueKey('universal-custom-url')), 'https://ai.example.test/v1');
+    await tester.ensureVisible(find.text('सेवा जोड़ें'));
+    await tester.tap(find.text('सेवा जोड़ें'));
+    await tester.pumpAndSettle();
+    final definitions = await UniversalAiCustomProviders(store: store).read();
+    expect(definitions.single.baseUrl, 'https://ai.example.test/v1');
+    expect(transport.destination, isNull);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('universal-ai-key'))).controller!.text, isEmpty);
   });
 }

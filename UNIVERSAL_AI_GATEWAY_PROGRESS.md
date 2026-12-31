@@ -11,6 +11,8 @@ Text-flow integration checkpoint: `PairviAiScreen` now offers an explicit Univer
 
 Settings follow-up adds an explicit model-discovery button for the selected verified provider, with manual ID fallback and safe error messages; no discovery request is made on typing or saving. Synthetic widget tests are written and await CI. Automatic discovery, model-level capability detection and custom provider UI remain incomplete.
 
+Custom-provider follow-up adds an offline HTTPS base URL/protocol/auth/model-list-path builder backed by the persisted configuration registry. Adding a custom destination clears any key currently in the editor before selecting it. Arbitrary REST mapping, custom authentication header, local HTTP and editing existing destinations are not implemented. Synthetic widget tests await CI.
+
 Verified checkpoint `96014e9`: PR run [52925604170](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52925604170) and push run [52925597763](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52925597763) succeeded, including Flutter analysis, tests and split APK build. Native acceptance and live providers were not run. Subsequent consensus changes need fresh CI.
 
 The latest text-batch change adds identity-based combination of decoded proposals: only reciprocal unique case matches are combined, conflicting fields and differing people are omitted with review warnings, and unmatched cases / different correspondence pages remain separate. Unit tests are added but await CI. This is still not wired into the app UI or document/OCR paths; conflict review UI and complete fresh audit remain open.
