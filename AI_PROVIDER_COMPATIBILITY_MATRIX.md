@@ -2,18 +2,20 @@
 
 Snapshot: 2026-12-31. “Docs verified” means official documentation was located for the endpoint/protocol/authentication listed. It does not mean a live request was made or that the preset is already shipped in the app. No provider was contacted with a real key, and no unknown key was probed.
 
+Final source distinction: the app exposes 18 documented fixed profiles plus saved custom compatible endpoints. Model discovery is available only for profiles with an explicitly verified list route; other providers require manual model IDs. The API connection test sends one minimal request only after the user taps it and selects a provider/model. Adapter coverage is mocked, not live-provider verification. PR CI run [52994920105](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52994920105) passed analyze, 1,187 Flutter tests and split APK builds on source SHA `169972e`.
+
 ## Verified protocol profiles
 
 | Provider | Officially documented interface | Authentication | Model discovery | App status |
 |---|---|---|---|---|
 | OpenAI | Chat Completions `/v1/chat/completions`; Responses `/v1/responses` | Bearer API key | `/v1/models` | Chat profile in gateway; Responses adapter; live access untested |
 | Google Gemini | `generateContent` | `x-goog-api-key` | `GET /v1beta/models` | Existing primary client plus gateway profile; live access untested |
-| Anthropic | Messages `/v1/messages` | `x-api-key`, `anthropic-version` | `/v1/models` | Gateway profile; no app-flow migration yet |
+| Anthropic | Messages `/v1/messages` | `x-api-key`, `anthropic-version` | `/v1/models` | Gateway profile and shared consent-gated text batch; live auth untested |
 | OpenRouter | OpenAI-compatible Chat and Responses | Bearer API key | `/api/v1/models/user` for API-key-accessible catalog | Gateway discovers the account-filtered catalog and maps only typed `architecture.input_modalities` values to text/vision capability tags; unknown metadata stays unknown. Mocked test added; no live key tested. [Official Models API](https://openrouter.ai/docs/api_reference/models) |
 | Groq | OpenAI-compatible Chat and Responses | Bearer API key | `/openai/v1/models` | Existing fallback and gateway profile; model-specific limits still apply |
-| DeepSeek | OpenAI-compatible Chat `/chat/completions` | Bearer API key | `/models` | Gateway profile; no app-flow migration yet |
-| Cloudflare Workers AI | Account-scoped OpenAI-compatible `/ai/v1/chat/completions` | Bearer API token + account ID in URL | Account/model catalog APIs are separate | Existing fallback and account-bound gateway settings; new path awaits CI and account-specific live verification |
-| Cohere | Native v2 Chat `/v2/chat` | Bearer API key | No universal caller model-list endpoint established here | Gateway profile; no app-flow migration yet |
+| DeepSeek | OpenAI-compatible Chat `/chat/completions` | Bearer API key | `/models` | Gateway profile and shared consent-gated text batch; model-list support is not assumed; live auth untested |
+| Cloudflare Workers AI | Account-scoped OpenAI-compatible `/ai/v1/chat/completions` | Bearer API token + account ID in URL | Account/model catalog APIs are separate | Existing fallback and account-bound gateway settings; CI passed, account-specific live verification remains |
+| Cohere | Native v2 Chat `/v2/chat` | Bearer API key | No universal caller model-list endpoint established here | Gateway profile and shared consent-gated text batch; manual model IDs may be required; live auth untested |
 | Vaaya AI | OpenAI-compatible Chat, Responses, embeddings at documented `/api/llm/v1` | Bearer key | Provider-specific catalog documented | Gateway profile added; model catalog is not an assumed `/models` route; paid usage requires explicit user action |
 | Sybil AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer key | `/v1/models` | Gateway profile added; live access untested |
 | Gonka Broker | OpenAI-compatible Chat; documented Anthropic-compatible route | Bearer key | Broker-specific catalog | Docs verified; preset not yet added; broker service is distinct from local Gonka deployment |
@@ -35,7 +37,7 @@ Snapshot: 2026-12-31. “Docs verified” means official documentation was locat
 | Arka AI | UNVERIFIED | Brand/API identity was ambiguous; no endpoint or key pattern guessed. Use Custom only after operator verifies documentation. |
 | Spro AI | UNVERIFIED | No official API contract verified. Do not add a preset. |
 | Custom AI Provider | Generic protocol only | Explicit endpoint, protocol, auth and model must be supplied by the user; this is not a provider preset. |
-| Local/self-hosted OpenAI-compatible | Generic protocol only | User-supplied endpoint/model. Explicitly enabled HTTP is limited to literal loopback addresses; other hosts require HTTPS. Credentials remain origin-bound. New source path awaits CI and device verification. |
+| Local/self-hosted OpenAI-compatible | Generic protocol only | User-supplied endpoint/model. Explicitly enabled HTTP is limited to literal loopback addresses; other hosts require HTTPS. Credentials remain origin-bound. Source CI passed; device verification remains. |
 
 The gateway registry currently contains 18 fixed, documentation-verified profiles for OpenAI Chat, Gemini, Anthropic, OpenRouter, Groq, DeepSeek, Cloudflare Workers AI, Cohere, Vaaya, Sybil, xAI Responses, Mistral, Cerebras, Together, Fireworks, Hugging Face, SambaNova and NVIDIA NIM. Alibaba requires a user-selected workspace/region URL; Gonka Broker uses independent broker URLs; these must not be hardcoded as one provider host. OpenRouter's account model catalog supplies typed input modalities used for text/vision tags. Other catalogs do not yet have verified model-level capability mapping; PDF/structured-output routing remains unclaimed until exact metadata or validation exists.
 
