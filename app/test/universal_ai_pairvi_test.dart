@@ -102,4 +102,35 @@ void main() {
       throwsArgumentError);
     expect(transport.calls, 1);
   });
+
+  test('parallel batch runs multiple models with individually validated text', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final vault = UniversalAiCredentialVault(store: _Vault());
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-key-12345');
+    const entries = [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'key1', freeConfirmed: true),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-b',
+        credentialSlotId: 'key1', freeConfirmed: true),
+    ];
+    final approved = {for (final entry in entries)
+      UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
+        credentialSlotId: entry.credentialSlotId).key: provider.endpoint(entry.modelId).toString()};
+    final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [
+        {'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0},
+        {'key': 'crime_no', 'value': '999/2026', 'evidence': '999/2026', 'page': 0},
+      ], 'people': []},
+    ]});
+    final transport = _Transport(content);
+    final result = await const UniversalAiPairviBatch().run(entries: entries,
+      registry: registry, vault: vault, approvedDestinations: approved,
+      mode: UniversalAiExecutionMode.parallel, instruction: 'case 123/2026',
+      caseOnly: true, transport: transport, store: _Store(), combine: (_) => null);
+    expect(result.successCount, 2);
+    expect(transport.calls, 2);
+    expect(result.selected!.cases.single.value('case_no'), '123/2026');
+    expect(result.selected!.cases.single.value('crime_no'), isEmpty);
+  });
 }
