@@ -4,6 +4,8 @@
 
 Latest checkpoint: `f3dda40` adds a persisted model catalog, and the following custom-provider configuration change adds validated credential-free provider import/export. Both use secure storage without database changes. These additions are **partial**: the UI, existing court flows, dynamic execution routing, provider capability discovery, and live validation are not yet integrated. Flutter tests for the new files await CI. Earlier push run [52914398715](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/52914398715) passed analyzer, Flutter tests and split APK at `78dae26`; it does not verify the later catalog changes.
 
+Resume update: `be0740b` connects the existing Gemini transport's authentication and destination validation, and the existing Groq/OpenRouter/Cloudflare endpoint lookup, to the gateway provider registry. Existing request, evidence validation and consent paths remain in use; this does not integrate dynamic providers or model selection. `4b611e3` isolates provider-specific errors in existing approved combined-parallel waves while preserving stops for device-wide budget, cancellation, storage and configuration errors. Python/source hygiene: 31/31 passed; Flutter tests and APK for these changes require fresh CI. Native device and live provider testing remain unperformed.
+
 Status means: **ALREADY IMPLEMENTED** is present in the existing app; **PARTIAL** means some source path exists but the full requirement is missing; **NOT IMPLEMENTED** means no adequate source implementation was found; **NOT APPLICABLE** is not used for requested gateway behavior; **LIVE VERIFICATION REQUIRED** means source support exists but requires real provider/device/CI evidence.
 
 ## Task status (AI-001 to AI-150)
