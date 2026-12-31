@@ -41,6 +41,26 @@ class _Vault implements UniversalAiVaultStore {
   Future<void> delete(String name) async => values.remove(name);
 }
 
+class _CancelableTransport implements UniversalAiCancelableTransport {
+  bool aborted = false;
+  final pending = Completer<UniversalAiHttpResponse>();
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) => pending.future;
+  @override
+  Future<UniversalAiHttpResponse> sendCancelable({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes,
+      required UniversalAiRunCancellation cancellation}) {
+    cancellation.onCancel(() {
+      aborted = true;
+      if (!pending.isCompleted) pending.completeError(const UniversalAiException('cancelled', null));
+    });
+    return pending.future;
+  }
+}
+
 void main() {
   const adapter = UniversalAiProtocolAdapter();
   const request = UniversalAiRequest(
@@ -73,6 +93,17 @@ void main() {
       health.failure(endpoint, const UniversalAiException('unavailable', 503));
     }
     expect(health.available(endpoint), isFalse);
+  });
+
+  test('gateway passes cancellation to a transport capable of aborting IO', () async {
+    final transport = _CancelableTransport();
+    final cancellation = UniversalAiRunCancellation();
+    final pending = const UniversalAiGateway().execute(
+      provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
+      request: request, transport: transport, cancellation: cancellation);
+    cancellation.cancel();
+    await expectLater(pending, throwsA(isA<UniversalAiException>()));
+    expect(transport.aborted, isTrue);
   });
 
   test('verified provider registry has unique protocol and endpoint metadata', () {

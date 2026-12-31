@@ -47,13 +47,20 @@ class UniversalAiPairviBridge {
       caseOnly: caseOnly, form: form, eventKind: eventKind);
     await PairviAiSettings.reserveRequest(store: store);
     cancellation?.throwIfCancelled();
-    final pending = gateway.execute(provider: provider, apiKey: apiKey,
-      request: request, transport: transport, accountId: accountId);
-    final text = await (cancellation?.waitFor(pending) ?? pending);
-    cancellation?.throwIfCancelled();
-    return PairviAiDecoder.decode(text, instruction: instruction,
-      hasDocument: false, caseOnly: caseOnly, documentPages: 0,
-      form: form, eventKind: eventKind);
+    final gatewayCancellation = UniversalAiRunCancellation();
+    final unlisten = cancellation?.onCancel(gatewayCancellation.cancel);
+    try {
+      final pending = gateway.execute(provider: provider, apiKey: apiKey,
+        request: request, transport: transport, accountId: accountId,
+        cancellation: gatewayCancellation);
+      final text = await (cancellation?.waitFor(pending) ?? pending);
+      cancellation?.throwIfCancelled();
+      return PairviAiDecoder.decode(text, instruction: instruction,
+        hasDocument: false, caseOnly: caseOnly, documentPages: 0,
+        form: form, eventKind: eventKind);
+    } finally {
+      unlisten?.call();
+    }
   }
 }
 
@@ -133,7 +140,7 @@ class UniversalAiPairviBatch {
         token.throwIfCancelled();
         try {
           final response = await gateway.execute(provider: provider, apiKey: key, request: request,
-            transport: transport, accountId: accountId);
+            transport: transport, accountId: accountId, cancellation: token);
           healthTracker.success(providerEndpoint);
           return response;
         } on UniversalAiException catch (error) {

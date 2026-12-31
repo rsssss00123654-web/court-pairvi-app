@@ -393,6 +393,19 @@ abstract interface class UniversalAiTransport {
   });
 }
 
+/// Optional stronger cancellation contract for transports that can abort IO.
+abstract interface class UniversalAiCancelableTransport implements UniversalAiTransport {
+  Future<UniversalAiHttpResponse> sendCancelable({
+    required String method,
+    required Uri endpoint,
+    required Map<String, String> headers,
+    required List<int> body,
+    required Duration timeout,
+    required int maxResponseBytes,
+    required UniversalAiRunCancellation cancellation,
+  });
+}
+
 class UniversalAiException implements Exception {
   const UniversalAiException(this.message, this.statusCode, {this.retryAfter});
   final String message;
@@ -470,23 +483,24 @@ class UniversalAiGateway {
     String? accountId,
     Duration timeout = const Duration(seconds: 60),
     int maxResponseBytes = 1000000,
+    UniversalAiRunCancellation? cancellation,
   }) async {
     if (timeout <= Duration.zero || maxResponseBytes < 1) {
       throw ArgumentError('Invalid local request limits');
     }
     final endpoint = provider.endpoint(request.model, accountId: accountId);
     final payload = adapter.encode(provider.protocol, request);
-    final response = await transport.send(
-      method: 'POST',
-      endpoint: endpoint,
-      headers: {
-        ...provider.headers(apiKey),
-        'Accept': 'application/json',
-      },
-      body: utf8.encode(jsonEncode(payload)),
-      timeout: timeout,
-      maxResponseBytes: maxResponseBytes,
-    ).timeout(timeout);
+    cancellation?.throwIfCancelled();
+    final headers = {...provider.headers(apiKey), 'Accept': 'application/json'};
+    final body = utf8.encode(jsonEncode(payload));
+    final pending = cancellation != null && transport is UniversalAiCancelableTransport
+        ? transport.sendCancelable(method: 'POST', endpoint: endpoint, headers: headers,
+            body: body, timeout: timeout, maxResponseBytes: maxResponseBytes,
+            cancellation: cancellation)
+        : transport.send(method: 'POST', endpoint: endpoint, headers: headers,
+            body: body, timeout: timeout, maxResponseBytes: maxResponseBytes);
+    final response = await (cancellation?.wait(pending.timeout(timeout)) ?? pending.timeout(timeout));
+    cancellation?.throwIfCancelled();
     if (response.body.length > maxResponseBytes) {
       throw const UniversalAiException('Provider response exceeded the local size limit.', null);
     }
@@ -599,14 +613,31 @@ class UniversalAiGateway {
 }
 
 /// Plain `dart:io` implementation with redirects disabled and a strict body cap.
-class UniversalAiIoTransport implements UniversalAiTransport {
+class UniversalAiIoTransport implements UniversalAiCancelableTransport {
   const UniversalAiIoTransport();
 
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
-      required Duration timeout, required int maxResponseBytes}) async {
+      required Duration timeout, required int maxResponseBytes}) => _send(method: method,
+        endpoint: endpoint, headers: headers, body: body, timeout: timeout,
+        maxResponseBytes: maxResponseBytes);
+
+  @override
+  Future<UniversalAiHttpResponse> sendCancelable({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes,
+      required UniversalAiRunCancellation cancellation}) => _send(method: method,
+        endpoint: endpoint, headers: headers, body: body, timeout: timeout,
+        maxResponseBytes: maxResponseBytes, cancellation: cancellation);
+
+  Future<UniversalAiHttpResponse> _send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes,
+      UniversalAiRunCancellation? cancellation}) async {
+    cancellation?.throwIfCancelled();
     final client = HttpClient()..connectionTimeout = timeout;
+    final unlisten = cancellation?.onCancel(() => client.close(force: true));
     try {
       final request = await client.openUrl(method, endpoint).timeout(timeout);
       request.followRedirects = false;
@@ -626,6 +657,7 @@ class UniversalAiIoTransport implements UniversalAiTransport {
       return UniversalAiHttpResponse(response.statusCode, bytes.takeBytes(),
         retryAfter: response.headers.value('retry-after'));
     } finally {
+      unlisten?.call();
       client.close(force: true);
     }
   }
@@ -652,9 +684,24 @@ class UniversalAiTarget {
 
 class UniversalAiRunCancellation {
   final Completer<void> _done = Completer<void>();
+  final Set<void Function()> _listeners = {};
   bool get isCancelled => _done.isCompleted;
   void cancel() {
-    if (!isCancelled) _done.complete();
+    if (isCancelled) return;
+    _done.complete();
+    for (final listener in List<void Function()>.of(_listeners)) {
+      try { listener(); } catch (_) { /* cancellation must continue */ }
+    }
+    _listeners.clear();
+  }
+
+  void Function() onCancel(void Function() listener) {
+    if (isCancelled) {
+      listener();
+      return () {};
+    }
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
   }
 
   void throwIfCancelled() {
