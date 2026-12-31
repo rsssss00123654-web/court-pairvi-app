@@ -189,6 +189,8 @@ void main() {
     final openRouterKey = 'sk-or-v1-${List.filled(64, 'a').join()}';
     expect(registry.detectUniqueKeyProvider(openRouterKey)?.id, 'openrouter');
     expect(registry.detectKeyCandidates('vaaya_sk_synthetic_key_123456').single.id, 'vaaya');
+    expect(registry.detectKeyCandidates('gsk_synthetic_key_123456').single.id, 'groq');
+    expect(registry.detectKeyCandidates('hf_synthetic_key_123456').single.id, 'huggingface');
     expect(registry.detectUniqueKeyProvider('sk-ambiguous-key-value'), isNull);
     expect(registry.detectKeyCandidates(List.filled(5000, 'x').join()), isEmpty);
   });
@@ -206,6 +208,15 @@ void main() {
       );
       expect(() => provider.endpoint('m'), throwsFormatException);
     }
+  });
+
+  test('explicit HTTPS custom endpoints may use non-default ports', () {
+    const provider = UniversalAiProviderDefinition(id: 'private', name: 'Private',
+      baseUrl: 'https://gateway.example.net:8443/v1',
+      protocol: UniversalAiProtocol.customOpenAiChatCompletions,
+      auth: UniversalAiAuth.bearer, modelListPath: null);
+    expect(provider.endpoint('model-x').toString(),
+      'https://gateway.example.net:8443/v1/chat/completions');
   });
 
   test('each text protocol encodes only its documented request envelope', () {

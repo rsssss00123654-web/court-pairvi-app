@@ -1058,7 +1058,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             if (plan != null) plan = evidence.constrain(plan,
               withAttachments: withAttachments, providerPlans: mapped);
           } else {
-            plan = outcome.selected ?? outcome.combined ?? outcome.offline;
+            plan = outcome.selected ?? outcome.combined ?? outcome.offline ??
+                PairviLocalCommands.interpret(request.instruction,
+                  caseOnly: widget.caseOnly, form: widget.form, eventKind: widget.eventKind);
           }
           turn.usedCloud = outcome.successCount > 0;
           turn.providerLabel = outcome.successCount > 0 ? 'Universal AI' : 'स्थानीय परिणाम';

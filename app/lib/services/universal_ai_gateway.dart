@@ -73,7 +73,7 @@ class UniversalAiProviderDefinition {
     final resolvedBase = baseUrl.replaceAll('{account_id}', accountId ?? '');
     final uri = Uri.parse(resolvedBase);
     final loopback = uri.host == '127.0.0.1' || uri.host == '::1';
-    final secureRemote = uri.scheme == 'https' && uri.port == 443;
+    final secureRemote = uri.scheme == 'https' && uri.port >= 1 && uri.port <= 65535;
     final localHttp = allowLoopbackHttp && uri.scheme == 'http' && loopback &&
         uri.port >= 1 && uri.port <= 65535;
     if ((!secureRemote && !localHttp) || !uri.hasAuthority || uri.userInfo.isNotEmpty ||
@@ -164,6 +164,8 @@ class UniversalAiProviderRegistry {
     final ids = <String>[];
     if (RegExp(r'^sk-or-v1-[a-f0-9]{64}$').hasMatch(apiKey)) ids.add('openrouter');
     if (apiKey.startsWith('vaaya_sk_') && apiKey.length >= 20) ids.add('vaaya');
+    if (apiKey.startsWith('gsk_') && apiKey.length >= 20) ids.add('groq');
+    if (apiKey.startsWith('hf_') && apiKey.length >= 20) ids.add('huggingface');
     return List.unmodifiable([
       for (final id in ids) if (_items[id]?.verified == true) _items[id]!,
     ]);

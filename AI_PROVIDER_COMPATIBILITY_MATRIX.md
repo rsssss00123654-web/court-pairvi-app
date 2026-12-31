@@ -39,6 +39,8 @@ Snapshot: 2026-12-31. “Docs verified” means official documentation was locat
 
 The gateway registry currently contains 18 fixed, documentation-verified profiles for OpenAI Chat, Gemini, Anthropic, OpenRouter, Groq, DeepSeek, Cloudflare Workers AI, Cohere, Vaaya, Sybil, xAI Responses, Mistral, Cerebras, Together, Fireworks, Hugging Face, SambaNova and NVIDIA NIM. Alibaba requires a user-selected workspace/region URL; Gonka Broker uses independent broker URLs; these must not be hardcoded as one provider host. A provider's catalog metadata must not be treated as model-level capability proof; vision/PDF/structured-output routing still needs per-model discovery and validation.
 
+Local API-key hints are limited to verified recognizable shapes: OpenRouter's `sk-or-v1-` form, Vaaya's `vaaya_sk_` form, Groq's `gsk_` examples, and Hugging Face's `hf_` token form. These hints only preselect a provider in settings; they do not authenticate a key or trigger network traffic. All other/ambiguous keys remain manual.
+
 ## Official documentation references
 
 - [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [Responses migration and `/v1/responses`](https://developers.openai.com/api/docs/guides/migrate-to-responses?api-mode=responses.html)
