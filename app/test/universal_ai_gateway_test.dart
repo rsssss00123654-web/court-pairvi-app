@@ -69,14 +69,29 @@ void main() {
     prompt: 'Case 12/2026', jsonSchema: {'type': 'object'},
   );
 
-  test('rate-limit retry delay is bounded and never triggers an automatic call', () async {
+  test('rate-limit retry delay is retained and never triggers an automatic call', () async {
     final transport = _Transport(429, {}, retryAfter: '999999');
     await expectLater(const UniversalAiGateway().execute(
       provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
       request: request, transport: transport,
     ), throwsA(isA<UniversalAiException>().having((error) => error.statusCode, 'status', 429)
-        .having((error) => error.retryAfter, 'bounded Retry-After', const Duration(hours: 1))));
+        .having((error) => error.retryAfter, 'Retry-After', const Duration(seconds: 999999))));
     expect(transport.calls, 1);
+  });
+
+  test('very long Retry-After suspends the provider instead of retrying early', () async {
+    final transport = _Transport(429, {}, retryAfter: '99999999999999999999');
+    await expectLater(const UniversalAiGateway().execute(
+      provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
+      request: request, transport: transport,
+    ), throwsA(isA<UniversalAiException>()
+        .having((error) => error.retryAfterRequiresReset, 'requires reset', isTrue)));
+    var now = DateTime.utc(2026, 1, 1);
+    final health = UniversalAiHealth(clock: () => now);
+    health.failure('provider', const UniversalAiException('rate limit', 429,
+      retryAfterRequiresReset: true));
+    now = DateTime.utc(2030, 1, 1);
+    expect(health.available('provider'), isFalse);
   });
 
   test('provider health cools down and concurrent success cannot clear a 429', () {

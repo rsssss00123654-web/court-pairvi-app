@@ -421,10 +421,13 @@ abstract interface class UniversalAiCancelableTransport implements UniversalAiTr
 }
 
 class UniversalAiException implements Exception {
-  const UniversalAiException(this.message, this.statusCode, {this.retryAfter});
+  const UniversalAiException(this.message, this.statusCode,
+    {this.retryAfter, this.retryAfterRequiresReset = false});
   final String message;
   final int? statusCode;
   final Duration? retryAfter;
+  /// A very long server delay is never truncated into an earlier retry.
+  final bool retryAfterRequiresReset;
   @override
   String toString() => message;
 }
@@ -454,22 +457,25 @@ class UniversalAiHealth {
   }
 
   void failure(String providerEndpoint, UniversalAiException error) {
-    if (error.statusCode == 429) {
-      _setCooldown(providerEndpoint, error.retryAfter ?? const Duration(seconds: 60));
+    if (error.statusCode == 429 || (error.statusCode == 503 &&
+        (error.retryAfter != null || error.retryAfterRequiresReset))) {
+      _setCooldown(providerEndpoint, error.retryAfter ?? const Duration(seconds: 60),
+        untilReset: error.retryAfterRequiresReset);
     } else if (error.statusCode != null && error.statusCode! >= 500) {
       if (_failures.length >= 10000 && !_failures.containsKey(providerEndpoint)) return;
       final failures = (_failures[providerEndpoint] ?? 0) + 1;
       _failures[providerEndpoint] = failures;
       if (failures >= 3) {
-        _setCooldown(providerEndpoint, error.retryAfter ?? const Duration(seconds: 60));
+        _setCooldown(providerEndpoint, error.retryAfter ?? const Duration(seconds: 60),
+          untilReset: error.retryAfterRequiresReset);
         _failures.remove(providerEndpoint);
       }
     }
   }
 
-  void _setCooldown(String providerEndpoint, Duration duration) {
-    final seconds = duration.inSeconds.clamp(1, 3600).toInt();
-    final next = _clock().add(Duration(seconds: seconds));
+  void _setCooldown(String providerEndpoint, Duration duration, {bool untilReset = false}) {
+    final seconds = duration.inSeconds.clamp(1, 31536000).toInt();
+    final next = untilReset ? DateTime.utc(9999) : _clock().add(Duration(seconds: seconds));
     if (_cooldowns.length >= 10000 && !_cooldowns.containsKey(providerEndpoint)) {
       _cooldowns.removeWhere((_, deadline) => !_clock().isBefore(deadline));
       if (_cooldowns.length >= 10000) {
@@ -596,8 +602,8 @@ class UniversalAiGateway {
   static bool _validModelId(String value) => value.isNotEmpty && value.length <= 200 &&
       RegExp(r'^[a-zA-Z0-9_@./:+-]+$').hasMatch(value);
 
-  static Duration? _parseRetryAfter(String? value, {DateTime? now}) {
-    if (value == null || value.length > 80) return null;
+  static ({Duration? delay, bool requiresReset}) _parseRetryAfter(String? value, {DateTime? now}) {
+    if (value == null || value.length > 80) return (delay: null, requiresReset: false);
     final seconds = int.tryParse(value.trim());
     int delay;
     if (seconds != null) {
@@ -606,11 +612,13 @@ class UniversalAiGateway {
       try {
         delay = HttpDate.parse(value).difference(now ?? DateTime.now().toUtc()).inSeconds;
       } on FormatException {
-        return null;
+        // An all-digit value too large for an integer represents a long delay.
+        return (delay: null, requiresReset: RegExp(r'^\d+$').hasMatch(value.trim()));
       }
     }
-    if (delay < 0) return Duration.zero;
-    return Duration(seconds: delay > 3600 ? 3600 : delay);
+    if (delay < 0) return (delay: Duration.zero, requiresReset: false);
+    if (delay > 31536000) return (delay: null, requiresReset: true);
+    return (delay: Duration(seconds: delay), requiresReset: false);
   }
 
   static void _checkStatus(UniversalAiHttpResponse response) {
@@ -625,8 +633,10 @@ class UniversalAiGateway {
         >= 500 => 'Provider is temporarily unavailable.',
         _ => 'Provider request failed.',
       };
+      final retry = status == 429 || status == 503
+          ? _parseRetryAfter(response.retryAfter) : (delay: null, requiresReset: false);
       throw UniversalAiException(message, status,
-        retryAfter: status == 429 || status == 503 ? _parseRetryAfter(response.retryAfter) : null);
+        retryAfter: retry.delay, retryAfterRequiresReset: retry.requiresReset);
     }
   }
 }

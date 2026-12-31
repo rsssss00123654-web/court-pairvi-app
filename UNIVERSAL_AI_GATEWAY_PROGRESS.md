@@ -45,7 +45,7 @@ Offline follow-up: after every selected cloud target fails, the text batch can r
 
 Batch follow-up adds a synthetic parallel test for two models under one provider and checks that source-unsupported fields are dropped. Runs `52924750711` and `52924755219` cover bridge commit `6f0a7d1`; runs `52925056634` and `52925062452` cover batch commit `ec7a869`. Check their actual conclusions and run CI again for this follow-up; no pending run counts as a pass.
 
-Reliability follow-up retains only the provider's `Retry-After` response header for 429/503 errors, parses seconds or HTTP dates and caps the exposed delay at one hour. It performs no automatic retries or paid requests. Automated cooldown/backoff/circuit breaking are still open. Dart test awaits CI; Python/source-hygiene checks passed 31/31.
+Reliability follow-up retains only the provider's `Retry-After` response header for 429/503 errors and parses seconds or HTTP dates. Delays up to one year are honored; longer or unrepresentable numeric delays suspend the in-memory provider until reset rather than retrying early. It performs no automatic retries or paid requests. Exponential backoff and persistent key-level health remain open. Dart tests await CI; Python/source-hygiene checks passed 31/31.
 
 Latest reliability work adds a bounded in-memory provider cooldown (429 and three 5xx responses), used by the new text batch service. Concurrent success does not clear an active cooldown. It does not yet track per-key health, persist state across restarts, implement retries/backoff, or affect the existing app dispatch. Mocked tests await CI; local Python/source-hygiene remains 31/31.
 
