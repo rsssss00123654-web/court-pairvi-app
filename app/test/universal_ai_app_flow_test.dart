@@ -260,6 +260,7 @@ void main() {
     await tester.ensureVisible(customTile);
     final edit = find.descendant(of: customTile, matching: find.byTooltip('सेवा संपादित करें'));
     expect(edit, findsOneWidget);
+    await tester.ensureVisible(edit);
     await tester.tap(edit);
     await tester.pumpAndSettle();
     final editedName = find.byKey(const ValueKey('universal-custom-name'));

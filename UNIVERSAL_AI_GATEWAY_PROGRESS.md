@@ -18,6 +18,8 @@ First CI for consolidated `2f9015f5ca10cc03147c17621f1678b86fc99832` runs `52987
 
 The next CI (`fdd324f8b57f30ff2d8122ee81b1be0fe87ad42f`, runs `52988636412`/`52988630907`) passed the two picker tests; 1,184 total passed and 2 provider-settings widgets failed because the test reopened an already-open section and expected one match where the export modal and retained input both contained the same text. Latest test changes open the section only when its controls are absent, target the edit tooltip, and use exact result text. Latest failed run made no APK; these fixes need the next CI batch.
 
+CI on `dca46bb13172de5343ae501dc99109595c5c600d` passed the picker and custom-provider import/export tests: **1,185 passed / 1 failed**. The only failure was that the edit icon remained below the viewport after its parent tile was scrolled into view. The test now calls `ensureVisible` on the actual edit control before tapping. Analyzer completed; APK remained skipped because of the one failing widget. One fresh CI run is required.
+
 ## Active resume checkpoint — 2026-12-31
 
 ### Current state after resume batches
