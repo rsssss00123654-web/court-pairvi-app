@@ -491,15 +491,23 @@ jobs:
         run: |
           set -euo pipefail
           cd app
+          tracked_lock=false
           if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
-            flutter pub get --enforce-lockfile
-          else
-            flutter pub get
-            test -s pubspec.lock || { echo "Flutter did not generate pubspec.lock"; exit 1; }
-            before="$(sha256sum pubspec.lock | cut -d' ' -f1)"
-            flutter pub get --enforce-lockfile
-            after="$(sha256sum pubspec.lock | cut -d' ' -f1)"
-            test "$before" = "$after" || { echo "Lock changed during enforced verification"; exit 1; }
+            tracked_lock=true
+            committed="$(sha256sum pubspec.lock | cut -d' ' -f1)"
+          fi
+          # Resolve using the pinned SDK first. This also makes the first-run
+          # lock generation explicit; the following enforced pass proves the
+          # resulting graph can be consumed without changing the lock.
+          flutter pub get
+          test -s pubspec.lock || { echo "Flutter did not generate pubspec.lock"; exit 1; }
+          resolved="$(sha256sum pubspec.lock | cut -d' ' -f1)"
+          flutter pub get --enforce-lockfile
+          verified="$(sha256sum pubspec.lock | cut -d' ' -f1)"
+          test "$resolved" = "$verified" || { echo "Lock changed during enforced verification"; exit 1; }
+          if [ "$tracked_lock" = true ] && [ "$committed" != "$resolved" ]; then
+            echo "Pinned Flutter resolved a lock different from the committed app/pubspec.lock; review and commit the retained lock artifact."
+            exit 1
           fi
 
       - name: Analyze, test and build APK
