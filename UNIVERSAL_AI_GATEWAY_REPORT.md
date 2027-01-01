@@ -19,7 +19,7 @@ Files: `app/lib/services/universal_ai_gateway.dart`, `app/lib/screens/universal_
 
 ### G02 · Catalog, key slots, migration (AI-025–033)
 
-Files: `universal_ai_catalog.dart`, `universal_ai_legacy_migration.dart`, `universal_ai_gateway.dart`, `universal_ai_settings_screen.dart`. Encrypted endpoint-bound key slots, multi-provider/model catalog, duplicate checks, enable/order/remove, credential-free custom-provider import/export, and explicit legacy copy are present. Provider cooldown and rejected-credential slot state persist without storing secrets; per-slot request/validation/latency/token statistics persist. Provider-reported quota data and key lifecycle UI remain incomplete; legacy settings are copied, not retired.
+Files: `universal_ai_catalog.dart`, `universal_ai_legacy_migration.dart`, `universal_ai_gateway.dart`, `universal_ai_usage.dart`, `universal_ai_settings_screen.dart`. Encrypted endpoint-bound key slots, multi-provider/model catalog, duplicate checks, enable/order/remove, credential-free custom-provider import/export, and explicit legacy copy are present. Provider cooldown and rejected-credential slot state persist without storing secrets; per-slot request/validation/latency/token and whitelisted provider-reported request/token quota counters persist. Settings display those advisory counters and can remove one key slot with all linked model entries; deletion failure attempts to restore the still-bound key. Legacy settings are copied, not retired. Monetary cost/pricing remains unavailable where current price or billing units cannot be established.
 
 ### G03 · Multi-model execution (AI-034–045)
 
@@ -247,3 +247,9 @@ Custom compatible and local/self-hosted OpenAI-compatible endpoints are supporte
 Remaining PARTIAL code scope: verified capability metadata and model discovery for providers without documented list routes; provider-reported quota integration and key lifecycle controls; monetary spend caps and verified price-aware priority; automatic replacement in parallel mode without exceeding selected destination consent; exhaustive Dak category/person/OCR and CNR/eCourts acceptance; complete bilingual localization; strict verified-only learning ingestion and learned-rule dedup/validation; and end-to-end consent/offline/lifecycle checks. Existing category mapping and deterministic CNR protections remain in place; no database fields were added. External verification still needed: live provider auth/model-list/429 behavior and Android device secure-storage/lifecycle/attachment tests.
 
 Latest implementation commits include `30c4530`, `0a82ee3`, `4ea7f89`, `ca98f5a`, `971cf69`, `b63fd6b`, `ab551c4`, `7ee16b5` and `d056df9`. No credential or real court data was used. Database columns remain unchanged, Self-Learning remains ON, and the PR has not been merged.
+
+### Subsequent grouped implementation evidence — `91b880e`
+
+- Gateway quota-header allowlist, persistent per-slot quota counters, settings visibility, and key-slot removal/rollback are implemented in commit `91b880e`; regression tests cover parser, gateway callback, persistence, isolation and deletion failure.
+- Python/source-hygiene checks passed 31/31 and `git diff --check` passed. Flutter/APK have not yet been verified for this commit. The task ledger above has not been freshly re-audited or recounted after this batch; remaining-work statements are historical until the requested final audit.
+- No database schema/columns or dependencies changed; Self-Learning remains ON.

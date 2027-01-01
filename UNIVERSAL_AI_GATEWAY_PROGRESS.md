@@ -88,3 +88,10 @@ Outstanding code review targets before the final audit include direct CNR/eCourt
 - Python/source-hygiene checks: 31/31 PASS; `git diff --check`: PASS. Flutter is not executable in local Termux, so Flutter/APK evidence is CI-only.
 - The report ledger moves AI-044 to IMPLEMENTED. Totals are 73 IMPLEMENTED, 68 PARTIAL, 0 NOT IMPLEMENTED, 7 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED. Remaining items are still recorded rather than inferred closed.
 - No database schema changes or new dependencies. Self-Learning remains ON.
+
+### Provider quota and credential lifecycle batch — 2027-01-01
+
+- Commit `91b880e` adds persistence and per-model/key display for provider-reported request/token quota counters. Only a small allowlist of numeric response headers is retained; these are advisory provider counters, not pricing or a monetary spend guarantee.
+- Universal AI settings can remove a credential slot together with all linked model entries. Catalog/credential deletion failures attempt to restore the still-bound key; health cleanup is isolated and does not misreport successful deletion as a credential failure.
+- Added parser, persistence, callback, key-isolation, deletion-failure rollback and widget regressions. Python/source-hygiene passed 31/31 and `git diff --check` passed. Flutter tests and APK verification have not yet run for this commit; local Flutter/Dart are unavailable.
+- No database schema/columns or dependencies changed; Self-Learning remains ON. This is a grouped implementation checkpoint, not a fresh AI-001–AI-150 status audit. Continue grouped source work from `91b880e`; run comprehensive CI and refresh task counts only after source gaps are addressed.

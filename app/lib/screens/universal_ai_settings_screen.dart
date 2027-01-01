@@ -289,6 +289,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     ));
     if (!mounted || confirmed != true || _busy) return;
     setState(() { _busy = true; _status = ''; });
+    var credentialRestored = true;
     try {
       final linked = _entries.where((entry) => entry.credentialSlotId == item.credentialSlotId).toList();
       final provider = _registry[item.providerId];
@@ -307,7 +308,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           try {
             await _vault.save(slotId: item.credentialSlotId, provider: provider,
               apiKey: savedKey, accountId: item.accountId);
-          } catch (_) { /* retain the original failure for the UI */ }
+          } catch (_) { credentialRestored = false; }
         }
         rethrow;
       }
@@ -329,7 +330,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         ? 'API Key और उससे जुड़े मॉडल हटाए गए।'
         : 'API Key और मॉडल हटाए गए; health status साफ नहीं हो सका।'; });
     } catch (_) {
-      if (mounted) setState(() => _status = 'API Key हटाई नहीं जा सकी।');
+      if (mounted) setState(() => _status = credentialRestored
+        ? 'API Key नहीं हटाई गई; मॉडल सूची सुरक्षित है।'
+        : 'Key सुरक्षित रूप से restore नहीं हो सकी; मॉडल हटाकर Key फिर जोड़ें।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

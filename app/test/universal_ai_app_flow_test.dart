@@ -592,7 +592,7 @@ void main() {
     await tester.pumpAndSettle();
     expect((await UniversalAiCatalog(store: store).read()).single.modelId, 'model-a');
     expect(await vault.read(slotId: 'shared-slot', provider: provider), 'synthetic-shared-key');
-    expect(find.text('API Key हटाई नहीं जा सकी।'), findsOneWidget);
+    expect(find.text('API Key नहीं हटाई गई; मॉडल सूची सुरक्षित है।'), findsOneWidget);
   });
 
   testWidgets('document flow sends OCR text only after endpoint consent', (tester) async {
