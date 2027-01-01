@@ -228,7 +228,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(transport.calls, 1);
     expect(find.textContaining('123/2026'), findsWidgets);
-    await tester.tap(find.byKey(const ValueKey('pairvi-ai-proposal-0-0')));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-review-field-0')));
     await tester.pumpAndSettle();
