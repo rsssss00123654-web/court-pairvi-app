@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
 import 'package:court_pairvi_register/screens/universal_ai_settings_screen.dart';
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
-import 'package:court_pairvi_register/services/ai_spending_budget.dart';
 import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:court_pairvi_register/services/universal_ai_usage.dart';
@@ -118,27 +117,6 @@ Future<void> _openAdvancedIfClosed(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('spending limits can be saved without erasing existing charges', (tester) async {
-    final store = _Store();
-    final budget = AiSpendingBudget(store: store);
-    await budget.setLimits(daily: 10, monthly: 20);
-    await budget.reserve(5);
-    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
-    await tester.pumpAndSettle();
-    final section = find.text('Universal AI खर्च सीमा');
-    await tester.ensureVisible(section);
-    await tester.tap(section);
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('ai-daily-spending')), '4');
-    await tester.enterText(find.byKey(const ValueKey('ai-monthly-spending')), '20');
-    final save = find.text('खर्च सीमा सुरक्षित करें');
-    await tester.ensureVisible(save);
-    await tester.tap(save);
-    await tester.pumpAndSettle();
-    expect((await budget.limits()).daily, 4);
-    await expectLater(budget.reserve(0), throwsStateError);
-  });
-
   testWidgets('settings saves detected provider and manual model without a network call', (tester) async {
     final store = _Store();
     await tester.binding.setSurfaceSize(const Size(800, 1200));
@@ -169,10 +147,6 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('universal-ai-key')),
       'sk-or-v1-${List.filled(64, 'a').join()}');
     await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), 'model-test');
-    final freeConfirmation = find.text('मैंने इस मॉडल का निःशुल्क होना जाँचा है');
-    await tester.ensureVisible(freeConfirmation);
-    await tester.tap(freeConfirmation);
-    await tester.pumpAndSettle();
     final testButton = find.byKey(const ValueKey('universal-ai-test-connection'));
     await tester.ensureVisible(testButton);
     await tester.tap(testButton);
@@ -213,10 +187,6 @@ void main() {
     await tester.tap(find.text('OpenAI').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), entry.modelId);
-    final freeConfirmation = find.text('मैंने इस मॉडल का निःशुल्क होना जाँचा है');
-    await tester.ensureVisible(freeConfirmation);
-    await tester.tap(freeConfirmation);
-    await tester.pumpAndSettle();
     final testButton = find.byKey(const ValueKey('universal-ai-test-connection'));
     await tester.ensureVisible(testButton);
     await tester.tap(testButton);
@@ -273,7 +243,7 @@ void main() {
     expect(modelUsage.acceptedFields, 1);
   });
 
-  testWidgets('unknown-cost models are excluded from the selectable set without a budget', (tester) async {
+  testWidgets('paid model is selectable without pricing configuration', (tester) async {
     final store = _Store();
     final provider = UniversalAiProviderRegistry()['openai']!;
     await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
@@ -291,7 +261,8 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
     await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
-    await _waitFor(tester, find.textContaining('paid या अज्ञात लागत वाला model'));
+    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
+    expect(find.textContaining('model-a'), findsWidgets);
     expect(transport.calls, 0);
   });
 

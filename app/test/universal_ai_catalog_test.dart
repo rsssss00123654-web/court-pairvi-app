@@ -29,10 +29,8 @@ void main() {
     expect(saved, hasLength(2));
     expect(UniversalAiCatalog.eligible(saved, capability: UniversalAiCapability.vision)
         .map((item) => item.credentialSlotId), ['one']);
-    expect(UniversalAiCatalog.eligible(saved, capability: UniversalAiCapability.text,
-        allowUnknownCost: true).map((item) => item.credentialSlotId), ['two', 'one']);
     expect(UniversalAiCatalog.eligible(saved, capability: UniversalAiCapability.text)
-        .map((item) => item.credentialSlotId), ['one']);
+        .map((item) => item.credentialSlotId), ['two', 'one']);
   });
 
   test('concurrent catalog updates preserve both model changes', () async {

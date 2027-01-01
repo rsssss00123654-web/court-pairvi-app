@@ -115,13 +115,12 @@ class _AiTurn {
 }
 
 class _UniversalSelection {
-  const _UniversalSelection(this.entries, this.registry, this.mode, this.allowUnknownCost,
+  const _UniversalSelection(this.entries, this.registry, this.mode,
       this.concurrencyLimit, this.replacementEntries);
   final List<UniversalAiCatalogEntry> entries;
   final List<UniversalAiCatalogEntry> replacementEntries;
   final UniversalAiProviderRegistry registry;
   final UniversalAiExecutionMode mode;
-  final bool allowUnknownCost;
   final int concurrencyLimit;
 }
 
@@ -875,17 +874,13 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final models = <UniversalAiCatalogEntry>[];
     for (final entry in await UniversalAiCatalog(store: widget.universalStore).read()) {
       final provider = registry[entry.providerId];
-      // No paid-spend budget is configured in this flow. Unknown-cost models
-      // are not selectable, so Select All means all safe eligible models.
-      if (!entry.enabled || !entry.freeConfirmed ||
-          !entry.capabilities.contains(UniversalAiCapability.text) || provider == null) continue;
+      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) || provider == null) continue;
       try { provider.endpoint(entry.modelId, accountId: entry.accountId); models.add(entry); }
         on FormatException { continue; }
     }
     models.sort((left, right) => left.priority.compareTo(right.priority));
     if (!mounted) return null;
-    if (models.isEmpty) throw const PairviAiException(
-      'Universal AI में चालू text model को निःशुल्क सत्यापित करें; paid या अज्ञात लागत वाला model अभी बिना budget के नहीं भेजा जा सकता।');
+    if (models.isEmpty) throw const PairviAiException('Universal AI में चालू text model नहीं मिला।');
     final chosen = <int>{};
     var mode = UniversalAiExecutionMode.single;
     var concurrencyLimit = 3;
@@ -941,9 +936,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
           FilledButton(onPressed: () {
             final entries = [for (var i = 0; i < models.length; i++) if (chosen.contains(i)) models[i]];
-            if (entries.isEmpty || (mode == UniversalAiExecutionMode.single && entries.length != 1) ||
-                entries.any((entry) => !entry.freeConfirmed)) {
-              update(() => status = 'Single में एक मॉडल चुनें। शुल्क वाले या अज्ञात शुल्क के मॉडल के लिए बजट सुविधा अभी उपलब्ध नहीं है।');
+            if (entries.isEmpty || (mode == UniversalAiExecutionMode.single && entries.length != 1)) {
+              update(() => status = 'Single में एक मॉडल चुनें।');
               return;
             }
             final primary = entries.map((entry) => UniversalAiTarget(providerId: entry.providerId,
@@ -953,7 +947,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   if (!primary.contains(UniversalAiTarget(providerId: entry.providerId,
                     modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key)) entry]
               : const <UniversalAiCatalogEntry>[];
-            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, false,
+            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode,
               concurrencyLimit, replacements));
           }, child: const Text('चुने मॉडल को पाठ भेजें')),
         ],
@@ -1057,7 +1051,6 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             instruction: request.instruction, caseOnly: widget.caseOnly,
             form: widget.form, eventKind: widget.eventKind,
             transport: widget.universalTransport ?? const UniversalAiIoTransport(),
-            store: widget.settingsStore, allowUnknownCost: selection.allowUnknownCost,
             accountIds: {for (final entry in selection.entries)
               if (entry.accountId != null) entry.providerId: entry.accountId!},
             concurrencyLimit: selection.concurrencyLimit,

@@ -43,7 +43,7 @@ Files: `universal_ai_gateway.dart`, `universal_ai_pairvi.dart`, `universal_ai_us
 
 ### G07 · Cost and usage (AI-076–084)
 
-Files: `universal_ai_usage.dart`, `universal_ai_settings_screen.dart`, `pairvi_ai_screen.dart`. Per-provider/model/credential-slot request, success/failure, evidence-decoder validation rate, latency, reported token/quota, and aggregate explicit-review acceptance are stored/displayed; review stores no case text or values. A local daily request cap is enforced for every network attempt; unknown-cost models are excluded unless the user explicitly permits them; concurrent identical batches are deduplicated. There is no monetary spend cap because reliable, current provider/model prices and comparable billing units are unavailable. A free checkbox remains user assertion, not verified pricing.
+Files: `universal_ai_usage.dart`, `universal_ai_settings_screen.dart`, `pairvi_ai_screen.dart`. Per-provider/model/credential-slot request, success/failure, evidence-decoder validation rate, latency, reported token/quota, and aggregate explicit-review acceptance are stored/displayed; review stores no case text or values. A local daily request cap is enforced for every network attempt; free and paid models are available through explicit model selection; concurrent identical batches are deduplicated. Monetary budgets, pricing and billing reconciliation are intentionally outside product scope (AI-082/AI-083).
 
 ### G08 · Settings UI (AI-085–092)
 

@@ -352,7 +352,7 @@ class UniversalAiProviderRegistry {
   ];
 }
 
-abstract interface class UniversalAiVaultStore implements SecureValueStore {
+abstract interface class UniversalAiVaultStore {
   Future<String?> read(String name);
   Future<void> write(String name, String value);
   Future<void> delete(String name);
@@ -676,12 +676,7 @@ class UniversalAiGateway {
     // pricing and a sufficient upper bound before enabling these callbacks.
     // A timeout, cancellation, rejected response, or incomplete usage retains
     // the reservation. Reported tokens are not necessarily the provider bill.
-    Future<String> Function()? reserveCost,
-    Future<void> Function(String reservation, UniversalAiTokenUsage usage)? reconcileCost,
   }) async {
-    if ((reserveCost == null) != (reconcileCost == null)) {
-      throw ArgumentError('Cost reservation and reconciliation must be supplied together');
-    }
     if (timeout <= Duration.zero || maxRequestBytes < 1 || maxResponseBytes < 1) {
       throw ArgumentError('Invalid local request limits');
     }
@@ -700,7 +695,6 @@ class UniversalAiGateway {
       throw const UniversalAiException('Provider request exceeded the local size limit.', null);
     }
     UniversalAiHttpResponse response;
-    String? costReservation;
     // Retry only an explicit HTTP 429 rejection, where the server has told us
     // this attempt was not accepted. Never replay after a timeout, socket
     // failure, or 5xx because the remote side may already have processed it.
@@ -708,7 +702,6 @@ class UniversalAiGateway {
       cancellation?.throwIfCancelled();
       try {
         if (beforeAttempt != null) await beforeAttempt();
-        costReservation = await reserveCost?.call();
         cancellation?.throwIfCancelled();
         final pending = cancellation != null && transport is UniversalAiCancelableTransport
             ? transport.sendCancelable(method: 'POST', endpoint: endpoint, headers: headers,
@@ -754,9 +747,6 @@ class UniversalAiGateway {
     try {
       final decoded = jsonDecode(utf8.decode(response.body, allowMalformed: false));
       final usage = _reportedUsage(provider.protocol, decoded);
-      if (costReservation != null && usage?.inputTokens != null && usage?.outputTokens != null) {
-        await reconcileCost!(costReservation, usage!);
-      }
       if (usage != null) onUsage?.call(usage);
       return adapter.decode(provider.protocol, decoded,
         customResponseTextPath: provider.customResponseTextPath);

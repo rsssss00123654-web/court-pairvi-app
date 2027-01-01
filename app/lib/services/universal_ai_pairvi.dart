@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
-import 'ai_spending_budget.dart';
 import 'pairvi_ai.dart';
 import 'universal_ai_catalog.dart';
 import 'universal_ai_consensus.dart';
@@ -94,7 +93,6 @@ class UniversalAiPairviBatch {
     required bool caseOnly,
     required UniversalAiTransport transport,
     Map<String, String> accountIds = const {},
-    bool allowUnknownCost = false,
     PairviAiForm form = PairviAiForm.caseDraft,
     String? eventKind,
     PairviAiSettingsStore? store,
@@ -104,7 +102,7 @@ class UniversalAiPairviBatch {
   }) async {
     List<List<Object?>> describe(List<UniversalAiCatalogEntry> values) => values.map((entry) => [entry.providerId,
       registry[entry.providerId]?.protocol.name, entry.modelId,
-      entry.credentialSlotId, entry.accountId, entry.enabled, entry.freeConfirmed,
+      entry.credentialSlotId, entry.accountId, entry.enabled,
       entry.capabilities.map((capability) => capability.name).toList()..sort(),
       approvedDestinations[UniversalAiTarget(providerId: entry.providerId,
         modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key]]).toList();
@@ -113,7 +111,7 @@ class UniversalAiPairviBatch {
     final selection = {'primary': describe(entries), 'reserve': describe(replacementEntries)};
     final fingerprint = sha256.convert(utf8.encode(jsonEncode([
       instruction, caseOnly, form.name, eventKind, mode.name, selection,
-      allowUnknownCost, concurrencyLimit,
+      concurrencyLimit,
     ]))).toString();
     // Slot IDs may exist in distinct vaults; request limits may also belong
     // to different settings stores. Do not share results across either scope.
@@ -127,7 +125,7 @@ class UniversalAiPairviBatch {
         approvedDestinations: approvedDestinations, mode: mode, instruction: instruction,
         replacementEntries: replacementEntries,
         caseOnly: caseOnly, transport: transport, accountIds: accountIds,
-        allowUnknownCost: allowUnknownCost, form: form, eventKind: eventKind, store: store,
+        form: form, eventKind: eventKind, store: store,
         cancellation: cancellation, concurrencyLimit: concurrencyLimit, onProgress: onProgress));
     } catch (error, stack) {
       shared.completeError(error, stack);
@@ -148,7 +146,6 @@ class UniversalAiPairviBatch {
     required bool caseOnly,
     required UniversalAiTransport transport,
     Map<String, String> accountIds = const {},
-    bool allowUnknownCost = false,
     PairviAiForm form = PairviAiForm.caseDraft,
     String? eventKind,
     PairviAiSettingsStore? store,
@@ -186,9 +183,7 @@ class UniversalAiPairviBatch {
       throw ArgumentError('Replacement targets must be unique and separate from primary targets.');
     }
     for (final entry in [...entries, ...replacementEntries]) {
-      // Only explicitly confirmed free targets have a known zero cost bound.
-      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
-          !entry.freeConfirmed) {
+      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text)) {
         throw ArgumentError('Selection includes an ineligible model.');
       }
       final provider = registry[entry.providerId];
@@ -249,9 +244,6 @@ class UniversalAiPairviBatch {
           final response = await gateway.execute(provider: provider, apiKey: key, request: request,
             transport: transport, accountId: accountId, cancellation: token,
             beforeAttempt: () => PairviAiSettings.reserveRequest(store: store),
-            reserveCost: () => AiSpendingBudget(store: vault.store).reserve(0),
-            reconcileCost: (reservation, usage) =>
-                AiSpendingBudget(store: vault.store).reconcile(reservation, 0),
             onUsage: (usage) => tokenUsage[target.key] = usage,
             onQuota: (quota) => quotaUsage[target.key] = quota);
           healthTracker.success(providerEndpoint);

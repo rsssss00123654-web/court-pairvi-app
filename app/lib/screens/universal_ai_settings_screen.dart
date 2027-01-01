@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../services/ai_spending_budget.dart';
 import '../services/universal_ai_catalog.dart';
 import '../services/universal_ai_gateway.dart';
 import '../services/universal_ai_usage.dart';
@@ -44,14 +43,12 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _customModelCapabilitiesPath = TextEditingController();
   final _customHeader = TextEditingController();
   final _providerImportJson = TextEditingController();
-  final _dailySpending = TextEditingController();
-  final _monthlySpending = TextEditingController();
   UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
   UniversalAiProtocol _protocol = UniversalAiProtocol.customOpenAiChatCompletions;
   UniversalAiAuth _auth = UniversalAiAuth.bearer;
   String _customPrefix = '';
   String? _providerId;
-  bool _free = false, _busy = true;
+  bool _busy = true;
   bool _allowLoopbackHttp = false;
   String _status = '';
   Timer? _autoDiscoveryTimer;
@@ -101,15 +98,6 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         }
       }
       final dailyLimit = await PairviAiSettings.readDailyLimit(store: _settingsStore);
-      try {
-        final spending = await AiSpendingBudget(store: _vault.store).limits();
-        if (mounted) {
-          _dailySpending.text = '${spending.daily}';
-          _monthlySpending.text = '${spending.monthly}';
-        }
-      } catch (_) {
-        // Keep the fields empty on a ledger error; never overwrite its data.
-      }
       if (mounted) setState(() { _entries = entries; _registry = registry;
         _customProviders = customProviders; _usage = usage; _dailyRequestLimit = dailyLimit;
         _healthStatuses = healthStatuses; });
@@ -413,10 +401,6 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       setState(() => _status = 'सेवा, API Key और Model ID भरें।');
       return;
     }
-    if (!_free) {
-      setState(() => _status = 'API test के लिए मॉडल का निःशुल्क होना पुष्टि करें।');
-      return;
-    }
     final accountId = provider.baseUrl.contains('{account_id}')
         ? _accountId.text.trim() : null;
     setState(() { _busy = true; _status = ''; });
@@ -431,9 +415,6 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         timeout: const Duration(seconds: 20),
         maxResponseBytes: 64000,
         beforeAttempt: () => PairviAiSettings.reserveRequest(store: _settingsStore),
-        reserveCost: () => AiSpendingBudget(store: _vault.store).reserve(0),
-        reconcileCost: (reservation, usage) =>
-            AiSpendingBudget(store: _vault.store).reconcile(reservation, 0),
       );
       // A successful user-initiated test revalidates only the exact saved
       // provider/model/key slot that supplied the same typed key.
@@ -511,7 +492,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         final ordered = entries.toList()..sort((left, right) => left.priority.compareTo(right.priority));
         final updated = [for (var i = 0; i < ordered.length; i++) _copy(ordered[i], priority: i),
           UniversalAiCatalogEntry(providerId: provider.id, modelId: modelId,
-            credentialSlotId: slot, freeConfirmed: _free, priority: ordered.length,
+            credentialSlotId: slot, freeConfirmed: false, priority: ordered.length,
             capabilities: modelCapabilities, accountId: accountId)];
         // Validate metadata before creating a credential slot. A failed catalog
         // write can leave only an unreachable secure slot, never lose old data.
@@ -524,7 +505,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       if (!mounted) return;
       _key.clear();
       _model.clear();
-      setState(() { _entries = next; _free = false; _status = 'मॉडल सुरक्षित हुआ।'; });
+      setState(() { _entries = next; _status = 'मॉडल सुरक्षित हुआ।'; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सेटिंग सुरक्षित नहीं हुई। Key, मॉडल और duplicate जाँचें।');
     } finally {
@@ -545,25 +526,6 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     }
   }
 
-  Future<void> _saveSpendingLimits() async {
-    if (_busy) return;
-    final daily = int.tryParse(_dailySpending.text.trim());
-    final monthly = int.tryParse(_monthlySpending.text.trim());
-    if (daily == null || monthly == null || daily < 0 || monthly < 0 ||
-        daily > 1000000000000 || monthly > 1000000000000) {
-      setState(() => _status = 'खर्च सीमा के लिए मान्य पूर्ण संख्या भरें।');
-      return;
-    }
-    setState(() { _busy = true; _status = ''; });
-    try {
-      await AiSpendingBudget(store: _vault.store).setLimits(daily: daily, monthly: monthly);
-      if (mounted) setState(() => _status = 'खर्च सीमा सुरक्षित हुई।');
-    } catch (_) {
-      if (mounted) setState(() => _status = 'खर्च सीमा सुरक्षित नहीं हुई।');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
   @override
   void dispose() {
@@ -573,7 +535,6 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     _customRequestTemplate.dispose(); _customResponseTextPath.dispose();
     _customModelItemsPath.dispose(); _customModelIdPath.dispose(); _customModelNamePath.dispose();
     _customModelCapabilitiesPath.dispose();
-    _dailySpending.dispose(); _monthlySpending.dispose();
     _customHeader.dispose(); _providerImportJson.dispose(); super.dispose();
   }
 
@@ -612,19 +573,6 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           items: [for (final limit in PairviAiSettings.dailyLimitOptions)
             DropdownMenuItem(value: limit, child: Text('$limit'))],
           onChanged: _busy ? null : _setDailyRequestLimit),
-        ExpansionTile(title: const Text('Universal AI खर्च सीमा'), children: [
-          const Text('एक ही मुद्रा की दस लाखवीं इकाई में सीमा भरें। यह सीमा अभी निःशुल्क Universal AI बैच और API जाँच पर लागू है।'),
-          TextField(key: const ValueKey('ai-daily-spending'), controller: _dailySpending,
-            enabled: !_busy, keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'दैनिक सीमा')),
-          TextField(key: const ValueKey('ai-monthly-spending'), controller: _monthlySpending,
-            enabled: !_busy, keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'मासिक सीमा')),
-          OutlinedButton(onPressed: _busy ? null : _saveSpendingLimits,
-            child: const Text('खर्च सीमा सुरक्षित करें')),
-        ]),
-        CheckboxListTile(value: _free, onChanged: _busy ? null : (value) => setState(() => _free = value ?? false),
-          title: const Text('मैंने इस मॉडल का निःशुल्क होना जाँचा है')),
         FilledButton(onPressed: _busy ? null : _save, child: const Text('सुरक्षित करें')),
         if (_status.isNotEmpty) Text(_status),
         OutlinedButton(onPressed: _busy ? null : _copyLegacy,

@@ -121,10 +121,10 @@ class UniversalAiCatalog {
     });
 
   static List<UniversalAiCatalogEntry> eligible(List<UniversalAiCatalogEntry> entries, {
-    required UniversalAiCapability capability, bool allowUnknownCost = false,
+    required UniversalAiCapability capability,
   }) {
     final result = entries.where((entry) => entry.enabled &&
-      entry.capabilities.contains(capability) && (allowUnknownCost || entry.freeConfirmed)).toList();
+      entry.capabilities.contains(capability)).toList();
     result.sort((a, b) => a.priority.compareTo(b.priority));
     return List.unmodifiable(result);
   }
