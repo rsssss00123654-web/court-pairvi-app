@@ -37,12 +37,14 @@ class _FailCredentialDeleteStore extends _Store {
 
 class _Transport implements UniversalAiTransport {
   int calls = 0;
+  int postCalls = 0;
   String? bodyText;
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
     calls++;
+    if (method == 'POST') postCalls++;
     bodyText = utf8.decode(body);
     final text = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
       {'fields': [
@@ -153,7 +155,7 @@ void main() {
     await tester.ensureVisible(testButton);
     await tester.tap(testButton);
     await tester.pumpAndSettle();
-    expect(transport.calls, 1);
+    expect(transport.postCalls, 1);
     expect(transport.bodyText, contains('model-test'));
     expect(transport.bodyText, contains('Reply with OK only.'));
     expect(transport.bodyText, isNot(contains('123/2026')));

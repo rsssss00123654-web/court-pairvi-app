@@ -49,6 +49,7 @@ class _Vault implements UniversalAiVaultStore, SecureValueStore {
 
 class _CancelableTransport implements UniversalAiCancelableTransport {
   bool aborted = false;
+  final started = Completer<void>();
   final pending = Completer<UniversalAiHttpResponse>();
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
@@ -59,6 +60,7 @@ class _CancelableTransport implements UniversalAiCancelableTransport {
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes,
       required UniversalAiRunCancellation cancellation}) {
+    started.complete();
     cancellation.onCancel(() {
       aborted = true;
       if (!pending.isCompleted) pending.completeError(const UniversalAiException('cancelled', null));
@@ -384,6 +386,7 @@ void main() {
     final pending = const UniversalAiGateway().execute(
       provider: UniversalAiProviderRegistry()['openai']!, apiKey: 'synthetic-key',
       request: request, transport: transport, cancellation: cancellation);
+    await transport.started.future;
     cancellation.cancel();
     await expectLater(pending, throwsA(isA<UniversalAiException>()));
     expect(transport.aborted, isTrue);
