@@ -1025,6 +1025,7 @@ class UniversalAiExecution {
   Future<UniversalAiExecutionOutcome<T>> run<T>({
     required UniversalAiExecutionMode mode,
     required List<UniversalAiTarget> targets,
+    List<UniversalAiTarget> replacementTargets = const [],
     required Future<String> Function(UniversalAiTarget, UniversalAiRunCancellation) execute,
     required FutureOr<T?> Function(UniversalAiTarget, String) validate,
     required num Function(T) score,
@@ -1038,13 +1039,16 @@ class UniversalAiExecution {
       throw ArgumentError('Select eligible targets and a concurrency limit from 1 to 64.');
     }
     final unique = <String>{};
-    for (final target in targets) {
+    for (final target in [...targets, ...replacementTargets]) {
       if (target.providerId.isEmpty || target.modelId.isEmpty ||
           target.providerId.contains('\u0000') || target.modelId.contains('\u0000') ||
           target.credentialSlotId.contains('\u0000') ||
           !unique.add(target.key)) {
         throw ArgumentError('Provider/model targets must be nonempty and unique.');
       }
+    }
+    if (replacementTargets.isNotEmpty && mode != UniversalAiExecutionMode.parallel) {
+      throw ArgumentError('Replacement targets require parallel mode.');
     }
     final token = cancellation ?? UniversalAiRunCancellation();
     final selectedTargets = mode == UniversalAiExecutionMode.single
@@ -1095,6 +1099,21 @@ class UniversalAiExecution {
       ));
       for (final result in slots) {
         if (result != null) results.add(result);
+      }
+      // Replacement candidates are a separately consented reserve pool. They
+      // are contacted only to replace a failed/invalid primary result and are
+      // never mixed into the regular parallel fan-out.
+      var nextReplacement = 0;
+      for (final result in slots) {
+        if (result == null || result.succeeded || token.isCancelled) continue;
+        while (nextReplacement < replacementTargets.length && !token.isCancelled) {
+          final replacement = await invoke(replacementTargets[nextReplacement++]);
+          results.add(replacement);
+          completed++;
+          onProgress?.call(completed.clamp(0, selectedTargets.length).toInt(),
+            selectedTargets.length, replacement);
+          if (replacement.succeeded) break;
+        }
       }
     }
 

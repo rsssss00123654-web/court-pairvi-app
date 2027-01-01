@@ -82,6 +82,7 @@ class UniversalAiPairviBatch {
 
   Future<UniversalAiExecutionOutcome<PairviAiPlan>> run({
     required List<UniversalAiCatalogEntry> entries,
+    List<UniversalAiCatalogEntry> replacementEntries = const [],
     required UniversalAiProviderRegistry registry,
     required UniversalAiCredentialVault vault,
     required Map<String, String> approvedDestinations,
@@ -98,12 +99,14 @@ class UniversalAiPairviBatch {
     int concurrencyLimit = 3,
     void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
   }) async {
-    final selection = entries.map((entry) => [entry.providerId,
+    List<List<Object?>> describe(List<UniversalAiCatalogEntry> values) => values.map((entry) => [entry.providerId,
       registry[entry.providerId]?.protocol.name, entry.modelId,
       entry.credentialSlotId, entry.accountId,
       approvedDestinations[UniversalAiTarget(providerId: entry.providerId,
-        modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key]]).toList()
-      ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b)));
+        modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key]]).toList();
+    // Preserve the distinction between the primary fan-out and the separately
+    // consented reserve pool in the in-flight fingerprint.
+    final selection = {'primary': describe(entries), 'reserve': describe(replacementEntries)};
     final fingerprint = sha256.convert(utf8.encode(jsonEncode([
       instruction, caseOnly, form.name, eventKind, mode.name, selection,
       allowUnknownCost, concurrencyLimit,
@@ -115,6 +118,7 @@ class UniversalAiPairviBatch {
     try {
       shared.complete(await _runInternal(entries: entries, registry: registry, vault: vault,
         approvedDestinations: approvedDestinations, mode: mode, instruction: instruction,
+        replacementEntries: replacementEntries,
         caseOnly: caseOnly, transport: transport, accountIds: accountIds,
         allowUnknownCost: allowUnknownCost, form: form, eventKind: eventKind, store: store,
         cancellation: cancellation, concurrencyLimit: concurrencyLimit, onProgress: onProgress));
@@ -128,6 +132,7 @@ class UniversalAiPairviBatch {
 
   Future<UniversalAiExecutionOutcome<PairviAiPlan>> _runInternal({
     required List<UniversalAiCatalogEntry> entries,
+    List<UniversalAiCatalogEntry> replacementEntries = const [],
     required UniversalAiProviderRegistry registry,
     required UniversalAiCredentialVault vault,
     required Map<String, String> approvedDestinations,
@@ -146,6 +151,7 @@ class UniversalAiPairviBatch {
   }) async {
     final healthTracker = health ?? (_healthByStore[vault.store] ??= UniversalAiHealth(store: vault.store));
     final targets = <UniversalAiTarget>[];
+    final replacementTargets = <UniversalAiTarget>[];
     final destinations = <String, UniversalAiProviderDefinition>{};
     final accounts = <String, String?>{};
     final latencies = <String, Duration>{};
@@ -157,7 +163,19 @@ class UniversalAiPairviBatch {
           success: success, latency: latency, tokens: tokens).timeout(const Duration(seconds: 2));
       } catch (_) { /* telemetry must not alter a completed task */ }
     }
-    for (final entry in entries) {
+    if (replacementEntries.isNotEmpty && mode != UniversalAiExecutionMode.parallel) {
+      throw ArgumentError('Replacement consent is valid only in parallel mode.');
+    }
+    final replacementKeys = replacementEntries.map((entry) => UniversalAiTarget(
+      providerId: entry.providerId, modelId: entry.modelId,
+      credentialSlotId: entry.credentialSlotId).key).toSet();
+    final primaryKeys = entries.map((entry) => UniversalAiTarget(providerId: entry.providerId,
+      modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key).toSet();
+    if (replacementKeys.length != replacementEntries.length ||
+        replacementKeys.any(primaryKeys.contains)) {
+      throw ArgumentError('Replacement targets must be unique and separate from primary targets.');
+    }
+    for (final entry in [...entries, ...replacementEntries]) {
       if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
           (!allowUnknownCost && !entry.freeConfirmed)) {
         throw ArgumentError('Selection includes an ineligible model.');
@@ -166,12 +184,16 @@ class UniversalAiPairviBatch {
       if (provider == null) throw ArgumentError('Provider is unavailable.');
       final target = UniversalAiTarget(providerId: entry.providerId,
         modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
-      final accountId = accountIds[entry.providerId];
+      final accountId = entry.accountId ?? accountIds[entry.providerId];
       if (approvedDestinations[target.key] !=
           provider.endpoint(entry.modelId, accountId: accountId).toString()) {
         throw ArgumentError('Provider destination was not approved.');
       }
-      targets.add(target);
+      if (replacementKeys.contains(target.key)) {
+        replacementTargets.add(target);
+      } else {
+        targets.add(target);
+      }
       destinations[target.key] = provider;
       accounts[target.key] = accountId;
     }
@@ -182,6 +204,7 @@ class UniversalAiPairviBatch {
           caseOnly: caseOnly, form: form, eventKind: eventKind));
     }
     final outcome = await execution.run<PairviAiPlan>(mode: mode, targets: targets,
+      replacementTargets: replacementTargets,
       cancellation: cancellation, concurrencyLimit: concurrencyLimit, onProgress: onProgress,
       execute: (target, token) async {
         final provider = destinations[target.key]!;

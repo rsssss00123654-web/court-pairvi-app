@@ -42,6 +42,27 @@ class _Transport implements UniversalAiTransport {
   }
 }
 
+class _ReplacementTransport implements UniversalAiTransport {
+  final models = <String>[];
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    final request = jsonDecode(utf8.decode(body)) as Map;
+    final model = request['model'] as String;
+    models.add(model);
+    final extracted = model == 'broken-model' ? '{}' : jsonEncode({
+      'action': 'caseDraft', 'query': '', 'cases': [
+        {'fields': [{'key': 'case_no', 'value': '123/2026',
+          'evidence': '123/2026', 'page': 0}], 'people': []},
+      ],
+    });
+    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
+      'choices': [{'finish_reason': 'stop', 'message': {'content': extracted}}],
+    })));
+  }
+}
+
 class _DiscoveryTransport implements UniversalAiTransport {
   Uri? destination;
   String? method;
@@ -259,6 +280,48 @@ void main() {
     await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.pumpAndSettle();
     expect(transport.calls, 2);
+    expect(find.textContaining('123/2026'), findsWidgets);
+  });
+
+  testWidgets('parallel failure uses a reserve model only after explicit destination consent', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
+      apiKey: 'synthetic-key-12345');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'broken-model',
+        credentialSlotId: 'slot1', freeConfirmed: true, priority: 0),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'replacement-model',
+        credentialSlotId: 'slot1', freeConfirmed: true, priority: 1),
+    ]);
+    final transport = _ReplacementTransport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
+      settingsStore: store, universalStore: store, universalTransport: transport)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
+    await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
+    await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
+    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
+    await tester.tap(find.byKey(const ValueKey('universal-ai-mode')));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.text('Parallel').last);
+    await tester.pump(const Duration(milliseconds: 250));
+    final primary = find.byKey(const ValueKey('universal-ai-target-0'));
+    await tester.tap(find.descendant(of: primary, matching: find.byType(Checkbox)));
+    await tester.pump(const Duration(milliseconds: 100));
+    final replacementConsent = find.byKey(const ValueKey('universal-ai-parallel-replacements'));
+    expect(replacementConsent, findsOneWidget);
+    await tester.ensureVisible(replacementConsent);
+    await tester.tap(find.descendant(of: replacementConsent, matching: find.byType(Checkbox)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(transport.models, isEmpty);
+    await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
+    await tester.pumpAndSettle();
+    expect(transport.models, ['broken-model', 'replacement-model']);
     expect(find.textContaining('123/2026'), findsWidgets);
   });
 

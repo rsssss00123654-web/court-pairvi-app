@@ -112,8 +112,9 @@ class _AiTurn {
 
 class _UniversalSelection {
   const _UniversalSelection(this.entries, this.registry, this.mode, this.allowUnknownCost,
-      this.concurrencyLimit);
+      this.concurrencyLimit, this.replacementEntries);
   final List<UniversalAiCatalogEntry> entries;
+  final List<UniversalAiCatalogEntry> replacementEntries;
   final UniversalAiProviderRegistry registry;
   final UniversalAiExecutionMode mode;
   final bool allowUnknownCost;
@@ -884,6 +885,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final chosen = <int>{};
     var mode = UniversalAiExecutionMode.single;
     var concurrencyLimit = 3;
+    var allowReplacement = false;
     var status = '';
     return showDialog<_UniversalSelection>(context: context, builder: (ctx) =>
       StatefulBuilder(builder: (ctx, update) => AlertDialog(
@@ -907,6 +909,12 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                 items: [for (final limit in const [1, 2, 3, 4, 6, 8])
                   DropdownMenuItem(value: limit, child: Text('$limit'))],
                 onChanged: (value) => update(() => concurrencyLimit = value ?? concurrencyLimit)),
+            if (mode == UniversalAiExecutionMode.parallel && chosen.length < models.length)
+              CheckboxListTile(key: const ValueKey('universal-ai-parallel-replacements'),
+                value: allowReplacement,
+                title: const Text('विफल मॉडल के बदले बाकी दिखाए गए मॉडल आज़माने की सहमति'),
+                subtitle: const Text('अतिरिक्त मॉडल तभी चलेंगे जब चुना मॉडल विफल हो। सभी दिखाए गए destination को अनुमति मिलेगी।'),
+                onChanged: (value) => update(() => allowReplacement = value ?? false)),
             CheckboxListTile(key: const ValueKey('universal-ai-select-all'),
               value: chosen.length == models.length,
               title: const Text('सभी मॉडल चुनें'), onChanged: (value) => update(() {
@@ -934,7 +942,15 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
               update(() => status = 'Single में एक मॉडल चुनें। शुल्क वाले या अज्ञात शुल्क के मॉडल के लिए बजट सुविधा अभी उपलब्ध नहीं है।');
               return;
             }
-            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, false, concurrencyLimit));
+            final primary = entries.map((entry) => UniversalAiTarget(providerId: entry.providerId,
+              modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key).toSet();
+            final replacements = mode == UniversalAiExecutionMode.parallel && allowReplacement
+              ? [for (final entry in models)
+                  if (!primary.contains(UniversalAiTarget(providerId: entry.providerId,
+                    modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key)) entry]
+              : const <UniversalAiCatalogEntry>[];
+            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode, false,
+              concurrencyLimit, replacements));
           }, child: const Text('चुने मॉडल को पाठ भेजें')),
         ],
       )),
@@ -1018,7 +1034,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           return;
         }
         final approved = <String, String>{};
-        for (final entry in selection.entries) {
+        for (final entry in [...selection.entries, ...selection.replacementEntries]) {
           final target = UniversalAiTarget(providerId: entry.providerId,
             modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
           approved[target.key] = selection.registry[entry.providerId]!
@@ -1030,6 +1046,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           setState(() => turn.providerLabel = 'Universal AI · 0/${selection.entries.length}');
           final outcome = await const UniversalAiPairviBatch().run(
             entries: selection.entries, registry: selection.registry,
+            replacementEntries: selection.replacementEntries,
             vault: widget.universalStore == null ? const UniversalAiCredentialVault()
               : UniversalAiCredentialVault(store: widget.universalStore!),
             approvedDestinations: approved, mode: selection.mode,

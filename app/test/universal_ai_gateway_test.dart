@@ -620,6 +620,37 @@ void main() {
     expect(outcome.selected, 4);
   });
 
+  test('parallel replacement uses only the separately approved reserve after a primary failure', () async {
+    const primary = UniversalAiTarget(providerId: 'one', modelId: 'primary');
+    const reserve = UniversalAiTarget(providerId: 'two', modelId: 'approved-reserve');
+    final called = <String>[];
+    final result = await const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.parallel,
+      targets: const [primary], replacementTargets: const [reserve],
+      execute: (target, _) async {
+        called.add(target.key);
+        if (target.modelId == primary.modelId) throw StateError('primary unavailable');
+        return 'verified replacement';
+      },
+      validate: (_, text) => text == 'verified replacement' ? text : null,
+      score: (_) => 1,
+    );
+    expect(called, [primary.key, reserve.key]);
+    expect(result.results.map((item) => item.target.key), [primary.key, reserve.key]);
+    expect(result.successCount, 1);
+    expect(result.selected, 'verified replacement');
+    await expectLater(const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.parallel,
+      targets: const [primary], replacementTargets: const [primary],
+      execute: (_, _) async => 'ok', validate: (_, value) => value, score: (_) => 1,
+    ), throwsArgumentError);
+    await expectLater(const UniversalAiExecution().run<String>(
+      mode: UniversalAiExecutionMode.single,
+      targets: const [primary], replacementTargets: const [reserve],
+      execute: (_, _) async => 'ok', validate: (_, value) => value, score: (_) => 1,
+    ), throwsArgumentError);
+  });
+
   test('model targets distinguish credential slots and reject identical selections', () async {
     const first = UniversalAiTarget(providerId: 'p', modelId: 'm', credentialSlotId: 'key-1');
     const second = UniversalAiTarget(providerId: 'p', modelId: 'm', credentialSlotId: 'key-2');
