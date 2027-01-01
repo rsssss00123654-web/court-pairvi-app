@@ -867,6 +867,7 @@ class UniversalAiGateway {
         if (methods is! List || !methods.contains(gemini ? 'generateContent' : 'chat')) continue;
         final id = gemini ? (item['name'] as String).replaceFirst(RegExp(r'^models/'), '')
             : item['name'] as String;
+        if (gemini && !RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$').hasMatch(id)) continue;
         final label = gemini && item['displayName'] is String && (item['displayName'] as String).length <= 160
             ? item['displayName'] as String : id;
         if (_validModelId(id)) models.putIfAbsent(id, () => UniversalAiModelDefinition(

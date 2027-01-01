@@ -676,6 +676,7 @@ void main() {
     final transport = _SequenceTransport([
       reply({'models': [{'name': 'models/gem-a', 'displayName': 'Gem A',
         'supportedGenerationMethods': ['generateContent']},
+        {'name': 'models/not/a-valid-id', 'supportedGenerationMethods': ['generateContent']},
         {'name': 'models/embed', 'supportedGenerationMethods': ['embedContent']}],
         'nextPageToken': 'next/value'}),
       reply({'models': [{'name': 'models/gem-b', 'supportedGenerationMethods': ['generateContent']}]}),
