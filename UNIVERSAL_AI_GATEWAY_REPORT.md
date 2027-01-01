@@ -1,12 +1,12 @@
 # Universal AI Gateway V2 — Final Fresh Audit
 
-Fresh source audit at branch feat/comprehensive-audit-fixes-v1, PR #99, source SHA 169972e5821c4728fd1b1d36c6b12780b89b98c6. Previous interim checkpoint text is superseded by this report. PR remains open; main was not merged.
+Fresh source audit at branch feat/comprehensive-audit-fixes-v1, PR #99, source SHA `d056df9273b49b59c89fc82cfe81b0e6618b7aff`. PR remains open; main was not merged.
 
 ## Audit totals
 
-- IMPLEMENTED: 68
-- PARTIAL: 71
-- NOT IMPLEMENTED: 2
+- IMPLEMENTED: 72
+- PARTIAL: 69
+- NOT IMPLEMENTED: 0
 - LIVE VERIFICATION REQUIRED: 7
 - NOT APPLICABLE: 2
 - BLOCKED: 0
@@ -15,11 +15,11 @@ Fresh source audit at branch feat/comprehensive-audit-fixes-v1, PR #99, source S
 
 ### G01 · Gateway, providers, protocols, detection, discovery (AI-001–024)
 
-Files: app/lib/services/universal_ai_gateway.dart, app/lib/screens/universal_ai_settings_screen.dart, AI_PROVIDER_COMPATIBILITY_MATRIX.md. Eighteen documented profiles; adapters for Chat Completions, Responses, Anthropic Messages, Gemini, Cohere and custom Chat; local-only key hints; verified list routes only. app/test/universal_ai_gateway_test.dart and app/test/universal_ai_app_flow_test.dart cover mocked request/auth/discovery, exact selected-provider routing and the new API test. Remaining: arbitrary REST body/response mapping, broader verified key hints/model catalogs/capability metadata, and live provider/auth success. PiRouter, Arka AI and Spro AI remain unverified; no presets guessed.
+Files: `app/lib/services/universal_ai_gateway.dart`, `app/lib/screens/universal_ai_settings_screen.dart`, `AI_PROVIDER_COMPATIBILITY_MATRIX.md`. Eighteen documented profiles; adapters for Chat Completions, Responses, Anthropic Messages, Gemini, Cohere and custom Chat. Custom REST request templates plus JSON-Pointer response text/model-list/capability mapping are bounded and credential-filtered. Local-only key hints never probe a host; model-list routes are enabled only when documented, and manual model IDs remain available. Mocked tests cover request/auth/discovery and custom mappings. Remaining: verified capability/catalog coverage for more providers and live provider/auth success. PiRouter, Arka AI and Spro AI remain unverified; no presets guessed.
 
 ### G02 · Catalog, key slots, migration (AI-025–033)
 
-Files: universal_ai_catalog.dart, universal_ai_legacy_migration.dart, universal_ai_gateway.dart, universal_ai_settings_screen.dart. Encrypted endpoint-bound key slots, multi-provider/model catalog, duplicate checks, enable/order/remove, credential-free custom-provider import/export, and explicit legacy copy are present. Catalog, vault, settings and migration tests run in CI. Remaining: durable per-key health/quota and fuller key lifecycle management; legacy settings are copied, not retired.
+Files: `universal_ai_catalog.dart`, `universal_ai_legacy_migration.dart`, `universal_ai_gateway.dart`, `universal_ai_settings_screen.dart`. Encrypted endpoint-bound key slots, multi-provider/model catalog, duplicate checks, enable/order/remove, credential-free custom-provider import/export, and explicit legacy copy are present. Provider cooldown and rejected-credential slot state persist without storing secrets; per-slot request/validation/latency/token statistics persist. Provider-reported quota data and key lifecycle UI remain incomplete; legacy settings are copied, not retired.
 
 ### G03 · Multi-model execution (AI-034–045)
 
@@ -27,7 +27,7 @@ Files: universal_ai_gateway.dart, universal_ai_pairvi.dart, pairvi_ai_screen.dar
 
 ### G04 · Validation and consensus (AI-046–056)
 
-Files: universal_ai_consensus.dart, pairvi_ai.dart, pairvi_ai_fusion.dart, pairvi_ai_screen.dart. Structured outputs reuse the source-evidence decoder; combined output compares fields and preserves identity/conflict safeguards. Mocked fusion/app-flow regressions pass. Remaining: no calibrated confidence score (AI-049); missing facts stay empty; exhaustive FIR/CNR/date/person checks across every form are not claimed.
+Files: `universal_ai_consensus.dart`, `pairvi_ai.dart`, `pairvi_ai_fusion.dart`, `pairvi_ai_screen.dart`. Structured outputs reuse source-evidence and field validation; decoded fields receive bounded evidence-strength scores only after a source quote and field validator pass. Parallel mode ranks validated plans by summed field evidence; combined mode keeps corroborating values with the strongest evidence and surfaces conflicts without majority voting. Tests cover supported/rejected evidence; scores are not calibrated truth probabilities. Missing facts stay empty; exhaustive FIR/CNR/date/person checks across every form are not claimed.
 
 ### G05 · Capability routing (AI-057–063)
 
@@ -35,15 +35,15 @@ Files: universal_ai_gateway.dart, universal_ai_catalog.dart, universal_ai_settin
 
 ### G06 · Reliability (AI-064–075)
 
-Files: universal_ai_gateway.dart, universal_ai_pairvi.dart, universal_ai_usage.dart. HTTP timeouts, redirect rejection, Retry-After parsing, 429 cooldown, 5xx breaker, per-slot 401 isolation, network failure isolation, offline parser fallback and in-flight duplicate suppression are exercised by mocked tests. Remaining: no automatic exponential retry/jitter (AI-068); health/cooldown is in-memory and clears on restart; persistent quota/health is incomplete.
+Files: `universal_ai_gateway.dart`, `universal_ai_pairvi.dart`, `universal_ai_usage.dart`. HTTP timeouts, redirect rejection, Retry-After parsing, 429 cooldown, bounded exponential backoff with jitter for explicit 429 only, 5xx breaker, per-slot 401 isolation, persistent provider/key status, network failure isolation, offline parser fallback and in-flight duplicate suppression are exercised by mocked tests. Retries stay on the same approved endpoint/key and each network attempt consumes the request cap. Timeouts, socket errors and 5xx are not replayed because the provider may already have processed the POST; provider quota is not discoverable universally.
 
 ### G07 · Cost and usage (AI-076–084)
 
-Files: universal_ai_usage.dart, universal_ai_settings_screen.dart, pairvi_ai_screen.dart. Per-provider/model/credential-slot request, success/failure, latency and reported token counts are stored/displayed; unknown-cost models are excluded until explicitly marked free; concurrent identical batches are deduplicated. Mocked storage/UI tests pass. Remaining: verified pricing, spending limits, and automatic free/cost-aware priority are absent; a free checkbox is user assertion, not pricing verification.
+Files: `universal_ai_usage.dart`, `universal_ai_settings_screen.dart`, `pairvi_ai_screen.dart`. Per-provider/model/credential-slot request, success/failure, evidence-decoder validation rate, latency and reported token counts are stored/displayed; a local daily request cap is enforced for every network attempt; unknown-cost models are excluded unless the user explicitly permits them; concurrent identical batches are deduplicated. There is no monetary spend cap because reliable, current provider/model prices and comparable billing units are unavailable. A free checkbox remains user assertion, not verified pricing.
 
 ### G08 · Settings UI (AI-085–092)
 
-Files: universal_ai_settings_screen.dart, pairvi_ai_screen.dart. Simple key/provider/model setup, local key hinting, model discovery when documented, manual IDs, API connection test, model enable/order, mode, count and concurrency controls exist; custom builder supports endpoint/protocol/auth/request path/model-list path. Widget tests pass. Remaining: arbitrary REST mapping, complete health/spend dashboard, provider/key lifecycle UI and complete bilingual localization.
+Files: `universal_ai_settings_screen.dart`, `pairvi_ai_screen.dart`. Simple key/provider/model setup, local key hinting, delayed discovery for uniquely recognized providers with verified catalogs, manual IDs, explicit API connection test, model enable/order, mode, count and concurrency controls exist; custom builder supports endpoint/protocol/auth, request templates, response/model-list JSON paths and capability mapping. A persisted provider/key health and usage view is present. Remaining: monetary spend dashboard, complete provider/key lifecycle UI and complete bilingual localization.
 
 ### G09 · Court module integration (AI-093–106)
 
@@ -51,7 +51,7 @@ Files: pairvi_ai_screen.dart, universal_ai_pairvi.dart, unified_ocr.dart, OCR ev
 
 ### G10 · Self-Learning (AI-107–113)
 
-Files: case_parser_learning.dart, case_text_entry.dart, case_form_screen.dart, dak learning services and existing learning tests. Self-Learning remains always on and the new settings add no disable control or database field. User-reviewed correction paths remain. Remaining: strict verified-only ingestion, stronger learned-rule dedup/validation and linking learning quality to provider/model.
+Files: `case_parser_learning.dart`, `case_text_entry.dart`, `case_form_screen.dart`, Dak learning services and existing learning tests. Self-Learning remains always on and the new settings add no disable control or database field. User-reviewed correction paths remain. Provider/model histories now persist structured-response validation rate; they do not attribute user corrections or downstream accepted-field accuracy to models. Strict verified-only ingestion and stronger learned-rule validation/dedup remain partial.
 
 ### G11 · Security/privacy (AI-114–124)
 
@@ -63,7 +63,7 @@ Files: universal_ai_gateway.dart, universal_ai_pairvi.dart, unified_ocr.dart, pa
 
 ### G13 · Regression and CI (AI-133–150)
 
-Files: app/test/universal_ai_gateway_test.dart, app/test/universal_ai_catalog_test.dart, app/test/universal_ai_app_flow_test.dart and existing parser/CP regression tests. PR run 52994920105 on source SHA 169972e passed Flutter analyze, 1,187 Flutter tests and split APK build: armeabi-v7a 51.5 MB, arm64-v8a 60.1 MB, x86_64 63.5 MB. Local .github/scripts/run_audit_checks.py: 31/31 PASS. Mocked/CI evidence only; native_audit_acceptance, release validation, live providers and Android device testing were skipped. Local Flutter remains unavailable in Termux.
+Files: `app/test/universal_ai_gateway_test.dart`, `app/test/universal_ai_catalog_test.dart`, `app/test/universal_ai_app_flow_test.dart` and existing parser/CP regression tests. Latest PR run [53089464237](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/53089464237) on source SHA `d056df9273b49b59c89fc82cfe81b0e6618b7aff` passed Flutter analyze, 1,199 Flutter tests and split APK builds: armeabi-v7a 51.62 MB, arm64-v8a 60.26 MB, x86_64 63.59 MB. Python/source-hygiene checks: 31/31 PASS. Release validation and native device acceptance were skipped; live providers and Android device testing were not performed. Local Flutter remains unavailable in Termux.
 
 ## AI-001–AI-150 task ledger
 
@@ -82,7 +82,7 @@ Each task references its functional group above; that group records source paths
 | AI-009 | LIVE VERIFICATION REQUIRED | G01 |
 | AI-010 | LIVE VERIFICATION REQUIRED | G01 |
 | AI-011 | LIVE VERIFICATION REQUIRED | G01 |
-| AI-012 | PARTIAL | G01 |
+| AI-012 | IMPLEMENTED | G01 |
 | AI-013 | PARTIAL | G01 |
 | AI-014 | PARTIAL | G01 |
 | AI-015 | PARTIAL | G01 |
@@ -119,7 +119,7 @@ Each task references its functional group above; that group records source paths
 | AI-046 | IMPLEMENTED | G04 |
 | AI-047 | IMPLEMENTED | G04 |
 | AI-048 | IMPLEMENTED | G04 |
-| AI-049 | NOT IMPLEMENTED | G04 |
+| AI-049 | IMPLEMENTED | G04 |
 | AI-050 | IMPLEMENTED | G04 |
 | AI-051 | PARTIAL | G04 |
 | AI-052 | IMPLEMENTED | G04 |
@@ -138,7 +138,7 @@ Each task references its functional group above; that group records source paths
 | AI-065 | PARTIAL | G06 |
 | AI-066 | IMPLEMENTED | G06 |
 | AI-067 | IMPLEMENTED | G06 |
-| AI-068 | NOT IMPLEMENTED | G06 |
+| AI-068 | IMPLEMENTED | G06 |
 | AI-069 | IMPLEMENTED | G06 |
 | AI-070 | IMPLEMENTED | G06 |
 | AI-071 | IMPLEMENTED | G06 |
@@ -183,7 +183,7 @@ Each task references its functional group above; that group records source paths
 | AI-110 | PARTIAL | G10 |
 | AI-111 | PARTIAL | G10 |
 | AI-112 | PARTIAL | G10 |
-| AI-113 | PARTIAL | G10 |
+| AI-113 | IMPLEMENTED | G10 |
 | AI-114 | PARTIAL | G11 |
 | AI-115 | PARTIAL | G11 |
 | AI-116 | IMPLEMENTED | G11 |
@@ -237,6 +237,6 @@ Custom compatible and local/self-hosted OpenAI-compatible endpoints are supporte
 
 ## Remaining work
 
-Code gaps still marked PARTIAL: arbitrary REST request/response mapping; broader capability discovery; universal model catalog routes; paid spending limits and verified pricing; persistent health/quota and retry policy; exhaustive category/person/CNR integrations; complete learning-quality linkage; device-level secure storage and lifecycle validation. AI-049 confidence scoring and AI-068 automatic retry remain NOT IMPLEMENTED because confidence is not calibrated and automatic retries on uncertain paid POSTs can duplicate provider work. Real live provider and Android device checks remain outstanding.
+Remaining PARTIAL code scope: verified capability metadata and model discovery for providers without documented list routes; provider-reported quota integration and key lifecycle controls; monetary spend caps and verified price-aware priority; automatic replacement in parallel mode without exceeding selected destination consent; exhaustive Dak category/person/OCR and CNR/eCourts acceptance; complete bilingual localization; strict verified-only learning ingestion and learned-rule dedup/validation; and end-to-end consent/offline/lifecycle checks. Existing category mapping and deterministic CNR protections remain in place; no database fields were added. External verification still needed: live provider auth/model-list/429 behavior and Android device secure-storage/lifecycle/attachment tests.
 
-Changed in the final source batch: app/lib/screens/universal_ai_settings_screen.dart and app/test/universal_ai_app_flow_test.dart. Latest source batch commit: 169972e5821c4728fd1b1d36c6b12780b89b98c6. No credential or real court data was used.
+Latest implementation commits include `30c4530`, `0a82ee3`, `4ea7f89`, `ca98f5a`, `971cf69`, `b63fd6b`, `ab551c4`, `7ee16b5` and `d056df9`. No credential or real court data was used. Database columns remain unchanged, Self-Learning remains ON, and the PR has not been merged.
