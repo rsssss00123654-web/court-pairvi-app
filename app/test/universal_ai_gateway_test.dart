@@ -7,10 +7,11 @@ import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Transport implements UniversalAiTransport {
-  _Transport(this.status, this.reply, {this.retryAfter});
+  _Transport(this.status, this.reply, {this.retryAfter, this.quota});
   final int status;
   final Object reply;
   final String? retryAfter;
+  final UniversalAiQuotaSnapshot? quota;
   int calls = 0;
   Uri? endpoint;
   String? method;
@@ -25,7 +26,8 @@ class _Transport implements UniversalAiTransport {
     this.method = method;
     this.headers = headers;
     this.body = body.isEmpty ? null : jsonDecode(utf8.decode(body)) as Map;
-    return UniversalAiHttpResponse(status, utf8.encode(jsonEncode(reply)), retryAfter: retryAfter);
+    return UniversalAiHttpResponse(status, utf8.encode(jsonEncode(reply)),
+      retryAfter: retryAfter, quota: quota);
   }
 }
 
@@ -89,6 +91,38 @@ void main() {
     model: 'model-x', instruction: 'Return only supported facts.',
     prompt: 'Case 12/2026', jsonSchema: {'type': 'object'},
   );
+
+  test('provider quota parser retains only bounded documented numeric counters', () {
+    final quota = UniversalAiQuotaSnapshot.fromHeaders({
+      'x-ratelimit-limit-requests': ['100'],
+      'x-ratelimit-remaining-requests': ['72'],
+      'x-ratelimit-limit-tokens': ['1000000'],
+      'x-ratelimit-remaining-tokens': ['bad'],
+      'set-cookie': ['must not persist'],
+    });
+    expect(quota?.requestLimit, 100);
+    expect(quota?.requestsRemaining, 72);
+    expect(quota?.tokenLimit, 1000000);
+    expect(quota?.tokensRemaining, isNull);
+    expect(UniversalAiQuotaSnapshot.fromHeaders({'x-ratelimit-remaining-requests': ['9999999999999']}), isNull);
+    expect(UniversalAiQuotaSnapshot.fromHeaders({
+      'Anthropic-RateLimit-Requests-Limit': ['25'],
+      'Anthropic-RateLimit-Requests-Remaining': ['20'],
+    })?.requestsRemaining, 20);
+  });
+
+  test('gateway exposes provider quota metadata without exposing raw headers', () async {
+    const quota = UniversalAiQuotaSnapshot(requestLimit: 40, requestsRemaining: 31);
+    UniversalAiQuotaSnapshot? observed;
+    final transport = _Transport(200, {'choices': [
+      {'message': {'content': 'ok'}},
+    ]}, quota: quota);
+    await const UniversalAiGateway().execute(provider: UniversalAiProviderRegistry()['openai']!,
+      apiKey: 'synthetic-key-12345', request: request, transport: transport,
+      onQuota: (value) => observed = value);
+    expect(observed?.requestLimit, 40);
+    expect(observed?.requestsRemaining, 31);
+  });
 
   test('rate-limit retry delay is retained and never triggers an automatic call', () async {
     final transport = _Transport(429, {}, retryAfter: '999999');

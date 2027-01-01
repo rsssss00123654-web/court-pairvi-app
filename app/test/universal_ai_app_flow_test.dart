@@ -22,6 +22,18 @@ class _Store implements UniversalAiVaultStore, PairviAiSettingsStore {
   Future<void> delete(String key) async { values.remove(key); }
 }
 
+class _FailCredentialDeleteStore extends _Store {
+  bool failNextRecordDelete = true;
+  @override
+  Future<void> delete(String key) async {
+    if (key.startsWith('universal_ai_bound_credential_v4_') && failNextRecordDelete) {
+      failNextRecordDelete = false;
+      throw StateError('synthetic secure-store failure');
+    }
+    await super.delete(key);
+  }
+}
+
 class _Transport implements UniversalAiTransport {
   int calls = 0;
   String? bodyText;
@@ -524,6 +536,63 @@ void main() {
     entries = await UniversalAiCatalog(store: store).read();
     expect(entries.first.enabled, isFalse);
     expect(await vault.read(slotId: 'slot1', provider: provider), 'synthetic-key-12345');
+  });
+
+  testWidgets('API key removal deletes only its linked catalog models and secure slot', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    final vault = UniversalAiCredentialVault(store: store);
+    await vault.save(slotId: 'shared-slot', provider: provider, apiKey: 'synthetic-shared-key');
+    await vault.save(slotId: 'keep-slot', provider: provider, apiKey: 'synthetic-keep-key');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'shared-slot', priority: 0),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-b',
+        credentialSlotId: 'shared-slot', priority: 1),
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-keep',
+        credentialSlotId: 'keep-slot', priority: 2),
+    ]);
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    final menu = find.byKey(const ValueKey('universal-model-menu-0'));
+    await tester.ensureVisible(menu);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('इस API Key और जुड़े मॉडल हटाएँ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('universal-remove-key-confirm')));
+    await tester.pumpAndSettle();
+    final remaining = await UniversalAiCatalog(store: store).read();
+    expect(remaining.map((entry) => entry.modelId), ['model-keep']);
+    expect(await vault.read(slotId: 'shared-slot', provider: provider), isNull);
+    expect(await vault.read(slotId: 'keep-slot', provider: provider), 'synthetic-keep-key');
+  });
+
+  testWidgets('failed API key deletion preserves configured models and restores its key', (tester) async {
+    final store = _FailCredentialDeleteStore();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    final vault = UniversalAiCredentialVault(store: store);
+    await vault.save(slotId: 'shared-slot', provider: provider, apiKey: 'synthetic-shared-key');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+        credentialSlotId: 'shared-slot'),
+    ]);
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('universal-model-menu-0')));
+    await tester.tap(find.byKey(const ValueKey('universal-model-menu-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('इस API Key और जुड़े मॉडल हटाएँ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('universal-remove-key-confirm')));
+    await tester.pumpAndSettle();
+    expect((await UniversalAiCatalog(store: store).read()).single.modelId, 'model-a');
+    expect(await vault.read(slotId: 'shared-slot', provider: provider), 'synthetic-shared-key');
+    expect(find.text('API Key हटाई नहीं जा सकी।'), findsOneWidget);
   });
 
   testWidgets('document flow sends OCR text only after endpoint consent', (tester) async {

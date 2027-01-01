@@ -241,6 +241,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
 
   Future<void> _changeModel(UniversalAiCatalogEntry item, String action) async {
     if (_busy) return;
+    if (action == 'remove_key') {
+      await _removeCredentialSlot(item);
+      return;
+    }
     setState(() { _busy = true; _status = ''; });
     try {
       final ordered = await _catalog.update((current) async {
@@ -267,6 +271,65 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       if (mounted) setState(() { _entries = ordered; _status = 'मॉडल सूची सुरक्षित हुई।'; });
     } catch (_) {
       if (mounted) setState(() => _status = 'मॉडल सूची सुरक्षित नहीं हुई।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _removeCredentialSlot(UniversalAiCatalogEntry item) async {
+    final linkedCount = _entries.where((entry) => entry.credentialSlotId == item.credentialSlotId).length;
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('API Key हटाएँ?'),
+      content: Text('इस Key से जुड़े $linkedCount मॉडल और सुरक्षित Key हटेंगे। दूसरे Key slots नहीं बदलेंगे।'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द')),
+        FilledButton(key: const ValueKey('universal-remove-key-confirm'),
+          onPressed: () => Navigator.pop(ctx, true), child: const Text('Key हटाएँ')),
+      ],
+    ));
+    if (!mounted || confirmed != true || _busy) return;
+    setState(() { _busy = true; _status = ''; });
+    try {
+      final linked = _entries.where((entry) => entry.credentialSlotId == item.credentialSlotId).toList();
+      final provider = _registry[item.providerId];
+      final savedKey = provider == null ? null : await _vault.read(slotId: item.credentialSlotId,
+        provider: provider, accountId: item.accountId);
+      late final List<UniversalAiCatalogEntry> next;
+      try {
+        await _vault.remove(item.credentialSlotId);
+        next = await _catalog.update((current) => current
+          .where((entry) => entry.credentialSlotId != item.credentialSlotId).toList());
+      } catch (_) {
+        // Restore the still-bound credential if secure deletion or the catalog
+        // write fails, so a partial key lifecycle operation does not strand
+        // configured models without a usable key.
+        if (savedKey != null && provider != null) {
+          try {
+            await _vault.save(slotId: item.credentialSlotId, provider: provider,
+              apiKey: savedKey, accountId: item.accountId);
+          } catch (_) { /* retain the original failure for the UI */ }
+        }
+        rethrow;
+      }
+      var healthCleaned = true;
+      try {
+        final health = UniversalAiHealth(store: widget.store);
+        await health.restore();
+        for (final entry in linked) {
+          final linkedProvider = _registry[entry.providerId];
+          if (linkedProvider == null) continue;
+          health.resetCredential(jsonEncode([linkedProvider.rootUri(accountId: entry.accountId).toString(),
+            item.credentialSlotId]));
+        }
+        await health.persist();
+      } catch (_) {
+        healthCleaned = false;
+      }
+      if (mounted) setState(() { _entries = next; _status = healthCleaned
+        ? 'API Key और उससे जुड़े मॉडल हटाए गए।'
+        : 'API Key और मॉडल हटाए गए; health status साफ नहीं हो सका।'; });
+    } catch (_) {
+      if (mounted) setState(() => _status = 'API Key हटाई नहीं जा सकी।');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -603,6 +666,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
                 subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'
                   '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · प्रमाण-जाँच पास ${stats.validatedResponsePercent}% · औसत ${stats.averageLatencyMs.round()} ms"}'
                   '${stats == null || stats.tokenizedRequests == 0 ? "" : " · Tokens ${stats.inputTokens + stats.outputTokens}"}'
+                  '${stats == null || (stats.requestsRemaining == null && stats.tokensRemaining == null) ? "" : "\nProvider रिपोर्ट: ${stats.requestsRemaining == null ? "" : "${stats.requestsRemaining} अनुरोध शेष"}${stats.tokensRemaining == null ? "" : "${stats.requestsRemaining == null ? "" : " · "}${stats.tokensRemaining} tokens शेष"}"}'
                   '${healthStatus == null ? "" : "\n$healthStatus"}'),
                 trailing: PopupMenuButton<String>(key: ValueKey('universal-model-menu-$index'), enabled: !_busy,
                   onSelected: (action) => _changeModel(entry, action), itemBuilder: (_) => [
@@ -610,6 +674,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
                     const PopupMenuItem(value: 'up', child: Text('प्राथमिकता बढ़ाएँ')),
                     const PopupMenuItem(value: 'down', child: Text('प्राथमिकता घटाएँ')),
                     const PopupMenuItem(value: 'remove', child: Text('मॉडल हटाएँ')),
+                    const PopupMenuItem(value: 'remove_key', child: Text('इस API Key और जुड़े मॉडल हटाएँ')),
                   ]));
             })),
       ]),

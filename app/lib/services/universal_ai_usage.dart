@@ -9,27 +9,38 @@ class UniversalAiUsageEntry {
   const UniversalAiUsageEntry({required this.providerId, required this.modelId,
     required this.credentialSlotId, required this.requests, required this.successes,
     required this.failures, required this.totalLatencyMs, this.inputTokens = 0,
-    this.outputTokens = 0, this.tokenizedRequests = 0});
+    this.outputTokens = 0, this.tokenizedRequests = 0, this.requestLimit,
+    this.requestsRemaining, this.tokenLimit, this.tokensRemaining, this.quotaObservedAtUtc});
   final String providerId, modelId, credentialSlotId;
   final int requests, successes, failures, totalLatencyMs;
   final int inputTokens, outputTokens, tokenizedRequests;
+  final int? requestLimit, requestsRemaining, tokenLimit, tokensRemaining;
+  final String? quotaObservedAtUtc;
   double get averageLatencyMs => requests == 0 ? 0 : totalLatencyMs / requests;
   /// Share of responses that passed the app's local structured/evidence
   /// decoder. It is not an end-user correction rate or a truth probability.
   int get validatedResponsePercent => requests == 0 ? 0 : (successes * 100 / requests).round();
   String get key => jsonEncode([providerId, modelId, credentialSlotId]);
-  Map<String, Object> toJson() => {'providerId': providerId, 'modelId': modelId,
+  Map<String, Object?> toJson() => {'providerId': providerId, 'modelId': modelId,
     'credentialSlotId': credentialSlotId, 'requests': requests, 'successes': successes,
     'failures': failures, 'totalLatencyMs': totalLatencyMs, 'inputTokens': inputTokens,
-    'outputTokens': outputTokens, 'tokenizedRequests': tokenizedRequests};
+    'outputTokens': outputTokens, 'tokenizedRequests': tokenizedRequests,
+    'requestLimit': requestLimit, 'requestsRemaining': requestsRemaining,
+    'tokenLimit': tokenLimit, 'tokensRemaining': tokensRemaining,
+    'quotaObservedAtUtc': quotaObservedAtUtc};
 
   static UniversalAiUsageEntry fromJson(Object? raw) {
-    if (raw is! Map || !const {7, 10}.contains(raw.length) || raw['providerId'] is! String ||
+    if (raw is! Map || !const {7, 10, 15}.contains(raw.length) || raw['providerId'] is! String ||
         raw['modelId'] is! String || raw['credentialSlotId'] is! String ||
         raw['requests'] is! int || raw['successes'] is! int || raw['failures'] is! int ||
         raw['totalLatencyMs'] is! int || (raw.length == 10 &&
           (raw['inputTokens'] is! int || raw['outputTokens'] is! int ||
-           raw['tokenizedRequests'] is! int))) throw const FormatException('Invalid usage');
+           raw['tokenizedRequests'] is! int)) || (raw.length == 15 &&
+          ([raw['requestLimit'], raw['requestsRemaining'], raw['tokenLimit'], raw['tokensRemaining']]
+            .any((value) => value != null && value is! int) ||
+           (raw['quotaObservedAtUtc'] != null && raw['quotaObservedAtUtc'] is! String)))) {
+      throw const FormatException('Invalid usage');
+    }
     final provider = raw['providerId'] as String, model = raw['modelId'] as String;
     final slot = raw['credentialSlotId'] as String;
     final requests = raw['requests'] as int, successes = raw['successes'] as int;
@@ -37,18 +48,30 @@ class UniversalAiUsageEntry {
     final inputTokens = raw['inputTokens'] as int? ?? 0;
     final outputTokens = raw['outputTokens'] as int? ?? 0;
     final tokenizedRequests = raw['tokenizedRequests'] as int? ?? 0;
+    final requestLimit = raw['requestLimit'] as int?;
+    final requestsRemaining = raw['requestsRemaining'] as int?;
+    final tokenLimit = raw['tokenLimit'] as int?;
+    final tokensRemaining = raw['tokensRemaining'] as int?;
+    final quotaObservedAtUtc = raw['quotaObservedAtUtc'] as String?;
     if (!RegExp(r'^[a-z][a-z0-9_-]{0,63}$').hasMatch(provider) ||
         !RegExp(r'^[a-zA-Z0-9_@./:+-]{1,200}$').hasMatch(model) ||
         !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(slot) || requests < 0 ||
         successes < 0 || failures < 0 || latency < 0 || successes + failures != requests ||
         inputTokens < 0 || outputTokens < 0 || tokenizedRequests < 0 || tokenizedRequests > requests ||
+        [requestLimit, requestsRemaining, tokenLimit, tokensRemaining]
+          .any((value) => value != null && (value < 0 || value > 1000000000000)) ||
+        (requestLimit != null && requestsRemaining != null && requestsRemaining > requestLimit) ||
+        (tokenLimit != null && tokensRemaining != null && tokensRemaining > tokenLimit) ||
+        (quotaObservedAtUtc != null && DateTime.tryParse(quotaObservedAtUtc) == null) ||
         requests > 1000000000 || latency > 9000000000000000 ||
         inputTokens > 9000000000000000 || outputTokens > 9000000000000000) {
       throw const FormatException('Invalid usage');
     }
     return UniversalAiUsageEntry(providerId: provider, modelId: model, credentialSlotId: slot,
       requests: requests, successes: successes, failures: failures, totalLatencyMs: latency,
-      inputTokens: inputTokens, outputTokens: outputTokens, tokenizedRequests: tokenizedRequests);
+      inputTokens: inputTokens, outputTokens: outputTokens, tokenizedRequests: tokenizedRequests,
+      requestLimit: requestLimit, requestsRemaining: requestsRemaining, tokenLimit: tokenLimit,
+      tokensRemaining: tokensRemaining, quotaObservedAtUtc: quotaObservedAtUtc);
   }
 }
 
@@ -82,7 +105,7 @@ class UniversalAiUsage {
   }
 
   Future<void> record(UniversalAiTarget target, {required bool success, required Duration latency,
-      UniversalAiTokenUsage? tokens}) async {
+      UniversalAiTokenUsage? tokens, UniversalAiQuotaSnapshot? quota}) async {
     final previous = _tail;
     final complete = Completer<void>();
     _tail = complete.future;
@@ -101,7 +124,13 @@ class UniversalAiUsage {
         totalLatencyMs: old.totalLatencyMs + latency.inMilliseconds.clamp(0, 3600000).toInt(),
         inputTokens: addBounded(old.inputTokens, tokens?.inputTokens ?? 0),
         outputTokens: addBounded(old.outputTokens, tokens?.outputTokens ?? 0),
-        tokenizedRequests: old.tokenizedRequests + (tokens == null ? 0 : 1));
+        tokenizedRequests: old.tokenizedRequests + (tokens == null ? 0 : 1),
+        requestLimit: quota?.requestLimit ?? old.requestLimit,
+        requestsRemaining: quota?.requestsRemaining ?? old.requestsRemaining,
+        tokenLimit: quota?.tokenLimit ?? old.tokenLimit,
+        tokensRemaining: quota?.tokensRemaining ?? old.tokensRemaining,
+        quotaObservedAtUtc: quota == null ? old.quotaObservedAtUtc :
+          DateTime.now().toUtc().toIso8601String());
       UniversalAiUsageEntry.fromJson(next.toJson());
       if (index < 0) { entries.add(next); } else { entries[index] = next; }
       final json = jsonEncode({'version': 1, 'stats': entries.map((item) => item.toJson()).toList()});

@@ -286,12 +286,19 @@ void main() {
     final usage = UniversalAiUsage(store: store);
     expect((await usage.read()).single.inputTokens, 0);
     await usage.record(target, success: true, latency: const Duration(milliseconds: 20),
-      tokens: const UniversalAiTokenUsage(inputTokens: 13, outputTokens: 5));
+      tokens: const UniversalAiTokenUsage(inputTokens: 13, outputTokens: 5),
+      quota: const UniversalAiQuotaSnapshot(requestLimit: 100, requestsRemaining: 87,
+        tokenLimit: 50000, tokensRemaining: 42000));
     final entries = await usage.read();
     final current = entries.singleWhere((entry) => entry.modelId == 'model-x');
     expect(current.inputTokens, 13);
     expect(current.outputTokens, 5);
     expect(current.tokenizedRequests, 1);
+    expect(current.requestLimit, 100);
+    expect(current.requestsRemaining, 87);
+    expect(current.tokenLimit, 50000);
+    expect(current.tokensRemaining, 42000);
+    expect(current.quotaObservedAtUtc, isNotNull);
   });
 
   test('429 falls back only to another approved provider', () async {

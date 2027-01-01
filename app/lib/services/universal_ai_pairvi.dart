@@ -156,11 +156,13 @@ class UniversalAiPairviBatch {
     final accounts = <String, String?>{};
     final latencies = <String, Duration>{};
     final tokenUsage = <String, UniversalAiTokenUsage>{};
+    final quotaUsage = <String, UniversalAiQuotaSnapshot>{};
     Future<void> record(UniversalAiTarget target, bool success, Duration latency,
-        {UniversalAiTokenUsage? tokens}) async {
+        {UniversalAiTokenUsage? tokens, UniversalAiQuotaSnapshot? quota}) async {
       try {
         await UniversalAiUsage(store: vault.store).record(target,
-          success: success, latency: latency, tokens: tokens).timeout(const Duration(seconds: 2));
+          success: success, latency: latency, tokens: tokens, quota: quota)
+          .timeout(const Duration(seconds: 2));
       } catch (_) { /* telemetry must not alter a completed task */ }
     }
     if (replacementEntries.isNotEmpty && mode != UniversalAiExecutionMode.parallel) {
@@ -230,7 +232,8 @@ class UniversalAiPairviBatch {
           final response = await gateway.execute(provider: provider, apiKey: key, request: request,
             transport: transport, accountId: accountId, cancellation: token,
             beforeAttempt: () => PairviAiSettings.reserveRequest(store: store),
-            onUsage: (usage) => tokenUsage[target.key] = usage);
+            onUsage: (usage) => tokenUsage[target.key] = usage,
+            onQuota: (quota) => quotaUsage[target.key] = quota);
           healthTracker.success(providerEndpoint);
           await healthTracker.persist();
           delivered = true;
@@ -243,7 +246,7 @@ class UniversalAiPairviBatch {
         } finally {
           elapsed.stop();
           if (delivered) { latencies[target.key] = elapsed.elapsed; }
-          else { await record(target, false, elapsed.elapsed); }
+          else { await record(target, false, elapsed.elapsed, quota: quotaUsage.remove(target.key)); }
         }
       },
       validate: (target, text) async {
@@ -255,7 +258,7 @@ class UniversalAiPairviBatch {
           return result;
         } finally {
           await record(target, valid, latencies.remove(target.key) ?? Duration.zero,
-            tokens: tokenUsage.remove(target.key));
+            tokens: tokenUsage.remove(target.key), quota: quotaUsage.remove(target.key));
         }
       },
       score: (plan) => plan.cases.fold<int>(0, (sum, item) => sum +

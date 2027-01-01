@@ -457,12 +457,39 @@ class UniversalAiRequest {
   final Map<String, Object?>? jsonSchema;
 }
 
+/// Numeric provider quota metadata; it is advisory, scoped to the credential
+/// slot by the caller, and is not a price or billing estimate.
+class UniversalAiQuotaSnapshot {
+  const UniversalAiQuotaSnapshot({this.requestLimit, this.requestsRemaining,
+    this.tokenLimit, this.tokensRemaining});
+  final int? requestLimit, requestsRemaining, tokenLimit, tokensRemaining;
+
+  static UniversalAiQuotaSnapshot? fromHeaders(Map<String, List<String>> headers) {
+    final normalized = headers.map((name, values) => MapEntry(name.toLowerCase(), values));
+    String? header(String name) => normalized[name]?.firstOrNull;
+    int? parse(String? raw) {
+      if (raw == null || !RegExp(r'^\d{1,12}$').hasMatch(raw.trim())) return null;
+      final value = int.tryParse(raw.trim());
+      return value != null && value <= 1000000000000 ? value : null;
+    }
+    final value = UniversalAiQuotaSnapshot(
+      requestLimit: parse(header('x-ratelimit-limit-requests') ?? header('anthropic-ratelimit-requests-limit')),
+      requestsRemaining: parse(header('x-ratelimit-remaining-requests') ?? header('anthropic-ratelimit-requests-remaining')),
+      tokenLimit: parse(header('x-ratelimit-limit-tokens') ?? header('anthropic-ratelimit-tokens-limit')),
+      tokensRemaining: parse(header('x-ratelimit-remaining-tokens') ?? header('anthropic-ratelimit-tokens-remaining')),
+    );
+    return value.requestLimit == null && value.requestsRemaining == null &&
+        value.tokenLimit == null && value.tokensRemaining == null ? null : value;
+  }
+}
+
 class UniversalAiHttpResponse {
-  const UniversalAiHttpResponse(this.statusCode, this.body, {this.retryAfter});
+  const UniversalAiHttpResponse(this.statusCode, this.body, {this.retryAfter, this.quota});
   final int statusCode;
   final List<int> body;
-  /// The only response header retained; never persist provider-supplied headers.
+  /// Retry-After is retained for cooldown handling; arbitrary headers are not.
   final String? retryAfter;
+  final UniversalAiQuotaSnapshot? quota;
 }
 
 abstract interface class UniversalAiTransport {
@@ -643,6 +670,7 @@ class UniversalAiGateway {
     int maxResponseBytes = 1000000,
     UniversalAiRunCancellation? cancellation,
     void Function(UniversalAiTokenUsage usage)? onUsage,
+    void Function(UniversalAiQuotaSnapshot quota)? onQuota,
     Future<void> Function()? beforeAttempt,
   }) async {
     if (timeout <= Duration.zero || maxRequestBytes < 1 || maxResponseBytes < 1) {
@@ -686,6 +714,7 @@ class UniversalAiGateway {
         throw const UniversalAiException('Provider connection failed.', 503);
       }
       cancellation?.throwIfCancelled();
+      if (response.quota != null) onQuota?.call(response.quota!);
       if (response.statusCode >= 200 && response.statusCode < 300) break;
       try {
         _checkStatus(response);
@@ -932,7 +961,9 @@ class UniversalAiIoTransport implements UniversalAiCancelableTransport {
         bytes.add(chunk);
       }
       return UniversalAiHttpResponse(response.statusCode, bytes.takeBytes(),
-        retryAfter: response.headers['retry-after']?.firstOrNull);
+        retryAfter: response.headers['retry-after']?.firstOrNull,
+        quota: UniversalAiQuotaSnapshot.fromHeaders(response.headers.map(
+          (name, values) => MapEntry(name.toLowerCase(), values))));
     } finally {
       timeoutTimer.cancel();
       unlisten?.call();
