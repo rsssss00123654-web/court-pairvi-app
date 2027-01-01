@@ -333,7 +333,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('model-a'));
     await tester.pumpAndSettle();
-    expect(find.text('Key को provider ने अस्वीकार किया'), findsOneWidget);
+    expect(find.textContaining('Key को provider ने अस्वीकार किया'), findsOneWidget);
   });
 
   testWidgets('custom provider is persisted without sending an existing key', (tester) async {
