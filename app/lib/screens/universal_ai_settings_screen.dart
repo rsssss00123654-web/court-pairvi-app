@@ -612,7 +612,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
             DropdownMenuItem(value: limit, child: Text('$limit'))],
           onChanged: _busy ? null : _setDailyRequestLimit),
         ExpansionTile(title: const Text('Universal AI खर्च सीमा'), children: [
-          const Text('एक ही मुद्रा की दस लाखवीं इकाई में सीमा भरें। यह सीमा अभी केवल Universal AI पर लागू है।'),
+          const Text('एक ही मुद्रा की दस लाखवीं इकाई में सीमा भरें। यह सीमा अभी निःशुल्क Universal AI बैच और API जाँच पर लागू है।'),
           TextField(key: const ValueKey('ai-daily-spending'), controller: _dailySpending,
             enabled: !_busy, keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'दैनिक सीमा')),

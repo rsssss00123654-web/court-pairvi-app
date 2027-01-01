@@ -46,7 +46,7 @@ class _Transport implements UniversalAiTransport {
       required Duration timeout, required int maxResponseBytes}) async {
     calls++;
     if (method == 'POST') postCalls++;
-    bodyText = utf8.decode(body);
+    if (method == 'POST') bodyText = utf8.decode(body);
     final text = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
       {'fields': [
         {'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0},
