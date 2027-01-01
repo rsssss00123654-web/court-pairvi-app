@@ -6,6 +6,7 @@ import 'package:court_pairvi_register/screens/universal_ai_settings_screen.dart'
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
 import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
+import 'package:court_pairvi_register/services/universal_ai_usage.dart';
 import 'package:court_pairvi_register/services/ocr_ai_evidence.dart';
 import 'package:court_pairvi_register/services/unified_ocr.dart';
 import 'package:court_pairvi_register/utils/printed_ocr_parser.dart';
@@ -227,6 +228,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(transport.calls, 1);
     expect(find.textContaining('123/2026'), findsWidgets);
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-proposal-0-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-review-field-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-review-confirm')));
+    await tester.pumpAndSettle();
+    final modelUsage = (await UniversalAiUsage(store: store).read()).single;
+    expect(modelUsage.reviewedFields, 1);
+    expect(modelUsage.acceptedFields, 1);
   });
 
   testWidgets('unknown-cost models are excluded from the selectable set without a budget', (tester) async {

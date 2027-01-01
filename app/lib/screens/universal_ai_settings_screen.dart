@@ -668,6 +668,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
               return ListTile(title: Text(entry.modelId),
                 subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'
                   '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · प्रमाण-जाँच पास ${stats.validatedResponsePercent}% · औसत ${stats.averageLatencyMs.round()} ms"}'
+                  '${stats == null || stats.reviewedFields == 0 ? "" : " · समीक्षा में रखा ${stats.reviewAcceptancePercent}% (${stats.acceptedFields}/${stats.reviewedFields})"}'
                   '${stats == null || stats.tokenizedRequests == 0 ? "" : " · Tokens ${stats.inputTokens + stats.outputTokens}"}'
                   '${stats == null || (stats.requestsRemaining == null && stats.tokensRemaining == null) ? "" : "\nProvider रिपोर्ट: ${stats.requestsRemaining == null ? "" : "${stats.requestsRemaining} अनुरोध शेष"}${stats.tokensRemaining == null ? "" : "${stats.requestsRemaining == null ? "" : " · "}${stats.tokensRemaining} tokens शेष"}"}'
                   '${healthStatus == null ? "" : "\n$healthStatus"}'),

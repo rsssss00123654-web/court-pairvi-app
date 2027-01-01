@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -19,12 +20,14 @@ import '../services/pairvi_ai_dispatch.dart';
 import '../services/unified_ocr.dart';
 import '../services/ocr_ai_evidence.dart';
 import '../utils/printed_ocr_parser.dart';
+import '../utils/case_extraction_identity.dart';
 import 'ocr_session_access.dart';
 import '../services/pairvi_ai_context.dart';
 import '../services/universal_ai_catalog.dart';
 import '../services/universal_ai_consensus.dart';
 import '../services/universal_ai_gateway.dart';
 import '../services/universal_ai_pairvi.dart';
+import '../services/universal_ai_usage.dart';
 import '../ui/app_actions.dart';
 import '../utils/pdf_ocr_document.dart';
 import '../utils/dak_page_selection.dart';
@@ -108,6 +111,7 @@ class _AiTurn {
   List<PairviProviderResult> sourceResults = const [];
   List<String> providerNotes = const [];
   PairviProviderResult? recheck;
+  List<UniversalAiRunResult<PairviAiPlan>> universalResults = const [];
 }
 
 class _UniversalSelection {
@@ -1086,6 +1090,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                   caseOnly: widget.caseOnly, form: widget.form, eventKind: widget.eventKind);
           }
           turn.usedCloud = outcome.successCount > 0;
+          turn.universalResults = outcome.results;
           turn.providerLabel = outcome.successCount > 0 ? 'Universal AI' : 'स्थानीय परिणाम';
           String failureLabel(Object? error) {
             final code = error is UniversalAiException ? error.statusCode : null;
@@ -1957,18 +1962,79 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     if (callback != null) {
       setState(() => _busy = true);
       try {
-        if (await callback(reviewed) && mounted)
+        if (await callback(reviewed)) {
+          await _recordUniversalReview(turn, reviewed);
+          if (mounted)
           setState(() => turn.opened.add(index));
+        }
       } catch (_) {
         if (mounted) setState(() => _notice = 'केस फॉर्म नहीं खुल सका।');
       } finally {
         if (mounted) setState(() => _busy = false);
       }
     } else {
+      await _recordUniversalReview(turn, reviewed);
       Navigator.pop(
         context,
         PairviAiScreenResult(turn.plan!, selection: reviewed),
       );
+    }
+  }
+
+  Future<void> _recordUniversalReview(_AiTurn turn, PairviAiSelection selection) async {
+    if (!turn.request.universal || turn.universalResults.isEmpty) return;
+    String fieldKey(PairviAiValue value) => jsonEncode([
+      value.key, PairviAiCase.compact(value.value),
+    ]);
+    bool sameIdentity(PairviAiCase left, PairviAiCase right) {
+      if (widget.form != PairviAiForm.dak && widget.form != PairviAiForm.witness) {
+        if (CaseExtractionIdentity.matches(left.value, right.value)) return true;
+        const identityKeys = ['cnr', 'case_no', 'court', 'crime_no', 'year', 'thana'];
+        final conflicts = identityKeys.any((key) => left.value(key).isNotEmpty &&
+            right.value(key).isNotEmpty && PairviAiCase.compact(left.value(key)) !=
+              PairviAiCase.compact(right.value(key)));
+        // A single-record response can be linked by an exact docket number
+        // when that is the only identity present; multi-record ambiguity stays unscored.
+        return !conflicts && turn.plan?.cases.length == 1 &&
+            left.value('case_no').isNotEmpty && right.value('case_no').isNotEmpty &&
+            PairviAiCase.compact(left.value('case_no')) ==
+              PairviAiCase.compact(right.value('case_no'));
+      }
+      if (widget.form == PairviAiForm.dak) {
+        final originalPages = selection.original.fields.map((field) => field.page).toSet();
+        final candidatePages = left.fields.map((field) => field.page).toSet();
+        return originalPages.length == 1 && candidatePages.length == 1 &&
+            originalPages.single == candidatePages.single;
+      }
+      if (widget.form == PairviAiForm.witness) {
+        final names = {for (final person in right.people) PairviAiCase.compact(person.name.value)};
+        return left.people.where((person) => names.contains(PairviAiCase.compact(person.name.value))).length == 1;
+      }
+      return false;
+    }
+
+    final selectedFields = selection.selected.fields.map(fieldKey).toSet();
+    for (final result in turn.universalResults) {
+      final plan = result.value;
+      if (!result.succeeded || plan == null) continue;
+      final matches = plan.cases.where((candidate) => sameIdentity(candidate, selection.original)).toList();
+      // Ambiguous or unidentifiable records do not influence quality history.
+      if (matches.length != 1) continue;
+      final candidate = matches.single;
+      var reviewed = candidate.fields.length;
+      var accepted = candidate.fields.where((field) => selectedFields.contains(fieldKey(field))).length;
+      final selectedPeople = selection.selected.people.map((person) => jsonEncode([
+        person.kind, PairviAiCase.compact(person.name.value),
+      ])).toSet();
+      for (final person in candidate.people) {
+        reviewed++;
+        final identity = jsonEncode([person.kind, PairviAiCase.compact(person.name.value)]);
+        if (selectedPeople.contains(identity)) accepted++;
+      }
+      try {
+        await UniversalAiUsage(store: widget.universalStore).recordReview(result.target,
+          reviewed: reviewed, accepted: accepted).timeout(const Duration(seconds: 2));
+      } catch (_) { /* Review submission must not fail when local telemetry is unavailable. */ }
     }
   }
 

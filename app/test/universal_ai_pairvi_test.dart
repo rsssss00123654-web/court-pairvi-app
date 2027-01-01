@@ -299,6 +299,24 @@ void main() {
     expect(current.tokenLimit, 50000);
     expect(current.tokensRemaining, 42000);
     expect(current.quotaObservedAtUtc, isNotNull);
+    await usage.recordReview(target, reviewed: 3, accepted: 2);
+    final reviewed = (await usage.read()).singleWhere((entry) => entry.modelId == 'model-x');
+    expect(reviewed.reviewedFields, 3);
+    expect(reviewed.acceptedFields, 2);
+    expect(reviewed.reviewAcceptancePercent, 67);
+    await usage.record(target, success: true, latency: const Duration(milliseconds: 10));
+    final afterNextRequest = (await usage.read()).singleWhere((entry) => entry.modelId == 'model-x');
+    expect(afterNextRequest.reviewedFields, 3);
+    expect(afterNextRequest.acceptedFields, 2);
+  });
+
+  test('provider-linked review history rejects invalid or absent-target feedback', () async {
+    final store = _Vault();
+    final usage = UniversalAiUsage(store: store);
+    const target = UniversalAiTarget(providerId: 'openai', modelId: 'model-x', credentialSlotId: 'key1');
+    await expectLater(usage.recordReview(target, reviewed: 1, accepted: 2), throwsArgumentError);
+    await usage.recordReview(target, reviewed: 2, accepted: 1);
+    expect(await usage.read(), isEmpty);
   });
 
   test('429 falls back only to another approved provider', () async {
