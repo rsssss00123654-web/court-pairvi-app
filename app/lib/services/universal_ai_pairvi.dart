@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import 'ai_spending_budget.dart';
 import 'pairvi_ai.dart';
 import 'universal_ai_catalog.dart';
 import 'universal_ai_consensus.dart';
@@ -185,8 +186,7 @@ class UniversalAiPairviBatch {
       throw ArgumentError('Replacement targets must be unique and separate from primary targets.');
     }
     for (final entry in [...entries, ...replacementEntries]) {
-      // No monetary reservation exists yet. A caller's opt-in cannot make an
-      // unknown-price target safe, including targets in the replacement pool.
+      // Only explicitly confirmed free targets have a known zero cost bound.
       if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
           !entry.freeConfirmed) {
         throw ArgumentError('Selection includes an ineligible model.');
@@ -249,6 +249,9 @@ class UniversalAiPairviBatch {
           final response = await gateway.execute(provider: provider, apiKey: key, request: request,
             transport: transport, accountId: accountId, cancellation: token,
             beforeAttempt: () => PairviAiSettings.reserveRequest(store: store),
+            reserveCost: () => AiSpendingBudget(store: vault.store).reserve(0),
+            reconcileCost: (reservation, usage) =>
+                AiSpendingBudget(store: vault.store).reconcile(reservation, 0),
             onUsage: (usage) => tokenUsage[target.key] = usage,
             onQuota: (quota) => quotaUsage[target.key] = quota);
           healthTracker.success(providerEndpoint);

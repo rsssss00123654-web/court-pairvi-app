@@ -352,7 +352,7 @@ class UniversalAiProviderRegistry {
   ];
 }
 
-abstract interface class UniversalAiVaultStore {
+abstract interface class UniversalAiVaultStore implements SecureValueStore {
   Future<String?> read(String name);
   Future<void> write(String name, String value);
   Future<void> delete(String name);

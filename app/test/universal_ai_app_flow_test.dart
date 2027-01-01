@@ -145,6 +145,10 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('universal-ai-key')),
       'sk-or-v1-${List.filled(64, 'a').join()}');
     await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), 'model-test');
+    final freeConfirmation = find.text('मैंने इस मॉडल का निःशुल्क होना जाँचा है');
+    await tester.ensureVisible(freeConfirmation);
+    await tester.tap(freeConfirmation);
+    await tester.pumpAndSettle();
     final testButton = find.byKey(const ValueKey('universal-ai-test-connection'));
     await tester.ensureVisible(testButton);
     await tester.tap(testButton);
@@ -183,6 +187,10 @@ void main() {
     await tester.tap(find.text('OpenAI').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), entry.modelId);
+    final freeConfirmation = find.text('मैंने इस मॉडल का निःशुल्क होना जाँचा है');
+    await tester.ensureVisible(freeConfirmation);
+    await tester.tap(freeConfirmation);
+    await tester.pumpAndSettle();
     final testButton = find.byKey(const ValueKey('universal-ai-test-connection'));
     await tester.ensureVisible(testButton);
     await tester.tap(testButton);

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/ai_spending_budget.dart';
 import '../services/universal_ai_catalog.dart';
 import '../services/universal_ai_gateway.dart';
 import '../services/universal_ai_usage.dart';
@@ -400,6 +401,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       setState(() => _status = 'सेवा, API Key और Model ID भरें।');
       return;
     }
+    if (!_free) {
+      setState(() => _status = 'API test के लिए मॉडल का निःशुल्क होना पुष्टि करें।');
+      return;
+    }
     final accountId = provider.baseUrl.contains('{account_id}')
         ? _accountId.text.trim() : null;
     setState(() { _busy = true; _status = ''; });
@@ -414,6 +419,9 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         timeout: const Duration(seconds: 20),
         maxResponseBytes: 64000,
         beforeAttempt: () => PairviAiSettings.reserveRequest(store: _settingsStore),
+        reserveCost: () => AiSpendingBudget(store: _vault.store).reserve(0),
+        reconcileCost: (reservation, usage) =>
+            AiSpendingBudget(store: _vault.store).reconcile(reservation, 0),
       );
       // A successful user-initiated test revalidates only the exact saved
       // provider/model/key slot that supplied the same typed key.

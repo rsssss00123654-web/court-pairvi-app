@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
+import 'package:court_pairvi_register/services/ai_spending_budget.dart';
 import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:court_pairvi_register/services/universal_ai_pairvi.dart';
@@ -121,6 +122,29 @@ class _DelayedTransport implements UniversalAiTransport {
 }
 
 void main() {
+  test('batch sends nothing when the spending budget is already exceeded', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final storage = _Vault();
+    final vault = UniversalAiCredentialVault(store: storage);
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-openai-key');
+    final budget = AiSpendingBudget(store: storage);
+    await budget.setLimits(daily: 1, monthly: 1);
+    await budget.reserve(1);
+    await budget.setLimits(daily: 0, monthly: 0);
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'free',
+      credentialSlotId: 'key1', freeConfirmed: true);
+    const target = UniversalAiTarget(providerId: 'openai', modelId: 'free', credentialSlotId: 'key1');
+    final transport = _Transport('');
+    final outcome = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+      entries: [entry], registry: registry, vault: vault,
+      approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+      mode: UniversalAiExecutionMode.single, instruction: 'test', caseOnly: true,
+      transport: transport, store: _Store());
+    expect(outcome.successCount, 0);
+    expect(transport.calls, 0);
+  });
+
   test('batch rejects unknown cost even when explicitly requested', () async {
     final registry = UniversalAiProviderRegistry();
     final provider = registry['openai']!;
