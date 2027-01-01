@@ -181,6 +181,8 @@ void main() {
     expect(transport.bodyText, contains('model-test'));
     expect(transport.bodyText, contains('Reply with OK only.'));
     expect(transport.bodyText, isNot(contains('123/2026')));
+    await tester.ensureVisible(find.text('सुरक्षित करें'));
+    await tester.pumpAndSettle();
     expect(find.text('API connection सफल है।'), findsOneWidget);
     expect(await UniversalAiCatalog(store: store).read(), isEmpty);
   });

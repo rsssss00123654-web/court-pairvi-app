@@ -404,6 +404,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   /// be checked with a manually supplied model ID.
   Future<void> _testConnection() async {
     if (_busy) return;
+    _autoDiscoveryTimer?.cancel();
     final provider = _registry[_providerId ?? ''];
     final apiKey = _key.text.trim();
     final modelId = _model.text.trim();
