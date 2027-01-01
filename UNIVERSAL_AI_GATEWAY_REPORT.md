@@ -51,7 +51,7 @@ Files: pairvi_ai_screen.dart, universal_ai_pairvi.dart, unified_ocr.dart, OCR ev
 
 ### G10 · Self-Learning (AI-107–113)
 
-Files: `case_parser_learning.dart`, `case_text_entry.dart`, `case_form_screen.dart`, Dak learning services and existing learning tests. Self-Learning remains always on and the new settings add no disable control or database field. User-reviewed correction paths remain. Provider/model histories now persist structured-response validation rate; they do not attribute user corrections or downstream accepted-field accuracy to models. Strict verified-only ingestion and stronger learned-rule validation/dedup remain partial.
+Files: `case_parser_learning.dart`, `case_text_entry.dart`, `case_form_screen.dart`, Dak learning services, `pairvi_ai_screen.dart`, `universal_ai_usage.dart` and existing learning tests. Self-Learning remains always on and no disable control or database field was added. Provider/model/key history persists structured-response validation and explicit review-selection acceptance counters without source text or field values. Those counters do not represent downstream correction accuracy and do not feed AI output into parser learning. Strict verified-only ingestion and stronger learned-rule validation/dedup remain partial.
 
 ### G11 · Security/privacy (AI-114–124)
 
@@ -253,3 +253,9 @@ Latest implementation commits include `30c4530`, `0a82ee3`, `4ea7f89`, `ca98f5a`
 - Gateway quota-header allowlist, persistent per-slot quota counters, settings visibility, and key-slot removal/rollback are implemented in commit `91b880e`; regression tests cover parser, gateway callback, persistence, isolation and deletion failure.
 - Python/source-hygiene checks passed 31/31 and `git diff --check` passed. Flutter/APK have not yet been verified for this commit. The task ledger above has not been freshly re-audited or recounted after this batch; remaining-work statements are historical until the requested final audit.
 - No database schema/columns or dependencies changed; Self-Learning remains ON.
+
+### Subsequent provider-linked review quality evidence (`23cf966`)
+
+- Universal Pairvi review submissions now attribute aggregate accepted/reviewed item counts to each successful, identity-matched provider/model/key result. Ambiguous cases are skipped. No court content is retained, and the counters do not become parser training data.
+- Added usage and app-flow regressions, including persistence across later requests. Python/source-hygiene passed 31/31; `git diff --check` passed. Flutter tests/APK remain unverified for the new head until PR CI completes.
+- No schema columns or dependencies changed. This targeted evidence does not replace the final fresh AI-001–AI-150 audit or claim all related learning requirements complete.

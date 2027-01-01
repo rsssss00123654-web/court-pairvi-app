@@ -95,3 +95,10 @@ Outstanding code review targets before the final audit include direct CNR/eCourt
 - Universal AI settings can remove a credential slot together with all linked model entries. Catalog/credential deletion failures attempt to restore the still-bound key; health cleanup is isolated and does not misreport successful deletion as a credential failure.
 - Added parser, persistence, callback, key-isolation, deletion-failure rollback and widget regressions. Python/source-hygiene passed 31/31 and `git diff --check` passed. Flutter tests and APK verification have not yet run for this commit; local Flutter/Dart are unavailable.
 - No database schema/columns or dependencies changed; Self-Learning remains ON. This is a grouped implementation checkpoint, not a fresh AI-001–AI-150 status audit. Continue grouped source work from `91b880e`; run comprehensive CI and refresh task counts only after source gaps are addressed.
+
+### Provider-linked review quality batch — 2027-01-01
+
+- Commit `23cf966` records aggregate counts for explicit user-reviewed model outputs, linked to provider/model/key slot. Ambiguous record identity is left unscored; no source text or court values are stored. Settings display the review-acceptance share.
+- This measures review selection, not downstream correction accuracy, and does not teach parser rules from AI output. Existing Self-Learning stays always on and keeps using its verified/saved-record paths.
+- Regression coverage checks counter validation, persistence across later requests, provider linkage and the Pairvi review path. Python/source-hygiene: 31/31 PASS; `git diff --check`: PASS. Flutter/Dart tests still await PR CI.
+- No database columns/schema or dependencies changed. The historical task ledger is not recounted here; final fresh audit remains pending.
