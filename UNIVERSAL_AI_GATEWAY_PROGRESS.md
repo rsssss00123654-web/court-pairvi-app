@@ -112,7 +112,7 @@ Outstanding code review targets before the final audit include direct CNR/eCourt
 
 ### Discovery, structured output and credential-scan checkpoint — 2027-01-01
 
-- DeepSeek model discovery uses its documented `/models` endpoint and only explicit modality metadata. Cohere pagination and other unverified catalog behavior remain open. Model labels and capabilities are covered by mocked tests; no provider was called live.
+- DeepSeek model discovery uses its documented `/models` endpoint and only explicit modality metadata. Cohere's documented `/v1/models` catalog is paginated with bounded page/count/response limits and selects entries advertising the chat endpoint. Other unverified catalog behavior remains open. Mocked regression tests cover model labels, capabilities, pagination and repeated-token rejection; no provider was called live.
 - The Pairvi batch sends native JSON configuration for explicitly structured-capable Gemini/Cohere models and retains text fallback for others. The request deduplication fingerprint includes capability and enablement metadata. Mocked Flutter regressions were added and still require CI execution.
 - Added a narrow CI check for high-confidence credentials in added lines across the PR commit history, including later-deleted credentials. Its synthetic-history test passes; it is not a complete secrets, binary signing-key, or private-data scan.
-- Python/source-hygiene checks: 32/32 passed before the final discovery edits; credential scanner test and `git diff --check` passed. Local Flutter/Dart remain unavailable. No database or dependency changes. A fresh 150-item audit, final CI and remaining source gaps are still outstanding.
+- Python/source-hygiene checks: 32/32 passed after the discovery edits; credential scanner test and `git diff --check` passed. Local Flutter/Dart remain unavailable. No database or dependency changes. A fresh 150-item audit, final CI and remaining source gaps are still outstanding.

@@ -293,7 +293,7 @@ class UniversalAiProviderRegistry {
     UniversalAiProviderDefinition(
       id: 'cohere', name: 'Cohere', baseUrl: 'https://api.cohere.com',
       protocol: UniversalAiProtocol.cohereChat,
-      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+      auth: UniversalAiAuth.bearer, modelListPath: '/v1/models', verified: true,
       capabilities: {UniversalAiCapability.text, UniversalAiCapability.structuredOutput,
         UniversalAiCapability.embeddings, UniversalAiCapability.reranking},
     ),
@@ -787,6 +787,10 @@ class UniversalAiGateway {
     }
     final base = provider.rootUri(accountId: accountId);
     final endpoint = base.replace(path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}$relativePath');
+    if (provider.id == 'cohere' && provider.verified &&
+        provider.protocol == UniversalAiProtocol.cohereChat) {
+      return _discoverCohereModels(provider, apiKey, transport, endpoint, timeout, maxResponseBytes);
+    }
     final response = await transport.send(
       method: 'GET', endpoint: endpoint, headers: provider.headers(apiKey),
       body: const [], timeout: timeout, maxResponseBytes: maxResponseBytes,
@@ -846,6 +850,47 @@ class UniversalAiGateway {
     return List.unmodifiable(distinct.values);
   }
 
+  Future<List<UniversalAiModelDefinition>> _discoverCohereModels(
+      UniversalAiProviderDefinition provider, String apiKey, UniversalAiTransport transport,
+      Uri endpoint, Duration timeout, int maxResponseBytes) async {
+    final models = <String, UniversalAiModelDefinition>{};
+    final seenTokens = <String>{};
+    String? pageToken;
+    for (var page = 0; page < 10; page++) {
+      final uri = endpoint.replace(queryParameters: {
+        'page_size': '1000', if (pageToken != null) 'page_token': pageToken,
+      });
+      final response = await transport.send(method: 'GET', endpoint: uri,
+        headers: provider.headers(apiKey), body: const [], timeout: timeout,
+        maxResponseBytes: maxResponseBytes).timeout(timeout);
+      if (response.body.length > maxResponseBytes) {
+        throw const UniversalAiException('Model catalog exceeded the local size limit.', null);
+      }
+      _checkStatus(response);
+      final decoded = jsonDecode(utf8.decode(response.body, allowMalformed: false));
+      if (decoded is! Map || decoded['models'] is! List) {
+        throw const UniversalAiException('Provider returned an invalid model catalog.', null);
+      }
+      for (final item in decoded['models'] as List) {
+        if (item is! Map || item['name'] is! String || item['endpoints'] is! List ||
+            !(item['endpoints'] as List).contains('chat')) continue;
+        final id = item['name'] as String;
+        if (_validModelId(id)) models.putIfAbsent(id, () => UniversalAiModelDefinition(
+          id: id, displayName: id, capabilities: const {UniversalAiCapability.text}));
+      }
+      if (models.length > 5000) {
+        throw const UniversalAiException('Provider model catalog is too large.', null);
+      }
+      final next = decoded['next_page_token'];
+      if (next == null || next == '') return List.unmodifiable(models.values);
+      if (next is! String || next.length > 512 || !seenTokens.add(next)) {
+        throw const UniversalAiException('Provider returned invalid catalog pagination.', null);
+      }
+      pageToken = next;
+    }
+    throw const UniversalAiException('Provider model catalog has too many pages.', null);
+  }
+
   static bool _validModelId(String value) => value.isNotEmpty && value.length <= 200 &&
       RegExp(r'^[a-zA-Z0-9_@./:+-]+$').hasMatch(value);
 
@@ -865,12 +910,14 @@ class UniversalAiGateway {
     final rawOutput = item['output_modalities'];
     final inputs = rawInput is List ? rawInput.whereType<String>().toSet() : <String>{};
     final outputs = rawOutput is List ? rawOutput.whereType<String>().toSet() : <String>{};
-    if (inputs.isEmpty && outputs.isEmpty) return null;
+    if (inputs.isEmpty || outputs.isEmpty) return null;
     final capabilities = <UniversalAiCapability>{};
-    if (inputs.contains('text') || outputs.contains('text')) {
+    if (inputs.contains('text') && outputs.contains('text')) {
       capabilities.add(UniversalAiCapability.text);
     }
-    if (inputs.contains('image')) capabilities.add(UniversalAiCapability.vision);
+    if (inputs.contains('image') && outputs.contains('text')) {
+      capabilities.add(UniversalAiCapability.vision);
+    }
     return Set.unmodifiable(capabilities);
   }
 

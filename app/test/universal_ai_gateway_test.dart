@@ -78,11 +78,14 @@ class _SequenceTransport implements UniversalAiTransport {
   _SequenceTransport(this.responses);
   final List<UniversalAiHttpResponse> responses;
   int calls = 0;
+  final endpoints = <Uri>[];
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
-      required Duration timeout, required int maxResponseBytes}) async =>
-    responses[calls++];
+      required Duration timeout, required int maxResponseBytes}) async {
+    endpoints.add(endpoint);
+    return responses[calls++];
+  }
 }
 
 void main() {
@@ -620,7 +623,7 @@ void main() {
       'data': [
         {'id': 'vision-model', 'name': 'Vision',
           'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
-        {'id': 'unknown-model'},
+        {'id': 'unknown-model', 'output_modalities': ['text']},
       ],
     });
     final models = await const UniversalAiGateway().discoverModels(
@@ -636,10 +639,36 @@ void main() {
   test('model discovery refuses providers without a verified catalog endpoint', () async {
     final transport = _Transport(200, {'data': []});
     await expectLater(const UniversalAiGateway().discoverModels(
-      provider: UniversalAiProviderRegistry()['cohere']!,
+      provider: UniversalAiProviderRegistry()['cloudflare_workers_ai']!,
       apiKey: 'synthetic-key', transport: transport,
     ), throwsA(isA<UniversalAiException>()));
     expect(transport.method, isNull);
+  });
+
+  test('Cohere discovery follows bounded pagination and selects chat models', () async {
+    UniversalAiHttpResponse reply(Object body) => UniversalAiHttpResponse(200, utf8.encode(jsonEncode(body)));
+    final transport = _SequenceTransport([
+      reply({'models': [{'name': 'chat-a', 'endpoints': ['chat']},
+        {'name': 'embed-a', 'endpoints': ['embed']}], 'next_page_token': 'next/value'}),
+      reply({'models': [{'name': 'chat-b', 'endpoints': ['chat']}]}),
+    ]);
+    final models = await const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['cohere']!, apiKey: 'synthetic-key', transport: transport);
+    expect(models.map((item) => item.id), ['chat-a', 'chat-b']);
+    expect(transport.endpoints.first.toString(), 'https://api.cohere.com/v1/models?page_size=1000');
+    expect(transport.endpoints.last.queryParameters['page_token'], 'next/value');
+    expect(models.first.capabilities, {UniversalAiCapability.text});
+  });
+
+  test('Cohere discovery rejects repeated page tokens', () async {
+    final reply = UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
+      'models': [], 'next_page_token': 'repeat',
+    })));
+    final transport = _SequenceTransport([reply, reply]);
+    await expectLater(const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['cohere']!, apiKey: 'synthetic-key', transport: transport),
+      throwsA(isA<UniversalAiException>()));
+    expect(transport.calls, 2);
   });
 
   test('dynamic execution bounds real concurrency and keeps independent successes', () async {

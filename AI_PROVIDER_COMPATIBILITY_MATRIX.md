@@ -15,7 +15,7 @@ Final source distinction: the app exposes 18 documented fixed profiles plus save
 | Groq | OpenAI-compatible Chat and Responses | Bearer API key | `/openai/v1/models` | Existing fallback and gateway profile; model-specific limits still apply |
 | DeepSeek | OpenAI-compatible Chat `/chat/completions` | Bearer API key | `/models` | Documented catalog and explicit input/output modalities supported; live auth untested |
 | Cloudflare Workers AI | Account-scoped OpenAI-compatible `/ai/v1/chat/completions` | Bearer API token + account ID in URL | Account/model catalog APIs are separate | Existing fallback and account-bound gateway settings; CI passed, account-specific live verification remains |
-| Cohere | Native v2 Chat `/v2/chat` | Bearer API key | No universal caller model-list endpoint established here | Gateway profile and shared consent-gated text batch; manual model IDs may be required; live auth untested |
+| Cohere | Native v2 Chat `/v2/chat` | Bearer API key | `/v1/models` (paginated) | Catalog filters documented chat endpoint; live auth untested |
 | Vaaya AI | OpenAI-compatible Chat, Responses, embeddings at documented `/api/llm/v1` | Bearer key | Provider-specific catalog documented | Gateway profile added; model catalog is not an assumed `/models` route; paid usage requires explicit user action |
 | Sybil AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer key | `/v1/models` | Gateway profile added; live access untested |
 | Gonka Broker | OpenAI-compatible Chat; documented Anthropic-compatible route | Bearer key | Broker-specific catalog | Docs verified; preset not yet added; broker service is distinct from local Gonka deployment |
@@ -39,7 +39,7 @@ Final source distinction: the app exposes 18 documented fixed profiles plus save
 | Custom AI Provider | Generic protocol only | Explicit endpoint, protocol, auth and model must be supplied by the user; this is not a provider preset. |
 | Local/self-hosted OpenAI-compatible | Generic protocol only | User-supplied endpoint/model. Explicitly enabled HTTP is limited to literal loopback addresses; other hosts require HTTPS. Credentials remain origin-bound. Source CI passed; device verification remains. |
 
-The gateway registry currently contains 18 fixed, documentation-verified profiles for OpenAI Chat, Gemini, Anthropic, OpenRouter, Groq, DeepSeek, Cloudflare Workers AI, Cohere, Vaaya, Sybil, xAI Responses, Mistral, Cerebras, Together, Fireworks, Hugging Face, SambaNova and NVIDIA NIM. Alibaba requires a user-selected workspace/region URL; Gonka Broker uses independent broker URLs; these must not be hardcoded as one provider host. OpenRouter's account model catalog supplies typed input modalities used for text/vision tags; custom catalogs can map only explicit JSON paths and exact gateway capability names. Other catalogs do not yet have verified model-level capability mapping; PDF/structured-output routing remains unclaimed until exact metadata or validation exists.
+The gateway registry currently contains 18 fixed, documentation-verified profiles for OpenAI Chat, Gemini, Anthropic, OpenRouter, Groq, DeepSeek, Cloudflare Workers AI, Cohere, Vaaya, Sybil, xAI Responses, Mistral, Cerebras, Together, Fireworks, Hugging Face, SambaNova and NVIDIA NIM. Alibaba requires a user-selected workspace/region URL; Gonka Broker uses independent broker URLs; these must not be hardcoded as one provider host. OpenRouter and DeepSeek supply explicit input/output modalities for conservative text/vision tags; Cohere's documented endpoint list identifies chat models. Custom catalogs can map only explicit JSON paths and exact gateway capability names. Other catalogs do not yet have verified model-level capability mapping; PDF/structured-output routing remains unclaimed until exact metadata or validation exists.
 
 Local API-key hints are limited to verified recognizable shapes: OpenRouter's `sk-or-v1-` form, Vaaya's `vaaya_sk_` form, Groq's `gsk_` examples, and Hugging Face's `hf_` token form. These hints only preselect a provider in settings; they do not authenticate a key or trigger network traffic. All other/ambiguous keys remain manual.
 
@@ -52,7 +52,7 @@ Local API-key hints are limited to verified recognizable shapes: OpenRouter's `s
 - [Groq OpenAI compatibility](https://console.groq.com/docs/openai), [Groq models API](https://console.groq.com/docs/models)
 - [DeepSeek chat](https://api-docs.deepseek.com/api/create-chat-completion), [DeepSeek auth](https://api-docs.deepseek.com/api/deepseek-api/), [DeepSeek model list](https://api-docs.deepseek.com/api/list-models/)
 - [Cloudflare Workers AI OpenAI-compatible endpoints](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
-- [Cohere v2 Chat](https://docs.cohere.com/v2/reference/chat)
+- [Cohere v2 Chat](https://docs.cohere.com/v2/reference/chat), [Cohere model list](https://docs.cohere.com/reference/list-models)
 - [Vaaya LLM API](https://vaaya.ai/docs/reference/llm), [Vaaya authentication](https://vaaya.ai/docs/reference/authentication)
 - [Sybil getting started](https://docs.sybil.com/guides/getting-started)
 - [Gonka Broker quickstart](https://gonka.ai/docs/developer/quickstart/)
