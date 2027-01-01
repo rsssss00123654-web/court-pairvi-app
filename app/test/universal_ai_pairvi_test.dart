@@ -106,11 +106,13 @@ class _DelayedTransport implements UniversalAiTransport {
   final String content;
   final release = Completer<void>();
   int calls = 0;
+  final authorizations = <String?>[];
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
     calls++;
+    authorizations.add(headers['Authorization']);
     await release.future;
     return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({'choices': [
       {'finish_reason': 'stop', 'message': {'content': content}},
@@ -298,11 +300,12 @@ void main() {
        'people': []},
     ]}));
     final batch = UniversalAiPairviBatch(health: UniversalAiHealth());
+    final settingsStore = _Store();
     Future<UniversalAiExecutionOutcome<PairviAiPlan>> submit() => batch.run(
       entries: const [entry], registry: registry, vault: vault,
       approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
       mode: UniversalAiExecutionMode.single, instruction: 'duplicate check 123/2026',
-      caseOnly: true, transport: transport, store: _Store());
+      caseOnly: true, transport: transport, store: settingsStore);
     final first = submit();
     await Future<void>.delayed(const Duration(milliseconds: 10));
     final second = submit();
@@ -313,6 +316,39 @@ void main() {
     expect(results.every((result) => result.successCount == 1), isTrue);
     expect(transport.calls, 1);
     expect((await UniversalAiUsage(store: storage).read()).single.requests, 1);
+  });
+
+  test('deduplication isolates independent vaults and request-limit stores', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final firstVault = UniversalAiCredentialVault(store: _Vault());
+    final secondVault = UniversalAiCredentialVault(store: _Vault());
+    await firstVault.save(slotId: 'same-slot', provider: provider, apiKey: 'synthetic-first-key');
+    await secondVault.save(slotId: 'same-slot', provider: provider, apiKey: 'synthetic-second-key');
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-dedupe',
+      credentialSlotId: 'same-slot', freeConfirmed: true);
+    const target = UniversalAiTarget(providerId: 'openai', modelId: 'model-dedupe',
+      credentialSlotId: 'same-slot');
+    final transport = _DelayedTransport(jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0}],
+       'people': []},
+    ]}));
+    final batch = UniversalAiPairviBatch(health: UniversalAiHealth());
+    Future<UniversalAiExecutionOutcome<PairviAiPlan>> submit(
+        UniversalAiCredentialVault vault, PairviAiSettingsStore settingsStore) => batch.run(
+      entries: const [entry], registry: registry, vault: vault,
+      approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+      mode: UniversalAiExecutionMode.single, instruction: 'duplicate check 123/2026',
+      caseOnly: true, transport: transport, store: settingsStore);
+    final firstSettings = _Store();
+    final first = submit(firstVault, firstSettings);
+    final second = submit(secondVault, firstSettings);
+    final third = submit(firstVault, _Store());
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(transport.calls, 3);
+    expect(transport.authorizations.toSet(), {'Bearer synthetic-first-key', 'Bearer synthetic-second-key'});
+    transport.release.complete();
+    expect((await Future.wait([first, second, third])).every((result) => result.successCount == 1), isTrue);
   });
 
   test('usage storage reads old entries and records only provider-reported tokens', () async {

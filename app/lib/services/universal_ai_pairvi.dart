@@ -79,7 +79,8 @@ class UniversalAiPairviBatch {
   final UniversalAiExecution execution;
   final UniversalAiHealth? health;
   static final Expando<UniversalAiHealth> _healthByStore = Expando<UniversalAiHealth>();
-  static final Map<String, Future<UniversalAiExecutionOutcome<PairviAiPlan>>> _inFlight = {};
+  static final Map<(UniversalAiVaultStore, PairviAiSettingsStore?, String),
+      Future<UniversalAiExecutionOutcome<PairviAiPlan>>> _inFlight = {};
 
   Future<UniversalAiExecutionOutcome<PairviAiPlan>> run({
     required List<UniversalAiCatalogEntry> entries,
@@ -113,10 +114,13 @@ class UniversalAiPairviBatch {
       instruction, caseOnly, form.name, eventKind, mode.name, selection,
       allowUnknownCost, concurrencyLimit,
     ]))).toString();
-    final pending = _inFlight[fingerprint];
+    // Slot IDs may exist in distinct vaults; request limits may also belong
+    // to different settings stores. Do not share results across either scope.
+    final inFlightKey = (vault.store, store, fingerprint);
+    final pending = _inFlight[inFlightKey];
     if (pending != null) return pending;
     final shared = Completer<UniversalAiExecutionOutcome<PairviAiPlan>>();
-    _inFlight[fingerprint] = shared.future;
+    _inFlight[inFlightKey] = shared.future;
     try {
       shared.complete(await _runInternal(entries: entries, registry: registry, vault: vault,
         approvedDestinations: approvedDestinations, mode: mode, instruction: instruction,
@@ -127,7 +131,7 @@ class UniversalAiPairviBatch {
     } catch (error, stack) {
       shared.completeError(error, stack);
     } finally {
-      if (identical(_inFlight[fingerprint], shared.future)) _inFlight.remove(fingerprint);
+      if (identical(_inFlight[inFlightKey], shared.future)) _inFlight.remove(inFlightKey);
     }
     return shared.future;
   }
