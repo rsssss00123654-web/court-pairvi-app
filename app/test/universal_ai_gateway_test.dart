@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
+import 'package:court_pairvi_register/services/ai_spending_budget.dart';
+import 'package:court_pairvi_register/utils/secure_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Transport implements UniversalAiTransport {
@@ -31,7 +33,7 @@ class _Transport implements UniversalAiTransport {
   }
 }
 
-class _Vault implements UniversalAiVaultStore {
+class _Vault implements UniversalAiVaultStore, SecureValueStore {
   final values = <String, String>{};
   bool failWrites = false;
   @override
@@ -94,6 +96,44 @@ void main() {
     model: 'model-x', instruction: 'Return only supported facts.',
     prompt: 'Case 12/2026', jsonSchema: {'type': 'object'},
   );
+
+  test('gateway reserves before sending and reconciles complete reported usage', () async {
+    final budget = AiSpendingBudget(store: _Vault());
+    await budget.setLimits(daily: 100, monthly: 100);
+    final transport = _Transport(200, {
+      'choices': [{'message': {'content': 'ok'}}],
+      'usage': {'prompt_tokens': 10, 'completion_tokens': 5},
+    });
+    final gateway = const UniversalAiGateway();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    Future<String> reserve() => budget.reserve(80);
+    Future<void> reconcile(String id, UniversalAiTokenUsage usage) =>
+      budget.reconcile(id, usage.inputTokens! + usage.outputTokens!);
+    await gateway.execute(provider: provider, apiKey: 'synthetic-key', request: request,
+      transport: transport, reserveCost: reserve, reconcileCost: reconcile);
+    expect(transport.calls, 1);
+    await expectLater(gateway.execute(provider: provider, apiKey: 'synthetic-key',
+      request: request, transport: transport,
+      reserveCost: () => budget.reserve(86), reconcileCost: reconcile), throwsStateError);
+    expect(transport.calls, 1);
+    expect(await budget.reserve(85), isNotEmpty);
+  });
+
+  test('gateway retains reservation on missing usage and transport failure', () async {
+    final budget = AiSpendingBudget(store: _Vault());
+    await budget.setLimits(daily: 100, monthly: 100);
+    Future<void> reconcile(String id, UniversalAiTokenUsage usage) =>
+      budget.reconcile(id, usage.inputTokens! + usage.outputTokens!);
+    final gateway = const UniversalAiGateway();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    await gateway.execute(provider: provider, apiKey: 'synthetic-key', request: request,
+      transport: _Transport(200, {'choices': [{'message': {'content': 'ok'}}]}),
+      reserveCost: () => budget.reserve(40), reconcileCost: reconcile);
+    await expectLater(gateway.execute(provider: provider, apiKey: 'synthetic-key', request: request,
+      transport: _OfflineTransport(), reserveCost: () => budget.reserve(40),
+      reconcileCost: reconcile), throwsA(isA<UniversalAiException>()));
+    await expectLater(budget.reserve(21), throwsStateError);
+  });
 
   test('provider quota parser retains only bounded documented numeric counters', () {
     final quota = UniversalAiQuotaSnapshot.fromHeaders({
