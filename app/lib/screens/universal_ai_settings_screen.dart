@@ -298,7 +298,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       late final List<UniversalAiCatalogEntry> next;
       try {
         await _vault.remove(item.credentialSlotId);
-        next = await _catalog.update((current) => current
+        next = await _catalog.update((current) async => current
           .where((entry) => entry.credentialSlotId != item.credentialSlotId).toList());
       } catch (_) {
         // Restore the still-bound credential if secure deletion or the catalog

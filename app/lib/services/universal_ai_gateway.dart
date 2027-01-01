@@ -960,10 +960,19 @@ class UniversalAiIoTransport implements UniversalAiCancelableTransport {
         }
         bytes.add(chunk);
       }
+      final quotaHeaders = <String, List<String>>{};
+      for (final name in const [
+        'x-ratelimit-limit-requests', 'x-ratelimit-remaining-requests',
+        'x-ratelimit-limit-tokens', 'x-ratelimit-remaining-tokens',
+        'anthropic-ratelimit-requests-limit', 'anthropic-ratelimit-requests-remaining',
+        'anthropic-ratelimit-tokens-limit', 'anthropic-ratelimit-tokens-remaining',
+      ]) {
+        final value = response.headers.value(name);
+        if (value != null) quotaHeaders[name] = [value];
+      }
       return UniversalAiHttpResponse(response.statusCode, bytes.takeBytes(),
         retryAfter: response.headers['retry-after']?.firstOrNull,
-        quota: UniversalAiQuotaSnapshot.fromHeaders(response.headers.map(
-          (name, values) => MapEntry(name.toLowerCase(), values))));
+        quota: UniversalAiQuotaSnapshot.fromHeaders(quotaHeaders));
     } finally {
       timeoutTimer.cancel();
       unlisten?.call();
