@@ -185,8 +185,10 @@ class UniversalAiPairviBatch {
       throw ArgumentError('Replacement targets must be unique and separate from primary targets.');
     }
     for (final entry in [...entries, ...replacementEntries]) {
+      // No monetary reservation exists yet. A caller's opt-in cannot make an
+      // unknown-price target safe, including targets in the replacement pool.
       if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) ||
-          (!allowUnknownCost && !entry.freeConfirmed)) {
+          !entry.freeConfirmed) {
         throw ArgumentError('Selection includes an ineligible model.');
       }
       final provider = registry[entry.providerId];

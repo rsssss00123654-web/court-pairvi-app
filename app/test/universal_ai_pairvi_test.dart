@@ -121,6 +121,30 @@ class _DelayedTransport implements UniversalAiTransport {
 }
 
 void main() {
+  test('batch rejects unknown cost even when explicitly requested', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final vault = UniversalAiCredentialVault(store: _Vault());
+    final transport = _Transport('');
+    const free = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'free',
+      credentialSlotId: 'key1', freeConfirmed: true);
+    const unknown = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'unknown',
+      credentialSlotId: 'key1');
+    final approved = {for (final entry in [free, unknown])
+      UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
+        credentialSlotId: entry.credentialSlotId).key: provider.endpoint(entry.modelId).toString()};
+    for (final replacement in [false, true]) {
+      await expectLater(const UniversalAiPairviBatch().run(
+        entries: replacement ? [free] : [unknown],
+        replacementEntries: replacement ? [unknown] : [],
+        registry: registry, vault: vault, approvedDestinations: approved,
+        mode: replacement ? UniversalAiExecutionMode.parallel : UniversalAiExecutionMode.single,
+        instruction: 'test', caseOnly: true, transport: transport,
+        allowUnknownCost: true, store: _Store()), throwsArgumentError);
+    }
+    expect(transport.calls, 0);
+  });
+
   test('text extraction uses the court decoder and drops unsupported evidence', () async {
     final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
       {'fields': [
