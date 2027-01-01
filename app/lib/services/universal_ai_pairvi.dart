@@ -20,7 +20,8 @@ class UniversalAiPairviBridge {
   /// protocol. Document bytes and conversation history are never included.
   static UniversalAiRequest textRequest({required String model,
       required String instruction, required bool caseOnly,
-      PairviAiForm form = PairviAiForm.caseDraft, String? eventKind}) {
+      PairviAiForm form = PairviAiForm.caseDraft, String? eventKind,
+      bool nativeStructuredOutput = false}) {
     final body = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
       form: form, eventKind: eventKind);
     final system = body['systemInstruction'] as Map;
@@ -30,7 +31,7 @@ class UniversalAiPairviBridge {
       draftOnly: caseOnly || form != PairviAiForm.caseDraft);
     return UniversalAiRequest(model: model,
       instruction: '$prompt\nJSON schema: ${jsonEncode(schema)}',
-      prompt: instruction);
+      prompt: instruction, jsonSchema: nativeStructuredOutput ? schema : null);
   }
 
   Future<PairviAiPlan> propose({
@@ -101,7 +102,8 @@ class UniversalAiPairviBatch {
   }) async {
     List<List<Object?>> describe(List<UniversalAiCatalogEntry> values) => values.map((entry) => [entry.providerId,
       registry[entry.providerId]?.protocol.name, entry.modelId,
-      entry.credentialSlotId, entry.accountId,
+      entry.credentialSlotId, entry.accountId, entry.enabled, entry.freeConfirmed,
+      entry.capabilities.map((capability) => capability.name).toList()..sort(),
       approvedDestinations[UniversalAiTarget(providerId: entry.providerId,
         modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key]]).toList();
     // Preserve the distinction between the primary fan-out and the separately
@@ -154,6 +156,7 @@ class UniversalAiPairviBatch {
     final replacementTargets = <UniversalAiTarget>[];
     final destinations = <String, UniversalAiProviderDefinition>{};
     final accounts = <String, String?>{};
+    final nativeStructured = <String, bool>{};
     final latencies = <String, Duration>{};
     final tokenUsage = <String, UniversalAiTokenUsage>{};
     final quotaUsage = <String, UniversalAiQuotaSnapshot>{};
@@ -198,6 +201,13 @@ class UniversalAiPairviBatch {
       }
       destinations[target.key] = provider;
       accounts[target.key] = accountId;
+      // Model-level capability must be explicitly configured/discovered.
+      // Only enable formats supported by the adapter for this protocol;
+      // a generic structured-output flag does not prove strict JSON-schema
+      // compatibility on OpenAI-compatible endpoints.
+      nativeStructured[target.key] = entry.capabilities.contains(UniversalAiCapability.structuredOutput) &&
+        (provider.protocol == UniversalAiProtocol.geminiGenerateContent ||
+         provider.protocol == UniversalAiProtocol.cohereChat);
     }
     if (targets.isEmpty) {
       cancellation?.throwIfCancelled();
@@ -221,7 +231,8 @@ class UniversalAiPairviBatch {
           throw const UniversalAiException('Provider is cooling down.', 429);
         }
         final request = UniversalAiPairviBridge.textRequest(model: target.modelId,
-          instruction: instruction, caseOnly: caseOnly, form: form, eventKind: eventKind);
+          instruction: instruction, caseOnly: caseOnly, form: form, eventKind: eventKind,
+          nativeStructuredOutput: nativeStructured[target.key] ?? false);
         final key = await vault.read(slotId: target.credentialSlotId,
           provider: provider, accountId: accountId);
         if (key == null) throw const UniversalAiException('Credential unavailable for destination.', null);

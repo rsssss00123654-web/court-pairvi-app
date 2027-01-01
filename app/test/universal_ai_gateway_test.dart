@@ -615,6 +615,24 @@ void main() {
     expect(models[2].capabilities, isNull);
   });
 
+  test('DeepSeek discovery uses documented endpoint and explicit modalities', () async {
+    final transport = _Transport(200, {
+      'data': [
+        {'id': 'vision-model', 'name': 'Vision',
+          'input_modalities': ['text', 'image'], 'output_modalities': ['text']},
+        {'id': 'unknown-model'},
+      ],
+    });
+    final models = await const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['deepseek']!,
+      apiKey: 'synthetic-key', transport: transport,
+    );
+    expect(transport.endpoint.toString(), 'https://api.deepseek.com/models');
+    expect(models.first.displayName, 'Vision');
+    expect(models.first.capabilities, {UniversalAiCapability.text, UniversalAiCapability.vision});
+    expect(models.last.capabilities, isNull);
+  });
+
   test('model discovery refuses providers without a verified catalog endpoint', () async {
     final transport = _Transport(200, {'data': []});
     await expectLater(const UniversalAiGateway().discoverModels(

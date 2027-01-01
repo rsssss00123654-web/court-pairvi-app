@@ -278,7 +278,7 @@ class UniversalAiProviderRegistry {
     UniversalAiProviderDefinition(
       id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com',
       protocol: UniversalAiProtocol.openAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
       capabilities: {UniversalAiCapability.text, UniversalAiCapability.structuredOutput,
         UniversalAiCapability.reasoning},
     ),
@@ -823,14 +823,16 @@ class UniversalAiGateway {
             ? (item['id'] ?? item['name']) : _readJsonPointer(item, provider.modelIdPath!);
         if (id is! String || !_validModelId(id)) continue;
         final name = provider.modelNamePath == null
-            ? (item['display_name'] ?? item['displayName'] ?? id)
+            ? (item['display_name'] ?? item['displayName'] ?? item['name'] ?? id)
             : _readJsonPointer(item, provider.modelNamePath!) ?? id;
         models.add(UniversalAiModelDefinition(
           id: id, displayName: name is String && name.length <= 160 ? name : id,
           capabilities: provider.modelCapabilitiesPath != null
               ? _mappedCapabilities(_readJsonPointer(item, provider.modelCapabilitiesPath!))
               : provider.id == 'openrouter' && provider.verified
-                  ? _openRouterCapabilities(item) : null,
+                  ? _openRouterCapabilities(item)
+                  : provider.id == 'deepseek' && provider.verified
+                      ? _modalityCapabilities(item) : null,
         ));
       }
     }
@@ -853,8 +855,14 @@ class UniversalAiGateway {
   static Set<UniversalAiCapability>? _openRouterCapabilities(Map item) {
     final architecture = item['architecture'];
     if (architecture is! Map) return null;
-    final rawInput = architecture['input_modalities'];
-    final rawOutput = architecture['output_modalities'];
+    return _modalityCapabilities(architecture);
+  }
+
+  /// DeepSeek and OpenRouter document these exact modality fields. Missing
+  /// metadata remains unknown rather than being inferred from a model name.
+  static Set<UniversalAiCapability>? _modalityCapabilities(Map item) {
+    final rawInput = item['input_modalities'];
+    final rawOutput = item['output_modalities'];
     final inputs = rawInput is List ? rawInput.whereType<String>().toSet() : <String>{};
     final outputs = rawOutput is List ? rawOutput.whereType<String>().toSet() : <String>{};
     if (inputs.isEmpty && outputs.isEmpty) return null;

@@ -109,3 +109,10 @@ Outstanding code review targets before the final audit include direct CNR/eCourt
 - Source CI run `53128726910` passed analyze, 1,206 Flutter tests and split APK build/size audit. Sizes: arm64-v8a 60.26 MB, armeabi-v7a 51.66 MB, x86_64 63.66 MB. Universal APK/release signing and native acceptance were skipped by workflow conditions. No live providers or Android devices were tested.
 - Run `53127650446` found invalid `HttpHeaders.map` and a sync/async catalog callback; fixed in `cad3877`. Run `53128107973` found the new review-flow test used proposal key 0 instead of turn key 1; corrected in `f9822bc` and the next CI passed.
 - Python/source-hygiene remains 31/31 PASS; no local Flutter/Dart binary. No database changes or dependencies; schema remains v21, Self-Learning ON, PR #99 open and unmerged. Resume from the latest pushed report checkpoint; only listed PARTIAL scope plus real provider/Android verification remains.
+
+### Discovery, structured output and credential-scan checkpoint — 2027-01-01
+
+- DeepSeek model discovery uses its documented `/models` endpoint and only explicit modality metadata. Cohere pagination and other unverified catalog behavior remain open. Model labels and capabilities are covered by mocked tests; no provider was called live.
+- The Pairvi batch sends native JSON configuration for explicitly structured-capable Gemini/Cohere models and retains text fallback for others. The request deduplication fingerprint includes capability and enablement metadata. Mocked Flutter regressions were added and still require CI execution.
+- Added a narrow CI check for high-confidence credentials in added lines across the PR commit history, including later-deleted credentials. Its synthetic-history test passes; it is not a complete secrets, binary signing-key, or private-data scan.
+- Python/source-hygiene checks: 32/32 passed before the final discovery edits; credential scanner test and `git diff --check` passed. Local Flutter/Dart remain unavailable. No database or dependency changes. A fresh 150-item audit, final CI and remaining source gaps are still outstanding.

@@ -48,6 +48,21 @@ class _Vault implements UniversalAiVaultStore {
   Future<void> delete(String name) async { values.remove(name); }
 }
 
+class _CohereTransport implements UniversalAiTransport {
+  final payloads = <Map<String, dynamic>>[];
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    payloads.add(jsonDecode(utf8.decode(body)) as Map<String, dynamic>);
+    final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0}], 'people': []},
+    ]});
+    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({'finish_reason': 'COMPLETE',
+      'message': {'content': [{'type': 'text', 'text': content}]}})));
+  }
+}
+
 class _ProviderFallbackTransport implements UniversalAiTransport {
   final hosts = <String>[];
   @override
@@ -134,6 +149,30 @@ void main() {
       instruction: 'साक्षी का नाम दर्ज करें', caseOnly: true, form: PairviAiForm.witness);
     expect(witness.instruction, contains('Receiving form: witness'));
     expect(witness.instruction, contains('witness'));
+  });
+
+  test('batch requests native JSON only for an explicitly capable Cohere model', () async {
+    final provider = UniversalAiProviderRegistry()['cohere']!;
+    final storage = _Vault();
+    final vault = UniversalAiCredentialVault(store: storage);
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-cohere-key');
+    final transport = _CohereTransport();
+    for (final structured in [false, true]) {
+      final entry = UniversalAiCatalogEntry(providerId: 'cohere', modelId: 'model-a',
+        credentialSlotId: 'key1', freeConfirmed: true, capabilities: {
+          UniversalAiCapability.text, if (structured) UniversalAiCapability.structuredOutput,
+        });
+      final target = UniversalAiTarget(providerId: entry.providerId,
+        modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
+      final outcome = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+        entries: [entry], registry: UniversalAiProviderRegistry(), vault: vault,
+        approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+        mode: UniversalAiExecutionMode.single, instruction: 'मुकदमा संख्या 123/2026',
+        caseOnly: true, transport: transport, store: _Store());
+      expect(outcome.successCount, 1);
+    }
+    expect(transport.payloads.first.containsKey('response_format'), isFalse);
+    expect(transport.payloads.last['response_format'], {'type': 'json_object'});
   });
 
   test('navigation output is rejected for case-only forms', () async {
