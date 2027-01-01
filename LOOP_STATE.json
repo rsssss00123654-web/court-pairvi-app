@@ -1,0 +1,11 @@
+{
+  "branch": "feat/comprehensive-audit-fixes-v1",
+  "baseline": "88d64d0056848d2dd0c075c803eeb0180254eef0",
+  "pr": 99,
+  "phase": "engineering",
+  "active_batch": "monetary spending controls",
+  "last_completed_batch": null,
+  "next_action": "Finish conservative durable cost reservations and reconciliation; verify gateway execution paths and ambiguous provider billing before enabling paid models. Run the new concurrent request-limit regression in Flutter CI.",
+  "last_known_ci": {"run": 53160158800, "head": "88d64d0056848d2dd0c075c803eeb0180254eef0", "status": "in_progress"},
+  "constraints": ["no database schema changes", "self-learning always on", "no paid live calls", "no main merge"]
+}

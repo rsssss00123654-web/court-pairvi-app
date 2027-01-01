@@ -212,6 +212,23 @@ void main() {
     expect(store.values[_usageName], '2026-12-12:1');
   });
 
+  test('concurrent requests cannot exceed the daily reservation limit', () async {
+    final store = _MemoryStore();
+    final day = DateTime.utc(2026, 12, 12);
+    await PairviAiSettings.saveDailyLimit(10, store: store);
+    final results = await Future.wait(List.generate(20, (_) async {
+      try {
+        await PairviAiSettings.reserveRequest(store: store, now: day);
+        return true;
+      } on PairviAiException catch (error) {
+        expect(error.code, PairviAiErrorCode.localLimit);
+        return false;
+      }
+    }));
+    expect(results.where((result) => result), hasLength(10));
+    expect(store.values[_usageName], '2026-12-12:10');
+  });
+
   group('opaque header-safe Google keys', () {
     test(
       'accepts legacy and dotted auth keys without prefix or fixed length',
