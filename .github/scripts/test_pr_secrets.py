@@ -24,7 +24,8 @@ with tempfile.TemporaryDirectory() as temp:
     git(temp, 'commit', '-qm', 'base')
     base = git(temp, 'rev-parse', 'HEAD')
     fixture = 'gh' + 'p_' + 'Z' * 36
-    path.write_text(fixture + '\n')
+    provider_fixture = 'sk' + '-proj-' + 'Q' * 48
+    path.write_text(fixture + '\n' + provider_fixture + '\n')
     git(temp, 'commit', '-qam', 'add fixture')
     path.write_text('removed\n')
     git(temp, 'commit', '-qam', 'remove fixture')
@@ -32,7 +33,9 @@ with tempfile.TemporaryDirectory() as temp:
                             capture_output=True, text=True, env=os.environ.copy())
     assert result.returncode == 1
     assert 'github-token' in result.stderr and 'example.txt' in result.stderr
+    assert 'provider-key' in result.stderr
     assert fixture not in result.stdout + result.stderr
+    assert provider_fixture not in result.stdout + result.stderr
     signing = Path(temp) / 'signing.jks'
     signing.write_bytes(b'\x00fixture-keystore\x00')
     git(temp, 'add', 'signing.jks')

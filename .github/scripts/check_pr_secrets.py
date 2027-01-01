@@ -16,6 +16,7 @@ PATTERNS = {
     'google-api-key': re.compile(r'\bAIza[0-9A-Za-z_-]{35}\b'),
     'aws-access-key': re.compile(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'),
     'openrouter-key': re.compile(r'\bsk-or-v1-[a-f0-9]{64}\b'),
+    'provider-key': re.compile(r'\bsk-(?:proj-|ant-api03-)?[A-Za-z0-9_-]{30,}\b'),
 }
 
 SIGNING_KEY_SUFFIXES = ('.jks', '.keystore', '.p12', '.pfx')

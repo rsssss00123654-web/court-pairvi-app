@@ -787,9 +787,10 @@ class UniversalAiGateway {
     }
     final base = provider.rootUri(accountId: accountId);
     final endpoint = base.replace(path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}$relativePath');
-    if (provider.id == 'cohere' && provider.verified &&
-        provider.protocol == UniversalAiProtocol.cohereChat) {
-      return _discoverCohereModels(provider, apiKey, transport, endpoint, timeout, maxResponseBytes);
+    if (provider.protocol == UniversalAiProtocol.geminiGenerateContent ||
+        (provider.id == 'cohere' && provider.verified &&
+         provider.protocol == UniversalAiProtocol.cohereChat)) {
+      return _discoverPaginatedModels(provider, apiKey, transport, endpoint, timeout, maxResponseBytes);
     }
     final response = await transport.send(
       method: 'GET', endpoint: endpoint, headers: provider.headers(apiKey),
@@ -801,20 +802,7 @@ class UniversalAiGateway {
     _checkStatus(response);
     final decoded = jsonDecode(utf8.decode(response.body, allowMalformed: false));
     final models = <UniversalAiModelDefinition>[];
-    if (provider.protocol == UniversalAiProtocol.geminiGenerateContent) {
-      if (decoded is! Map || decoded['models'] is! List) {
-        throw const UniversalAiException('Provider returned an invalid model catalog.', null);
-      }
-      for (final item in decoded['models'] as List) {
-        if (item is! Map || item['name'] is! String ||
-            item['supportedGenerationMethods'] is! List ||
-            !(item['supportedGenerationMethods'] as List).contains('generateContent')) continue;
-        final id = (item['name'] as String).replaceFirst(RegExp(r'^models/'), '');
-        final label = item['displayName'] is String ? item['displayName'] as String : id;
-        if (_validModelId(id)) models.add(UniversalAiModelDefinition(
-          id: id, displayName: label, capabilities: const {UniversalAiCapability.text}));
-      }
-    } else {
+    {
       final values = provider.modelListItemsPath == null
           ? (decoded is Map ? (decoded['data'] ?? decoded['models']) : null)
           : _readJsonPointer(decoded, provider.modelListItemsPath!);
@@ -850,15 +838,17 @@ class UniversalAiGateway {
     return List.unmodifiable(distinct.values);
   }
 
-  Future<List<UniversalAiModelDefinition>> _discoverCohereModels(
+  Future<List<UniversalAiModelDefinition>> _discoverPaginatedModels(
       UniversalAiProviderDefinition provider, String apiKey, UniversalAiTransport transport,
       Uri endpoint, Duration timeout, int maxResponseBytes) async {
     final models = <String, UniversalAiModelDefinition>{};
     final seenTokens = <String>{};
+    final gemini = provider.protocol == UniversalAiProtocol.geminiGenerateContent;
     String? pageToken;
     for (var page = 0; page < 10; page++) {
       final uri = endpoint.replace(queryParameters: {
-        'page_size': '1000', if (pageToken != null) 'page_token': pageToken,
+        if (gemini) 'pageSize': '100' else 'page_size': '1000',
+        if (pageToken != null) (gemini ? 'pageToken' : 'page_token'): pageToken,
       });
       final response = await transport.send(method: 'GET', endpoint: uri,
         headers: provider.headers(apiKey), body: const [], timeout: timeout,
@@ -872,16 +862,20 @@ class UniversalAiGateway {
         throw const UniversalAiException('Provider returned an invalid model catalog.', null);
       }
       for (final item in decoded['models'] as List) {
-        if (item is! Map || item['name'] is! String || item['endpoints'] is! List ||
-            !(item['endpoints'] as List).contains('chat')) continue;
-        final id = item['name'] as String;
+        if (item is! Map || item['name'] is! String) continue;
+        final methods = item[gemini ? 'supportedGenerationMethods' : 'endpoints'];
+        if (methods is! List || !methods.contains(gemini ? 'generateContent' : 'chat')) continue;
+        final id = gemini ? (item['name'] as String).replaceFirst(RegExp(r'^models/'), '')
+            : item['name'] as String;
+        final label = gemini && item['displayName'] is String && (item['displayName'] as String).length <= 160
+            ? item['displayName'] as String : id;
         if (_validModelId(id)) models.putIfAbsent(id, () => UniversalAiModelDefinition(
-          id: id, displayName: id, capabilities: const {UniversalAiCapability.text}));
+          id: id, displayName: label, capabilities: const {UniversalAiCapability.text}));
       }
       if (models.length > 5000) {
         throw const UniversalAiException('Provider model catalog is too large.', null);
       }
-      final next = decoded['next_page_token'];
+      final next = decoded[gemini ? 'nextPageToken' : 'next_page_token'];
       if (next == null || next == '') return List.unmodifiable(models.values);
       if (next is! String || next.length > 512 || !seenTokens.add(next)) {
         throw const UniversalAiException('Provider returned invalid catalog pagination.', null);

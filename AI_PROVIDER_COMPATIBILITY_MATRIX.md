@@ -9,7 +9,7 @@ Final source distinction: the app exposes 18 documented fixed profiles plus save
 | Provider | Officially documented interface | Authentication | Model discovery | App status |
 |---|---|---|---|---|
 | OpenAI | Chat Completions `/v1/chat/completions`; Responses `/v1/responses` | Bearer API key | `/v1/models` | Chat profile in gateway; Responses adapter; live access untested |
-| Google Gemini | `generateContent` | `x-goog-api-key` | `GET /v1beta/models` | Existing primary client plus gateway profile; live access untested |
+| Google Gemini | `generateContent` | `x-goog-api-key` | `GET /v1beta/models` (paginated) | Filters catalog by documented generation method; live access untested |
 | Anthropic | Messages `/v1/messages` | `x-api-key`, `anthropic-version` | `/v1/models` | Gateway profile and shared consent-gated text batch; live auth untested |
 | OpenRouter | OpenAI-compatible Chat and Responses | Bearer API key | `/api/v1/models/user` for API-key-accessible catalog | Gateway discovers the account-filtered catalog and maps only typed `architecture.input_modalities` values to text/vision capability tags; unknown metadata stays unknown. Mocked test added; no live key tested. [Official Models API](https://openrouter.ai/docs/api_reference/models) |
 | Groq | OpenAI-compatible Chat and Responses | Bearer API key | `/openai/v1/models` | Existing fallback and gateway profile; model-specific limits still apply |
@@ -46,7 +46,7 @@ Local API-key hints are limited to verified recognizable shapes: OpenRouter's `s
 ## Official documentation references
 
 - [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [Responses migration and `/v1/responses`](https://developers.openai.com/api/docs/guides/migrate-to-responses?api-mode=responses.html)
-- [Gemini API reference](https://ai.google.dev/api/generate-content), [Gemini models](https://ai.google.dev/api/models)
+- [Gemini API reference](https://ai.google.dev/api/generate-content), [Gemini model list](https://aistudio.google.com/api-reference/models/list-models)
 - [Anthropic Messages](https://docs.anthropic.com/en/api/messages), [Anthropic models](https://docs.anthropic.com/en/api/models-list)
 - [OpenRouter authentication](https://openrouter.ai/docs/api_reference/authentication), [OpenRouter models](https://openrouter.ai/docs/api_reference/models)
 - [Groq OpenAI compatibility](https://console.groq.com/docs/openai), [Groq models API](https://console.groq.com/docs/models)

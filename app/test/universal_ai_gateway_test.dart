@@ -671,6 +671,23 @@ void main() {
     expect(transport.calls, 2);
   });
 
+  test('Gemini discovery follows pages and filters generation methods', () async {
+    UniversalAiHttpResponse reply(Object body) => UniversalAiHttpResponse(200, utf8.encode(jsonEncode(body)));
+    final transport = _SequenceTransport([
+      reply({'models': [{'name': 'models/gem-a', 'displayName': 'Gem A',
+        'supportedGenerationMethods': ['generateContent']},
+        {'name': 'models/embed', 'supportedGenerationMethods': ['embedContent']}],
+        'nextPageToken': 'next/value'}),
+      reply({'models': [{'name': 'models/gem-b', 'supportedGenerationMethods': ['generateContent']}]}),
+    ]);
+    final models = await const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['gemini']!, apiKey: 'synthetic-key', transport: transport);
+    expect(models.map((model) => model.id), ['gem-a', 'gem-b']);
+    expect(models.first.displayName, 'Gem A');
+    expect(transport.endpoints.first.queryParameters['pageSize'], '100');
+    expect(transport.endpoints.last.queryParameters['pageToken'], 'next/value');
+  });
+
   test('dynamic execution bounds real concurrency and keeps independent successes', () async {
     const targets = [
       UniversalAiTarget(providerId: 'one', modelId: 'm1'),
