@@ -124,8 +124,13 @@ void main() {
   test('batch accepts a paid model without pricing configuration', () async {
     final registry = UniversalAiProviderRegistry();
     final provider = registry['openai']!;
-    final vault = UniversalAiCredentialVault(store: _Vault());
-    final transport = _Transport('');
+    final storage = _Vault();
+    final vault = UniversalAiCredentialVault(store: storage);
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-openai-key');
+    final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0}], 'people': []},
+    ]});
+    final transport = _Transport(content);
     const paid = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'paid-model',
       credentialSlotId: 'key1');
     final target = UniversalAiTarget(providerId: paid.providerId, modelId: paid.modelId,
@@ -136,6 +141,7 @@ void main() {
       mode: UniversalAiExecutionMode.single, instruction: 'test', caseOnly: true,
       transport: transport, store: _Store());
     expect(transport.calls, 1);
+    expect(result.results, hasLength(1), reason: '${result.results}');
     expect(result.results.single.target, target);
   });
 

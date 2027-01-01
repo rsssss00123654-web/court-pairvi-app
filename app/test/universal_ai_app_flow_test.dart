@@ -89,6 +89,13 @@ class _DiscoveryTransport implements UniversalAiTransport {
     calls++;
     this.method = method;
     destination = endpoint;
+    if (method == 'POST') {
+      return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({'choices': [
+        {'finish_reason': 'stop', 'message': {'content': jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+          {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0}], 'people': []},
+        ]})}},
+      ]})));
+    }
     return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({
       'data': [{'id': 'model-discovered', 'architecture': {
         'input_modalities': ['text', 'image'], 'output_modalities': ['text'],
