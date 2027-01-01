@@ -56,7 +56,7 @@ jobs:
   build:
     needs: validate_release
     # A supplied release tag must pass validation. Ordinary builds can skip it.
-    if: always() && (needs.validate_release.result == 'success' || (needs.validate_release.result == 'skipped' && (github.event_name != 'workflow_dispatch' || inputs.release_tag == '')))
+    if: ${{ !cancelled() && (needs.validate_release.result == 'success' || (needs.validate_release.result == 'skipped' && (github.event_name != 'workflow_dispatch' || inputs.release_tag == ''))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
