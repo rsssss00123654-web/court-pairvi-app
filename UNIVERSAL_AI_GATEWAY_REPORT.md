@@ -11,6 +11,10 @@ Fresh grouped audit for this report was performed at source SHA `f9822bc04356bb0
 - NOT APPLICABLE: 2
 - BLOCKED: 0
 
+### Continuation checkpoint (source through `62636f2`)
+
+The totals below are the prior `f9822bc` ledger, not a new final audit. This continuation adds documented DeepSeek, Cohere and Gemini catalog discovery, bounded pagination where applicable, conservative modality handling, and model-level Gemini/Cohere JSON-mode routing. It also scopes concurrent request deduplication to the credential and request-limit stores and adds PR-history checks for common credential formats and signing-keystore extensions. Mocked Flutter regressions are committed but have not yet been verified on this checkpoint; local Python/source-hygiene checks passed 32/32. These changes do not establish live-provider compatibility, a guaranteed monetary spending cap, complete bilingual localization, exhaustive module acceptance, full private-data detection, or Android-device behavior. The 16 previously listed PARTIAL items must not be considered closed merely because parts of their scope improved.
+
 ## Functional-group evidence and remaining gaps
 
 ### G01 · Gateway, providers, protocols, detection, discovery (AI-001–024)
