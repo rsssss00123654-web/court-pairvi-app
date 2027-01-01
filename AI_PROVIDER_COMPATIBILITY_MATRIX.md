@@ -19,14 +19,14 @@ Final source distinction: the app exposes 18 documented fixed profiles plus save
 | Vaaya AI | OpenAI-compatible Chat, Responses, embeddings at documented `/api/llm/v1` | Bearer key | Provider-specific catalog documented | Gateway profile added; model catalog is not an assumed `/models` route; paid usage requires explicit user action |
 | Sybil AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer key | `/v1/models` | Gateway profile added; live access untested |
 | Gonka Broker | OpenAI-compatible Chat; documented Anthropic-compatible route | Bearer key | Broker-specific catalog | Docs verified; preset not yet added; broker service is distinct from local Gonka deployment |
-| NVIDIA NIM | Official hosted Chat endpoint and self-hosted OpenAI-compatible NIM API | Bearer API key (hosted) or deployment configuration | Model catalog depends on hosted/deployed service | Hosted endpoint profile added; self-hosted endpoint remains user-configured |
+| NVIDIA NIM | Official hosted Chat endpoint and self-hosted OpenAI-compatible NIM API | Bearer API key (hosted) or deployment configuration | Hosted `/v1/models`; deployed service varies | Hosted catalog enabled; self-hosted endpoint remains user-configured |
 | Alibaba Qwen / Model Studio | OpenAI-compatible Chat | API key; workspace and region-specific URL | Region/workspace dependent | Docs verified; no global URL preset; require explicit region/workspace configuration |
 | Mistral AI | Native Chat and OpenAI-compatible Chat preview | Bearer API key | `/v1/models` | Gateway profile added; OpenAI-compatible interface is documented as preview |
 | Cerebras | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | `/v1/models` | Documented model discovery enabled; live access untested |
 | Together AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Provider catalog documented | Gateway profile added; no catalog endpoint guessed |
 | Fireworks AI | OpenAI-compatible Chat `/inference/v1/chat/completions` | Bearer API key | Provider model catalog | Gateway profile added; no catalog endpoint guessed |
 | Hugging Face Inference Providers | OpenAI-compatible Chat at `router.huggingface.co/v1` | Fine-grained HF token | Inference Provider catalog; model IDs may include provider suffix | Gateway profile added; routing/cost is provider/model-specific |
-| SambaNova | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Official API/model catalog | Gateway profile added; no catalog endpoint guessed |
+| SambaNova | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | `/v1/models` | Documented hosted catalog enabled; live access untested |
 | xAI | OpenAI Responses API `/v1/responses` | Bearer API key | `/v1/models` | Gateway Responses profile added; live access untested |
 
 ## Unverified brands and generic custom targets
@@ -56,12 +56,12 @@ Local API-key hints are limited to verified recognizable shapes: OpenRouter's `s
 - [Vaaya LLM API](https://vaaya.ai/docs/reference/llm), [Vaaya authentication](https://vaaya.ai/docs/reference/authentication)
 - [Sybil getting started](https://docs.sybil.com/guides/getting-started)
 - [Gonka Broker quickstart](https://gonka.ai/docs/developer/quickstart/)
-- [NVIDIA NIM API reference](https://docs.nvidia.com/nim/large-language-models/reference/api-reference), [NIM quickstart](https://docs.nvidia.com/nim/large-language-models/get-started/quickstart)
+- [NVIDIA NIM API reference](https://docs.nvidia.com/nim/large-language-models/reference/api-reference), [NVIDIA hosted catalog](https://docs.nvidia.com/nim-operator/guardrail.html)
 - [Alibaba Model Studio OpenAI-compatible Chat](https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions)
 - [Mistral OpenAI-compatible Chat](https://docs.mistral.ai/inference/conversations/chat-completion)
 - [Cerebras authentication](https://inference-docs.cerebras.ai/api-reference/authentication), [Cerebras model list](https://inference-docs.cerebras.ai/api-reference/models/list-models)
 - [Together AI Chat](https://docs.together.ai/docs/inference/chat/overview)
 - [Fireworks OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility)
 - [Hugging Face Chat Completion](https://huggingface.co/docs/inference-providers/en/tasks/chat-completion)
-- [SambaNova Chat Completions](https://docs.sambanova.ai/docs/api-reference/chat-completions/create-chat-based-completion)
+- [SambaNova Chat Completions](https://docs.sambanova.ai/docs/api-reference/chat-completions/create-chat-based-completion), [SambaNova model list](https://docs-prod.sambanova.ai/docs/api-reference/endpoints/model-list)
 - [xAI API reference](https://api.x.ai/docs/)

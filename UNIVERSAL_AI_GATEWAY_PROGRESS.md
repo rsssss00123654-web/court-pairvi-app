@@ -116,6 +116,7 @@ Outstanding code review targets before the final audit include direct CNR/eCourt
 - Gemini discovery now also follows its documented page tokens, retaining entries advertising `generateContent` only when their IDs are usable by the generation endpoint; mocked pagination coverage passed in the CI run below.
 - Anthropic discovery follows documented `has_more`/`last_id` cursors with the same bounds and rejects missing or repeated cursors. Mocked tests passed in CI; live provider verification remains pending.
 - Cerebras discovery uses its documented bearer-authenticated `/v1/models` endpoint; mocked test coverage has been added and still requires Flutter CI.
+- SambaNova and hosted NVIDIA NIM discovery use their documented model-list endpoints; mock coverage is present and live access remains unverified.
 - The Pairvi batch sends native JSON configuration for explicitly structured-capable Gemini/Cohere models and retains text fallback for others. The request deduplication fingerprint includes capability and enablement metadata. Mocked Flutter regressions passed in CI.
 - In-flight request deduplication is scoped to its credential vault and request-limit store, so independent vaults or accounting scopes cannot share a result. A concurrent mocked regression passed in CI.
 - Added a narrow CI check for high-confidence credentials in added lines and common signing-keystore file extensions across PR commit history, including later-deleted files. Synthetic-history tests cover both; it is not a complete secrets or private-data scan.

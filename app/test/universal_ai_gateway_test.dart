@@ -646,6 +646,21 @@ void main() {
     expect(models.single.capabilities, isNull);
   });
 
+  test('SambaNova and NVIDIA discovery use their documented catalog hosts', () async {
+    for (final preset in {
+      'sambanova': 'https://api.sambanova.ai/v1/models',
+      'nvidia_nim': 'https://integrate.api.nvidia.com/v1/models',
+    }.entries) {
+      final transport = _Transport(200, {'data': [{'id': 'model-a'}]});
+      final models = await const UniversalAiGateway().discoverModels(
+        provider: UniversalAiProviderRegistry()[preset.key]!, apiKey: 'synthetic-key', transport: transport);
+      expect(transport.endpoint.toString(), preset.value);
+      expect(transport.headers!['Authorization'], 'Bearer synthetic-key');
+      expect(models.single.id, 'model-a');
+      expect(models.single.capabilities, isNull);
+    }
+  });
+
   test('model discovery refuses providers without a verified catalog endpoint', () async {
     final transport = _Transport(200, {'data': []});
     await expectLater(const UniversalAiGateway().discoverModels(

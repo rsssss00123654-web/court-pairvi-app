@@ -341,13 +341,13 @@ class UniversalAiProviderRegistry {
     UniversalAiProviderDefinition(
       id: 'sambanova', name: 'SambaNova', baseUrl: 'https://api.sambanova.ai/v1',
       protocol: UniversalAiProtocol.openAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
     ),
     UniversalAiProviderDefinition(
       id: 'nvidia_nim', name: 'NVIDIA NIM',
       baseUrl: 'https://integrate.api.nvidia.com/v1',
       protocol: UniversalAiProtocol.openAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
     ),
   ];
 }
