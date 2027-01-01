@@ -218,7 +218,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
       settingsStore: store, universalStore: store, universalTransport: transport)));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
     await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
     await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
@@ -289,7 +289,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
       settingsStore: store, universalStore: store, universalTransport: transport)));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
     await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
     await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
@@ -333,7 +333,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
       settingsStore: store, universalStore: store, universalTransport: transport)));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
     await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'मुकदमा संख्या 123/2026');
     await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));

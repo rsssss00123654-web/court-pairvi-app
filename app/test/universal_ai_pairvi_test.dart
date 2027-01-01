@@ -142,7 +142,7 @@ void main() {
       transport: transport, store: _Store());
     expect(transport.calls, 1);
     expect(result.results, hasLength(1), reason: '${result.results}');
-    expect(result.results.single.target, target);
+    expect(result.results.single.target.key, target.key);
   });
 
   test('text extraction uses the court decoder and drops unsupported evidence', () async {

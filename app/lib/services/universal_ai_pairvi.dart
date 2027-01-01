@@ -9,8 +9,8 @@ import 'universal_ai_consensus.dart';
 import 'universal_ai_gateway.dart';
 import 'universal_ai_usage.dart';
 
-/// Text-only court extraction bridge. The caller must obtain destination and
-/// cost consent before calling this service. It does not send attachments or
+/// Text-only court extraction bridge. The caller must obtain destination
+/// consent before calling this service. It does not send attachments or
 /// database values and never treats provider text as a verified court record.
 class UniversalAiPairviBridge {
   const UniversalAiPairviBridge({this.gateway = const UniversalAiGateway()});
