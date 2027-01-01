@@ -344,7 +344,9 @@ void main() {
     final first = submit(firstVault, firstSettings);
     final second = submit(secondVault, firstSettings);
     final third = submit(firstVault, _Store());
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    for (var attempt = 0; attempt < 100 && transport.calls < 3; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(transport.calls, 3);
     expect(transport.authorizations.toSet(), {'Bearer synthetic-first-key', 'Bearer synthetic-second-key'});
     transport.release.complete();
