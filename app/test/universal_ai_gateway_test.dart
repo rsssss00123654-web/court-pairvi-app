@@ -689,6 +689,28 @@ void main() {
     expect(transport.endpoints.last.queryParameters['pageToken'], 'next/value');
   });
 
+  test('Anthropic discovery follows cursors without assuming model capabilities', () async {
+    UniversalAiHttpResponse reply(Object body) => UniversalAiHttpResponse(200, utf8.encode(jsonEncode(body)));
+    final transport = _SequenceTransport([
+      reply({'data': [{'id': 'claude-a', 'display_name': 'Claude A'}],
+        'has_more': true, 'last_id': 'claude-a'}),
+      reply({'data': [{'id': 'claude-b'}], 'has_more': false}),
+    ]);
+    final models = await const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['anthropic']!, apiKey: 'synthetic-key', transport: transport);
+    expect(models.map((model) => model.id), ['claude-a', 'claude-b']);
+    expect(models.first.displayName, 'Claude A');
+    expect(models.first.capabilities, isNull);
+    expect(transport.endpoints.last.queryParameters['after_id'], 'claude-a');
+  });
+
+  test('Anthropic discovery rejects a missing cursor when more pages exist', () async {
+    final transport = _Transport(200, {'data': [], 'has_more': true});
+    await expectLater(const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['anthropic']!, apiKey: 'synthetic-key', transport: transport),
+      throwsA(isA<UniversalAiException>()));
+  });
+
   test('dynamic execution bounds real concurrency and keeps independent successes', () async {
     const targets = [
       UniversalAiTarget(providerId: 'one', modelId: 'm1'),

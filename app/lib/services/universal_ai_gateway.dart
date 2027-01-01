@@ -788,6 +788,8 @@ class UniversalAiGateway {
     final base = provider.rootUri(accountId: accountId);
     final endpoint = base.replace(path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}$relativePath');
     if (provider.protocol == UniversalAiProtocol.geminiGenerateContent ||
+        (provider.id == 'anthropic' && provider.verified &&
+         provider.protocol == UniversalAiProtocol.anthropicMessages) ||
         (provider.id == 'cohere' && provider.verified &&
          provider.protocol == UniversalAiProtocol.cohereChat)) {
       return _discoverPaginatedModels(provider, apiKey, transport, endpoint, timeout, maxResponseBytes);
@@ -844,11 +846,12 @@ class UniversalAiGateway {
     final models = <String, UniversalAiModelDefinition>{};
     final seenTokens = <String>{};
     final gemini = provider.protocol == UniversalAiProtocol.geminiGenerateContent;
+    final anthropic = provider.protocol == UniversalAiProtocol.anthropicMessages;
     String? pageToken;
     for (var page = 0; page < 10; page++) {
       final uri = endpoint.replace(queryParameters: {
-        if (gemini) 'pageSize': '100' else 'page_size': '1000',
-        if (pageToken != null) (gemini ? 'pageToken' : 'page_token'): pageToken,
+        if (gemini) 'pageSize': '100' else if (anthropic) 'limit': '100' else 'page_size': '1000',
+        if (pageToken != null) (gemini ? 'pageToken' : anthropic ? 'after_id' : 'page_token'): pageToken,
       });
       final response = await transport.send(method: 'GET', endpoint: uri,
         headers: provider.headers(apiKey), body: const [], timeout: timeout,
@@ -858,10 +861,19 @@ class UniversalAiGateway {
       }
       _checkStatus(response);
       final decoded = jsonDecode(utf8.decode(response.body, allowMalformed: false));
-      if (decoded is! Map || decoded['models'] is! List) {
+      if (decoded is! Map || decoded[anthropic ? 'data' : 'models'] is! List) {
         throw const UniversalAiException('Provider returned an invalid model catalog.', null);
       }
-      for (final item in decoded['models'] as List) {
+      for (final item in decoded[anthropic ? 'data' : 'models'] as List) {
+        if (anthropic) {
+          if (item is! Map || item['id'] is! String) continue;
+          final id = item['id'] as String;
+          final label = item['display_name'] is String && (item['display_name'] as String).length <= 160
+              ? item['display_name'] as String : id;
+          if (_validModelId(id)) models.putIfAbsent(id, () => UniversalAiModelDefinition(
+            id: id, displayName: label));
+          continue;
+        }
         if (item is! Map || item['name'] is! String) continue;
         final methods = item[gemini ? 'supportedGenerationMethods' : 'endpoints'];
         if (methods is! List || !methods.contains(gemini ? 'generateContent' : 'chat')) continue;
@@ -876,7 +888,14 @@ class UniversalAiGateway {
       if (models.length > 5000) {
         throw const UniversalAiException('Provider model catalog is too large.', null);
       }
-      final next = decoded[gemini ? 'nextPageToken' : 'next_page_token'];
+      if (anthropic && decoded['has_more'] != null && decoded['has_more'] is! bool) {
+        throw const UniversalAiException('Provider returned invalid catalog pagination.', null);
+      }
+      final next = anthropic ? (decoded['has_more'] == true ? decoded['last_id'] : null)
+          : decoded[gemini ? 'nextPageToken' : 'next_page_token'];
+      if (anthropic && decoded['has_more'] == true && (next == null || next == '')) {
+        throw const UniversalAiException('Provider returned invalid catalog pagination.', null);
+      }
       if (next == null || next == '') return List.unmodifiable(models.values);
       if (next is! String || next.length > 512 || !seenTokens.add(next)) {
         throw const UniversalAiException('Provider returned invalid catalog pagination.', null);
