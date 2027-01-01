@@ -1,11 +1,11 @@
 # Universal AI Gateway V2 — Progress Checkpoint
 
-## Final implementation checkpoint
+## Current implementation checkpoint
 
 - Repository: rsssss00123654-web/court-pairvi-app
 - Branch: feat/comprehensive-audit-fixes-v1
 - PR: #99 (OPEN against main; not merged)
-- Latest source commit: 169972e5821c4728fd1b1d36c6b12780b89b98c6
+- Latest source commit: ccb0b7ac48daed231f58b79bc5a446c5dd88719a
 - Final source audit and AI-001–AI-150 evidence: UNIVERSAL_AI_GATEWAY_REPORT.md
 - Provider documentation/protocol distinctions: AI_PROVIDER_COMPATIBILITY_MATRIX.md
 
@@ -79,3 +79,12 @@ Outstanding code review targets before the final audit include direct CNR/eCourt
 - Fresh task ledger in `UNIVERSAL_AI_GATEWAY_REPORT.md` updates AI-012 (configurable REST adapter), AI-049 (evidence-strength scoring), AI-068 (bounded same-endpoint 429 retry) and AI-113 (provider/model decoder-validation history) to IMPLEMENTED. Current task counts: 72 IMPLEMENTED, 69 PARTIAL, 0 NOT IMPLEMENTED, 7 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE.
 - Remaining PARTIAL items include provider-specific quota/pricing, incomplete verified model capabilities, app-wide category/person/CNR and native attachment acceptance, correction-linked learning quality, and parallel replacement constrained by destination consent. Live provider and Android-device verification remain outstanding. The report does not claim those gaps closed.
 - The final report/matrix edits are documentation-only. Keep branch `feat/comprehensive-audit-fixes-v1`, PR #99 open; do not merge main. Current implementation head before the report-only checkpoint is `d056df9273b49b59c89fc82cfe81b0e6618b7aff`.
+
+### Parallel replacement batch — 2027-01-01
+
+- Added a separately consented reserve pool for Parallel mode. Primary models run first; reserve models are contacted only for failed or locally invalid primary results. The UI names this behavior and shows destination endpoints. The batch service independently validates exact destination binding and rejects overlapping, duplicate, or non-Parallel replacements.
+- Added scheduler and widget regressions for reserve dispatch and consent. Commit: `ccb0b7ac48daed231f58b79bc5a446c5dd88719a`.
+- CI [53119931345](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/53119931345) passed on this SHA: Flutter analyze, 1,201 Flutter tests and split APK build/size audit. `publish_release` and `native_audit_acceptance` were skipped by workflow conditions; no device or live-provider verification occurred.
+- Python/source-hygiene checks: 31/31 PASS; `git diff --check`: PASS. Flutter is not executable in local Termux, so Flutter/APK evidence is CI-only.
+- The report ledger moves AI-044 to IMPLEMENTED. Totals are 73 IMPLEMENTED, 68 PARTIAL, 0 NOT IMPLEMENTED, 7 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 BLOCKED. Remaining items are still recorded rather than inferred closed.
+- No database schema changes or new dependencies. Self-Learning remains ON.

@@ -1,11 +1,11 @@
-# Universal AI Gateway V2 — Final Fresh Audit
+# Universal AI Gateway V2 — Audit and Implementation Checkpoint
 
-Fresh source audit at branch feat/comprehensive-audit-fixes-v1, PR #99, source SHA `d056df9273b49b59c89fc82cfe81b0e6618b7aff`. PR remains open; main was not merged.
+The last full audit was performed at source SHA `d056df9273b49b59c89fc82cfe81b0e6618b7aff`. This checkpoint records the grouped parallel-replacement implementation at `ccb0b7ac48daed231f58b79bc5a446c5dd88719a`; it does not claim every remaining PARTIAL item is closed. Branch `feat/comprehensive-audit-fixes-v1`, PR #99 remains open; main was not merged.
 
 ## Audit totals
 
-- IMPLEMENTED: 72
-- PARTIAL: 69
+- IMPLEMENTED: 73
+- PARTIAL: 68
 - NOT IMPLEMENTED: 0
 - LIVE VERIFICATION REQUIRED: 7
 - NOT APPLICABLE: 2
@@ -23,7 +23,7 @@ Files: `universal_ai_catalog.dart`, `universal_ai_legacy_migration.dart`, `unive
 
 ### G03 · Multi-model execution (AI-034–045)
 
-Files: universal_ai_gateway.dart, universal_ai_pairvi.dart, pairvi_ai_screen.dart. Single, sequential fallback, parallel, combined, per-model selection/Select All, 1–all selection, bounded configurable concurrency, partial results, cancellation/progress and same/different provider execution are on the Pairvi path. Scheduler and app-flow widget tests pass. Remaining: automatic replacement of an individual failed parallel target is not generalized; failed tasks require fallback mode or a rerun.
+Files: universal_ai_gateway.dart, universal_ai_pairvi.dart, pairvi_ai_screen.dart. Single, sequential fallback, parallel, combined, per-model selection/Select All, 1–all selection, bounded configurable concurrency, partial results, cancellation/progress and same/different provider execution are on the Pairvi path. Parallel mode now offers a separate opt-in reserve pool: only selected primary models run initially; an approved reserve is contacted only after a primary failure or invalid response. Exact provider/model/key-slot destinations are validated before execution. Generic scheduler and Pairvi widget tests cover replacement dispatch, separate consent, non-parallel rejection and target overlap. Remaining limitations include exhaustive workflow coverage and live/device checks; reserve replacement does not establish model truth.
 
 ### G04 · Validation and consensus (AI-046–056)
 
@@ -64,6 +64,13 @@ Files: universal_ai_gateway.dart, universal_ai_pairvi.dart, unified_ocr.dart, pa
 ### G13 · Regression and CI (AI-133–150)
 
 Files: `app/test/universal_ai_gateway_test.dart`, `app/test/universal_ai_catalog_test.dart`, `app/test/universal_ai_app_flow_test.dart` and existing parser/CP regression tests. Latest PR run [53089464237](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/53089464237) on source SHA `d056df9273b49b59c89fc82cfe81b0e6618b7aff` passed Flutter analyze, 1,199 Flutter tests and split APK builds: armeabi-v7a 51.62 MB, arm64-v8a 60.26 MB, x86_64 63.59 MB. Python/source-hygiene checks: 31/31 PASS. Release validation and native device acceptance were skipped; live providers and Android device testing were not performed. Local Flutter remains unavailable in Termux.
+
+### Continuation verification (ccb0b7a)
+
+- Added explicit, destination-bound parallel reserve replacement; reserve requests are sent only after opt-in and primary failure/invalid output. The batch service checks the exact provider endpoint and key slot before transport.
+- CI run [53119931345](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/53119931345) passed Flutter analyze, all 1,201 Flutter tests and split APK builds. arm64-v8a APK: 60.26 MB; workflow size audit passed for remaining ABIs.
+- Python/source-hygiene checks: 31/31 PASS; `git diff --check`: PASS. Flutter/APK evidence is CI-only because Flutter is not executable in local Termux.
+- Only AI-044 changed status in this continuation. Other 68 PARTIAL items remain open as described above. Release validation, native acceptance, live provider and Android device checks were not run.
 
 ## AI-001–AI-150 task ledger
 
@@ -114,7 +121,7 @@ Each task references its functional group above; that group records source paths
 | AI-041 | IMPLEMENTED | G03 |
 | AI-042 | IMPLEMENTED | G03 |
 | AI-043 | IMPLEMENTED | G03 |
-| AI-044 | PARTIAL | G03 |
+| AI-044 | IMPLEMENTED | G03 |
 | AI-045 | IMPLEMENTED | G03 |
 | AI-046 | IMPLEMENTED | G04 |
 | AI-047 | IMPLEMENTED | G04 |
