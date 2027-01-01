@@ -636,6 +636,16 @@ void main() {
     expect(models.last.capabilities, isNull);
   });
 
+  test('Cerebras discovery uses documented bearer-authenticated model list', () async {
+    final transport = _Transport(200, {'data': [{'id': 'model-a'}]});
+    final models = await const UniversalAiGateway().discoverModels(
+      provider: UniversalAiProviderRegistry()['cerebras']!, apiKey: 'synthetic-key', transport: transport);
+    expect(transport.endpoint.toString(), 'https://api.cerebras.ai/v1/models');
+    expect(transport.headers!['Authorization'], 'Bearer synthetic-key');
+    expect(models.single.id, 'model-a');
+    expect(models.single.capabilities, isNull);
+  });
+
   test('model discovery refuses providers without a verified catalog endpoint', () async {
     final transport = _Transport(200, {'data': []});
     await expectLater(const UniversalAiGateway().discoverModels(

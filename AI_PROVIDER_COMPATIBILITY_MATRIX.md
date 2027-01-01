@@ -22,7 +22,7 @@ Final source distinction: the app exposes 18 documented fixed profiles plus save
 | NVIDIA NIM | Official hosted Chat endpoint and self-hosted OpenAI-compatible NIM API | Bearer API key (hosted) or deployment configuration | Model catalog depends on hosted/deployed service | Hosted endpoint profile added; self-hosted endpoint remains user-configured |
 | Alibaba Qwen / Model Studio | OpenAI-compatible Chat | API key; workspace and region-specific URL | Region/workspace dependent | Docs verified; no global URL preset; require explicit region/workspace configuration |
 | Mistral AI | Native Chat and OpenAI-compatible Chat preview | Bearer API key | `/v1/models` | Gateway profile added; OpenAI-compatible interface is documented as preview |
-| Cerebras | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Model catalog documented | Gateway profile added; live access untested |
+| Cerebras | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | `/v1/models` | Documented model discovery enabled; live access untested |
 | Together AI | OpenAI-compatible Chat `/v1/chat/completions` | Bearer API key | Provider catalog documented | Gateway profile added; no catalog endpoint guessed |
 | Fireworks AI | OpenAI-compatible Chat `/inference/v1/chat/completions` | Bearer API key | Provider model catalog | Gateway profile added; no catalog endpoint guessed |
 | Hugging Face Inference Providers | OpenAI-compatible Chat at `router.huggingface.co/v1` | Fine-grained HF token | Inference Provider catalog; model IDs may include provider suffix | Gateway profile added; routing/cost is provider/model-specific |
@@ -59,7 +59,7 @@ Local API-key hints are limited to verified recognizable shapes: OpenRouter's `s
 - [NVIDIA NIM API reference](https://docs.nvidia.com/nim/large-language-models/reference/api-reference), [NIM quickstart](https://docs.nvidia.com/nim/large-language-models/get-started/quickstart)
 - [Alibaba Model Studio OpenAI-compatible Chat](https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions)
 - [Mistral OpenAI-compatible Chat](https://docs.mistral.ai/inference/conversations/chat-completion)
-- [Cerebras authentication](https://inference-docs.cerebras.ai/api-reference/authentication)
+- [Cerebras authentication](https://inference-docs.cerebras.ai/api-reference/authentication), [Cerebras model list](https://inference-docs.cerebras.ai/api-reference/models/list-models)
 - [Together AI Chat](https://docs.together.ai/docs/inference/chat/overview)
 - [Fireworks OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility)
 - [Hugging Face Chat Completion](https://huggingface.co/docs/inference-providers/en/tasks/chat-completion)

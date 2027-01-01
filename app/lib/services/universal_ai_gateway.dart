@@ -320,7 +320,7 @@ class UniversalAiProviderRegistry {
     UniversalAiProviderDefinition(
       id: 'cerebras', name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1',
       protocol: UniversalAiProtocol.openAiChatCompletions,
-      auth: UniversalAiAuth.bearer, modelListPath: null, verified: true,
+      auth: UniversalAiAuth.bearer, modelListPath: '/models', verified: true,
     ),
     UniversalAiProviderDefinition(
       id: 'together', name: 'Together AI', baseUrl: 'https://api.together.ai/v1',
