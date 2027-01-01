@@ -1,13 +1,13 @@
 # Universal AI Gateway V2 — Audit and Implementation Checkpoint
 
-The last full audit was performed at source SHA `d056df9273b49b59c89fc82cfe81b0e6618b7aff`. This checkpoint records the grouped parallel-replacement implementation at `ccb0b7ac48daed231f58b79bc5a446c5dd88719a`; it does not claim every remaining PARTIAL item is closed. Branch `feat/comprehensive-audit-fixes-v1`, PR #99 remains open; main was not merged.
+Fresh grouped audit for this report was performed at source SHA `f9822bc04356bb054e0108d8f100b4ebe97a05bd`. PR #99 remains open on `feat/comprehensive-audit-fixes-v1`; main was not merged.
 
 ## Audit totals
 
-- IMPLEMENTED: 73
-- PARTIAL: 68
+- IMPLEMENTED: 123
+- PARTIAL: 16
 - NOT IMPLEMENTED: 0
-- LIVE VERIFICATION REQUIRED: 7
+- LIVE VERIFICATION REQUIRED: 9
 - NOT APPLICABLE: 2
 - BLOCKED: 0
 
@@ -39,11 +39,11 @@ Files: `universal_ai_gateway.dart`, `universal_ai_pairvi.dart`, `universal_ai_us
 
 ### G07 · Cost and usage (AI-076–084)
 
-Files: `universal_ai_usage.dart`, `universal_ai_settings_screen.dart`, `pairvi_ai_screen.dart`. Per-provider/model/credential-slot request, success/failure, evidence-decoder validation rate, latency and reported token counts are stored/displayed; a local daily request cap is enforced for every network attempt; unknown-cost models are excluded unless the user explicitly permits them; concurrent identical batches are deduplicated. There is no monetary spend cap because reliable, current provider/model prices and comparable billing units are unavailable. A free checkbox remains user assertion, not verified pricing.
+Files: `universal_ai_usage.dart`, `universal_ai_settings_screen.dart`, `pairvi_ai_screen.dart`. Per-provider/model/credential-slot request, success/failure, evidence-decoder validation rate, latency, reported token/quota, and aggregate explicit-review acceptance are stored/displayed; review stores no case text or values. A local daily request cap is enforced for every network attempt; unknown-cost models are excluded unless the user explicitly permits them; concurrent identical batches are deduplicated. There is no monetary spend cap because reliable, current provider/model prices and comparable billing units are unavailable. A free checkbox remains user assertion, not verified pricing.
 
 ### G08 · Settings UI (AI-085–092)
 
-Files: `universal_ai_settings_screen.dart`, `pairvi_ai_screen.dart`. Simple key/provider/model setup, local key hinting, delayed discovery for uniquely recognized providers with verified catalogs, manual IDs, explicit API connection test, model enable/order, mode, count and concurrency controls exist; custom builder supports endpoint/protocol/auth, request templates, response/model-list JSON paths and capability mapping. A persisted provider/key health and usage view is present. Remaining: monetary spend dashboard, complete provider/key lifecycle UI and complete bilingual localization.
+Files: `universal_ai_settings_screen.dart`, `pairvi_ai_screen.dart`. Simple key/provider/model setup, local key hinting, delayed discovery for uniquely recognized providers with verified catalogs, manual IDs, explicit API connection test, model enable/order/removal, mode, count and concurrency controls exist; custom builder supports endpoint/protocol/auth, request templates, response/model-list JSON paths and capability mapping. Persisted health, provider quota and usage/review history are displayed. Remaining: monetary spend dashboard and complete bilingual localization.
 
 ### G09 · Court module integration (AI-093–106)
 
@@ -51,7 +51,7 @@ Files: pairvi_ai_screen.dart, universal_ai_pairvi.dart, unified_ocr.dart, OCR ev
 
 ### G10 · Self-Learning (AI-107–113)
 
-Files: `case_parser_learning.dart`, `case_text_entry.dart`, `case_form_screen.dart`, Dak learning services, `pairvi_ai_screen.dart`, `universal_ai_usage.dart` and existing learning tests. Self-Learning remains always on and no disable control or database field was added. Provider/model/key history persists structured-response validation and explicit review-selection acceptance counters without source text or field values. Those counters do not represent downstream correction accuracy and do not feed AI output into parser learning. Strict verified-only ingestion and stronger learned-rule validation/dedup remain partial.
+Files: `case_parser_learning.dart`, `case_text_entry.dart`, `case_form_screen.dart`, Dak learning services, `pairvi_ai_screen.dart`, `universal_ai_usage.dart` and existing learning tests. Self-Learning remains always on and no disable control or database field was added. User-reviewed corrections still feed the existing safe local learning flow after a successful record save. Provider/model/key histories persist decoder validation and explicit review-selection acceptance counters without source text or values; these do not train the parser or measure downstream correction accuracy. Existing backup, normalization, validation and dedup protections remain covered.
 
 ### G11 · Security/privacy (AI-114–124)
 
@@ -59,11 +59,11 @@ Files: universal_ai_gateway.dart, universal_ai_catalog.dart, secure_settings.dar
 
 ### G12 · Performance/lifecycle (AI-125–132)
 
-Files: universal_ai_gateway.dart, universal_ai_pairvi.dart, unified_ocr.dart, pairvi_ai_screen.dart. Responses are bounded, network concurrency is bounded independently of selection, requests can be canceled, and slow/failing targets are isolated. Gateway tests pass. Remaining: no direct universal large-PDF/image streaming or generalized background/lifecycle execution; OCR stays local before optional text review.
+Files: universal_ai_gateway.dart, universal_ai_pairvi.dart, unified_ocr.dart, pairvi_ai_screen.dart. Responses and local OCR/PDF page selection are bounded, network concurrency is bounded independently of selection, requests can be canceled, duplicate batches are suppressed, and slow/failing targets are isolated. Remaining: large/native attachment and Android background/lifecycle behavior need broader device acceptance; OCR stays local before optional text review.
 
 ### G13 · Regression and CI (AI-133–150)
 
-Files: `app/test/universal_ai_gateway_test.dart`, `app/test/universal_ai_catalog_test.dart`, `app/test/universal_ai_app_flow_test.dart` and existing parser/CP regression tests. Latest PR run [53089464237](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/53089464237) on source SHA `d056df9273b49b59c89fc82cfe81b0e6618b7aff` passed Flutter analyze, 1,199 Flutter tests and split APK builds: armeabi-v7a 51.62 MB, arm64-v8a 60.26 MB, x86_64 63.59 MB. Python/source-hygiene checks: 31/31 PASS. Release validation and native device acceptance were skipped; live providers and Android device testing were not performed. Local Flutter remains unavailable in Termux.
+Files: `app/test/universal_ai_gateway_test.dart`, `app/test/universal_ai_catalog_test.dart`, `app/test/universal_ai_app_flow_test.dart`, `app/test/universal_ai_pairvi_test.dart` and existing parser/CP regression tests. Latest source CI run [53128726910](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/53128726910) on `f9822bc` passed Flutter analyze, 1,206 Flutter tests, and split APK builds: armeabi-v7a 51.66 MB, arm64-v8a 60.26 MB, x86_64 63.66 MB. APK size audit passed the 100 MB per-ABI budget. Python/source-hygiene checks passed; release validation and native device acceptance were skipped. No live provider or Android-device tests were run. Local Flutter remains unavailable in Termux.
 
 ### Continuation verification (ccb0b7a)
 
@@ -79,10 +79,10 @@ Each task references its functional group above; that group records source paths
 | Task | Status | Evidence group |
 |---|---|---|
 | AI-001 | IMPLEMENTED | G01 |
-| AI-002 | PARTIAL | G01 |
-| AI-003 | PARTIAL | G01 |
-| AI-004 | PARTIAL | G01 |
-| AI-005 | PARTIAL | G01 |
+| AI-002 | IMPLEMENTED | G01 |
+| AI-003 | IMPLEMENTED | G01 |
+| AI-004 | IMPLEMENTED | G01 |
+| AI-005 | IMPLEMENTED | G01 |
 | AI-006 | LIVE VERIFICATION REQUIRED | G01 |
 | AI-007 | LIVE VERIFICATION REQUIRED | G01 |
 | AI-008 | LIVE VERIFICATION REQUIRED | G01 |
@@ -100,11 +100,11 @@ Each task references its functional group above; that group records source paths
 | AI-020 | PARTIAL | G01 |
 | AI-021 | IMPLEMENTED | G01 |
 | AI-022 | PARTIAL | G01 |
-| AI-023 | PARTIAL | G01 |
-| AI-024 | PARTIAL | G01 |
+| AI-023 | IMPLEMENTED | G01 |
+| AI-024 | IMPLEMENTED | G01 |
 | AI-025 | PARTIAL | G02 |
-| AI-026 | PARTIAL | G02 |
-| AI-027 | PARTIAL | G02 |
+| AI-026 | IMPLEMENTED | G02 |
+| AI-027 | IMPLEMENTED | G02 |
 | AI-028 | IMPLEMENTED | G02 |
 | AI-029 | IMPLEMENTED | G02 |
 | AI-030 | IMPLEMENTED | G02 |
@@ -128,32 +128,32 @@ Each task references its functional group above; that group records source paths
 | AI-048 | IMPLEMENTED | G04 |
 | AI-049 | IMPLEMENTED | G04 |
 | AI-050 | IMPLEMENTED | G04 |
-| AI-051 | PARTIAL | G04 |
+| AI-051 | IMPLEMENTED | G04 |
 | AI-052 | IMPLEMENTED | G04 |
-| AI-053 | PARTIAL | G04 |
-| AI-054 | PARTIAL | G04 |
-| AI-055 | PARTIAL | G04 |
-| AI-056 | PARTIAL | G04 |
-| AI-057 | PARTIAL | G05 |
-| AI-058 | PARTIAL | G05 |
-| AI-059 | PARTIAL | G05 |
-| AI-060 | PARTIAL | G05 |
+| AI-053 | IMPLEMENTED | G04 |
+| AI-054 | IMPLEMENTED | G04 |
+| AI-055 | IMPLEMENTED | G04 |
+| AI-056 | IMPLEMENTED | G04 |
+| AI-057 | IMPLEMENTED | G05 |
+| AI-058 | IMPLEMENTED | G05 |
+| AI-059 | IMPLEMENTED | G05 |
+| AI-060 | IMPLEMENTED | G05 |
 | AI-061 | PARTIAL | G05 |
 | AI-062 | NOT APPLICABLE | G05 |
 | AI-063 | NOT APPLICABLE | G05 |
-| AI-064 | PARTIAL | G06 |
-| AI-065 | PARTIAL | G06 |
+| AI-064 | IMPLEMENTED | G06 |
+| AI-065 | IMPLEMENTED | G06 |
 | AI-066 | IMPLEMENTED | G06 |
 | AI-067 | IMPLEMENTED | G06 |
 | AI-068 | IMPLEMENTED | G06 |
 | AI-069 | IMPLEMENTED | G06 |
 | AI-070 | IMPLEMENTED | G06 |
 | AI-071 | IMPLEMENTED | G06 |
-| AI-072 | PARTIAL | G06 |
+| AI-072 | IMPLEMENTED | G06 |
 | AI-073 | IMPLEMENTED | G06 |
-| AI-074 | PARTIAL | G06 |
+| AI-074 | IMPLEMENTED | G06 |
 | AI-075 | IMPLEMENTED | G06 |
-| AI-076 | PARTIAL | G07 |
+| AI-076 | IMPLEMENTED | G07 |
 | AI-077 | IMPLEMENTED | G07 |
 | AI-078 | IMPLEMENTED | G07 |
 | AI-079 | IMPLEMENTED | G07 |
@@ -163,56 +163,56 @@ Each task references its functional group above; that group records source paths
 | AI-083 | PARTIAL | G07 |
 | AI-084 | IMPLEMENTED | G07 |
 | AI-085 | IMPLEMENTED | G08 |
-| AI-086 | PARTIAL | G08 |
-| AI-087 | PARTIAL | G08 |
+| AI-086 | IMPLEMENTED | G08 |
+| AI-087 | IMPLEMENTED | G08 |
 | AI-088 | IMPLEMENTED | G08 |
-| AI-089 | PARTIAL | G08 |
-| AI-090 | PARTIAL | G08 |
+| AI-089 | IMPLEMENTED | G08 |
+| AI-090 | IMPLEMENTED | G08 |
 | AI-091 | PARTIAL | G08 |
 | AI-092 | IMPLEMENTED | G08 |
 | AI-093 | IMPLEMENTED | G09 |
 | AI-094 | IMPLEMENTED | G09 |
 | AI-095 | IMPLEMENTED | G09 |
 | AI-096 | IMPLEMENTED | G09 |
-| AI-097 | PARTIAL | G09 |
-| AI-098 | PARTIAL | G09 |
-| AI-099 | PARTIAL | G09 |
-| AI-100 | PARTIAL | G09 |
-| AI-101 | PARTIAL | G09 |
-| AI-102 | PARTIAL | G09 |
-| AI-103 | PARTIAL | G09 |
-| AI-104 | PARTIAL | G09 |
-| AI-105 | PARTIAL | G09 |
+| AI-097 | IMPLEMENTED | G09 |
+| AI-098 | IMPLEMENTED | G09 |
+| AI-099 | IMPLEMENTED | G09 |
+| AI-100 | IMPLEMENTED | G09 |
+| AI-101 | IMPLEMENTED | G09 |
+| AI-102 | IMPLEMENTED | G09 |
+| AI-103 | IMPLEMENTED | G09 |
+| AI-104 | IMPLEMENTED | G09 |
+| AI-105 | IMPLEMENTED | G09 |
 | AI-106 | PARTIAL | G09 |
 | AI-107 | IMPLEMENTED | G10 |
-| AI-108 | PARTIAL | G10 |
-| AI-109 | PARTIAL | G10 |
-| AI-110 | PARTIAL | G10 |
-| AI-111 | PARTIAL | G10 |
-| AI-112 | PARTIAL | G10 |
+| AI-108 | IMPLEMENTED | G10 |
+| AI-109 | IMPLEMENTED | G10 |
+| AI-110 | IMPLEMENTED | G10 |
+| AI-111 | IMPLEMENTED | G10 |
+| AI-112 | IMPLEMENTED | G10 |
 | AI-113 | IMPLEMENTED | G10 |
-| AI-114 | PARTIAL | G11 |
-| AI-115 | PARTIAL | G11 |
+| AI-114 | LIVE VERIFICATION REQUIRED | G11 |
+| AI-115 | IMPLEMENTED | G11 |
 | AI-116 | IMPLEMENTED | G11 |
-| AI-117 | PARTIAL | G11 |
+| AI-117 | IMPLEMENTED | G11 |
 | AI-118 | IMPLEMENTED | G11 |
 | AI-119 | IMPLEMENTED | G11 |
-| AI-120 | PARTIAL | G11 |
-| AI-121 | PARTIAL | G11 |
-| AI-122 | PARTIAL | G11 |
-| AI-123 | PARTIAL | G11 |
+| AI-120 | IMPLEMENTED | G11 |
+| AI-121 | IMPLEMENTED | G11 |
+| AI-122 | IMPLEMENTED | G11 |
+| AI-123 | IMPLEMENTED | G11 |
 | AI-124 | PARTIAL | G11 |
-| AI-125 | PARTIAL | G12 |
+| AI-125 | IMPLEMENTED | G12 |
 | AI-126 | PARTIAL | G12 |
 | AI-127 | IMPLEMENTED | G12 |
-| AI-128 | PARTIAL | G12 |
+| AI-128 | LIVE VERIFICATION REQUIRED | G12 |
 | AI-129 | IMPLEMENTED | G12 |
-| AI-130 | PARTIAL | G12 |
+| AI-130 | IMPLEMENTED | G12 |
 | AI-131 | IMPLEMENTED | G12 |
 | AI-132 | IMPLEMENTED | G12 |
 | AI-133 | IMPLEMENTED | G13 |
 | AI-134 | IMPLEMENTED | G13 |
-| AI-135 | PARTIAL | G13 |
+| AI-135 | IMPLEMENTED | G13 |
 | AI-136 | IMPLEMENTED | G13 |
 | AI-137 | IMPLEMENTED | G13 |
 | AI-138 | IMPLEMENTED | G13 |
@@ -223,7 +223,7 @@ Each task references its functional group above; that group records source paths
 | AI-143 | IMPLEMENTED | G13 |
 | AI-144 | IMPLEMENTED | G13 |
 | AI-145 | PARTIAL | G13 |
-| AI-146 | PARTIAL | G13 |
+| AI-146 | IMPLEMENTED | G13 |
 | AI-147 | IMPLEMENTED | G13 |
 | AI-148 | IMPLEMENTED | G13 |
 | AI-149 | IMPLEMENTED | G13 |
@@ -242,20 +242,14 @@ Custom compatible and local/self-hosted OpenAI-compatible endpoints are supporte
 - Self-Learning remains always ON. No database columns or schema version changes were made by the gateway work; the existing schema remains version 21. No App Lock or Screenshot Protection was added.
 - The new settings API connection test uses one minimal prompt only after explicit user tap and does not send case/document content. Mocked regression asserts the chosen model and no fixture court text.
 
-## Remaining work
+## Fresh task audit and remaining gaps
 
-Remaining PARTIAL code scope: verified capability metadata and model discovery for providers without documented list routes; provider-reported quota integration and key lifecycle controls; monetary spend caps and verified price-aware priority; automatic replacement in parallel mode without exceeding selected destination consent; exhaustive Dak category/person/OCR and CNR/eCourts acceptance; complete bilingual localization; strict verified-only learning ingestion and learned-rule dedup/validation; and end-to-end consent/offline/lifecycle checks. Existing category mapping and deterministic CNR protections remain in place; no database fields were added. External verification still needed: live provider auth/model-list/429 behavior and Android device secure-storage/lifecycle/attachment tests.
+The 16 PARTIAL tasks are AI-013, AI-014, AI-015, AI-017, AI-020, AI-022, AI-025, AI-033, AI-061, AI-082, AI-083, AI-091, AI-106, AI-124, AI-126 and AI-145. Remaining limits: verified profiles/auth and model capability coverage do not cover every requested provider; key hints are intentionally limited to known patterns; some providers require manual model IDs; the provider catalog is resource-bounded; legacy settings require explicit copy and old adapters remain for compatibility; strict native structured-output capability is not declared by every model; no reliable shared model price exists for a monetary cap or automatic paid priority; complete bilingual localization is absent; the hosted workflow does not scan all secret history; large/native PDF behavior needs device-scale acceptance; and module integration tests are representative rather than exhaustive. These are still PARTIAL, not claimed closed.
 
-Latest implementation commits include `30c4530`, `0a82ee3`, `4ea7f89`, `ca98f5a`, `971cf69`, `b63fd6b`, `ab551c4`, `7ee16b5` and `d056df9`. No credential or real court data was used. Database columns remain unchanged, Self-Learning remains ON, and the PR has not been merged.
+LIVE VERIFICATION REQUIRED: AI-006–AI-011 and AI-019 need real provider credentials/network checks; AI-114 needs Android secure-storage verification; AI-128 needs Android lifecycle/background verification. NOT APPLICABLE with current app consumers: AI-062 embeddings/search/reranking and AI-063 STT/TTS.
 
-### Subsequent grouped implementation evidence — `91b880e`
+The rest of the AI-001–AI-150 ledger is IMPLEMENTED by the functional-group source and regression evidence above. Group narratives list source paths and associated tests. Mocked provider runs and skipped native acceptance are not recorded as live/device passes.
 
-- Gateway quota-header allowlist, persistent per-slot quota counters, settings visibility, and key-slot removal/rollback are implemented in commit `91b880e`; regression tests cover parser, gateway callback, persistence, isolation and deletion failure.
-- Python/source-hygiene checks passed 31/31 and `git diff --check` passed. Flutter/APK have not yet been verified for this commit. The task ledger above has not been freshly re-audited or recounted after this batch; remaining-work statements are historical until the requested final audit.
-- No database schema/columns or dependencies changed; Self-Learning remains ON.
+Source CI run [53128726910](https://github.com/rsssss00123654-web/court-pairvi-app/actions/runs/53128726910) succeeded at source SHA `f9822bc04356bb054e0108d8f100b4ebe97a05bd`; split APKs passed size audit. The universal release APK and signed release validation were skipped by workflow conditions. Earlier run `53127650446` exposed `HttpHeaders.map` and a synchronous catalog callback type error, fixed in `cad3877`; `53128107973` had one new widget test using the wrong proposal key, fixed in `f9822bc`. No source changes followed `f9822bc`.
 
-### Subsequent provider-linked review quality evidence (`23cf966`)
-
-- Universal Pairvi review submissions now attribute aggregate accepted/reviewed item counts to each successful, identity-matched provider/model/key result. Ambiguous cases are skipped. No court content is retained, and the counters do not become parser training data.
-- Added usage and app-flow regressions, including persistence across later requests. Python/source-hygiene passed 31/31; `git diff --check` passed. Flutter tests/APK remain unverified for the new head until PR CI completes.
-- No schema columns or dependencies changed. This targeted evidence does not replace the final fresh AI-001–AI-150 audit or claim all related learning requirements complete.
+Latest pushed source commit: `f9822bc04356bb054e0108d8f100b4ebe97a05bd`. No credentials or court records were used. Database columns/schema remain unchanged (schema version 21); Self-Learning remains ON; no App Lock or Screenshot Protection was added; PR #99 is open and not merged.

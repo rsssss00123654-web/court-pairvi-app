@@ -102,3 +102,10 @@ Outstanding code review targets before the final audit include direct CNR/eCourt
 - This measures review selection, not downstream correction accuracy, and does not teach parser rules from AI output. Existing Self-Learning stays always on and keeps using its verified/saved-record paths.
 - Regression coverage checks counter validation, persistence across later requests, provider linkage and the Pairvi review path. Python/source-hygiene: 31/31 PASS; `git diff --check`: PASS. Flutter/Dart tests still await PR CI.
 - No database columns/schema or dependencies changed. The historical task ledger is not recounted here; final fresh audit remains pending.
+
+### Final grouped audit and CI checkpoint — 2027-01-01
+
+- Fresh AI-001–AI-150 ledger at `f9822bc04356bb054e0108d8f100b4ebe97a05bd`: 123 IMPLEMENTED, 16 PARTIAL, 9 LIVE VERIFICATION REQUIRED, 2 NOT APPLICABLE, 0 NOT IMPLEMENTED and 0 BLOCKED. The report lists every remaining PARTIAL ID and why; these are not marked live-only.
+- Source CI run `53128726910` passed analyze, 1,206 Flutter tests and split APK build/size audit. Sizes: arm64-v8a 60.26 MB, armeabi-v7a 51.66 MB, x86_64 63.66 MB. Universal APK/release signing and native acceptance were skipped by workflow conditions. No live providers or Android devices were tested.
+- Run `53127650446` found invalid `HttpHeaders.map` and a sync/async catalog callback; fixed in `cad3877`. Run `53128107973` found the new review-flow test used proposal key 0 instead of turn key 1; corrected in `f9822bc` and the next CI passed.
+- Python/source-hygiene remains 31/31 PASS; no local Flutter/Dart binary. No database changes or dependencies; schema remains v21, Self-Learning ON, PR #99 open and unmerged. Resume from the latest pushed report checkpoint; only listed PARTIAL scope plus real provider/Android verification remains.
