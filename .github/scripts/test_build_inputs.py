@@ -34,7 +34,10 @@ class BuildInputsTest(unittest.TestCase):
         self.assertIn('--require-lock', workflow)
     def test_ci_resolves_and_enforces_lock_and_builds_feature_branch(self):
         workflow = (ROOT / '.github/workflows/main.yml').read_text()
-        self.assertIn("'feat/comprehensive-audit-fixes-v1'", workflow)
+        push_triggers = workflow.split('  push:', 1)[1].split('  pull_request:', 1)[0]
+        self.assertIn('branches: [main, master]', push_triggers)
+        self.assertNotIn('feat/comprehensive-audit-fixes-v1', push_triggers)
+        self.assertIn('pull_request:', workflow)
         self.assertIn('flutter pub get\n', workflow)
         self.assertIn('flutter pub get --enforce-lockfile', workflow)
         self.assertIn('test -s pubspec.lock', workflow)

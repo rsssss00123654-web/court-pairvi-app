@@ -17,7 +17,9 @@ on:
         required: false
         type: string
   push:
-    branches: [main, master, 'feat/unified-smart-parser-v3', 'feat/advanced-universal-parser-v4', 'feat/comprehensive-audit-fixes-v1']
+    # Feature branches are verified by their pull_request event. Running the
+    # same APK workflow for both push and PR events duplicates runner work.
+    branches: [main, master]
   pull_request:
     branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery', 'feat/dak-register']
 

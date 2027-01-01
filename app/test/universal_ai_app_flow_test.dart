@@ -143,6 +143,11 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store, transport: transport)));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('universal-ai-key')), key);
+    final providerDropdown = find.byType(DropdownButtonFormField<String>);
+    await tester.tap(providerDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OpenAI').last);
+    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), entry.modelId);
     final testButton = find.byKey(const ValueKey('universal-ai-test-connection'));
     await tester.ensureVisible(testButton);
@@ -325,6 +330,8 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(800, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('model-a'));
     await tester.pumpAndSettle();
     expect(find.text('Key को provider ने अस्वीकार किया'), findsOneWidget);
   });
