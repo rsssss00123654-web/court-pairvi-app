@@ -44,6 +44,8 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   final _customModelCapabilitiesPath = TextEditingController();
   final _customHeader = TextEditingController();
   final _providerImportJson = TextEditingController();
+  final _dailySpending = TextEditingController();
+  final _monthlySpending = TextEditingController();
   UniversalAiProviderRegistry _registry = UniversalAiProviderRegistry();
   UniversalAiProtocol _protocol = UniversalAiProtocol.customOpenAiChatCompletions;
   UniversalAiAuth _auth = UniversalAiAuth.bearer;
@@ -99,6 +101,15 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         }
       }
       final dailyLimit = await PairviAiSettings.readDailyLimit(store: _settingsStore);
+      try {
+        final spending = await AiSpendingBudget(store: _vault.store).limits();
+        if (mounted) {
+          _dailySpending.text = '${spending.daily}';
+          _monthlySpending.text = '${spending.monthly}';
+        }
+      } catch (_) {
+        // Keep the fields empty on a ledger error; never overwrite its data.
+      }
       if (mounted) setState(() { _entries = entries; _registry = registry;
         _customProviders = customProviders; _usage = usage; _dailyRequestLimit = dailyLimit;
         _healthStatuses = healthStatuses; });
@@ -533,6 +544,26 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     }
   }
 
+  Future<void> _saveSpendingLimits() async {
+    if (_busy) return;
+    final daily = int.tryParse(_dailySpending.text.trim());
+    final monthly = int.tryParse(_monthlySpending.text.trim());
+    if (daily == null || monthly == null || daily < 0 || monthly < 0 ||
+        daily > 1000000000000 || monthly > 1000000000000) {
+      setState(() => _status = 'खर्च सीमा के लिए मान्य पूर्ण संख्या भरें।');
+      return;
+    }
+    setState(() { _busy = true; _status = ''; });
+    try {
+      await AiSpendingBudget(store: _vault.store).setLimits(daily: daily, monthly: monthly);
+      if (mounted) setState(() => _status = 'खर्च सीमा सुरक्षित हुई।');
+    } catch (_) {
+      if (mounted) setState(() => _status = 'खर्च सीमा सुरक्षित नहीं हुई।');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   void dispose() {
     _autoDiscoveryTimer?.cancel();
@@ -541,6 +572,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     _customRequestTemplate.dispose(); _customResponseTextPath.dispose();
     _customModelItemsPath.dispose(); _customModelIdPath.dispose(); _customModelNamePath.dispose();
     _customModelCapabilitiesPath.dispose();
+    _dailySpending.dispose(); _monthlySpending.dispose();
     _customHeader.dispose(); _providerImportJson.dispose(); super.dispose();
   }
 
@@ -579,6 +611,17 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           items: [for (final limit in PairviAiSettings.dailyLimitOptions)
             DropdownMenuItem(value: limit, child: Text('$limit'))],
           onChanged: _busy ? null : _setDailyRequestLimit),
+        ExpansionTile(title: const Text('Universal AI खर्च सीमा'), children: [
+          const Text('एक ही मुद्रा की दस लाखवीं इकाई में सीमा भरें। यह सीमा अभी केवल Universal AI पर लागू है।'),
+          TextField(key: const ValueKey('ai-daily-spending'), controller: _dailySpending,
+            enabled: !_busy, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'दैनिक सीमा')),
+          TextField(key: const ValueKey('ai-monthly-spending'), controller: _monthlySpending,
+            enabled: !_busy, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'मासिक सीमा')),
+          OutlinedButton(onPressed: _busy ? null : _saveSpendingLimits,
+            child: const Text('खर्च सीमा सुरक्षित करें')),
+        ]),
         CheckboxListTile(value: _free, onChanged: _busy ? null : (value) => setState(() => _free = value ?? false),
           title: const Text('मैंने इस मॉडल का निःशुल्क होना जाँचा है')),
         FilledButton(onPressed: _busy ? null : _save, child: const Text('सुरक्षित करें')),

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:court_pairvi_register/screens/pairvi_ai_screen.dart';
 import 'package:court_pairvi_register/screens/universal_ai_settings_screen.dart';
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
+import 'package:court_pairvi_register/services/ai_spending_budget.dart';
 import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
 import 'package:court_pairvi_register/services/universal_ai_gateway.dart';
 import 'package:court_pairvi_register/services/universal_ai_usage.dart';
@@ -117,6 +118,27 @@ Future<void> _openAdvancedIfClosed(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('spending limits can be saved without erasing existing charges', (tester) async {
+    final store = _Store();
+    final budget = AiSpendingBudget(store: store);
+    await budget.setLimits(daily: 10, monthly: 20);
+    await budget.reserve(5);
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    final section = find.text('Universal AI खर्च सीमा');
+    await tester.ensureVisible(section);
+    await tester.tap(section);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('ai-daily-spending')), '4');
+    await tester.enterText(find.byKey(const ValueKey('ai-monthly-spending')), '20');
+    final save = find.text('खर्च सीमा सुरक्षित करें');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect((await budget.limits()).daily, 4);
+    await expectLater(budget.reserve(0), throwsStateError);
+  });
+
   testWidgets('settings saves detected provider and manual model without a network call', (tester) async {
     final store = _Store();
     await tester.binding.setSurfaceSize(const Size(800, 1200));
