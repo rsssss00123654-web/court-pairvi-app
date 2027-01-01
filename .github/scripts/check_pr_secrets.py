@@ -18,6 +18,8 @@ PATTERNS = {
     'openrouter-key': re.compile(r'\bsk-or-v1-[a-f0-9]{64}\b'),
 }
 
+SIGNING_KEY_SUFFIXES = ('.jks', '.keystore', '.p12', '.pfx')
+
 
 def detect(line):
     return [name for name, pattern in PATTERNS.items() if pattern.search(line)]
@@ -43,6 +45,15 @@ def scan(base, head):
     errors = process.stderr.read()
     if process.wait():
         raise RuntimeError('Git history scan failed: ' + errors[:500])
+    # Binary keystores are not visible in added text lines. Inspect names in
+    # every added/modified revision, including files removed by a later commit.
+    names = subprocess.run(['git', 'log', '--format=', '--no-renames', '-m',
+                            '--diff-filter=AM', '--name-only', f'{base}..{head}'],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, encoding='utf-8', errors='replace')
+    for name in names.stdout.splitlines():
+        if name.lower().endswith(SIGNING_KEY_SUFFIXES):
+            findings.add((name, 'possible-signing-key-file'))
     return sorted(findings)
 
 
