@@ -121,6 +121,36 @@ class _DelayedTransport implements UniversalAiTransport {
 }
 
 void main() {
+  test('follow-up sends bounded history and accepts only operator evidence', () async {
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    final registry = UniversalAiProviderRegistry();
+    final storage = _Vault();
+    final vault = UniversalAiCredentialVault(store: storage);
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-openai-key');
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+      credentialSlotId: 'key1');
+    final target = UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
+      credentialSlotId: entry.credentialSlotId);
+    final history = [PairviAiHistoryTurn(instruction: 'मुकदमा संख्या 123/2026',
+      plan: const PairviAiPlan(PairviAiAction.caseDraft))];
+    final request = UniversalAiPairviBridge.textRequest(model: 'model-a',
+      instruction: 'इसे फिर दिखाओ', caseOnly: true, history: history);
+    expect(request.prompt, contains('मुकदमा संख्या 123/2026'));
+    final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [
+        {'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0},
+        {'key': 'crime_no', 'value': '999/2026', 'evidence': '999/2026', 'page': 0},
+      ], 'people': []},
+    ]});
+    final result = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+      entries: [entry], registry: registry, vault: vault,
+      approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+      mode: UniversalAiExecutionMode.single, instruction: 'इसे फिर दिखाओ',
+      caseOnly: true, transport: _Transport(content), store: _Store(), history: history);
+    expect(result.selected!.cases.single.value('case_no'), '123/2026');
+    expect(result.selected!.cases.single.value('crime_no'), isEmpty);
+  });
+
   test('batch accepts a paid model without pricing configuration', () async {
     final registry = UniversalAiProviderRegistry();
     final provider = registry['openai']!;

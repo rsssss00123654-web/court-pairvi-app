@@ -151,6 +151,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       _customModelItemsPath.clear(); _customModelIdPath.clear(); _customModelNamePath.clear();
       _customModelCapabilitiesPath.clear();
       setState(() { _registry = registry; _customProviders = updated; _providerId = provider.id;
+        _providerManuallySelected = true;
         _editingCustomId = null; _status = 'सेवा सुरक्षित हुई।'; });
     } catch (_) {
       if (mounted) setState(() => _status = 'सेवा सुरक्षित नहीं हुई। ID, HTTPS URL और endpoint जाँचें।');

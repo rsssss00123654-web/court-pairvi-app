@@ -823,10 +823,6 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     final history = navigation || blankDraft
         ? <PairviAiHistoryTurn>[]
         : _history;
-    if (_nextUniversal && history.isNotEmpty) {
-      setState(() => _notice = 'Universal AI के लिए पहले नई बातचीत शुरू करें; पिछला संदर्भ नहीं भेजा जाएगा।');
-      return;
-    }
     final needsReasoning = RegExp(
       r'पिछल|इसमें|इसको|उसमें|बदल|सुधार|मिलाकर|जोड़कर|तुलना|previous|change|correct|replace|compare',
       caseSensitive: false,
@@ -866,7 +862,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     await _run(turn);
   }
 
-  Future<_UniversalSelection?> _chooseUniversalTargets({required bool usingOcr}) async {
+  Future<_UniversalSelection?> _chooseUniversalTargets({required bool usingOcr, required int historyCount}) async {
     final registry = UniversalAiProviderRegistry();
     for (final provider in await UniversalAiCustomProviders(store: widget.universalStore).read()) {
       registry.add(provider);
@@ -893,6 +889,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (usingOcr) const Text('केवल निकाला हुआ OCR पाठ भेजा जाएगा; मूल फोटो/PDF नहीं।'),
+            if (historyCount > 0) Text('पिछले $historyCount संदेश और संबंधित प्रस्ताव चुने मॉडल को भेजे जाएंगे।'),
             DropdownButton<UniversalAiExecutionMode>(key: const ValueKey('universal-ai-mode'),
               value: mode, isExpanded: true,
               items: const [
@@ -1025,7 +1022,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         if (request.attachments.isNotEmpty && evidence?.hasText != true) {
           throw const PairviAiException('दस्तावेज़ से OCR पाठ उपलब्ध नहीं है।');
         }
-        final selection = await _chooseUniversalTargets(usingOcr: evidence?.hasText == true);
+        final selection = await _chooseUniversalTargets(usingOcr: evidence?.hasText == true,
+          historyCount: request.history.length);
         if (!current()) return;
         if (selection == null) {
           setState(() { turn.status = _TurnStatus.stopped; turn.message = 'भेजना रद्द किया गया।'; });
@@ -1054,7 +1052,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             store: widget.settingsStore,
             accountIds: {for (final entry in selection.entries)
               if (entry.accountId != null) entry.providerId: entry.accountId!},
-            concurrencyLimit: selection.concurrencyLimit,
+            concurrencyLimit: selection.concurrencyLimit, history: request.history,
             cancellation: gatewayCancellation,
             onProgress: (completed, total, _) {
               if (current()) setState(() => turn.providerLabel = 'Universal AI · $completed/$total');

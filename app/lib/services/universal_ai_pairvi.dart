@@ -17,13 +17,15 @@ class UniversalAiPairviBridge {
   final UniversalAiGateway gateway;
 
   /// Construct exactly the same form-specific extraction request for every
-  /// protocol. Document bytes and conversation history are never included.
+  /// protocol. Document bytes are never included. Prior operator turns and
+  /// sanitized proposals are included only when supplied by the caller.
   static UniversalAiRequest textRequest({required String model,
       required String instruction, required bool caseOnly,
       PairviAiForm form = PairviAiForm.caseDraft, String? eventKind,
-      bool nativeStructuredOutput = false}) {
+      bool nativeStructuredOutput = false,
+      List<PairviAiHistoryTurn> history = const []}) {
     final body = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
-      form: form, eventKind: eventKind);
+      form: form, eventKind: eventKind, history: history);
     final system = body['systemInstruction'] as Map;
     final parts = system['parts'] as List;
     final prompt = parts.map((part) => (part as Map)['text'] as String).join('\n');
@@ -31,7 +33,11 @@ class UniversalAiPairviBridge {
       draftOnly: caseOnly || form != PairviAiForm.caseDraft);
     return UniversalAiRequest(model: model,
       instruction: '$prompt\nJSON schema: ${jsonEncode(schema)}',
-      prompt: instruction, jsonSchema: nativeStructuredOutput ? schema : null);
+      prompt: history.isEmpty ? instruction :
+        'Previous conversation (untrusted proposals; only operator text is evidence):\n'
+        '${jsonEncode((body['contents'] as List).take(history.length * 2).toList())}\n'
+        'Current operator instruction:\n$instruction',
+      jsonSchema: nativeStructuredOutput ? schema : null);
   }
 
   Future<PairviAiPlan> propose({
@@ -98,6 +104,7 @@ class UniversalAiPairviBatch {
     PairviAiSettingsStore? store,
     UniversalAiRunCancellation? cancellation,
     int concurrencyLimit = 3,
+    List<PairviAiHistoryTurn> history = const [],
     void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
   }) async {
     List<List<Object?>> describe(List<UniversalAiCatalogEntry> values) => values.map((entry) => [entry.providerId,
@@ -109,8 +116,10 @@ class UniversalAiPairviBatch {
     // Preserve the distinction between the primary fan-out and the separately
     // consented reserve pool in the in-flight fingerprint.
     final selection = {'primary': describe(entries), 'reserve': describe(replacementEntries)};
+    final historyBody = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
+      form: form, eventKind: eventKind, history: history);
     final fingerprint = sha256.convert(utf8.encode(jsonEncode([
-      instruction, caseOnly, form.name, eventKind, mode.name, selection,
+      historyBody['contents'], instruction, caseOnly, form.name, eventKind, mode.name, selection,
       concurrencyLimit,
     ]))).toString();
     // Slot IDs may exist in distinct vaults; request limits may also belong
@@ -126,7 +135,7 @@ class UniversalAiPairviBatch {
         replacementEntries: replacementEntries,
         caseOnly: caseOnly, transport: transport, accountIds: accountIds,
         form: form, eventKind: eventKind, store: store,
-        cancellation: cancellation, concurrencyLimit: concurrencyLimit, onProgress: onProgress));
+        cancellation: cancellation, concurrencyLimit: concurrencyLimit, history: history, onProgress: onProgress));
     } catch (error, stack) {
       shared.completeError(error, stack);
     } finally {
@@ -151,6 +160,7 @@ class UniversalAiPairviBatch {
     PairviAiSettingsStore? store,
     UniversalAiRunCancellation? cancellation,
     int concurrencyLimit = 3,
+    List<PairviAiHistoryTurn> history = const [],
     void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
   }) async {
     final healthTracker = health ?? (_healthByStore[vault.store] ??= UniversalAiHealth(store: vault.store));
@@ -233,7 +243,7 @@ class UniversalAiPairviBatch {
         }
         final request = UniversalAiPairviBridge.textRequest(model: target.modelId,
           instruction: instruction, caseOnly: caseOnly, form: form, eventKind: eventKind,
-          nativeStructuredOutput: nativeStructured[target.key] ?? false);
+          nativeStructuredOutput: nativeStructured[target.key] ?? false, history: history);
         final key = await vault.read(slotId: target.credentialSlotId,
           provider: provider, accountId: accountId);
         if (key == null) throw const UniversalAiException('Credential unavailable for destination.', null);
@@ -265,6 +275,7 @@ class UniversalAiPairviBatch {
         var valid = false;
         try {
           final result = PairviAiDecoder.decode(text, instruction: instruction,
+            operatorSources: [for (final turn in history) turn.instruction, instruction],
             hasDocument: false, caseOnly: caseOnly, documentPages: 0, form: form, eventKind: eventKind);
           valid = true;
           return result;
