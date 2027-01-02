@@ -124,6 +124,26 @@ Future<void> _openAdvancedIfClosed(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('manual provider remains selected when an unrecognized key is entered', (tester) async {
+    final store = _Store();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OpenAI').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-key')), 'synthetic-manual-key');
+    await tester.enterText(find.byKey(const ValueKey('universal-ai-model')), 'test-model');
+    await tester.ensureVisible(find.text('सुरक्षित करें'));
+    await tester.tap(find.text('सुरक्षित करें'));
+    await tester.pumpAndSettle();
+    final entries = await UniversalAiCatalog(store: store).read();
+    expect(entries, hasLength(1));
+    expect(entries.single.providerId, 'openai');
+  });
+
   testWidgets('settings saves detected provider and manual model without a network call', (tester) async {
     final store = _Store();
     await tester.binding.setSurfaceSize(const Size(800, 1200));

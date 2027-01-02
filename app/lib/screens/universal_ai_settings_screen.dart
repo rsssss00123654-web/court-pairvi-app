@@ -48,6 +48,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
   UniversalAiAuth _auth = UniversalAiAuth.bearer;
   String _customPrefix = '';
   String? _providerId;
+  bool _providerManuallySelected = false;
   bool _busy = true;
   bool _allowLoopbackHttp = false;
   String _status = '';
@@ -343,12 +344,12 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     _autoDiscoveryTimer?.cancel();
     setState(() {
       _models = const [];
-      _providerId = candidate?.id;
+      if (!_providerManuallySelected) _providerId = candidate?.id;
     });
     // A pasted, uniquely recognized key may discover models from that
     // provider's documented list endpoint. Ambiguous keys are never probed.
     final key = value.trim();
-    if (candidate?.modelListPath != null && RegExp(r'^[!-~]{12,4096}$').hasMatch(key)) {
+    if (!_providerManuallySelected && candidate?.modelListPath != null && RegExp(r'^[!-~]{12,4096}$').hasMatch(key)) {
       _autoDiscoveryTimer = Timer(const Duration(milliseconds: 900), () {
         if (mounted && !_busy && _key.text.trim() == key && _providerId == candidate!.id) {
           _discover();
@@ -552,7 +553,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
           decoration: const InputDecoration(labelText: 'सेवा / Provider'),
           items: [for (final item in providers)
             DropdownMenuItem(value: item.id, child: Text(item.name))],
-          onChanged: _busy ? null : (value) => setState(() { _providerId = value; _models = const []; })),
+          onChanged: _busy ? null : (value) => setState(() { _autoDiscoveryTimer?.cancel(); _providerId = value; _providerManuallySelected = value != null; _models = const []; })),
         if (_registry[_providerId ?? '']?.baseUrl.contains('{account_id}') == true)
           TextField(key: const ValueKey('universal-ai-account'), controller: _accountId, enabled: !_busy,
             autocorrect: false, enableSuggestions: false,
