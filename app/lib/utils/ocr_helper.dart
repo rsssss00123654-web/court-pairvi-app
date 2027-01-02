@@ -20,6 +20,23 @@ class OcrHelper {
   static final ImagePicker _picker = ImagePicker();
   static const _maxFileBytes = 20 * 1024 * 1024;
 
+  /// Startup only, before any scanner starts. Interrupted OCR may leave
+  /// plaintext copies of court documents in these app-owned cache folders.
+  static Future<void> cleanupInterruptedWork({Directory? temporaryDirectory}) async {
+    final root = temporaryDirectory ?? await getTemporaryDirectory();
+    if (!await root.exists()) return;
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final name = p.basename(entity.path);
+      if (!RegExp(r'^(?:court-ocr-(?:review-)?|pairvi-ocr-evidence-)[A-Za-z0-9]+$').hasMatch(name)) continue;
+      try {
+        await entity.delete(recursive: true);
+      } on FileSystemException {
+        // Retry on the next startup; never block register access.
+      }
+    }
+  }
+
   static Future<OcrDraft?> scanImage(
     ImageSource source, {
     Future<Uint8List?> Function(Uint8List bytes)? review,

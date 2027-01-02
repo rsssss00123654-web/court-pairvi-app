@@ -22,12 +22,13 @@ class OcrAiEvidence {
     final marks = RegExp(r'^--- पृष्ठ (\d+)(?:, OCR \d+)? ---[ \t]*$', multiLine: true)
         .allMatches(draft.rawText).toList();
     if (marks.isEmpty) {
-      return draft.pageCount == 1 ? {1: [draft.rawText]} : {};
+      return draft.pageCount == 1 && draft.rawText.trim().isNotEmpty
+          ? {1: [draft.rawText.trim()]} : {};
     }
     final result = <int, List<String>>{};
     for (var i = 0; i < marks.length; i++) {
-      final page = int.parse(marks[i].group(1)!);
-      if (page < 1 || page > draft.pageCount) continue;
+      final page = int.tryParse(marks[i].group(1)!);
+      if (page == null || page < 1 || page > draft.pageCount) continue;
       final text = draft.rawText.substring(marks[i].end,
           i + 1 < marks.length ? marks[i + 1].start : draft.rawText.length).trim();
       if (text.isNotEmpty) result.putIfAbsent(page, () => []).add(text);

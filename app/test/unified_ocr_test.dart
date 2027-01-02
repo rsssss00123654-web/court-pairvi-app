@@ -129,6 +129,16 @@ void main() {
     expect(smart.providers, [PairviAiProvider.gemini, PairviAiProvider.chatgpt]);
   });
 
+  test('blank OCR and malformed source page markers are not evidence', () {
+    final blank = OcrAiEvidence.fromDraft(const OcrDraft([], '  \n '),
+        form: PairviAiForm.caseDraft);
+    expect(blank.hasText, isFalse);
+    final malformed = OcrDraft(const [],
+        '--- पृष्ठ ${'9' * 40} ---\nथाना: गलत\n--- पृष्ठ 2 ---\nथाना: उदाहरण',
+        pageCount: 2);
+    expect(OcrAiEvidence.readings(malformed), {2: ['थाना: उदाहरण']});
+  });
+
   test('OCR/AI disagree on a case identity even when AI omits the year', () {
     final draft = PrintedOcrParser.parseAlternatives([
       ['FIR No: 344/2025\nथाना: उदाहरण', 'FIR No: 344/2026\nथाना: उदाहरण'],

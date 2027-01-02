@@ -431,19 +431,17 @@ class PortableBackupService {
 
     final work = await _workDirectory();
     final temp = await _temporaryDirectory();
-    final importCopy = File(
-      p.join(
-        work.path,
-        'import_${DateTime.now().microsecondsSinceEpoch}.pairvi',
-      ),
-    );
-    final ciphertextFile = File(
-      p.join(work.path, 'import_${DateTime.now().microsecondsSinceEpoch}.tink'),
-    );
+    final attemptId = _newId();
+    final importCopy = File(p.join(work.path, 'import_$attemptId.pairvi'));
+    final ciphertextFile = File(p.join(work.path, 'import_$attemptId.tink'));
     File? plaintextFile;
-    await input.copy(importCopy.path);
 
     try {
+      await input.copy(importCopy.path);
+      final copiedLength = await importCopy.length();
+      if (copiedLength != inputLength || copiedLength > maxContainerBytes) {
+        throw const FormatException('बैकअप container बदल गया है।');
+      }
       final headerInfo = await _readHeader(importCopy);
       final header = headerInfo.header;
       final backupId = _readString(header, 'backupId');
@@ -490,6 +488,7 @@ class PortableBackupService {
           final chunk = await raf.read(64 * 1024);
           if (chunk.isEmpty) break;
           sink.add(chunk);
+          await sink.flush();
         }
         await sink.flush();
         await sink.close();
@@ -508,7 +507,7 @@ class PortableBackupService {
         throw const FormatException('Backup ciphertext उपलब्ध नहीं है।');
       }
 
-      plaintextFile = File(p.join(temp.path, 'restore_$backupId.plain'));
+      plaintextFile = File(p.join(temp.path, 'restore_$attemptId.plain'));
       await _crypto.decryptFile(
         sourcePath: ciphertextFile.path,
         destinationPath: plaintextFile.path,

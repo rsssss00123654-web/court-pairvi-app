@@ -31,6 +31,7 @@ import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/diagnostics_service.dart';
 import 'utils/portable_backup_service.dart';
+import 'utils/ocr_helper.dart';
 import 'ui/app_actions.dart';
 import 'ui/app_action_tile.dart';
 import 'ui/app_theme.dart';
@@ -51,6 +52,11 @@ Future<void> _initializeOptionalReminders() => ReminderLifecycleService.reconcil
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   DiagnosticsService.instance.installGlobalHandlers();
+  try {
+    await OcrHelper.cleanupInterruptedWork();
+  } catch (_) {
+    // Cache failures must not block normal or recovery startup.
+  }
   await AppAppearance.instance.load();
   unawaited(OperatorSettings.instance.load());
   try {

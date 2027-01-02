@@ -11,6 +11,7 @@ import 'package:court_pairvi_register/utils/backup_stream_crypto.dart';
 import 'package:court_pairvi_register/utils/portable_backup_service.dart';
 
 class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
+  final decryptedPaths = <String>[];
   @override
   Future<String> createKeyset() async => 'synthetic-test-keyset';
 
@@ -31,6 +32,7 @@ class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
     required String keyset,
     required String associatedData,
   }) async {
+    decryptedPaths.add(destinationPath);
     await File(sourcePath).copy(destinationPath);
   }
 }
@@ -397,12 +399,21 @@ void main() {
       await sink.flush();
       await sink.close();
 
+      final crypto = _CopyOnlyStreamingCrypto();
       final service = PortableBackupService(
-        crypto: _CopyOnlyStreamingCrypto(),
+        crypto: crypto,
         supportDirectory: support,
         temporaryDirectory: temporary,
       );
-      final inspection = await service.inspect(container, password);
+      final inspections = await Future.wait([
+        service.inspect(container, password),
+        service.inspect(container, password),
+      ]);
+      expect(crypto.decryptedPaths.toSet(), hasLength(2));
+      for (final path in crypto.decryptedPaths) {
+        expect(await File(path).exists(), isFalse);
+      }
+      final inspection = inspections.first;
       expect(inspection.caseCount, 1);
       expect(inspection.backupId, backupId);
 
