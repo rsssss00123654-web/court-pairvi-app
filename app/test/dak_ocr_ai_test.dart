@@ -53,6 +53,27 @@ void main() {
       expect(summons.fields['next_date'], '2027-02-15');
     });
 
+    test('plaintiff in OCR or table cannot become a witness', () {
+      for (final text in [
+        'साक्षी सम्मन\nवादी: अलग व्यक्ति\nपिता: अन्य व्यक्ति\nपता: अलग ग्राम',
+        'साक्षी सम्मन\n| वादी | पिता | पता |\n| अलग व्यक्ति | अन्य व्यक्ति | अलग ग्राम |',
+      ]) {
+        final result = DakOcrParser.parse(text);
+        expect(result.fields['recipient_name'], isNull);
+        expect(result.fields['father_name'], isNull);
+        expect(result.fields['address'], isNull);
+      }
+      expect(DakOcrParser.hasFieldRole('recipient_name', 'राम', 'वादी: राम',
+          witnessOnly: true), isFalse);
+      expect(DakOcrParser.hasFieldRole('recipient_name', 'राम', 'साक्षी: राम',
+          witnessOnly: true), isTrue);
+    });
+    test('invalid physical page mapping is rejected cleanly', () {
+      final draft = OcrDraft(const [], '--- पृष्ठ 1 ---\nसाक्षी सम्मन',
+          pageCount: 2, sourcePageNumbers: const [1]);
+      expect(() => DakOcrParser.parseDraft(draft), throwsFormatException);
+    });
+
     test('173(4) accepts an unprefixed heading and separate addresses', () {
       final letter = DakOcrParser.parse(
         '१७३(४) प्रार्थना पत्र\nप्रार्थी: उदाहरण\nप्रार्थी का पता: ग्राम अ\n'
@@ -133,6 +154,7 @@ void main() {
         'उच्च न्यायालय: इलाहाबाद\nअपील संख्या: 12/2026',
       );
       expect(missing.category, DakCategory.highCourt);
+      expect(missing.missingReviewKeys, contains('court_name'));
       expect(missing.fields['court_name'], isNull);
       final explicit = DakOcrParser.parse(
         'उच्च न्यायालय: इलाहाबाद\nप्राप्तकर्ता न्यायालय: ACJM-12\nअपील संख्या: 12/2026',

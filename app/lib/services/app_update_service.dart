@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'update_transfer.dart';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:convert/convert.dart';
@@ -51,8 +53,7 @@ class AppUpdateRelease {
     if (apkUrl == null ||
         apkUrl.scheme != 'https' ||
         apkUrl.host != 'github.com' ||
-        !apkUrl.toString().startsWith(expectedPrefix) ||
-        !apkUrl.path.endsWith('/court-pairvi-register.apk') ||
+        apkUrl.toString() != '${expectedPrefix}court-pairvi-register.apk' ||
         apkUrl.hasQuery ||
         apkUrl.hasFragment) {
       throw const FormatException('अपडेट APK का डाउनलोड पता मान्य नहीं है।');
@@ -123,19 +124,22 @@ class AppUpdateService {
 
   final HttpClient? _httpClient;
 
-  Future<AppUpdateRelease?> checkForUpdate() async {
+  Future<AppUpdateRelease?> checkForUpdate({UpdateCancellation? cancellation}) async {
+    final transfer = UpdateTransfer(totalTimeout: const Duration(seconds: 60), cancellation: cancellation);
+    HttpClientRequest? activeRequest;
     final client = _httpClient ?? HttpClient();
     client.connectionTimeout = const Duration(seconds: 20);
     try {
-      final request = await client.getUrl(Uri.parse(_manifestUrl)).timeout(
-            const Duration(seconds: 25),
-          );
+      final request = await transfer.wait(client.getUrl(Uri.parse(_manifestUrl)).then((request) {
+        activeRequest = request;
+        if (transfer.stopped) request.abort();
+        return request;
+      }));
       request.headers.set(HttpHeaders.userAgentHeader, 'CourtPairviRegister');
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final response =
-          await request.close().timeout(const Duration(seconds: 30));
+      final response = await transfer.wait(request.close());
       if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
+        request.abort();
         throw HttpException(
           'अपडेट सर्वर ने HTTP ${response.statusCode} लौटाया।',
           uri: Uri.parse(_manifestUrl),
@@ -143,7 +147,7 @@ class AppUpdateService {
       }
 
       final bytes = <int>[];
-      await for (final chunk in response) {
+      await for (final chunk in transfer.read(response)) {
         if (bytes.length + chunk.length > _maxManifestBytes) {
           throw const FormatException('अपडेट manifest निर्धारित सीमा से बड़ा है।');
         }
@@ -163,6 +167,9 @@ class AppUpdateService {
       )
           ? release
           : null;
+    } catch (_) {
+      activeRequest?.abort();
+      rethrow;
     } finally {
       if (_httpClient == null) client.close(force: true);
     }
@@ -171,35 +178,46 @@ class AppUpdateService {
   Future<File> downloadAndVerify(
     AppUpdateRelease release, {
     void Function(AppUpdateDownloadProgress progress)? onProgress,
+    UpdateCancellation? cancellation,
   }) async {
-    final client = _httpClient ?? HttpClient();
-    client.connectionTimeout = const Duration(seconds: 20);
+    final transfer = UpdateTransfer(cancellation: cancellation);
+    HttpClientRequest? activeRequest;
     final temporaryDirectory = await getTemporaryDirectory();
+    if (!RegExp(r'^[0-9]+(?:\.[0-9]+){1,3}$').hasMatch(release.version) ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(release.sha256)) {
+      throw const FormatException('अपडेट manifest का प्रारूप अमान्य है।');
+    }
     final safeVersion = release.version.replaceAll('.', '_');
     final outputFile = File(
-      p.join(temporaryDirectory.path, 'court-pairvi-update-$safeVersion.apk'),
+      p.join(temporaryDirectory.path, 'court-pairvi-update-$safeVersion-${release.buildNumber}-${release.sha256.substring(0, 16)}.apk'),
     );
 
-    // Keep the current verified APK for an installer retry, but reclaim old
-    // versioned APKs and interrupted partial downloads before starting a new one.
+    // Keep the current verified APK and recent active attempts for retries.
+    // Reclaim stale versioned APKs and interrupted partial downloads.
     await _cleanupStaleUpdateApks(temporaryDirectory, keep: outputFile);
 
-    final partialFile = File('${outputFile.path}.part');
+    final random = Random.secure();
+    final attempt = List.generate(16, (_) => random.nextInt(256)
+        .toRadixString(16).padLeft(2, '0')).join();
+    final partialFile = File('${outputFile.path}.$attempt.part');
+    final client = _httpClient ?? HttpClient();
+    client.connectionTimeout = const Duration(seconds: 20);
 
     try {
       if (await partialFile.exists()) await partialFile.delete();
-      final request = await client.getUrl(release.apkUrl).timeout(
-            const Duration(seconds: 25),
-          );
+      final request = await transfer.wait(client.getUrl(release.apkUrl).then((request) {
+        activeRequest = request;
+        if (transfer.stopped) request.abort();
+        return request;
+      }));
       request.headers.set(HttpHeaders.userAgentHeader, 'CourtPairviRegister');
-      final response =
-          await request.close().timeout(const Duration(seconds: 30));
+      final response = await transfer.wait(request.close());
       if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
+        request.abort();
         throw HttpException('APK डाउनलोड नहीं हो सका (HTTP ${response.statusCode})।');
       }
       if (response.contentLength > _maxApkBytes) {
-        await response.drain<void>();
+        request.abort();
         throw const FormatException('APK फ़ाइल निर्धारित आकार सीमा से बड़ी है।');
       }
 
@@ -209,7 +227,7 @@ class AppUpdateService {
       var received = 0;
       var outputClosed = false;
       try {
-        await for (final chunk in response) {
+        await for (final chunk in transfer.read(response)) {
           received += chunk.length;
           if (received > _maxApkBytes) {
             throw const FormatException('APK डाउनलोड आकार सीमा से अधिक है।');
@@ -237,15 +255,19 @@ class AppUpdateService {
       }
       digestInput.close();
 
-      if (received == 0 || digestSink.events.single.toString() != release.sha256) {
+      if (transfer.stopped || received == 0 ||
+          (response.contentLength >= 0 && received != response.contentLength) ||
+          digestSink.events.single.toString() != release.sha256) {
         throw const FormatException(
           'डाउनलोड की गई APK का SHA-256 मेल नहीं खाता। सुरक्षा के लिए इंस्टॉलेशन रोका गया।',
         );
       }
 
-      if (await outputFile.exists()) await outputFile.delete();
+      // The completed SHA-verified file replaces the same release atomically.
+      // Never delete the existing verified copy before promoting the new one.
       return await partialFile.rename(outputFile.path);
     } catch (_) {
+      activeRequest?.abort();
       if (await partialFile.exists()) {
         try {
           await partialFile.delete();
@@ -265,11 +287,14 @@ class AppUpdateService {
       if (entity is! File) continue;
       final name = p.basename(entity.path);
       if (!name.startsWith('court-pairvi-update-') ||
-          (!name.endsWith('.apk') && !name.endsWith('.apk.part')) ||
+          (!name.endsWith('.apk') && !name.endsWith('.part')) ||
           p.equals(entity.path, keep.path)) {
         continue;
       }
       try {
+        // A different screen/session may still be downloading or installing.
+        // Do not delete active/recent cache files.
+        if (DateTime.now().difference(await entity.lastModified()) < const Duration(days: 1)) continue;
         await entity.delete();
       } on FileSystemException {
         // A stale cache file must not prevent checking or downloading updates.
@@ -277,13 +302,20 @@ class AppUpdateService {
     }
   }
 
-  Future<AppUpdateInstallResult> launchInstaller(File apk) async {
+  Future<AppUpdateInstallResult> launchInstaller(File apk, AppUpdateRelease release) async {
     if (!await apk.exists() ||
         !apk.path.toLowerCase().endsWith('.apk') ||
-        await apk.length() == 0) {
+        await apk.length() == 0 ||
+        await apk.length() > _maxApkBytes) {
       throw const FileSystemException('सत्यापित APK फ़ाइल उपलब्ध नहीं है।');
     }
 
+    // Installation can be retried after returning from Android settings.
+    // Re-authenticate the actual cached bytes before every installer request.
+    final currentDigest = await sha256.bind(apk.openRead(0, _maxApkBytes + 1)).first;
+    if (currentDigest.toString() != release.sha256) {
+      throw const FormatException('APK का SHA-256 बदल गया है। अपडेट फिर डाउनलोड करें।');
+    }
     final allowed = await _installerChannel.invokeMethod<bool>(
           'canRequestPackageInstalls',
         ) ??

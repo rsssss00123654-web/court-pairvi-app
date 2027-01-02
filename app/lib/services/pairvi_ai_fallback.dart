@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'pairvi_ai.dart';
+import 'universal_ai_gateway.dart';
 import '../utils/secure_settings.dart';
 import '../utils/pdf_ocr_document.dart';
 import '../utils/scan_compression.dart';
@@ -47,14 +48,14 @@ enum PairviFallbackProvider {
 
   Uri endpointFor({String? accountId}) {
     if (isCustom) throw const PairviAiException('Custom AI सेटिंग जोड़ें।', code: PairviAiErrorCode.missingKey);
-    if (this == groq) return Uri.https('api.groq.com', '/openai/v1/chat/completions');
-    if (this == openRouter) return Uri.https('openrouter.ai', '/api/v1/chat/completions');
+    final registry = UniversalAiProviderRegistry();
+    if (this == groq) return registry['groq']!.endpoint('');
+    if (this == openRouter) return registry['openrouter']!.endpoint('');
     if (accountId == null || !PairviFallbackSettings.validAccountId(accountId)) {
       throw const PairviAiException('Cloudflare Account ID जोड़ें।',
         code: PairviAiErrorCode.missingKey);
     }
-    return Uri.https('api.cloudflare.com',
-      '/client/v4/accounts/$accountId/ai/v1/chat/completions');
+    return registry['cloudflare_workers_ai']!.endpoint('', accountId: accountId);
   }
 
   int? get maxImages => switch (this) {

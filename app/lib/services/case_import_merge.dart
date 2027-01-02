@@ -38,7 +38,7 @@ class CaseImportMerge {
 
   static String _station(String value) => CaseIdentity.normalize(
       value.trim().replaceFirst(RegExp(
-        r'^(?:थाना|पुलिस\s+स्टेशन|police\s+station|p\.?\s*s\.?)\s*[:：-]?\s+',
+        r'^(?:थाना|पुलिस\s+स्टेशन|police\s+station|p\.?\s*s\.?)(?:\s*[:：-]\s*|\s+)',
         caseSensitive: false), ''));
 
   static String _cnr(CaseModel c) {

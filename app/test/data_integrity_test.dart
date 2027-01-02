@@ -83,9 +83,10 @@ void main() {
 
   group('Register filter', () {
     test('summon status remains a dedicated filter when copied', () {
-      const filter = RegisterFilter(summonStatus: 'जारी');
+      const filter = RegisterFilter(summonStatus: 'जारी', prosecutionOfficer: 'अधिकारी क');
       final copied = filter.copyWith(search: '12/2026');
       expect(copied.summonStatus, 'जारी');
+      expect(copied.prosecutionOfficer, 'अधिकारी क');
       expect(copied.search, '12/2026');
     });
   });

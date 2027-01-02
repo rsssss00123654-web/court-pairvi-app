@@ -1,7 +1,8 @@
 import '../utils/universal_parser_labels.dart';
 import 'dart:convert';
 
-import 'package:csv/csv.dart';
+import '../utils/bounded_csv.dart';
+import '../utils/register_csv_codec.dart';
 import 'package:excel_plus/excel_plus.dart' as excel;
 
 import '../models/case_model.dart';

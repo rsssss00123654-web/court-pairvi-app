@@ -24,7 +24,7 @@ class GdTextBuilder {
     String value(String key) {
       if (!record.activeFieldKeys.contains(key)) return '';
       final raw = record.value(key);
-      if (raw.length > 2000) {
+      if (raw.length > DakRecord.fieldValueLimit(key)) {
         throw const FormatException(
           'डाक के किसी फील्ड की जानकारी बहुत लंबी है।',
         );
@@ -144,7 +144,7 @@ class GdTextBuilder {
         courtAndCase(caseNumber: true);
         add('वाहन संख्या', 'vehicle_no');
         addPerson(
-          vehicleType == DakRecord.vehicleOrderType
+          vehicleType != DakRecord.vehicleApplicationType
               ? 'आवेदक/जमानतदार'
               : 'आवेदक',
           'applicant_name',
@@ -161,7 +161,13 @@ class GdTextBuilder {
           add('विषय', 'subject');
         }
         courtAndCase(caseNumber: true);
-        addPerson('आवेदक', 'applicant_name');
+        add('वाहन संख्या', 'vehicle_no');
+        addPerson(
+          otherType == DakRecord.vehicleOrderType ||
+              otherType == DakRecord.vehicleUnspecifiedType
+            ? 'आवेदक/जमानतदार' : 'आवेदक',
+          'applicant_name',
+        );
         add('पक्षकार', 'parties');
         addPerson('अभियुक्त', 'accused_name');
         addPerson(switch (DakRecord.letterSubjectType(value('subject'))) {

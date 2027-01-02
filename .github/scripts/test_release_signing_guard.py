@@ -23,6 +23,13 @@ def git(repository: Path, *arguments: str) -> str:
 
 
 class ReleaseSigningGuardTests(unittest.TestCase):
+    def test_superseded_builds_can_be_cancelled_without_bypassing_release_gate(self) -> None:
+        build = WORKFLOW.split("  build:\n", 1)[1].split("    runs-on:", 1)[0]
+        self.assertIn("!cancelled()", build)
+        self.assertIn("needs.validate_release.result == 'success'", build)
+        self.assertIn("needs.validate_release.result == 'skipped'", build)
+        self.assertNotIn("always()", build)
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.repository = Path(self.temporary.name)

@@ -155,7 +155,11 @@ class UnifiedOcrSession implements OcrRecognitionSession {
   @override
   Future<CloudVisionResult> recognize(Uint8List bytes) async {
     _check();
-    if (mode == UnifiedOcrMode.offline) return _local.recognize(bytes);
+    if (mode == UnifiedOcrMode.offline) {
+      final result = await _local.recognize(bytes);
+      _check();
+      return result;
+    }
     final List<({CloudVisionResult? result, String note})> outcomes;
     if (mode == UnifiedOcrMode.parallel) {
       outcomes = await Future.wait([_readLocal(bytes), _readCloud(bytes)]);

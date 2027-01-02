@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../services/register_profile.dart';
 import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -16,11 +17,11 @@ class _FlutterSecureValueStore implements SecureValueStore {
   final FlutterSecureStorage _storage;
 
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) => _storage.read(key: RegisterProfile.secretKey(key));
 
   @override
   Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
+      _storage.write(key: RegisterProfile.secretKey(key), value: value);
 }
 
 /// Central access point for Android-protected application secrets.
@@ -41,7 +42,7 @@ class SecureSettings {
 
   static Future<String?> read(String key) => _defaultStore.read(key);
 
-  static Future<void> delete(String key) => _storage.delete(key: key);
+  static Future<void> delete(String key) => _storage.delete(key: RegisterProfile.secretKey(key));
 
   static Future<void> write(String key, String value) =>
       _defaultStore.write(key, value);
@@ -53,7 +54,7 @@ class SecureSettings {
     final keyStore = store ?? _defaultStore;
     final stored = await keyStore.read('sqlcipher_key');
 
-    if (stored != null && stored.isNotEmpty) {
+    if (stored != null) {
       if (!_isValidDatabaseKey(stored)) {
         // A malformed stored secret may indicate corruption. Do not rotate it:
         // an existing encrypted database could still depend on its old value.
@@ -74,6 +75,9 @@ class SecureSettings {
     final bytes = List<int>.generate(32, (_) => random.nextInt(256));
     final key = base64UrlEncode(bytes);
     await keyStore.write('sqlcipher_key', key);
+    if (await keyStore.read('sqlcipher_key') != key) {
+      throw StateError('Encrypted database key could not be persisted safely.');
+    }
     return key;
   }
 

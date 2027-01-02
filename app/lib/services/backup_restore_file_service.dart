@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -27,8 +28,11 @@ class BackupRestoreFileService {
 
     final directory = _temporaryDirectory ?? await getTemporaryDirectory();
     await directory.create(recursive: true);
+    final random = Random.secure();
+    final suffix = List.generate(16, (_) => random.nextInt(256)
+        .toRadixString(16).padLeft(2, '0')).join();
     final target = File(
-      '${directory.path}/pairvi_restore_${DateTime.now().microsecondsSinceEpoch}.pairvi',
+      '${directory.path}/pairvi_restore_$suffix.pairvi',
     );
 
     IOSink? sink;
@@ -51,6 +55,8 @@ class BackupRestoreFileService {
       if (stream != null) {
         await for (final chunk in stream) {
           writeChunk(chunk, output);
+          // Drain each chunk before requesting the next one.
+          await output.flush();
         }
       } else {
         final sourcePath = picked.path;
@@ -69,6 +75,8 @@ class BackupRestoreFileService {
         }
         await for (final chunk in source.openRead()) {
           writeChunk(chunk, output);
+          // Drain each chunk before requesting the next one.
+          await output.flush();
         }
       }
 

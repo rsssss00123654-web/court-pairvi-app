@@ -5,7 +5,7 @@ class _CaseTeachableLabels {
   final Map<String, ({String label, String value})> teachable;
   final conflictedLabels = <String>{};
   void offerLabel(String label, String value) {
-      if (teachable.length >= 12 || CaseTextEntry._missing(value) || CaseTextEntry._uncertain(value) ||
+      if (CaseTextEntry._missing(value) || CaseTextEntry._uncertain(value) ||
           !CaseParserLearning.safePasteLabel(label,value) ||
           CaseTextEntry._knownKey(label) != null || CaseTextEntry._roleKind(label) != null ||
           CaseTextEntry._unsupportedRole.hasMatch(label) ||
@@ -19,6 +19,7 @@ class _CaseTeachableLabels {
         conflictedLabels.add(id);
         return;
       }
+      if (previous == null && teachable.length >= 12) return;
       teachable[id] = (label:label,value:value);
     }
 }

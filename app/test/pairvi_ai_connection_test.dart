@@ -197,6 +197,38 @@ void main() {
     expect(store.values[_usageName], '2026-12-13:1');
   });
 
+  test('daily request counter rejects corrupted data and clock rollback', () async {
+    final store = _MemoryStore();
+    final day = DateTime.utc(2026, 12, 12);
+    for (final value in ['broken', '2026-02-30:1', '2026-12-12:no',
+      '2026-12-12:-1', '2026-12-13:1']) {
+      store.values[_usageName] = value;
+      await expectLater(PairviAiSettings.reserveRequest(store: store, now: day),
+        throwsA(_error(PairviAiErrorCode.storage)));
+      expect(store.values[_usageName], value);
+    }
+    store.values[_usageName] = '2026-12-11:99';
+    await PairviAiSettings.reserveRequest(store: store, now: day);
+    expect(store.values[_usageName], '2026-12-12:1');
+  });
+
+  test('concurrent requests cannot exceed the daily reservation limit', () async {
+    final store = _MemoryStore();
+    final day = DateTime.utc(2026, 12, 12);
+    await PairviAiSettings.saveDailyLimit(10, store: store);
+    final results = await Future.wait(List.generate(20, (_) async {
+      try {
+        await PairviAiSettings.reserveRequest(store: store, now: day);
+        return true;
+      } on PairviAiException catch (error) {
+        expect(error.code, PairviAiErrorCode.localLimit);
+        return false;
+      }
+    }));
+    expect(results.where((result) => result), hasLength(10));
+    expect(store.values[_usageName], '2026-12-12:10');
+  });
+
   group('opaque header-safe Google keys', () {
     test(
       'accepts legacy and dotted auth keys without prefix or fixed length',

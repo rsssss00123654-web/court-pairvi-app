@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../utils/printed_ocr_parser.dart';
 import 'person_details.dart';
+import 'case_register_tools.dart';
 
 /// Safe, read-only presentation of an audit event linked to one case.
 ///
@@ -92,7 +93,7 @@ class CaseAuditTimelineItem {
 
     String displayDate(String key) {
       final raw = safeValue(key, maxLength: 10);
-      if (raw.isEmpty) return '';
+      if (!CaseRegisterTools.validDate(raw)) return '';
       final parsed = DateTime.tryParse(raw);
       if (parsed == null) return '';
       final day = parsed.day.toString().padLeft(2, '0');

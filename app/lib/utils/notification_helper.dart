@@ -1,3 +1,4 @@
+import '../services/reminder_reconciler.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -63,7 +64,7 @@ class NotificationHelper {
     await _plugin.zonedSchedule(
       1001,
       'कोर्ट पैरवी दैनिक अलर्ट',
-      'आज की नियत तारीख़ व Operation Conviction केस देखने के लिए ऐप खोलें ($todayCaseCount केस)।',
+      'आज की नियत तारीख़ व Operation Conviction केस देखने के लिए ऐप खोलें।',
       scheduled,
       details,
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -86,11 +87,12 @@ class NotificationHelper {
     required int taskId,
     required String taskTitle,
     required DateTime reminderAtUtc,
+    bool requestPermission = true,
   }) async {
     final id = _taskNotificationId(taskId);
-    // Remove the previous schedule first, even when permission was revoked.
-    await _plugin.cancel(id);
-    if (!await requestNotificationPermission()) return false;
+    final allowed = requestPermission ? await requestNotificationPermission()
+        : await witnessNotificationsEnabled();
+    if (!allowed) { await _plugin.cancel(id); return false; }
     final scheduled = tz.TZDateTime.from(reminderAtUtc.toUtc(), tz.local);
     if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) {
       await _plugin.cancel(id);
@@ -114,6 +116,7 @@ class NotificationHelper {
       taskTitle,
       scheduled,
       details,
+      payload: 'task-reminder-v1',
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
@@ -123,6 +126,26 @@ class NotificationHelper {
 
   static Future<void> cancelTaskReminder(int taskId) async {
     await _plugin.cancel(_taskNotificationId(taskId));
+  }
+
+  static Future<void> reconcileTaskReminders(
+      Map<int, ({DateTime time, String title})> tasks) async {
+    final pending = await _plugin.pendingNotificationRequests();
+    final byId = {for (final entry in tasks.entries) _taskNotificationId(entry.key): entry.value};
+    final success = await ReminderReconciler.reconcile(
+      desired: {for (final e in byId.entries) e.key: e.value.time},
+      pendingIds: pending.where((r) => r.id >= 1000000001 && r.id <= 2000000000)
+          .map((r) => r.id),
+      enabled: await witnessNotificationsEnabled(),
+      cancel: _plugin.cancel,
+      schedule: (id, time) async {
+        if (!await scheduleTaskReminder(taskId: id - 1000000000,
+            taskTitle: byId[id]!.title, reminderAtUtc: time, requestPermission: false)) {
+          throw StateError('Task reminder could not be scheduled');
+        }
+      },
+    );
+    if (!success) throw StateError('Task reminder reconciliation is incomplete');
   }
 
   /// Separate from fixed, witness (<= 600010002) and task (>= 1000000001) IDs.
@@ -137,12 +160,7 @@ class NotificationHelper {
   /// request permission and never includes names, case numbers or document text.
   static Future<void> reconcileDakReminders(Map<int, DateTime> desired) async {
     final pending = await _plugin.pendingNotificationRequests();
-    for (final request in pending) {
-      if (request.payload == 'dak-reminder-v1') {
-        await _plugin.cancel(request.id);
-      }
-    }
-    if (!await witnessNotificationsEnabled()) return;
+    final enabled = await witnessNotificationsEnabled();
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
         'pairvi_dak_channel',
@@ -152,11 +170,15 @@ class NotificationHelper {
         priority: Priority.high,
       ),
     );
-    for (final entry in desired.entries) {
-      final scheduled = tz.TZDateTime.from(entry.value.toUtc(), tz.local);
-      if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) continue;
+    final success = await ReminderReconciler.reconcile(
+      desired: desired,
+      pendingIds: pending.where((r) => r.payload == 'dak-reminder-v1').map((r) => r.id),
+      enabled: enabled,
+      cancel: _plugin.cancel,
+      schedule: (id, time) async {
+        final scheduled = tz.TZDateTime.from(time, tz.local);
       await _plugin.zonedSchedule(
-        entry.key,
+        id,
         'कोर्ट पैरवी डाक रिमाइंडर',
         'निर्धारित डाक कार्य देखने के लिए ऐप खोलें।',
         scheduled,
@@ -166,7 +188,9 @@ class NotificationHelper {
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
-    }
+      },
+    );
+    if (!success) throw StateError('Reminder reconciliation is incomplete');
   }
 
   /// Reserved namespace below task notifications; fixed IDs permit replacement.
@@ -189,12 +213,7 @@ class NotificationHelper {
     Map<int, DateTime> desired,
   ) async {
     final pending = await _plugin.pendingNotificationRequests();
-    for (final request in pending) {
-      if (request.payload == 'witness-reminder-v1') {
-        await _plugin.cancel(request.id);
-      }
-    }
-    if (!await witnessNotificationsEnabled()) return;
+    final enabled = await witnessNotificationsEnabled();
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
         'pairvi_witness_channel',
@@ -203,11 +222,15 @@ class NotificationHelper {
         priority: Priority.high,
       ),
     );
-    for (final entry in desired.entries) {
-      final scheduled = tz.TZDateTime.from(entry.value, tz.local);
-      if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) continue;
+    final success = await ReminderReconciler.reconcile(
+      desired: desired,
+      pendingIds: pending.where((r) => r.payload == 'witness-reminder-v1').map((r) => r.id),
+      enabled: enabled,
+      cancel: _plugin.cancel,
+      schedule: (id, time) async {
+        final scheduled = tz.TZDateTime.from(time, tz.local);
       await _plugin.zonedSchedule(
-        entry.key,
+        id,
         'कोर्ट पैरवी रिमाइंडर',
         'निर्धारित साक्षी कार्य देखने के लिए ऐप खोलें।',
         scheduled,
@@ -217,7 +240,9 @@ class NotificationHelper {
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
-    }
+      },
+    );
+    if (!success) throw StateError('Reminder reconciliation is incomplete');
   }
 
   static Future<void> showInstantTestAlert(int todayCount) async {

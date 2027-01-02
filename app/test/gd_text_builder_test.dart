@@ -3,6 +3,19 @@ import 'package:court_pairvi_register/utils/gd_text_builder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('valid long person rows and legacy Other vehicle details survive GD generation', () {
+    final names = List.generate(70, (i) => '${i + 1}. नमूना व्यक्ति पिता परीक्षण निवासी उदाहरण ग्राम').join('\n');
+    expect(names.length, greaterThan(2000));
+    final witness = DakRecord(receivedDate: '2026-12-13',
+      category: DakCategory.witnessSummons, fields: {'recipient_name': names});
+    expect(witness.validate, returnsNormally);
+    expect(GdTextBuilder.fromFields(witness), contains(names));
+    const vehicle = DakRecord(receivedDate: '2026-12-13',
+      category: DakCategory.other,
+      fields: {'subject': DakRecord.vehicleOrderType, 'vehicle_no': 'UP32 XY 1234'});
+    expect(GdTextBuilder.fromFields(vehicle), contains('UP32 XY 1234'));
+  });
+
   DakRecord record(
     DakCategory category, {
     Map<String, String> fields = const {},

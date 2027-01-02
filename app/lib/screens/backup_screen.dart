@@ -3,6 +3,8 @@
 // ignore_for_file: prefer_interpolation_to_compose_strings
 
 import 'dart:convert';
+import '../services/register_recovery_service.dart';
+import 'register_recovery_screen.dart';
 import 'dart:io';
 
 import 'package:csv/csv.dart';
@@ -22,9 +24,9 @@ import 'officer_report_column_picker.dart';
 import 'case_import_review_screen.dart';
 import 'package:flutter/foundation.dart';
 import '../utils/full_backup.dart';
+import '../utils/register_csv_codec.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
-import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
 import '../utils/officer_report_pdf.dart';
@@ -35,7 +37,8 @@ import '../ui/app_choices.dart';
 
 class BackupScreen extends StatefulWidget {
   final VoidCallback onDataChanged;
-  const BackupScreen({super.key, required this.onDataChanged});
+  final VoidCallback? onRegisterReplaced;
+  const BackupScreen({super.key, required this.onDataChanged, this.onRegisterReplaced});
 
   @override
   State<BackupScreen> createState() => _BackupScreenState();
@@ -61,7 +64,8 @@ class _BackupScreenState extends State<BackupScreen> {
   Future<void> _loadBackupPreferences() async {
     try {
       final service = PortableBackupService.instance;
-      await service.cleanupTemporaryFiles();
+      // Startup owns interrupted restore cleanup; opening this screen must
+      // not delete an input staged by another active recovery operation.
       final count = await service.retentionCount();
       final backups = await service.localBackups();
       final lastSuccess = await service.lastSuccessfulBackupAt();
@@ -143,26 +147,52 @@ class _BackupScreenState extends State<BackupScreen> {
   Future<void> _exportCsv() async {
     setState(() => _busy = true);
     try {
-      final cases = await DatabaseHelper.instance.getAllCases();
-      if (cases.isEmpty) {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/court_pairvi_register_${DateTime.now().microsecondsSinceEpoch}.csv');
+      final output = file.openWrite(encoding: utf8);
+      var caseCount = 0;
+      try {
+        output.write('\uFEFF');
+        output.writeln(const ListToCsvConverter().convert([
+          [...CaseModel.csvHeaders, RegisterCsvCodec.markerHeader],
+        ]));
+        final db = await DatabaseHelper.instance.database;
+        await db.transaction((txn) async {
+          var lastId = 0;
+          String? lastDate;
+          while (true) {
+            final after = lastDate == null ? '' : ' AND (next_date > ? OR (next_date = ? AND id < ?))';
+            final page = await txn.query(DatabaseHelper.tableCases,
+                where: 'archived_at_utc IS NULL AND deleted_at_utc IS NULL$after',
+                whereArgs: lastDate == null ? null : [lastDate, lastDate, lastId],
+                orderBy: 'next_date ASC, id DESC', limit: 128);
+            if (page.isEmpty) break;
+            for (final row in page) {
+              final item = CaseModel.fromMap(row);
+              output.writeln(const ListToCsvConverter().convert([
+                [...item.toCsvRow().map(RegisterCsvCodec.encode), RegisterCsvCodec.markerValue],
+              ]));
+              caseCount++;
+            }
+            await output.flush();
+            lastId = page.last['id'] as int;
+            lastDate = page.last['next_date'] as String;
+          }
+        });
+        await output.flush();
+      } catch (_) {
+        await output.close();
+        if (await file.exists()) await file.delete();
+        rethrow;
+      }
+      await output.close();
+      if (caseCount == 0) {
+        await file.delete();
         _snack('कोई केस उपलब्ध नहीं है।');
         return;
       }
-      await DatabaseHelper.instance.recordAuditEvent(
-        eventType: 'export.csv',
-        entityType: 'backup',
-        details: {'case_count': cases.length, 'format': 'csv'},
-      );
-      final rows = <List<dynamic>>[
-        CaseModel.csvHeaders,
-        ...cases.map((c) => c.toCsvRow()),
-      ];
-      final csvText = '\uFEFF${const ListToCsvConverter().convert(rows)}';
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File(
-        '${dir.path}/court_pairvi_register_${AppConstants.todayYmd()}.csv',
-      );
-      await file.writeAsString(csvText, encoding: utf8);
+      await DatabaseHelper.instance.recordAuditEvent(eventType: 'export.csv',
+          entityType: 'backup', details: {'case_count': caseCount, 'format': 'csv'});
       await Share.shareXFiles([
         XFile(file.path),
       ], subject: 'कोर्ट पैरवी रजिस्टर बैकअप');
@@ -198,29 +228,6 @@ class _BackupScreenState extends State<BackupScreen> {
     }finally{
       if(mounted)setState(()=>_busy=false);
     }
-  }
-
-  Future<List<PairviTask>> _getPendingReminderTasksForRestore() async {
-    const pageSize = 500;
-    final eligibleTasks = <PairviTask>[];
-    var offset = 0;
-
-    // Keep reading pages until every restored task has been considered.
-    while (true) {
-      final page = await DatabaseHelper.instance.getPairviTasks(
-        limit: pageSize,
-        offset: offset,
-      );
-      eligibleTasks.addAll(
-        page.where(
-          (task) =>
-              task.id != null && !task.isDone && task.reminderAtUtc != null,
-        ),
-      );
-      if (page.length < pageSize) break;
-      offset += page.length;
-    }
-    return eligibleTasks;
   }
 
   // Keep restore/export entry points stable; verification shares the bounded
@@ -296,9 +303,9 @@ class _BackupScreenState extends State<BackupScreen> {
         final selectedFile = stagedRestoreFile;
         final destinationEmpty = verifyOnly || await FullBackup.isRegisterEmpty();
         if (!destinationEmpty) {
-          _snack(
-            'इस डिवाइस का रजिस्टर खाली नहीं है या attachment recovery लंबित है। पहले verified backup लें; मौजूदा रिकॉर्ड overwrite नहीं किए जाएँगे।',
-          );
+          if (!mounted) return;
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+            RegisterRecoveryScreen(onRecovered: widget.onRegisterReplaced ?? widget.onDataChanged)));
           return;
         }
         final inspection = await PortableBackupService.instance.inspect(
@@ -339,7 +346,7 @@ class _BackupScreenState extends State<BackupScreen> {
               'GD स्रोत सूचनाएँ: ${inspection.gdItemCount}\n'
               'कार्य: ${inspection.taskCount}\n'
               'Audit events: ${inspection.auditEventCount}\n\n'
-              'यह Restore केवल खाली रजिस्टर में होगा। आगे बढ़ने पर डेटा इस डिवाइस में जोड़ा जाएगा।',
+              'पुराना रजिस्टर सुरक्षित रहेगा। नया रजिस्टर ऐप दोबारा खोलने पर सक्रिय होगा।',
             ),
             actions: [
               TextButton(
@@ -354,40 +361,15 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
         );
         if (!mounted || confirmRestore != true) return;
-        await PortableBackupService.instance.restore(selectedFile, password);
-        if (!mounted) return;
-        widget.onDataChanged();
-
-        final reminderTasks = await _getPendingReminderTasksForRestore();
-        var remindersReady = true;
-        if (reminderTasks.isNotEmpty) {
-          final notificationsAllowed =
-              await NotificationHelper.requestNotificationPermission();
-          if (notificationsAllowed) {
-            for (final task in reminderTasks) {
-              try {
-                final scheduled = await NotificationHelper.scheduleTaskReminder(
-                  taskId: task.id!,
-                  taskTitle: task.title,
-                  reminderAtUtc: DateTime.parse(task.reminderAtUtc!),
-                );
-                if (!scheduled) remindersReady = false;
-              } catch (_) {
-                remindersReady = false;
-              }
-            }
-          } else {
-            remindersReady = false;
-          }
+        await RegisterRecoveryService.restore(selectedFile, password);
+        if (widget.onRegisterReplaced != null) {
+          widget.onRegisterReplaced!();
+          return;
         }
-
-        _snack(
-          !remindersReady
-              ? 'बैकअप Restore हो गया। कुछ कार्य रिमाइंडर फिर से सेट नहीं हो सके; Notification अनुमति और समय जाँचें।'
-              : reminderTasks.isEmpty
-              ? 'एन्क्रिप्टेड बैकअप Restore हो गया। कोई लंबित कार्य रिमाइंडर नहीं था।'
-              : 'एन्क्रिप्टेड बैकअप Restore हो गया और कार्य रिमाइंडर फिर से सेट हो गए।',
-        );
+        if (!mounted) return;
+        // The verified generation is published, not yet active. Do not
+        // reload or schedule reminders against the previous register.
+        _snack('Restore पूरा हुआ। नया रजिस्टर खोलने के लिए ऐप बंद करके दोबारा खोलें।');
       } else {
         final file = await PortableBackupService.instance.export(password);
         if (!mounted) return;
@@ -645,7 +627,7 @@ class _BackupScreenState extends State<BackupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
+    return PopScope(canPop: !_busy, child: ListView(
       padding: const EdgeInsets.all(14),
       children: [
         const AppUpdateCard(),
@@ -893,7 +875,7 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
         ),
       ],
-    );
+    ));
   }
 }
 

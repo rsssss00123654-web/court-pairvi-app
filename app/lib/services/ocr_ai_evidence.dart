@@ -1,3 +1,4 @@
+import '../utils/case_extraction_identity.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
@@ -21,12 +22,13 @@ class OcrAiEvidence {
     final marks = RegExp(r'^--- पृष्ठ (\d+)(?:, OCR \d+)? ---[ \t]*$', multiLine: true)
         .allMatches(draft.rawText).toList();
     if (marks.isEmpty) {
-      return draft.pageCount == 1 ? {1: [draft.rawText]} : {};
+      return draft.pageCount == 1 && draft.rawText.trim().isNotEmpty
+          ? {1: [draft.rawText.trim()]} : {};
     }
     final result = <int, List<String>>{};
     for (var i = 0; i < marks.length; i++) {
-      final page = int.parse(marks[i].group(1)!);
-      if (page < 1 || page > draft.pageCount) continue;
+      final page = int.tryParse(marks[i].group(1)!);
+      if (page == null || page < 1 || page > draft.pageCount) continue;
       final text = draft.rawText.substring(marks[i].end,
           i + 1 < marks.length ? marks[i + 1].start : draft.rawText.length).trim();
       if (text.isNotEmpty) result.putIfAbsent(page, () => []).add(text);
@@ -86,14 +88,16 @@ class OcrAiEvidence {
           }
           notes.add('दस्तावेज़ ' + (i + 1).toString() + ': OCR पूरा नहीं हुआ। मूल सुरक्षित है।');
         } finally {
-          if (await file.exists()) await file.delete();
+          try { if (await file.exists()) await file.delete(); }
+          on FileSystemException { /* startup clears interrupted evidence work */ }
         }
         offset += doc.pages;
       }
       return OcrAiEvidence._(pages, notes, weak || pages.isEmpty ||
         pages.any((p) => p.conflicts.isNotEmpty || p.peopleConflict), form);
     } finally {
-      if (await directory.exists()) await directory.delete(recursive: true);
+      try { if (await directory.exists()) await directory.delete(recursive: true); }
+      on FileSystemException { /* do not discard recognized evidence */ }
     }
   }
 
@@ -125,7 +129,8 @@ class OcrAiEvidence {
     ], recognitionWarnings: warnings.take(40).toList());
 
   static PairviAiCase _mapPage(PairviAiCase item, int page) {
-    PairviAiValue map(PairviAiValue v) => PairviAiValue(v.key, v.value, v.evidence, page);
+    PairviAiValue map(PairviAiValue v) => PairviAiValue(v.key, v.value, v.evidence, page,
+        confidence: v.confidence);
     return PairviAiCase(item.fields.map(map).toList(), [
       for (final person in item.people)
         PairviAiPerson(person.kind, map(person.name), person.details.map(map).toList()),
@@ -224,8 +229,7 @@ class OcrAiEvidence {
         bool same(String key) => local.value(key).isNotEmpty && item.value(key).isNotEmpty &&
           PairviAiCase.compact(local.value(key)) == PairviAiCase.compact(item.value(key));
         final compatible = switch (form) {
-          PairviAiForm.caseDraft => same('cnr') || (same('case_no') && same('court')) ||
-            (same('crime_no') && same('year') && same('thana')),
+          PairviAiForm.caseDraft => CaseExtractionIdentity.matches(local.value, item.value),
           PairviAiForm.dak => same('dak_category') && (same('case_no') || same('crime_no') ||
             same('recipient_name') || same('applicant_name') || same('accused_name')),
           _ => false,
@@ -235,7 +239,7 @@ class OcrAiEvidence {
           working[i] = PairviAiCase([...item.fields,
             for (final field in local.fields)
               if (!keys.contains(field.key)) PairviAiValue(field.key, field.value, field.evidence,
-                withAttachments ? p.number : 0),
+                withAttachments ? p.number : 0, confidence: field.confidence),
           ], item.people);
         }
       }
@@ -302,7 +306,8 @@ class OcrAiEvidence {
       for (final i in indexes)
         PairviAiAttachment(name: 'चुना पृष्ठ ' +
             (draft.sourcePageNumbers.isEmpty ? i : draft.sourcePageNumbers[i - 1]).toString(),
-          bytes: draft.aiImages[i]!.bytes, mimeType: draft.aiImages[i]!.mimeType, pages: 1),
+          bytes: draft.aiImages[i]!.bytes, mimeType: draft.aiImages[i]!.mimeType, pages: 1,
+          sourcePages: draft.sourcePageNumbers.isEmpty ? const [] : [draft.originalPageNumber(i)]),
     ];
     try { PairviAiClient.validateAttachments(result); }
     on PairviAiException { return const []; }

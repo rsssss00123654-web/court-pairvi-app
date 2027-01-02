@@ -20,6 +20,23 @@ class OcrHelper {
   static final ImagePicker _picker = ImagePicker();
   static const _maxFileBytes = 20 * 1024 * 1024;
 
+  /// Startup only, before any scanner starts. Interrupted OCR may leave
+  /// plaintext copies of court documents in these app-owned cache folders.
+  static Future<void> cleanupInterruptedWork({Directory? temporaryDirectory}) async {
+    final root = temporaryDirectory ?? await getTemporaryDirectory();
+    if (!await root.exists()) return;
+    await for (final entity in root.list(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final name = p.basename(entity.path);
+      if (!RegExp(r'^(?:court-ocr-(?:review-)?|pairvi-ocr-evidence-)[A-Za-z0-9]+$').hasMatch(name)) continue;
+      try {
+        await entity.delete(recursive: true);
+      } on FileSystemException {
+        // Retry on the next startup; never block register access.
+      }
+    }
+  }
+
   static Future<OcrDraft?> scanImage(
     ImageSource source, {
     Future<Uint8List?> Function(Uint8List bytes)? review,
@@ -190,6 +207,8 @@ class OcrHelper {
     } finally {
       try {
         await work?.delete(recursive: true);
+      } on FileSystemException {
+        // Startup cleanup owns these work directories; keep the OCR result.
       } finally {
         if (cleanupSources) {
           for (final photo in photos) {
@@ -323,7 +342,8 @@ class OcrHelper {
             alternatives[page.pageNumber] = [''];
             return '';
           } finally {
-            if (await image.exists()) await image.delete();
+            try { if (await image.exists()) await image.delete(); }
+            on FileSystemException { /* containing work directory is cleaned below */ }
           }
         },
       );
@@ -332,7 +352,7 @@ class OcrHelper {
           : draft.sourcePageNumbers;
       return PrintedOcrParser.parseAlternatives([
             for (final page in sourcePages) alternatives[page]!,
-          ], hint: hint)
+          ], hint: hint, sourcePageNumbers: sourcePages)
           .withSourceDocuments(
             draft.sourceDocuments,
             previews: {
@@ -340,16 +360,17 @@ class OcrHelper {
                 if (previews.containsKey(sourcePages[i])) i + 1: previews[sourcePages[i]]!,
             },
           )
-          .withSourcePageNumbers(sourcePages)
           .withRecognition(cloud is UnifiedOcrSession ? cloud.mode.name : 'offline', notes, {
             for (var i = 0; i < sourcePages.length; i++)
               if (aiImages.containsKey(sourcePages[i])) i + 1: aiImages[sourcePages[i]]!,
           });
     } finally {
       final directory = work;
-      if (directory != null && await directory.exists()) {
-        await directory.delete(recursive: true);
-      }
+      try {
+        if (directory != null && await directory.exists()) {
+          await directory.delete(recursive: true);
+        }
+      } on FileSystemException { /* startup retries; preserve the recognition result */ }
     }
   }
 }

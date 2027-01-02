@@ -11,6 +11,7 @@ import 'package:court_pairvi_register/utils/backup_stream_crypto.dart';
 import 'package:court_pairvi_register/utils/portable_backup_service.dart';
 
 class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
+  final decryptedPaths = <String>[];
   @override
   Future<String> createKeyset() async => 'synthetic-test-keyset';
 
@@ -31,6 +32,7 @@ class _CopyOnlyStreamingCrypto implements BackupStreamingCrypto {
     required String keyset,
     required String associatedData,
   }) async {
+    decryptedPaths.add(destinationPath);
     await File(sourcePath).copy(destinationPath);
   }
 }
@@ -83,6 +85,17 @@ void main() {
     expect(inspection.hearingCount, 1);
     expect(inspection.attachmentCount, 1);
     expect(inspection.auditEventCount, 1);
+  });
+
+  test('CP-017 legacy raw learning field accepts the full learner size bound', () async {
+    final payload = await fixture();
+    payload['portableSettings'] = {'dakParserRules': ' ' * 16410};
+    await BackupManifest.verify(payload: payload, expectedBackupId: backupId,
+        maximumSchemaVersion: 21);
+    payload['portableSettings'] = {'dakParserRules': ' ' * 64001};
+    await expectLater(BackupManifest.verify(payload: payload,
+        expectedBackupId: backupId, maximumSchemaVersion: 21),
+        throwsA(isA<FormatException>()));
   });
 
   test('manifest rejects modified table data', () async {
@@ -386,12 +399,21 @@ void main() {
       await sink.flush();
       await sink.close();
 
+      final crypto = _CopyOnlyStreamingCrypto();
       final service = PortableBackupService(
-        crypto: _CopyOnlyStreamingCrypto(),
+        crypto: crypto,
         supportDirectory: support,
         temporaryDirectory: temporary,
       );
-      final inspection = await service.inspect(container, password);
+      final inspections = await Future.wait([
+        service.inspect(container, password),
+        service.inspect(container, password),
+      ]);
+      expect(crypto.decryptedPaths.toSet(), hasLength(2));
+      for (final path in crypto.decryptedPaths) {
+        expect(await File(path).exists(), isFalse);
+      }
+      final inspection = inspections.first;
       expect(inspection.caseCount, 1);
       expect(inspection.backupId, backupId);
 

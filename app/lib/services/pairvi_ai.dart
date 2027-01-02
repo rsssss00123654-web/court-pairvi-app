@@ -16,6 +16,7 @@ import '../utils/legal_alias_parser.dart';
 import '../utils/printed_ocr_parser.dart';
 import '../utils/smart_parser_core.dart';
 import '../utils/secure_settings.dart';
+import 'universal_ai_gateway.dart';
 
 
 part 'pairvi_ai_decoder.dart';
@@ -26,9 +27,14 @@ part 'pairvi_ai_errors.dart';
 part 'pairvi_ai_local_commands.dart';
 
 class PairviAiValue {
-  const PairviAiValue(this.key, this.value, this.evidence, this.page);
+  const PairviAiValue(this.key, this.value, this.evidence, this.page,
+      {this.confidence = 0});
   final String key, value, evidence;
   final int page;
+  /// Deterministic evidence strength (0–100), not a probability of truth.
+  /// Local parsers may omit it; AI-decoded values receive a score only after
+  /// quote and field-specific validation have both passed.
+  final int confidence;
 }
 
 class PairviAiPerson {
@@ -484,6 +490,8 @@ class PairviAiClient {
     List<PairviAiHistoryTurn> history = const [],
     PairviAiForm form = PairviAiForm.caseDraft,
     String? eventKind,
+    // Only for callers that separately encode the validated attachments.
+    bool encodeAttachmentBytes = true,
   }) {
     final documents = _documents(
       file: file,
@@ -542,7 +550,7 @@ class PairviAiClient {
     }
     var firstPage = 1;
     final documentParts = <Map<String, Object>>[];
-    for (var index = 0; index < documents.length; index++) {
+    for (var index = 0; encodeAttachmentBytes && index < documents.length; index++) {
       final document = documents[index];
       final lastPage = firstPage + document.pages - 1;
       documentParts.addAll([
@@ -860,6 +868,18 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
   }) async {
     try {
       cancellation?.throwIfCancelled();
+      // Resolve the primary provider through the same verified registry used
+      // by the gateway. Never attach a Gemini key to another origin, including
+      // when a future caller accidentally supplies a different request URI.
+      final provider = UniversalAiProviderRegistry()['gemini']!;
+      final origin = provider.rootUri();
+      if (uri.scheme != origin.scheme || uri.host != origin.host ||
+          uri.port != origin.port || uri.userInfo.isNotEmpty ||
+          uri.hasFragment || !(uri.path == '${origin.path}/models' ||
+              uri.path.startsWith('${origin.path}/models/'))) {
+        throw const PairviAiException('Gemini endpoint अमान्य है।',
+          code: PairviAiErrorCode.requestRejected);
+      }
       final pending =
           (transport ??
                   (cancellation == null
@@ -868,7 +888,7 @@ Do not invent evidence. Return empty fields when uncertain. Return JSON only.
               .send(
                 method: method,
                 uri: uri,
-                headers: {'x-goog-api-key': apiKey},
+                headers: provider.headers(apiKey),
                 body: body,
                 timeout: timeout,
                 maxResponseBytes: maxResponseBytes,

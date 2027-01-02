@@ -31,6 +31,18 @@ void main() {
       expect(item.detail, isNot(contains('entity_id')));
     });
 
+    test('does not normalize impossible historical dates', () {
+      final item = CaseAuditTimelineItem.fromAuditEvent({
+        'event_type': 'case.transferred',
+        'details_json': jsonEncode({
+          'transfer_date': '2026-02-30',
+          'from_court': 'ACJM',
+        }),
+      });
+      expect(item.detail, contains('ACJM'));
+      expect(item.detail, isNot(contains('स्थानांतरण तारीख़')));
+    });
+
     test('shows previous disposal and required reopen reason', () {
       final item = CaseAuditTimelineItem.fromAuditEvent({
         'id': 13,

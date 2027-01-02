@@ -12,7 +12,7 @@
 - समन/वारंट की स्थिति और रिमाइंडर
 - केस के साथ फ़ोटो/PDF अटैचमेंट
 - हिंदी PDF रिपोर्ट
-- CSV बैकअप और रिस्टोर
+- CSV केस आयात/निर्यात और पूर्ण encrypted backup/restore
 - OCR सहायता
 
 ## सोर्स कोड
@@ -26,14 +26,19 @@ Flutter प्रोजेक्ट `app/` फ़ोल्डर में ह�
 
 ### लोकल बिल्ड
 
-```bash
+पूरा क्रम [Canonical Android build](docs/BUILDING.md) में है। मौजूदा Flutter 3.50.2, Java 21 और Android SDK वाले environment में repository root से:
+
+```sh
+python3 .github/scripts/verify_build_inputs.py
+python3 .github/scripts/bootstrap_android.py
 cd app
 flutter pub get
+flutter analyze
 flutter test
-flutter build apk --release
+flutter build apk --release --split-per-abi
 ```
 
-APK आमतौर पर `app/build/app/outputs/flutter-apk/app-release.apk` पर बनेगा।
+यह helper CI का वही Android host/native-bridge setup चलाता है। Fonts repository में checksum सहित हैं। Dependency lockfile के शेष काम और release signing की सीमाएँ build guide में दर्ज हैं।
 
 ### GitHub Actions से बिल्ड
 

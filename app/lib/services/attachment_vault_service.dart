@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'register_profile.dart';
 import 'package:open_filex/open_filex.dart';
 import '../models/case_model.dart';
 
@@ -11,7 +12,9 @@ import 'document_vault_storage.dart';
 class AttachmentVaultService {
   AttachmentVaultService._();
 
-  static final AttachmentVaultService instance = AttachmentVaultService._();
+  static final _profiles = <String, AttachmentVaultService>{};
+  static AttachmentVaultService get instance => _profiles.putIfAbsent(
+      RegisterProfile.current, AttachmentVaultService._);
 
   final DocumentVaultStorage _storage = DocumentVaultStorage();
 

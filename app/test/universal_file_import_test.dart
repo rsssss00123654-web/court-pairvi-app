@@ -32,6 +32,19 @@ List<int> wordFixture(List<List<String>> rows) {
 }
 
 void main() {
+  test('imported phone accepts explicit Indian country code without plus', () {
+    expect(ImportedCasePerson.normalizedPhone('919876543210'), '9876543210');
+    expect(ImportedCasePerson.normalizedPhone('+91 98765 43210'), '9876543210');
+    expect(ImportedCasePerson.normalizedPhone('०९८७६५४३२१०'), '9876543210');
+    expect(ImportedCasePerson.normalizedPhone('929876543210'), isNull);
+  });
+  test('labelled witness phone keeps a spaced Indian country code', () {
+    for (final number in ['91 98765 43210', '+91 98765 43210', '९१ ९८७६५ ४३२१०']) {
+      final person = ImportedCasePerson.parse('राम नमूना मोबाइल: $number', witness: true).single;
+      expect(person.phone, '9876543210');
+      expect(person.name, 'राम नमूना');
+    }
+  });
   test('DOCX table imports available fields and retains unknown columns',(){
     final result=CaseSpreadsheetImport.decode(wordFixture([
       ['थाना','मु0 अ0 सं0','धारा','बनाम','अग्रिम तिथि','विशेष विवरण'],
@@ -126,6 +139,13 @@ void main() {
     expect(CaseImportMerge.exact(record,record.copyWith(crimeNo:'7')),isTrue);
     expect(CaseImportMerge.exact(record,record.copyWith(mukadmaNo:'13/2025')),isFalse);
   });
+  test('FIR matching handles explicit station labels without merging different stations', () {
+    final base = record.copyWith(thana: 'जैदपुर');
+    for (final station in ['थाना:जैदपुर', 'थाना : जैदपुर', 'पुलिस स्टेशन-जैदपुर']) {
+      expect(CaseImportMerge.sameFir(base, base.copyWith(thana: station)), isTrue);
+    }
+    expect(CaseImportMerge.sameFir(base, base.copyWith(thana: 'थानापुर')), isFalse);
+  });
 
   test('selected CSV and XLSX include no unselected data and text is not a formula',(){
     final records=[OfficerReportRecord(record.copyWith(remarks:'=1+1'))];
@@ -138,6 +158,12 @@ void main() {
     expect(sheet.rows[1][0]!.value.toString(),'0007');
     expect(sheet.rows[1][1]!.value,isA<excel.TextCellValue>());
     expect(sheet.rows[1][1]!.value.toString(),'=1+1');
+  });
+  test('officer CSV protects formulas after control and byte-order characters', () {
+    expect(OfficerTableExport.safeCsvValue('\u0001=1+1'), "'\u0001=1+1");
+    expect(OfficerTableExport.safeCsvValue('\ufeff@SUM(A1)'), "'\ufeff@SUM(A1)");
+    expect(OfficerTableExport.safeCsvValue("'existing"), "'existing");
+    expect(OfficerTableExport.safeCsvValue('मुकदमा 12/2026'), 'मुकदमा 12/2026');
   });
   test('separate numbered person columns align only when unambiguous',(){
     final result=CaseSpreadsheetImport.fromSheets({'A':[

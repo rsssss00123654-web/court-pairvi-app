@@ -1,0 +1,35 @@
+Final host validation — 2026-12-31
+.github/scripts/test_android_manifest.py: PASS
+.github/scripts/test_android_permissions.py: PASS
+.github/scripts/test_app_update_contract.py: PASS
+.github/scripts/test_backup_restore_picker.py: PASS
+.github/scripts/test_build_inputs.py: PASS
+.github/scripts/test_case_archive_recycle_bin.py: PASS
+.github/scripts/test_case_checklist.py: PASS
+.github/scripts/test_case_drafts.py: PASS
+.github/scripts/test_case_duplicate_detection.py: PASS
+.github/scripts/test_case_priority_age.py: PASS
+.github/scripts/test_case_related_cases.py: PASS
+.github/scripts/test_case_timeline_audit.py: PASS
+.github/scripts/test_case_transfer_reopen.py: PASS
+.github/scripts/test_comprehensive_audit_fixes.py: PASS
+.github/scripts/test_dak_intake_migration.py: PASS
+.github/scripts/test_dak_migration.py: PASS
+.github/scripts/test_dashboard_query.py: PASS
+.github/scripts/test_dashboard_quick_actions.py: PASS
+.github/scripts/test_dashboard_recent_activity.py: PASS
+.github/scripts/test_gd_migration.py: PASS
+.github/scripts/test_health_check_channel.py: PASS
+.github/scripts/test_local_ocr_channel.py: PASS
+.github/scripts/test_pairvi_tasks.py: PASS
+.github/scripts/test_pdf_hindi_shaping.py: PASS
+.github/scripts/test_portable_backup_contract.py: PASS
+.github/scripts/test_related_record_schema.py: PASS
+.github/scripts/test_release_signing_guard.py: PASS
+.github/scripts/test_s08_crash_recovery.py: PASS
+.github/scripts/test_s09_diagnostics.py: PASS
+.github/scripts/test_witness_entry_quick_actions.py: PASS
+.github/scripts/check_source_hygiene.py: PASS
+Flutter analyze/test/build: NOT RUN
+Native/device integration: NOT RUN
+Live providers/eCourts: NOT RUN

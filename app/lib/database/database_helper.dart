@@ -1,4 +1,5 @@
 import '../services/case_parser_learning.dart';
+import '../services/register_profile.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart';
@@ -58,10 +59,19 @@ class StatItem {
 
 class DatabaseHelper {
   DatabaseHelper._privateConstructor();
-  static final DatabaseHelper instance = DatabaseHelper._privateConstructor();
+  static final _profiles = <String, DatabaseHelper>{};
+  static DatabaseHelper get instance => _profiles.putIfAbsent(
+      RegisterProfile.current, DatabaseHelper._privateConstructor);
 
-  static Database? _database;
-  static Future<Database>? _databaseOpening;
+  Future<void> close() async {
+    try { await _databaseOpening; } catch (_) {}
+    await _database?.close();
+    _database = null;
+    _databaseOpening = null;
+  }
+
+  Database? _database;
+  Future<Database>? _databaseOpening;
   static const String _dbName = 'court_pairvi_register_v2.db';
   static const int _dbVersion = 21;
   static int get schemaVersion => _dbVersion;
@@ -370,7 +380,8 @@ class DatabaseHelper {
   Future<Database> _initDatabase() async {
     final dbPath = await getDatabasesPath();
     final legacyPath = join(dbPath, _dbName);
-    final encryptedPath = join(dbPath, 'court_pairvi_encrypted.db');
+    final encryptedPath = join(dbPath, RegisterProfile.current == RegisterProfile.legacy
+        ? 'court_pairvi_encrypted.db' : 'court_pairvi_encrypted_${RegisterProfile.current}.db');
     final stagingPath = '$encryptedPath.migrating';
     final encryptedExists = await File(encryptedPath).exists();
 
@@ -398,7 +409,8 @@ class DatabaseHelper {
 
     // Never silently fall back to plaintext when an encrypted database exists.
     if (encryptedExists) return openFinal();
-    if (!await File(legacyPath).exists()) return openFinal();
+    if (RegisterProfile.current != RegisterProfile.legacy ||
+        !await File(legacyPath).exists()) return openFinal();
 
     // A failed previous attempt may leave only a staging file. It is safe to
     // discard that incomplete copy because the plaintext source is untouched.
@@ -1545,6 +1557,7 @@ class DatabaseHelper {
     required List<int> bytes,
     required String fileName,
     required String fileType,
+    String? reservedVaultId,
   }) async {
     if (bytes.isEmpty) throw const FormatException('अटैचमेंट डेटा खाली है।');
     final cleanName = _validateAttachmentName(fileName);
@@ -1553,7 +1566,7 @@ class DatabaseHelper {
     }
 
     final vault = AttachmentVaultService.instance;
-    final vaultId = vault.newVaultId();
+    final vaultId = reservedVaultId ?? vault.newVaultId();
     final stagingPath = await vault.stagingPathFor(vaultId);
     final filePath = await vault.finalPathFor(vaultId);
     final db = await database;
@@ -1598,6 +1611,26 @@ class DatabaseHelper {
       storageKind: 'vault',
       vaultId: vaultId,
     );
+  }
+
+  /// Unwind only IDs reserved by this failed restore attempt. Never discard
+  /// another operation's journal or a document referenced by any live table.
+  Future<void> rollbackRestoreAttachments(Set<String> ids) async {
+    final db = await database;
+    for (final id in ids) {
+      await db.transaction((txn) async {
+        final intent = await txn.query(tableAttachmentWriteJournal,
+            where: 'vault_id = ? AND case_id IS NULL', whereArgs: [id], limit: 1);
+        if (intent.isEmpty) return;
+        for (final table in [tableAttachments, 'dak_attachments', 'dak_intake_sources']) {
+          if ((await txn.query(table, columns: ['id'],
+              where: 'vault_id = ?', whereArgs: [id], limit: 1)).isNotEmpty) return;
+        }
+        await AttachmentVaultService.instance.deleteVaultArtifacts(id);
+        await txn.delete(tableAttachmentWriteJournal,
+            where: 'vault_id = ? AND case_id IS NULL', whereArgs: [id]);
+      });
+    }
   }
 
   Future<List<Map<String, Object?>>> getUnassignedVaultAttachments() async {
@@ -2939,6 +2972,7 @@ class DatabaseHelper {
     String? thana,
     String? courtName, String? caseStage, String? fileCategory,
     String? custodyStatus, String? disposalStatus, String? summonStatus,
+    String? prosecutionOfficer,
     int? year, bool ascending = true, bool smartSearch = false,
   }) async {
     final db = await database;
@@ -2946,13 +2980,13 @@ class DatabaseHelper {
     final args = <Object?>[];
 
     if (overdueOnly) {
-      where.add("date(next_date) = next_date AND next_date < ? AND ${CaseRegisterTools.hearingReviewSql()} AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
+      where.add("date(next_date, '+0 days') = next_date AND next_date < ? AND ${CaseRegisterTools.hearingReviewSql()} AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
       args.add(AppConstants.todayYmd());
     } else {
       // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
       if ((dateFrom != null && dateFrom.isNotEmpty) ||
           (dateTo != null && dateTo.isNotEmpty)) {
-        where.add('date(next_date) = next_date');
+        where.add("date(next_date, '+0 days') = next_date");
       }
       if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
       if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
@@ -2963,14 +2997,20 @@ class DatabaseHelper {
     if (thana != null && thana.trim().isNotEmpty) {
       where.add('TRIM(thana) = ?'); args.add(thana.trim());
     }
-    if (courtName != null && courtName.isNotEmpty) { where.add('court_name = ?'); args.add(courtName); }
-    if (caseStage != null && caseStage.isNotEmpty) { where.add('case_stage = ?'); args.add(caseStage); }
-    if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
-    if (custodyStatus != null && custodyStatus.isNotEmpty) { where.add('custody_status = ?'); args.add(custodyStatus); }
-    if (disposalStatus != null && disposalStatus.isNotEmpty) { where.add('disposal_status = ?'); args.add(disposalStatus); }
-    if (summonStatus != null && summonStatus.isNotEmpty) {
-      where.add("COALESCE(NULLIF(TRIM(summon_status), ''), 'अनिर्दिष्ट') = ?");
-      args.add(summonStatus);
+    for (final entry in <String, String?>{
+      'court_name': courtName,
+      'case_stage': caseStage,
+      'file_category': fileCategory,
+      'custody_status': custodyStatus,
+      'disposal_status': disposalStatus,
+      'summon_status': summonStatus,
+      'prosecution_officer': prosecutionOfficer,
+    }.entries) {
+      final value = entry.value?.trim();
+      if (value == null || value.isEmpty) continue;
+      // Match the exact same labels as the grouped statistics query.
+      where.add("COALESCE(NULLIF(TRIM(${entry.key}), ''), 'अनिर्दिष्ट') = ?");
+      args.add(value);
     }
     if (year != null) { where.add('year = ?'); args.add(year); }
     String priority = '';
@@ -3247,10 +3287,16 @@ class DatabaseHelper {
   }
 
   Future<DashboardSummary> getDashboardSummary() async =>
-      _CaseReportQueries.getDashboardSummary(await database);
+      (await database).transaction(_CaseReportQueries.getDashboardSummary);
 
-  Future<List<StatItem>> getGroupedCounts(String column) =>
-      _CaseReportQueries.getGroupedCounts(() => database, column);
+  Future<List<StatItem>> getGroupedCounts(String column) async =>
+      _CaseReportQueries.getGroupedCounts(await database, column);
+
+  Future<Map<String, List<StatItem>>> getStatisticsGroups() async =>
+      (await database).transaction((txn) async => {
+        for (final column in _CaseReportQueries.groupedColumns)
+          column: await _CaseReportQueries.getGroupedCounts(txn, column),
+      });
 
   Future<List<int>> getDistinctYears() async =>
       _CaseReportQueries.getDistinctYears(await database);

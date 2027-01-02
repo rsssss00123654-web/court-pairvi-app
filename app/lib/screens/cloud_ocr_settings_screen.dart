@@ -39,6 +39,7 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
   }
 
   Future<void> _save() async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       await CloudVisionSettings.saveKey(_key.text);
@@ -60,6 +61,7 @@ class _CloudOcrSettingsScreenState extends State<CloudOcrSettingsScreen> {
   }
 
   Future<void> _remove() async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       await CloudVisionSettings.removeKey();

@@ -4,21 +4,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/pairvi_ai.dart';
+import '../services/universal_ai_gateway.dart';
 import 'chatgpt_plan_settings_screen.dart';
 import 'pairvi_ai_fallback_settings.dart';
 import 'pairvi_ai_policy_editor.dart';
 import 'cloud_ocr_settings_screen.dart';
+import 'universal_ai_settings_screen.dart';
 import '../services/pairvi_ai_fusion.dart';
 import '../ui/app_choices.dart';
 
 /// Saving a credential is offline. Only an explicit successful generation
 /// request can show the verified state; it is never restored from storage.
 class PairviAiSettingsScreen extends StatefulWidget {
-  const PairviAiSettingsScreen({super.key, this.store, this.transport, this.chatGptActions});
+  const PairviAiSettingsScreen({super.key, this.store, this.transport, this.chatGptActions,
+    this.universalStore, this.universalTransport});
 
   final PairviAiSettingsStore? store;
   final PairviAiTransport? transport;
   final ChatGptPlanSettingsActions? chatGptActions;
+  final UniversalAiVaultStore? universalStore;
+  final UniversalAiTransport? universalTransport;
 
   @override
   State<PairviAiSettingsScreen> createState() => _PairviAiSettingsScreenState();
@@ -460,6 +465,21 @@ class _PairviAiSettingsScreenState extends State<PairviAiSettingsScreen> {
                 ),
                 icon: const Icon(Icons.swap_horiz),
                 label: const Text('Fallback API Keys जोड़ें'),
+              ),
+            ],
+          ),
+          _section(
+            title: 'Universal AI मॉडल',
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('universal-ai-settings'),
+                onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => UniversalAiSettingsScreen(
+                    store: widget.universalStore, transport: widget.universalTransport,
+                    legacyStore: widget.store)),
+                ),
+                icon: const Icon(Icons.hub_outlined),
+                label: const Text('API Key और मॉडल जोड़ें'),
               ),
             ],
           ),

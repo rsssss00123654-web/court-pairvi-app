@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:csv/csv.dart';
 import 'package:excel_plus/excel_plus.dart' as excel;
 import '../models/officer_report_columns.dart';
+import '../utils/register_csv_codec.dart';
 
 /// All report formats share the explicit column allowlist and data extraction.
 class OfficerTableExport {
@@ -16,8 +17,7 @@ class OfficerTableExport {
     ];
   }
 
-  static String safeCsvValue(String value) =>
-      RegExp(r'^\s*[=+\-@]|^[\t\r\n]').hasMatch(value) ? "'$value" : value;
+  static String safeCsvValue(String value) => RegisterCsvCodec.spreadsheetValue(value);
 
   static List<int> csv(List<OfficerReportRecord> records,Set<OfficerReportColumn> columns) =>
       utf8.encode('\uFEFF${const ListToCsvConverter().convert(

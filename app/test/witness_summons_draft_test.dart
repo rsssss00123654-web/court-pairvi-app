@@ -21,6 +21,12 @@ void main() {
       const WitnessItem(caseId: 3, name: 'मोहन', role: '')),
       isNot(contains('हरीश')));
   });
+  test('invalid hearing date stays missing in a summons draft', () {
+    const witness = WitnessItem(caseId: 3, name: 'हरीश', role: '');
+    final invalid = item.copyWith(nextDate: '2026-02-30');
+    expect(WitnessSummonsDraft.missing(invalid, witness), contains('तारीख पेशी'));
+    expect(WitnessSummonsDraft.build(invalid, witness), isNot(contains('2026-02-30')));
+  });
   test('rejects unrelated witness', () {
     expect(() => WitnessSummonsDraft.build(item,
       const WitnessItem(caseId: 4, name: 'हरीश', role: '')), throwsArgumentError);

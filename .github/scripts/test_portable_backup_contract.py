@@ -34,7 +34,7 @@ checks = {
     "per-backup unique ID and salt": "_newId()" in portable and "_randomBytes(16)" in portable,
     "authenticated preflight before local publish": "await inspect(stagedContainer, password)" in portable and "await stagedContainer.rename(finalFile.path)" in portable,
     "default three local copies": "parsed ?? 3" in portable,
-    "configurable retention": "setRetentionCount" in portable and "_rotateBackups()" in portable,
+    "configurable retention": "setRetentionCount" in portable and "_rotateBackups(finalFile)" in portable,
     "temporary plaintext cleanup": "pairvi_payload_" in portable and "pairvi_tables_" in portable and "restore_" in portable,
     "startup stale-backup cleanup": "PortableBackupService.instance.cleanupTemporaryFiles()" in main,
     "old v1 backup restore compatibility": "FullBackup.restore(file, password)" in portable,

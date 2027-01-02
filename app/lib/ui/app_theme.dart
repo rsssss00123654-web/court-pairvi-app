@@ -212,7 +212,7 @@ class AppAppearance {
 
   Future<void> load() async {
     try {
-      final stored = await _store.read(storageKey);
+      final stored = await _store.read(storageKey).timeout(const Duration(seconds: 1));
       mode.value = ThemeMode.values.firstWhere(
         (value) => value.name == stored,
         orElse: () => ThemeMode.system,
@@ -222,7 +222,7 @@ class AppAppearance {
     }
     // Preferences are independent: one failed read must not discard the other.
     try {
-      final stored = await _store.read(textSizeStorageKey);
+      final stored = await _store.read(textSizeStorageKey).timeout(const Duration(seconds: 1));
       textSize.value = AppTextSize.values.firstWhere(
         (value) => value.name == stored,
         orElse: () => AppTextSize.normal,

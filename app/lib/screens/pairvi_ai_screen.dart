@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -19,8 +20,14 @@ import '../services/pairvi_ai_dispatch.dart';
 import '../services/unified_ocr.dart';
 import '../services/ocr_ai_evidence.dart';
 import '../utils/printed_ocr_parser.dart';
+import '../utils/case_extraction_identity.dart';
 import 'ocr_session_access.dart';
 import '../services/pairvi_ai_context.dart';
+import '../services/universal_ai_catalog.dart';
+import '../services/universal_ai_consensus.dart';
+import '../services/universal_ai_gateway.dart';
+import '../services/universal_ai_pairvi.dart';
+import '../services/universal_ai_usage.dart';
 import '../ui/app_actions.dart';
 import '../utils/pdf_ocr_document.dart';
 import '../utils/dak_page_selection.dart';
@@ -70,6 +77,7 @@ class _AiRequest {
     this.policy,
     this.ocrMode,
     this.ocrEvidence,
+    this.universal = false,
   }) : attachments = List.unmodifiable(attachments),
        history = List.unmodifiable(history);
   final String instruction;
@@ -81,6 +89,7 @@ class _AiRequest {
   final PairviAiPolicy? policy;
   final UnifiedOcrMode? ocrMode;
   final OcrAiEvidence? ocrEvidence;
+  final bool universal;
 }
 
 class _AiTurn {
@@ -102,6 +111,18 @@ class _AiTurn {
   List<PairviProviderResult> sourceResults = const [];
   List<String> providerNotes = const [];
   PairviProviderResult? recheck;
+  List<UniversalAiRunResult<PairviAiPlan>> universalResults = const [];
+}
+
+class _UniversalSelection {
+  const _UniversalSelection(this.entries, this.registry, this.mode,
+      this.concurrencyLimit, this.replacementEntries, this.sendDocuments);
+  final List<UniversalAiCatalogEntry> entries;
+  final List<UniversalAiCatalogEntry> replacementEntries;
+  final UniversalAiProviderRegistry registry;
+  final UniversalAiExecutionMode mode;
+  final int concurrencyLimit;
+  final bool sendDocuments;
 }
 
 /// A session-only conversation. Form context stays on the phone; only explicit
@@ -119,6 +140,8 @@ class PairviAiScreen extends StatefulWidget {
     this.aiContext,
     this.settingsStore,
     this.transport,
+    this.universalStore,
+    this.universalTransport,
     this.chatGptService,
     this.initialAttachments = const [],
     this.onDakRequest,
@@ -139,6 +162,8 @@ class PairviAiScreen extends StatefulWidget {
   final PairviAiContext? aiContext;
   final PairviAiSettingsStore? settingsStore;
   final PairviAiTransport? transport;
+  final UniversalAiVaultStore? universalStore;
+  final UniversalAiTransport? universalTransport;
   final ChatGptPlanService? chatGptService;
   final List<PairviAiAttachment> initialAttachments;
 
@@ -172,6 +197,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
   PairviAiCancellation? _cancellation;
   _AiTurn? _activeTurn;
   PairviAiPolicy? _nextPolicy;
+  bool _nextUniversal = false;
   late bool _explicitAiReview;
 
   bool get _disabled => _busy || _listening;
@@ -806,7 +832,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       navigation: navigation, blankDraft: blankDraft,
       hasDocuments: _documents.isNotEmpty, hasLocalPlan: local != null,
       hasHistory: history.isNotEmpty, needsReasoning: needsReasoning,
-      explicitAi: _explicitAiReview || _nextPolicy != null,
+      explicitAi: _explicitAiReview || _nextPolicy != null || _nextUniversal,
     );
     final sameInitialSources = _turns.isEmpty &&
         _documents.length == widget.initialAttachments.length &&
@@ -822,17 +848,128 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       policy: _nextPolicy,
       ocrMode: sameInitialSources ? widget.initialOcrMode : null,
       ocrEvidence: sameInitialSources ? widget.initialOcrEvidence : null,
+      universal: _nextUniversal && cloud,
     );
     final turn = _AiTurn(_nextId++, request);
     setState(() {
       _turns.add(turn);
       if (cloud) _nextPolicy = null;
+      if (cloud) _nextUniversal = false;
       _instruction.clear();
       _notice = '';
     });
     _inputFocus.unfocus();
     _scrollToLatest();
     await _run(turn);
+  }
+
+  Future<_UniversalSelection?> _chooseUniversalTargets({required bool usingOcr,
+      required int historyCount, required List<PairviAiAttachment> attachments}) async {
+    final registry = UniversalAiProviderRegistry();
+    for (final provider in await UniversalAiCustomProviders(store: widget.universalStore).read()) {
+      registry.add(provider);
+    }
+    final models = <UniversalAiCatalogEntry>[];
+    for (final entry in await UniversalAiCatalog(store: widget.universalStore).read()) {
+      final provider = registry[entry.providerId];
+      if (!entry.enabled || !entry.capabilities.contains(UniversalAiCapability.text) || provider == null) continue;
+      try { provider.endpoint(entry.modelId, accountId: entry.accountId); models.add(entry); }
+        on FormatException { continue; }
+    }
+    models.sort((left, right) => left.priority.compareTo(right.priority));
+    if (!mounted) return null;
+    if (models.isEmpty) throw const PairviAiException('Universal AI में चालू text model नहीं मिला।');
+    final chosen = <int>{};
+    var mode = UniversalAiExecutionMode.single;
+    var concurrencyLimit = 3;
+    var allowReplacement = false;
+    var sendDocuments = attachments.isNotEmpty && !usingOcr;
+    var status = '';
+    return showDialog<_UniversalSelection>(context: context, builder: (ctx) =>
+      StatefulBuilder(builder: (ctx, update) => AlertDialog(
+        title: const Text('पाठ भेजने के मॉडल चुनें'),
+        content: SizedBox(width: 560, child: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (attachments.isNotEmpty)
+              CheckboxListTile(key: const ValueKey('universal-ai-send-documents'),
+                value: sendDocuments,
+                title: const Text('मूल फोटो/PDF सीधे चुने Vision मॉडल को भेजें'),
+                subtitle: const Text('चुनी हुई फाइलें और पाठ नीचे दिखाए गए providers को भेजे जाएंगे।'),
+                onChanged: usingOcr ? (value) => update(() => sendDocuments = value ?? false) : null),
+            if (usingOcr && !sendDocuments) const Text('केवल निकाला हुआ OCR पाठ भेजा जाएगा; मूल फोटो/PDF नहीं।'),
+            if (sendDocuments) for (final doc in attachments) Text('${doc.name} · ${doc.pages} पृष्ठ'),
+            if (historyCount > 0) Text('पिछले $historyCount संदेश और संबंधित प्रस्ताव चुने मॉडल को भेजे जाएंगे।'),
+            DropdownButton<UniversalAiExecutionMode>(key: const ValueKey('universal-ai-mode'),
+              value: mode, isExpanded: true,
+              items: const [
+                DropdownMenuItem(value: UniversalAiExecutionMode.single, child: Text('Single')),
+                DropdownMenuItem(value: UniversalAiExecutionMode.fallback, child: Text('Fallback')),
+                DropdownMenuItem(value: UniversalAiExecutionMode.parallel, child: Text('Parallel')),
+                DropdownMenuItem(value: UniversalAiExecutionMode.combined, child: Text('Combined')),
+              ], onChanged: (value) => update(() => mode = value ?? mode)),
+            if (mode == UniversalAiExecutionMode.parallel || mode == UniversalAiExecutionMode.combined)
+              DropdownButtonFormField<int>(
+                key: const ValueKey('universal-ai-concurrency'), value: concurrencyLimit,
+                decoration: const InputDecoration(labelText: 'एक साथ network requests'),
+                items: [for (final limit in const [1, 2, 3, 4, 6, 8])
+                  DropdownMenuItem(value: limit, child: Text('$limit'))],
+                onChanged: (value) => update(() => concurrencyLimit = value ?? concurrencyLimit)),
+            if (mode == UniversalAiExecutionMode.parallel && chosen.length < models.length)
+              CheckboxListTile(key: const ValueKey('universal-ai-parallel-replacements'),
+                value: allowReplacement,
+                title: const Text('विफल मॉडल के बदले बाकी दिखाए गए मॉडल आज़माने की सहमति'),
+                subtitle: const Text('अतिरिक्त मॉडल तभी चलेंगे जब चुना मॉडल विफल हो। सभी दिखाए गए destination को अनुमति मिलेगी।'),
+                onChanged: (value) => update(() => allowReplacement = value ?? false)),
+            CheckboxListTile(key: const ValueKey('universal-ai-select-all'),
+              value: chosen.length == models.length,
+              title: const Text('सभी मॉडल चुनें'), onChanged: (value) => update(() {
+                chosen.clear();
+                if (value == true) chosen.addAll(List.generate(models.length, (index) => index));
+              })),
+            Text('चुने मॉडल: ${chosen.length} / ${models.length} · अधिकतम $concurrencyLimit साथ में'),
+            SizedBox(height: 220, child: ListView.builder(shrinkWrap: true,
+              itemCount: models.length, itemBuilder: (_, i) =>
+                CheckboxListTile(key: ValueKey('universal-ai-target-$i'),
+                  value: chosen.contains(i), onChanged: (value) => update(() {
+                  if (value == true) { chosen.add(i); } else { chosen.remove(i); }
+                }), title: Text('${registry[models[i].providerId]!.name} · ${models[i].modelId}'),
+                  subtitle: Text('${registry[models[i].providerId]!.endpoint(models[i].modelId, accountId: models[i].accountId)}'
+                    '${const {'openrouter', 'huggingface'}.contains(models[i].providerId) ? "\nयह सेवा मॉडल के संबद्ध provider को भी पाठ भेज सकती है।" : ""}')))),
+            if (status.isNotEmpty) Text(status),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('रद्द')),
+          FilledButton(onPressed: () {
+            final entries = [for (var i = 0; i < models.length; i++) if (chosen.contains(i)) models[i]];
+            if (entries.isEmpty || (mode == UniversalAiExecutionMode.single && entries.length != 1)) {
+              update(() => status = 'Single में एक मॉडल चुनें।');
+              return;
+            }
+            final primary = entries.map((entry) => UniversalAiTarget(providerId: entry.providerId,
+              modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key).toSet();
+            bool supportsDocument(UniversalAiCatalogEntry entry) =>
+              const {'openai', 'gemini', 'anthropic', 'openrouter'}.contains(entry.providerId) &&
+              entry.capabilities.contains(UniversalAiCapability.vision) &&
+              (!attachments.any((doc) => doc.mimeType == 'application/pdf') ||
+                entry.capabilities.contains(UniversalAiCapability.pdf));
+            if (sendDocuments && entries.any((entry) => !supportsDocument(entry))) {
+              update(() => status = 'चुने मॉडल में फोटो/PDF क्षमता सेट करें या OCR पाठ चुनें।');
+              return;
+            }
+            final replacements = mode == UniversalAiExecutionMode.parallel && allowReplacement
+              ? [for (final entry in models)
+                  if (!primary.contains(UniversalAiTarget(providerId: entry.providerId,
+                    modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key) &&
+                    (!sendDocuments || supportsDocument(entry))) entry]
+              : const <UniversalAiCatalogEntry>[];
+            Navigator.pop(ctx, _UniversalSelection(entries, registry, mode,
+              concurrencyLimit, replacements, sendDocuments));
+          }, child: Text(sendDocuments ? 'चुने मॉडल को दस्तावेज़ भेजें' : 'चुने मॉडल को पाठ भेजें')),
+        ],
+      )),
+    );
   }
 
   Future<void> _run(_AiTurn turn) async {
@@ -885,20 +1022,115 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         turn.evidence = evidence;
         if (evidence != null) {
           final online = ocrMode.usesCloud &&
-              (ocrMode.allEngines || evidence.needsAi);
+              (request.universal || ocrMode.allEngines || evidence.needsAi);
           final augmented = evidence.instruction(request.instruction,
-              withAttachments: request.attachments.isNotEmpty);
-          final send = online && (augmented != null || request.attachments.isNotEmpty);
+              withAttachments: !request.universal && request.attachments.isNotEmpty);
+          final send = request.universal
+              ? online && ((evidence.hasText && augmented != null) || request.attachments.isNotEmpty)
+              : online && (augmented != null || request.attachments.isNotEmpty);
           request = _AiRequest(instruction: augmented ?? request.instruction,
             cloud: send, segment: request.segment, attachments: request.attachments,
             history: const [],
             localPlan: evidence.localPlan(withAttachments: request.attachments.isNotEmpty),
-            policy: request.policy, ocrMode: ocrMode, ocrEvidence: evidence);
+            policy: request.policy, ocrMode: ocrMode, ocrEvidence: evidence,
+            universal: request.universal);
           turn.usedCloud = false;
           turn.providerNotes = evidence.warnings.take(40).toList();
         }
       }
-      if (request.cloud && cachedDakPlan == null) {
+      if (request.cloud && cachedDakPlan == null && request.universal) {
+        // Long OCR output may exist but be too large to send. In that case
+        // never offer an OCR-only request that would silently omit the source.
+        final usableOcr = evidence?.hasText == true &&
+            evidence?.instruction(turn.request.instruction, withAttachments: false) != null;
+        final selection = await _chooseUniversalTargets(usingOcr: usableOcr,
+          historyCount: request.history.length, attachments: request.attachments);
+        if (!current()) return;
+        if (selection == null) {
+          setState(() { turn.status = _TurnStatus.stopped; turn.message = 'भेजना रद्द किया गया।'; });
+          return;
+        }
+        final approved = <String, String>{};
+        for (final entry in [...selection.entries, ...selection.replacementEntries]) {
+          final target = UniversalAiTarget(providerId: entry.providerId,
+            modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
+          approved[target.key] = selection.registry[entry.providerId]!
+              .endpoint(entry.modelId, accountId: entry.accountId).toString();
+        }
+        final gatewayCancellation = UniversalAiRunCancellation();
+        final unlisten = token.onCancel(gatewayCancellation.cancel);
+        try {
+          setState(() => turn.providerLabel = 'Universal AI · 0/${selection.entries.length}');
+          final outcome = await const UniversalAiPairviBatch().run(
+            entries: selection.entries, registry: selection.registry,
+            replacementEntries: selection.replacementEntries,
+            vault: widget.universalStore == null ? const UniversalAiCredentialVault()
+              : UniversalAiCredentialVault(store: widget.universalStore!),
+            approvedDestinations: approved, mode: selection.mode,
+            instruction: selection.sendDocuments
+              ? (evidence?.instruction(turn.request.instruction, withAttachments: true) ?? turn.request.instruction)
+              : request.instruction, caseOnly: widget.caseOnly,
+            form: widget.form, eventKind: widget.eventKind,
+            transport: widget.universalTransport ?? const UniversalAiIoTransport(),
+            store: widget.settingsStore,
+            accountIds: {for (final entry in selection.entries)
+              if (entry.accountId != null) entry.providerId: entry.accountId!},
+            concurrencyLimit: selection.concurrencyLimit, history: request.history,
+            attachments: selection.sendDocuments ? request.attachments : const [],
+            cancellation: gatewayCancellation,
+            onProgress: (completed, total, _) {
+              if (current()) setState(() => turn.providerLabel = 'Universal AI · $completed/$total');
+            });
+          if (!current()) return;
+          if (evidence != null) {
+            final withAttachments = request.attachments.isNotEmpty;
+            final mapped = [for (final result in outcome.results)
+              if (result.value != null)
+                if (selection.sendDocuments) result.value!
+                else evidence.mapTextReview(result.value!, withAttachments: withAttachments)];
+            if (mapped.isEmpty) {
+              plan = evidence.localPlan(withAttachments: withAttachments);
+            } else if (selection.mode == UniversalAiExecutionMode.combined) {
+              plan = UniversalAiPairviConsensus.combine(mapped, form: widget.form);
+            } else if (selection.mode == UniversalAiExecutionMode.parallel) {
+              int score(PairviAiPlan item) => item.cases.fold<int>(0,
+                (sum, record) => sum + record.fields.length + record.people.length);
+              plan = mapped.reduce((left, right) => score(right) > score(left) ? right : left);
+            } else {
+              plan = mapped.first;
+            }
+            if (plan != null) plan = evidence.constrain(plan,
+              withAttachments: withAttachments, providerPlans: mapped);
+          } else {
+            plan = outcome.selected ?? outcome.combined ?? outcome.offline ??
+                PairviLocalCommands.interpret(request.instruction,
+                  caseOnly: widget.caseOnly, form: widget.form, eventKind: widget.eventKind);
+          }
+          turn.usedCloud = outcome.successCount > 0;
+          turn.universalResults = outcome.results;
+          turn.providerLabel = outcome.successCount > 0 ? 'Universal AI' : 'स्थानीय परिणाम';
+          String failureLabel(Object? error) {
+            final code = error is UniversalAiException ? error.statusCode : null;
+            return switch (code ?? 0) {
+              400 => 'अनुरोध या मॉडल मान्य नहीं है।',
+              401 => 'API Key स्वीकार नहीं हुई।',
+              403 => 'मॉडल या सेवा की अनुमति नहीं है।',
+              404 => 'मॉडल या endpoint नहीं मिला।',
+              429 => 'सेवा की सीमा पूरी हुई; cooldown लागू है।',
+              >= 500 => 'सेवा अस्थायी रूप से उपलब्ध नहीं है।',
+              _ => 'अनुरोध पूरा नहीं हुआ।',
+            };
+          }
+          turn.providerNotes = [
+            for (final result in outcome.results)
+              if (!result.succeeded) '${result.target.modelId}: ${failureLabel(result.error)}',
+            ...?plan?.recognitionWarnings,
+          ];
+          if (plan == null) throw const PairviAiException('कोई चुना मॉडल या स्थानीय परिणाम उपलब्ध नहीं हुआ।');
+        } finally {
+          unlisten();
+        }
+      } else if (request.cloud && cachedDakPlan == null) {
         try {
         // Validate the bounded payload before prompting or reserving usage.
         PairviAiClient.requestBody(
@@ -1461,6 +1693,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
       _segment++;
       _explicitAiReview = widget.preferAiReview;
       _nextPolicy = null;
+      _nextUniversal = false;
       _notice = '';
     });
   }
@@ -1633,7 +1866,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                       title: Text(
                         '${PairviAiRegistry.label(fields[i].key)}: ${PairviAiRegistry.display(fields[i].key, fields[i].value)}',
                       ),
-                      subtitle: Text('स्रोत: ${fields[i].evidence}'),
+                      subtitle: Text('${fields[i].confidence > 0 ? 'प्रमाण बल ${fields[i].confidence}/100 · ' : ''}स्रोत ${fields[i].page == 0 ? 'पाठ' : 'पृष्ठ ${fields[i].page}'}\n${fields[i].evidence}'),
                       onChanged: (checked) => update(() {
                         if (checked == true) {
                           selectedFields.add(i);
@@ -1746,18 +1979,79 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     if (callback != null) {
       setState(() => _busy = true);
       try {
-        if (await callback(reviewed) && mounted)
+        if (await callback(reviewed)) {
+          await _recordUniversalReview(turn, reviewed);
+          if (mounted)
           setState(() => turn.opened.add(index));
+        }
       } catch (_) {
         if (mounted) setState(() => _notice = 'केस फॉर्म नहीं खुल सका।');
       } finally {
         if (mounted) setState(() => _busy = false);
       }
     } else {
+      await _recordUniversalReview(turn, reviewed);
       Navigator.pop(
         context,
         PairviAiScreenResult(turn.plan!, selection: reviewed),
       );
+    }
+  }
+
+  Future<void> _recordUniversalReview(_AiTurn turn, PairviAiSelection selection) async {
+    if (!turn.request.universal || turn.universalResults.isEmpty) return;
+    String fieldKey(PairviAiValue value) => jsonEncode([
+      value.key, PairviAiCase.compact(value.value),
+    ]);
+    bool sameIdentity(PairviAiCase left, PairviAiCase right) {
+      if (widget.form != PairviAiForm.dak && widget.form != PairviAiForm.witness) {
+        if (CaseExtractionIdentity.matches(left.value, right.value)) return true;
+        const identityKeys = ['cnr', 'case_no', 'court', 'crime_no', 'year', 'thana'];
+        final conflicts = identityKeys.any((key) => left.value(key).isNotEmpty &&
+            right.value(key).isNotEmpty && PairviAiCase.compact(left.value(key)) !=
+              PairviAiCase.compact(right.value(key)));
+        // A single-record response can be linked by an exact docket number
+        // when that is the only identity present; multi-record ambiguity stays unscored.
+        return !conflicts && turn.plan?.cases.length == 1 &&
+            left.value('case_no').isNotEmpty && right.value('case_no').isNotEmpty &&
+            PairviAiCase.compact(left.value('case_no')) ==
+              PairviAiCase.compact(right.value('case_no'));
+      }
+      if (widget.form == PairviAiForm.dak) {
+        final originalPages = selection.original.fields.map((field) => field.page).toSet();
+        final candidatePages = left.fields.map((field) => field.page).toSet();
+        return originalPages.length == 1 && candidatePages.length == 1 &&
+            originalPages.single == candidatePages.single;
+      }
+      if (widget.form == PairviAiForm.witness) {
+        final names = {for (final person in right.people) PairviAiCase.compact(person.name.value)};
+        return left.people.where((person) => names.contains(PairviAiCase.compact(person.name.value))).length == 1;
+      }
+      return false;
+    }
+
+    final selectedFields = selection.selected.fields.map(fieldKey).toSet();
+    for (final result in turn.universalResults) {
+      final plan = result.value;
+      if (!result.succeeded || plan == null) continue;
+      final matches = plan.cases.where((candidate) => sameIdentity(candidate, selection.original)).toList();
+      // Ambiguous or unidentifiable records do not influence quality history.
+      if (matches.length != 1) continue;
+      final candidate = matches.single;
+      var reviewed = candidate.fields.length;
+      var accepted = candidate.fields.where((field) => selectedFields.contains(fieldKey(field))).length;
+      final selectedPeople = selection.selected.people.map((person) => jsonEncode([
+        person.kind, PairviAiCase.compact(person.name.value),
+      ])).toSet();
+      for (final person in candidate.people) {
+        reviewed++;
+        final identity = jsonEncode([person.kind, PairviAiCase.compact(person.name.value)]);
+        if (selectedPeople.contains(identity)) accepted++;
+      }
+      try {
+        await UniversalAiUsage(store: widget.universalStore).recordReview(result.target,
+          reviewed: reviewed, accepted: accepted).timeout(const Duration(seconds: 2));
+      } catch (_) { /* Review submission must not fail when local telemetry is unavailable. */ }
     }
   }
 
@@ -2120,7 +2414,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
           ),
         ),
       );
-      if (mounted && selected != null) setState(() => _nextPolicy = selected);
+      if (mounted && selected != null) setState(() { _nextPolicy = selected; _nextUniversal = false; });
     } on PairviAiException catch (e) {
       if (mounted) setState(() => _notice = e.message);
     }
@@ -2147,7 +2441,9 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                     onSelected: _disabled ? null : (value) =>
                       setState(() => _explicitAiReview = value),
                   ),
-                  if (_nextPolicy != null)
+                  if (_nextUniversal)
+                    Text('अगला AI अनुरोध: Universal AI', style: Theme.of(context).textTheme.bodySmall)
+                  else if (_nextPolicy != null)
                     Text('अगला AI अनुरोध: ${_nextPolicy!.mode.label}',
                       style: Theme.of(context).textTheme.bodySmall)
                   else
@@ -2283,6 +2579,15 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         title: const Text('Pairvi AI'),
         actions: [
           IconButton(
+            key: const ValueKey('pairvi-ai-universal-review'),
+            tooltip: 'Universal AI चुनें',
+            icon: Icon(_nextUniversal ? Icons.hub : Icons.hub_outlined),
+            onPressed: _disabled ? null : () => setState(() {
+              _nextUniversal = !_nextUniversal;
+              if (_nextUniversal) _nextPolicy = null;
+            }),
+          ),
+          IconButton(
             key: const ValueKey('pairvi-ai-request-mode'),
             tooltip: _nextPolicy == null
                 ? 'अगले अनुरोध का AI मोड'
@@ -2307,6 +2612,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
                       builder: (_) => PairviAiSettingsScreen(
                         store: widget.settingsStore,
                         transport: widget.transport,
+                        universalStore: widget.universalStore,
+                        universalTransport: widget.universalTransport,
                       ),
                     ),
                   ),

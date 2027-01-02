@@ -279,24 +279,24 @@ class HealthCheckService {
 
   static Future<int> _countMissingVaultFiles() async {
     final db = await DatabaseHelper.instance.database;
-    final rows = <Map<String, Object?>>[
-      ...await db.query(
-        DatabaseHelper.tableAttachments,
-        columns: const ['file_path'],
-        where: 'storage_kind = ?',
-        whereArgs: const ['vault'],
-      ),
-      ...await db.query(
-        DakRepository.tableAttachments,
-        columns: const ['file_path'],
-      ),
-    ];
     var missing = 0;
-    for (final row in rows) {
-      final path = (row['file_path'] ?? '').toString();
-      if (path.isEmpty ||
-          !await AttachmentVaultService.instance.isAvailableVaultFile(path)) {
-        missing++;
+    for (final table in [DatabaseHelper.tableAttachments,
+        DakRepository.tableAttachments, 'dak_intake_sources']) {
+      var lastId = 0;
+      while (true) {
+        final rows = await db.query(table, columns: ['id', 'file_path'],
+            where: table == DatabaseHelper.tableAttachments
+                ? 'id > ? AND storage_kind = ?' : 'id > ?',
+            whereArgs: table == DatabaseHelper.tableAttachments
+                ? [lastId, 'vault'] : [lastId], orderBy: 'id ASC', limit: 128);
+        if (rows.isEmpty) break;
+        for (final row in rows) {
+          final path = (row['file_path'] ?? '').toString();
+          if (path.isEmpty || !await AttachmentVaultService.instance.isAvailableVaultFile(path)) {
+            missing++;
+          }
+        }
+        lastId = rows.last['id'] as int;
       }
     }
     return missing;

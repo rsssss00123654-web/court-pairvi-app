@@ -126,10 +126,20 @@ class PairviAiSettings {
           0,
           10,
         );
-        final previous = (await target.read(_usageKey) ?? '').split(':');
-        final count = previous.length == 2 && previous.first == day
-            ? int.tryParse(previous.last) ?? limit
-            : 0;
+        final savedUsage = await target.read(_usageKey);
+        var count = 0;
+        if (savedUsage != null) {
+          final previous = savedUsage.split(':');
+          final savedDay = previous.length == 2 ? previous.first : '';
+          final savedCount = previous.length == 2 ? int.tryParse(previous.last) : null;
+          final parsedDay = DateTime.tryParse(savedDay);
+          if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(savedDay) ||
+              parsedDay == null || parsedDay.toIso8601String().substring(0, 10) != savedDay ||
+              savedCount == null || savedCount < 0 || savedDay.compareTo(day) > 0) {
+            throw _storageError;
+          }
+          if (savedDay == day) count = savedCount;
+        }
         if (count < 0 || count >= limit) {
           throw PairviAiException(
             'फोन की दैनिक AI सीमा ($limit) पूरी हुई। AI सेटिंग्स में सीमा जाँचें या स्थानीय निर्देश प्रयोग करें।',

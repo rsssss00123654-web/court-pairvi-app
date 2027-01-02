@@ -205,7 +205,7 @@ class AppActionRegistry {
     AppActionSpec(
       'backup.restore',
       'बैकअप वापस लाएँ',
-      'जाँचकर खाली रजिस्टर में डेटा वापस लाएँ',
+      'जाँचकर सुरक्षित रूप से नया रजिस्टर पुनर्स्थापित करें',
     ),
     AppActionSpec(
       'report.export',

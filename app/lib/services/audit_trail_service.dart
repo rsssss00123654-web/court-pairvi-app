@@ -1,3 +1,4 @@
+import 'register_profile.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -16,16 +17,22 @@ class AuditTrailService {
   static const String _keyName = 'audit_hmac_key_v1';
   static const String _genesis = 'GENESIS';
   static final Hmac _hmac = Hmac.sha256();
-  static List<int>? _key;
+  static final _keys = <String, List<int>>{};
+  static List<int>? get _key => _keys[RegisterProfile.current];
+  static set _key(List<int>? value) {
+    if (value == null) { _keys.remove(RegisterProfile.current); }
+    else { _keys[RegisterProfile.current] = value; }
+  }
 
   static Future<void> initialize(Database db, {SecureValueStore? store}) async {
+    _key = null;
     final keyStore = store ?? SecureSettings.valueStore;
     final stored = await keyStore.read(_keyName);
     final count = Sqflite.firstIntValue(
       await db.rawQuery('SELECT COUNT(*) FROM $tableName'),
     ) ?? 0;
 
-    if (stored == null || stored.isEmpty) {
+    if (stored == null) {
       if (count != 0) {
         throw StateError(
           'Audit signing key is missing while audit records exist. Restore a verified encrypted backup.',
@@ -33,7 +40,11 @@ class AuditTrailService {
       }
       final random = Random.secure();
       final generated = List<int>.generate(32, (_) => random.nextInt(256));
-      await keyStore.write(_keyName, base64UrlEncode(generated));
+      final encoded = base64UrlEncode(generated);
+      await keyStore.write(_keyName, encoded);
+      if (await keyStore.read(_keyName) != encoded) {
+        throw StateError('Audit signing key could not be persisted safely.');
+      }
       _key = generated;
     } else {
       _key = _decodeKey(stored);
@@ -62,6 +73,9 @@ class AuditTrailService {
     }
     final keyStore = store ?? SecureSettings.valueStore;
     await keyStore.write(_keyName, encodedKey);
+    if (await keyStore.read(_keyName) != encodedKey) {
+      throw StateError('Restored audit signing key could not be persisted safely.');
+    }
     _key = key;
   }
 
@@ -123,14 +137,40 @@ class AuditTrailService {
   }
 
   static Future<bool> verifyDatabase(DatabaseExecutor db) async {
-    final rows = await db.query(tableName, orderBy: 'id ASC');
     final key = _key;
     if (key == null) return false;
-    return verifyRows(rows, encodedKey: base64UrlEncode(key));
+    return verifyPages(encodedKey: base64UrlEncode(key),
+        loadPage: (afterId, size) => db.query(tableName,
+          // Start at the actual first row so tampered non-positive IDs cannot
+          // disappear from verification behind the pagination predicate.
+          where: afterId == 0 ? null : 'id > ?',
+          whereArgs: afterId == 0 ? null : [afterId], orderBy: 'id ASC', limit: size));
   }
 
-  static Future<bool> verifyRows(
-    List<Map<String, Object?>> rows, {
+  static Future<bool> verifyPages({
+    required String encodedKey,
+    required Future<List<Map<String, Object?>>> Function(int afterId, int size) loadPage,
+    int pageSize = 256,
+  }) {
+    if (pageSize < 1 || pageSize > 1000) throw ArgumentError.value(pageSize);
+    Stream<Map<String, Object?>> rows() async* {
+      var afterId = 0;
+      while (true) {
+        final page = await loadPage(afterId, pageSize);
+        if (page.isEmpty) break;
+        if (page.length > pageSize) throw StateError('Audit page exceeds limit');
+        for (final row in page) { yield row; }
+        afterId = page.last['id'] as int;
+      }
+    }
+    return _verifyStream(rows(), encodedKey: encodedKey);
+  }
+
+  static Future<bool> verifyRows(List<Map<String, Object?>> rows, {
+    required String encodedKey,
+  }) => _verifyStream(Stream.fromIterable(rows), encodedKey: encodedKey);
+
+  static Future<bool> _verifyStream(Stream<Map<String, Object?>> rows, {
     required String encodedKey,
   }) async {
     late final List<int> key;
@@ -142,7 +182,7 @@ class AuditTrailService {
 
     var expectedId = 1;
     var previousDigest = _genesis;
-    for (final row in rows) {
+    await for (final row in rows) {
       final id = row['id'];
       final occurredAt = row['occurred_at_utc'];
       final eventType = row['event_type'];

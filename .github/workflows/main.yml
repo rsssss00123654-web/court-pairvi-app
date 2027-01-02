@@ -7,8 +7,19 @@ on:
         description: "Published version tag, for example v2.2.0 (leave blank for a normal build)"
         required: false
         type: string
+      run_device_tests:
+        description: "Run native audit acceptance on a dedicated self-hosted Android device"
+        required: false
+        type: boolean
+        default: false
+      device_id:
+        description: "Dedicated audit device ID (no personal data)"
+        required: false
+        type: string
   push:
-    branches: [main, master, 'feat/unified-smart-parser-v3', 'feat/advanced-universal-parser-v4']
+    # Feature branches are verified by their pull_request event. Running the
+    # same APK workflow for both push and PR events duplicates runner work.
+    branches: [main, master]
   pull_request:
     branches: [main, master, 'feature/sqlcipher-safe-migration', 'feature/v2.3-s01-app-authentication', 'feat/s08-crash-recovery', 'feat/dak-register']
 
@@ -45,13 +56,22 @@ jobs:
   build:
     needs: validate_release
     # A supplied release tag must pass validation. Ordinary builds can skip it.
-    if: always() && (needs.validate_release.result == 'success' || (needs.validate_release.result == 'skipped' && (github.event_name != 'workflow_dispatch' || inputs.release_tag == '')))
+    if: ${{ !cancelled() && (needs.validate_release.result == 'success' || (needs.validate_release.result == 'skipped' && (github.event_name != 'workflow_dispatch' || inputs.release_tag == ''))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Checkout source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Scan pull request history for credentials
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/check_pr_secrets.py "$PR_BASE_SHA" "$PR_HEAD_SHA"
 
       - name: Setup Java
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
@@ -67,15 +87,13 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Download Hindi PDF fonts
+      - name: Require reviewed dependency lock for publication
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        run: python3 .github/scripts/verify_build_inputs.py --require-lock
+
+      - name: Verify pinned build inputs
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p app/assets/fonts
-          curl --fail --location --retry 3 --output app/assets/fonts/Hind-Regular.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/hind/Hind-Regular.ttf
-          curl --fail --location --retry 3 --output app/assets/fonts/Hind-SemiBold.ttf https://raw.githubusercontent.com/google/fonts/main/ofl/hind/Hind-SemiBold.ttf
-          test -s app/assets/fonts/Hind-Regular.ttf
-          test -s app/assets/fonts/Hind-SemiBold.ttf
+        run: python3 .github/scripts/verify_build_inputs.py
 
       - name: Generate Android project
         shell: bash
@@ -85,7 +103,7 @@ jobs:
           test -f pubspec.yaml
           test -f lib/main.dart
           test -f lib/database/database_helper.dart
-          flutter create . --org com.pairvi.register --project-name court_pairvi_register
+          flutter create . --platforms=android --no-pub --org com.pairvi.register --project-name court_pairvi_register
 
       # This step is deliberately secret-free and runs for every event, including PRs.
       - name: Configure Android build
@@ -474,12 +492,39 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test_pdf_hindi_shaping.py
 
+      - name: Test comprehensive audit fixes and pinned build inputs
+        run: |
+          python3 .github/scripts/test_comprehensive_audit_fixes.py
+          python3 .github/scripts/test_build_inputs.py
+
+      - name: Resolve and verify dependency lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd app
+          tracked_lock=false
+          if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
+            tracked_lock=true
+          fi
+          # Resolve using the pinned SDK first. This also makes the first-run
+          # lock generation explicit; the following enforced pass proves the
+          # resulting graph can be consumed without changing the lock.
+          flutter pub get
+          test -s pubspec.lock || { echo "Flutter did not generate pubspec.lock"; exit 1; }
+          resolved="$(sha256sum pubspec.lock | cut -d' ' -f1)"
+          flutter pub get --enforce-lockfile
+          verified="$(sha256sum pubspec.lock | cut -d' ' -f1)"
+          test "$resolved" = "$verified" || { echo "Lock changed during enforced verification"; exit 1; }
+          if [ "$tracked_lock" = true ] && ! git diff --quiet HEAD -- pubspec.lock; then
+            echo "Pinned Flutter resolved a lock different from the committed app/pubspec.lock; review and commit the retained lock artifact."
+            exit 1
+          fi
+
       - name: Analyze, test and build APK
         shell: bash
         run: |
           set -euo pipefail
           cd app
-          flutter pub get
           python3 ../.github/scripts/check_source_hygiene.py
           flutter analyze --no-fatal-infos
           flutter test
@@ -561,6 +606,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   
+      - name: Retain dependency resolution for review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: resolved-pubspec-lock
+          path: app/pubspec.lock
+          if-no-files-found: ignore
+
   publish_release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
     needs: [validate_release, build]
@@ -638,3 +691,30 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" release-assets/court-pairvi-register.apk release-assets/latest.json --title "Court Pairvi Register $TAG" --generate-notes
+
+  native_audit_acceptance:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_device_tests
+    needs: build
+    runs-on: [self-hosted, android-audit]
+    timeout-minutes: 30
+    env:
+      AUDIT_DEVICE_ID: ${{ inputs.device_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Validate dedicated device and existing toolchains
+        run: |
+          python3 - <<'PY'
+          import os, re
+          if not re.fullmatch(r'[A-Za-z0-9_.:-]+', os.environ.get('AUDIT_DEVICE_ID','')):
+              raise SystemExit('A dedicated audit device ID is required')
+          PY
+          python3 .github/scripts/bootstrap_android.py
+      - name: Execute native acceptance (no provider keys required)
+        working-directory: app
+        run: |
+          if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
+            flutter pub get --enforce-lockfile
+          else
+            flutter pub get
+          fi
+          flutter test integration_test/audit_acceptance_test.dart -d "$AUDIT_DEVICE_ID" --reporter expanded

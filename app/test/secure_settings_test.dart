@@ -17,6 +17,11 @@ class _MemorySecureValueStore implements SecureValueStore {
   }
 }
 
+class _DroppingStore extends _MemorySecureValueStore {
+  @override
+  Future<void> write(String key, String value) async { writeCount++; }
+}
+
 void main() {
   group('SQLCipher key lifecycle', () {
     test('creates a random 256-bit key once and reuses the stored value',
@@ -73,6 +78,17 @@ void main() {
 
       expect(store.values['sqlcipher_key'], 'bad-key');
       expect(store.writeCount, 0);
+    });
+
+    test('refuses empty stored keys and writes that do not persist', () async {
+      final empty = _MemorySecureValueStore()..values['sqlcipher_key'] = '';
+      await expectLater(SecureSettings.databaseKey(existing: false, store: empty),
+          throwsStateError);
+      expect(empty.writeCount, 0);
+      final dropped = _DroppingStore();
+      await expectLater(SecureSettings.databaseKey(existing: false, store: dropped),
+          throwsStateError);
+      expect(dropped.writeCount, 1);
     });
 
     test('keeps an existing key unchanged even when caller sees no DB file',

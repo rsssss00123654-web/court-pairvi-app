@@ -242,7 +242,7 @@ print('GD migration, exact snapshots, duplicate finalization, void, rollback and
 predicate = re.search(r'static const enteredGdExists = """(.*?)""";', dak, re.S).group(1)
 reconciliation = re.search(r'static const reconciliationSql = """(.*?)""";', dak, re.S).group(1)
 reconciliation = reconciliation.replace('$enteredGdExists', predicate)
-assert 'db.rawQuery(reconciliationSql, [day])' in dak
+assert 'txn.rawQuery(reconciliationSql, [day])' in dak
 with database(20) as daily:
     migrate(daily)
     add_dak(daily)

@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../models/dak_record.dart';
 import 'gd_text_builder.dart';
 import 'secure_settings.dart';
+import 'parser_learning_queue.dart';
 
 /// Operator-owned sentence templates, kept locally in the protected store.
 /// Each line is an optional clause: missing placeholders omit that line.
@@ -11,6 +12,7 @@ class GdSentenceTemplates {
   static const storageKey = 'dak_gd_sentence_templates_v1';
   static const maxTemplateLength = 2000;
   static const _maxEncodedLength = 100000;
+  static final _writes = ParserLearningQueue();
   static final _slot = RegExp(r'\{([a-z_]+)\}');
 
   static String key(DakRecord record) {
@@ -74,10 +76,11 @@ class GdSentenceTemplates {
       if (rendered.trim().isNotEmpty) lines.add(rendered);
     }
     final text = lines.join(', ').trim();
-    if (text.length > DakRecord.maxInformationLength) {
+    final result = text.isEmpty || text.endsWith('।') ? text : '$text।';
+    if (result.length > DakRecord.maxInformationLength) {
       throw const FormatException('तैयार GD विवरण बहुत लंबा है।');
     }
-    return text.isEmpty || text.endsWith('।') ? text : '$text।';
+    return result;
   }
 
   static Future<Map<String, String>> _read(SecureValueStore store) async {
@@ -106,19 +109,31 @@ class GdSentenceTemplates {
 
   static Future<void> save(DakRecord record, String? template, {SecureValueStore? store}) async {
     final target = store ?? SecureSettings.valueStore;
-    final all = await _read(target); // do not overwrite unreadable settings
-    if (template == null) {
-      all.remove(key(record));
-    } else {
-      validate(record, template);
-      all[key(record)] = template;
-    }
-    if (all.length > 30) throw const FormatException('अधिकतम 30 पत्र टेम्पलेट रखें।');
-    final encoded = jsonEncode(all);
-    if (encoded.length > _maxEncodedLength) {
-      throw const FormatException('टेम्पलेट संग्रह बहुत लंबा है। कुछ पुराने टेम्पलेट हटाएँ।');
-    }
-    await target.write(storageKey, encoded).timeout(const Duration(seconds: 2));
+    await _writes.run(target, () async {
+      final all = await _read(target); // do not overwrite unreadable settings
+      if (template == null) {
+        all.remove(key(record));
+      } else {
+        validate(record, template);
+        all[key(record)] = template;
+      }
+      if (all.length > 30) throw const FormatException('अधिकतम 30 पत्र टेम्पलेट रखें।');
+      final encoded = jsonEncode(all);
+      if (encoded.length > _maxEncodedLength) {
+        throw const FormatException('टेम्पलेट संग्रह बहुत लंबा है। कुछ पुराने टेम्पलेट हटाएँ।');
+      }
+      await target.write(storageKey, encoded);
+    }, timeout: const Duration(seconds: 4));
+  }
+
+  /// Called only with the validated portable template preference.
+  static Future<void> restoreIfMissing(String raw, {SecureValueStore? store}) {
+    final target = store ?? SecureSettings.valueStore;
+    return _writes.run(target, () async {
+      if (await target.read(storageKey).timeout(const Duration(seconds: 2)) == null) {
+        await target.write(storageKey, raw);
+      }
+    }, timeout: const Duration(seconds: 4));
   }
 
   /// Batch preview reads protected preferences once. Existing approved

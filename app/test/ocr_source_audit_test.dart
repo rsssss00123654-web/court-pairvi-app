@@ -28,6 +28,17 @@ void main() {
     },
   );
 
+  test('physical PDF pages above the selected-page limit survive audit restore', () {
+    final restored = OcrSourceSelection.fromDraft({
+      ...source.toDraft(),
+      'page': 21,
+      'continuation': {'document': source.document, 'page': 27, 'line': 1},
+    });
+    expect(restored?.page, 21);
+    expect(restored?.continuation?['page'], 27);
+    expect(OcrSourceSelection.fromDraft({...source.toDraft(), 'page': 0}), isNull);
+  });
+
   test(
     'tracks edits to sourced person fields and keeps their row references',
     () {

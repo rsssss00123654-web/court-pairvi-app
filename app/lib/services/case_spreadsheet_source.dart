@@ -38,18 +38,12 @@ abstract final class _CaseSpreadsheetSource {
     if (format == 'csv') {
       var text = _decodeCsvText(bytes);
       if (text.startsWith('\uFEFF')) text = text.substring(1);
-      text = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-      final rows = CsvToListConverter(
-        fieldDelimiter: _csvSeparator(text),
-        eol: '\n',
-        shouldParseNumbers: false,
-        allowInvalid: false,
-      ).convert(text);
-      return CaseSpreadsheetImport.fromSheets({
-        'CSV': [
-          for (final row in rows) row.map((value) => value.toString()).toList(),
-        ],
-      });
+      final rows = BoundedCsv.rows(text, delimiter: _csvSeparator(text),
+          maxRows: CaseSpreadsheetImport.maxRows,
+          maxColumns: CaseSpreadsheetImport.maxColumns,
+          // One encoding-prefix character is removed before semantic limits.
+          maxCellLength: CaseSpreadsheetImport.maxCellLength + 1);
+      return CaseSpreadsheetImport.fromSheets({'CSV': RegisterCsvCodec.decodeRows(rows)});
     }
     if (format == 'docx') {
       final tables = CaseImportDocument.wordTables(bytes);
@@ -86,10 +80,11 @@ abstract final class _CaseSpreadsheetSource {
         ((bytes[0] == 255 && bytes[1] == 254) || (bytes[0] == 254 && bytes[1] == 255))) {
       if (bytes.length.isOdd) throw const FormatException('UTF-16 CSV अधूरी है।');
       final little = bytes[0] == 255;
-      return String.fromCharCodes([
-        for (var i = 2; i < bytes.length; i += 2)
-          little ? bytes[i] | (bytes[i+1] << 8) : (bytes[i] << 8) | bytes[i+1],
-      ]);
+      final text = StringBuffer();
+      for (var i = 2; i < bytes.length; i += 2) {
+        text.writeCharCode(little ? bytes[i] | (bytes[i+1] << 8) : (bytes[i] << 8) | bytes[i+1]);
+      }
+      return text.toString();
     }
     return utf8.decode(bytes);
   }
@@ -98,7 +93,7 @@ abstract final class _CaseSpreadsheetSource {
     final scores = <String, int>{',': 0, ';': 0, '\t': 0};
     var quoted = false;
     var lines = 0;
-    for (var i = 0; i < text.length && lines < 30; i++) {
+    for (var i = 0; i < text.length && i < 65536 && lines < 30; i++) {
       final ch = text[i];
       if (ch == '"') {
         if (quoted && i + 1 < text.length && text[i+1] == '"') {

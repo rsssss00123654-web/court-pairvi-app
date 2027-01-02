@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models/case_model.dart';
 import 'database/database_helper.dart';
 import 'screens/backup_screen.dart';
+import 'screens/register_recovery_screen.dart';
+import 'services/register_profile.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/dak_screen.dart';
 import 'screens/dak_form_screen.dart';
@@ -23,16 +26,18 @@ import 'services/pairvi_ai.dart';
 import 'services/app_access_guard.dart';
 import 'services/witness_reminder_service.dart';
 import 'services/dak_reminder_service.dart';
+import 'services/reminder_lifecycle_service.dart';
 import 'services/attachment_vault_service.dart';
 import 'utils/constants.dart';
 import 'utils/diagnostics_service.dart';
-import 'utils/notification_helper.dart';
 import 'utils/portable_backup_service.dart';
+import 'utils/ocr_helper.dart';
 import 'ui/app_actions.dart';
 import 'ui/app_action_tile.dart';
 import 'ui/app_theme.dart';
 
 Future<void> _runStartupRecovery() async {
+  await RegisterProfile.load();
   await AttachmentVaultService.instance.initialize();
   await DatabaseHelper.instance.reconcilePendingAttachmentFileOperations();
   try {
@@ -42,22 +47,16 @@ Future<void> _runStartupRecovery() async {
   }
 }
 
-Future<void> _initializeOptionalReminders() async {
-  try {
-    await NotificationHelper.init();
-  } catch (_) {
-    return;
-  }
-  // Failure in one optional reminder group must not prevent the other group.
-  await Future.wait([
-    WitnessReminderService.reconcile().catchError((Object _) {}),
-    DakReminderService.reconcile().catchError((Object _) {}),
-  ]);
-}
+Future<void> _initializeOptionalReminders() => ReminderLifecycleService.reconcile();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   DiagnosticsService.instance.installGlobalHandlers();
+  try {
+    await OcrHelper.cleanupInterruptedWork();
+  } catch (_) {
+    // Cache failures must not block normal or recovery startup.
+  }
   await AppAppearance.instance.load();
   unawaited(OperatorSettings.instance.load());
   try {
@@ -71,9 +70,25 @@ Future<void> main() async {
     _initializeDiagnosticsAfterFirstFrame();
     return;
   }
-  await _initializeOptionalReminders();
+  unawaited(_initializeOptionalReminders());
   runApp(const CourtPairviApp());
   _initializeDiagnosticsAfterFirstFrame();
+}
+
+void _restartAfterRecovery() {
+  // Do not switch DB/vault/audit globals under old in-flight operations. The
+  // verified pointer is adopted by the next engine/isolate startup only.
+  runApp(_pairviMaterialApp(mode: AppAppearance.instance.mode.value,
+      home: Scaffold(body: SafeArea(child: Center(child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Restore पूरा हुआ। नया रजिस्टर खोलने के लिए ऐप बंद करके दोबारा खोलें।',
+              textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: () => SystemNavigator.pop(),
+              child: const Text('ऐप बंद करें')),
+        ]),
+      ))))));
 }
 
 void _initializeDiagnosticsAfterFirstFrame() {
@@ -98,7 +113,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
     setState(() => _retrying = true);
     try {
       await _runStartupRecovery();
-      await _initializeOptionalReminders();
+      unawaited(_initializeOptionalReminders());
       runApp(const CourtPairviApp());
       _initializeDiagnosticsAfterFirstFrame();
     } catch (_) {
@@ -114,7 +129,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
     valueListenable: AppAppearance.instance.mode,
     builder: (context, mode, _) => _pairviMaterialApp(mode: mode,
-      home: Scaffold(
+      home: Builder(builder: (recoveryContext) => Scaffold(
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -129,6 +144,15 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    onPressed: _retrying ? null : () => Navigator.of(recoveryContext).push(
+                      MaterialPageRoute<void>(builder: (_) => RegisterRecoveryScreen(
+                        onRecovered: _restartAfterRecovery,
+                      )),
+                    ),
+                    icon: const Icon(Icons.restore),
+                    label: const Text('पूर्ण बैकअप से रिकवरी'),
+                  ),
                   FilledButton.icon(
                     onPressed: _retrying ? null : _retry,
                     icon: _retrying
@@ -145,7 +169,7 @@ class _StartupRecoveryBlockedAppState extends State<StartupRecoveryBlockedApp> {
             ),
           ),
         ),
-      ),
+      )),
     ),
   );
 }
@@ -210,7 +234,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       // Reconcile after notification permission changes without prompting.
-      unawaited(DakReminderService.reconcile().catchError((Object _) {}));
+      unawaited(ReminderLifecycleService.reconcile());
     }
   }
 
@@ -494,6 +518,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     BackupScreen(
       key: ValueKey('b_$_refreshToken'),
       onDataChanged: _triggerRefresh,
+      onRegisterReplaced: _restartAfterRecovery,
     ),
   );
 

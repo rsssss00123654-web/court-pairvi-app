@@ -3,6 +3,7 @@ import '../models/dak_record.dart';
 import 'dak_court_match.dart';
 import 'dak_search.dart';
 import 'legal_alias_parser.dart';
+import 'smart_parser_core.dart';
 
 /// Advisory matching only: never merges or changes a case or Dak.
 class DakIdentity {
@@ -16,18 +17,20 @@ class DakIdentity {
     return match?.group(1)?.trim() ?? '';
   }
 
-  static String number(String value) {
-    final match = RegExp(r'^(\d{1,12})(?:/(\d{2,4}))?$')
-        .firstMatch(text(value));
-    if (match == null) return '';
-    final serial = int.tryParse(match.group(1)!);
-    if (serial == null || serial <= 0) return '';
-    final year = match.group(2);
-    return year == null ? '$serial' : '$serial/$year';
+  static String number(String value) =>
+      SmartParserCore.canonicalNumber(value) ?? '';
+
+  static bool _conflictingCrimeYear(CaseModel item) {
+    final raw = number(item.crimeNo);
+    final parts = raw.split('/');
+    return parts.length == 2 && parts.last.length == 4 &&
+        item.year >= 1900 && item.year <= 2100 &&
+        parts.last != item.year.toString();
   }
 
   static String caseCrime(CaseModel item) {
     final raw = number(item.crimeNo);
+    if (_conflictingCrimeYear(item)) return '';
     if (raw.isEmpty || raw.contains('/')) return raw;
     return item.year >= 1900 && item.year <= 2100 ? '$raw/${item.year}' : raw;
   }
@@ -190,6 +193,7 @@ class DakIdentity {
         item.archivedAtUtc != null ||
         item.deletedAtUtc != null ||
         dak.caseId != item.id ||
+        _conflictingCrimeYear(item) ||
         dak.category == DakCategory.application1734) {
       return const {};
     }
@@ -281,7 +285,8 @@ class DakIdentity {
   static int caseScore(DakRecord dak, CaseModel item) {
     if (item.id == null ||
         item.archivedAtUtc != null ||
-        item.deletedAtUtc != null)
+        item.deletedAtUtc != null ||
+        _conflictingCrimeYear(item))
       return 0;
     final crime = number(dak.value('crime_no'));
     final existingCrime = caseCrime(item);

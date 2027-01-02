@@ -144,22 +144,26 @@ class DakIntakeRepository implements DakIntakeStore {
 
   Future<List<DakIntakeBatch>> list() async {
     final db = await DatabaseHelper.instance.database;
-    final rows = await db.query(
-      tableBatches,
-      orderBy: 'updated_at_utc DESC, id DESC',
-    );
-    final result = <DakIntakeBatch>[];
-    for (final row in rows) {
-      result.add(await _batch(db, row));
-    }
-    return result;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        tableBatches,
+        orderBy: 'updated_at_utc DESC, id DESC',
+      );
+      final result = <DakIntakeBatch>[];
+      for (final row in rows) {
+        result.add(await _batch(txn, row));
+      }
+      return result;
+    });
   }
 
   Future<DakIntakeBatch> get(int id) async {
     final db = await DatabaseHelper.instance.database;
-    final rows = await db.query(tableBatches, where: 'id = ?', whereArgs: [id]);
-    if (rows.isEmpty) throw StateError('ड्राफ्ट समूह उपलब्ध नहीं है।');
-    return _batch(db, rows.single);
+    return db.transaction((txn) async {
+      final rows = await txn.query(tableBatches, where: 'id = ?', whereArgs: [id]);
+      if (rows.isEmpty) throw StateError('ड्राफ्ट समूह उपलब्ध नहीं है।');
+      return _batch(txn, rows.single);
+    });
   }
 
   Future<DakIntakeBatch> _batch(
@@ -290,11 +294,12 @@ class DakIntakeRepository implements DakIntakeStore {
       );
       try {
         var bytes = await preview.file.readAsBytes();
-        final pages =
-            (sourcePages?[source.id] ?? source.originalPages).toSet().toList()
-              ..sort();
-        if (pages.isEmpty ||
-            pages.any((page) => !source.originalPages.contains(page)))
+        final assigned = sourcePages?[source.id] ?? source.originalPages;
+        final positions = source.localPagesFor(assigned);
+        // Keep retained PDF order and its provenance mapping aligned, even
+        // when physical page numbers were supplied in a different order.
+        final pages = [for (final pos in positions) source.originalPages[pos - 1]];
+        if (pages.isEmpty)
           throw const FormatException(
             'फिर पढ़ने के लिए उपलब्ध स्रोत पृष्ठ चुनें।',
           );
@@ -308,8 +313,7 @@ class DakIntakeRepository implements DakIntakeStore {
               sourceName: 'dak-retry-${source.id}',
             );
             subset.pages = [
-              for (final page in pages)
-                original.pages[source.originalPages.indexOf(page)],
+              for (final pos in positions) original.pages[pos - 1],
             ];
             bytes = await subset.encodePdf();
           } finally {
@@ -514,7 +518,7 @@ class DakIntakeRepository implements DakIntakeStore {
         'reviewed': reviewed ? 1 : 0,
         if (sourcePages != null) 'source_pages_json': _pagesJson(sourcePages),
         'error': '',
-        'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+        'updated_at_utc': DakRepository.nextVersion(draft.updatedAt),
       },
       where: 'id = ? AND saved_dak_id IS NULL AND updated_at_utc = ?',
       whereArgs: [draft.id, draft.updatedAt],
@@ -537,6 +541,7 @@ class DakIntakeRepository implements DakIntakeStore {
 
   Future<void> merge(List<DakIntakeDraft> drafts) async {
     if (drafts.length < 2 ||
+        drafts.map((d) => d.id).toSet().length != drafts.length ||
         drafts.any((d) => d.saved || d.batchId != drafts.first.batchId)) {
       throw const FormatException(
         'एक ही समूह के कम से कम दो अधूरे ड्राफ्ट चुनें।',
@@ -605,7 +610,7 @@ class DakIntakeRepository implements DakIntakeStore {
           'fingerprint': _fingerprint(candidate, pages),
           'reviewed': 0,
           'error': '',
-          'updated_at_utc': DateTime.now().toUtc().toIso8601String(),
+          'updated_at_utc': DakRepository.nextVersion(drafts.first.updatedAt),
         },
         where: 'id = ?',
         whereArgs: [drafts.first.id],
@@ -622,6 +627,9 @@ class DakIntakeRepository implements DakIntakeStore {
     final freshBatch = await get(draft.batchId);
     final fresh = freshBatch.drafts.firstWhere((d) => d.id == draft.id);
     if (fresh.saved) return fresh.savedDakId!;
+    if (fresh.updatedAt != draft.updatedAt) {
+      throw StateError('ड्राफ्ट बदल चुका है। दोबारा खोलकर जाँचें।');
+    }
     if (!fresh.reviewed)
       throw const FormatException('पहले इस डाक की जानकारी जाँचें।');
     if (fresh.candidate.requiresSource && fresh.sourcePages.isEmpty) {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'register_profile.dart';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
@@ -189,7 +190,8 @@ class DocumentVaultStorage {
     // Android maps getApplicationSupportDirectory() to context.filesDir,
     // which is the private root explicitly allow-listed by the native bridge.
     final support = await getApplicationSupportDirectory();
-    return Directory(p.join(support.path, 'court_pairvi_vault'));
+    return Directory(p.join(support.path, 'court_pairvi_vault',
+        RegisterProfile.current == RegisterProfile.legacy ? '' : RegisterProfile.current));
   }
 
   Future<Directory> _temporaryRoot() async =>
@@ -240,7 +242,10 @@ class DocumentVaultStorage {
     // Remove stale plaintext previews even if key validation below blocks
     // vault recovery. Preview cleanup is independent of encrypted staging.
     final previews = await _previewDirectory();
-    if (await previews.exists()) {
+    // Candidate recovery runs while the active register may still be
+    // displaying or exporting a preview. Only actual startup of the active
+    // generation may remove shared stale plaintext previews.
+    if (RegisterProfile.current == RegisterProfile.active && await previews.exists()) {
       await for (final entity in previews.list(followLinks: false)) {
         if (entity is File && p.basename(entity.path).startsWith('preview_')) {
           await entity.delete();
@@ -480,9 +485,18 @@ class DocumentVaultStorage {
       throw FileSystemException('Encrypted vault file is unavailable.', path);
     }
 
+    final lexicalRoot = p.normalize(p.absolute(root.path));
+    final lexicalPath = p.normalize(p.absolute(supplied.path));
     final rootReal = await root.resolveSymbolicLinks();
     final fileReal = await supplied.resolveSymbolicLinks();
-    if (!p.isWithin(rootReal, fileReal) || p.dirname(fileReal) != rootReal) {
+    // A metadata path must point to its own opaque file, never another
+    // attachment via an alias (including links inside the same vault).
+    if (p.dirname(lexicalPath) != lexicalRoot ||
+        !p.isWithin(rootReal, fileReal) ||
+        p.dirname(fileReal) != rootReal ||
+        p.basename(fileReal) != name ||
+        await FileSystemEntity.type(supplied.path, followLinks: false) !=
+            FileSystemEntityType.file) {
       throw FileSystemException('Attachment path is outside the private vault.', path);
     }
     return File(fileReal);

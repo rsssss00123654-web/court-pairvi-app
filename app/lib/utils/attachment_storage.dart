@@ -31,7 +31,11 @@ class AttachmentStorage {
       final attachmentsReal = await attachments.resolveSymbolicLinks();
       if (!p.isWithin(documentsReal, attachmentsReal)) return false;
       final fileReal = await file.resolveSymbolicLinks();
-      if (!p.isWithin(attachmentsReal, fileReal)) return false;
+      if (!p.isWithin(attachmentsReal, fileReal) ||
+          p.relative(fileReal, from: attachmentsReal) !=
+              p.relative(lexicalFile, from: lexicalRoot) ||
+          await FileSystemEntity.type(file.path, followLinks: false) !=
+              FileSystemEntityType.file) return false;
 
       await File(fileReal).delete();
       return true;

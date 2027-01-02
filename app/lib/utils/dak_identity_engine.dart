@@ -4,7 +4,7 @@ abstract final class _DakIdentityEngine {
   /// A name appearing in a quote is not enough to assign a legal role. Require
   /// the proposed value adjacent to its explicit source role; never turn an
   /// applicant's father, recipient or surety into the applicant itself.
-  static bool hasFieldRole(String key, String value, String evidence) {
+  static bool hasFieldRole(String key, String value, String evidence, {bool witnessOnly = false}) {
     if (key == 'witness_phone') {
       final number = DakPersonIdentity.witnessPhone(value);
       if (number == null) return false;
@@ -25,7 +25,8 @@ abstract final class _DakIdentityEngine {
       'accused_name': r'अभियुक्त(?:गण)?|accused',
       'surety_name': r'जमानतदार|प्रतिभू|surety|guarantor',
     };
-    final role = roles[key];
+    final role = witnessOnly && key == 'recipient_name'
+        ? roles[key]!.replaceFirst('|वादी', '') : roles[key];
     if (role == null) return true;
     if (_roleKeys.contains(key) && value.contains('\n')) {
       final rows = value.trim().split(RegExp(r'\r?\n'));
@@ -234,12 +235,12 @@ abstract final class _DakIdentityEngine {
       parts.clear();
     }
     final witnessPhones = const {'मोबाइल नंबर','मोबाइल संख्या','मोबाइल नम्बर'};
-    var rejectedTypedPlaintiff = false;
+    var rejectedPlaintiff = false;
     for (final fact in facts) {
       final key = fact.key;
       if (const {'witness_number', 'opponent_number', 'accused_number', 'witness_total'}.contains(key)) {
         finish();
-        rejectedTypedPlaintiff = false;
+        rejectedPlaintiff = false;
         waitingForIndexedRole = switch (key) {
           'witness_number' => 'recipient_name',
           'opponent_number' => 'opponent_name',
@@ -259,10 +260,10 @@ abstract final class _DakIdentityEngine {
       }
       if (_roleKeys.contains(key)) {
         finish();
-        if (typed && category == DakCategory.witnessSummons &&
+        if (category == DakCategory.witnessSummons &&
             key == 'recipient_name' && isPlaintiffLabel(fact.label)) {
           // The plaintiff is not by itself proof of the witness role.
-          rejectedTypedPlaintiff = true;
+          rejectedPlaintiff = true;
           continue;
         }
         if (waitingForIndexedRole != null && key != waitingForIndexedRole) {
@@ -271,18 +272,18 @@ abstract final class _DakIdentityEngine {
         activeOrdinal = key == waitingForIndexedRole ? pendingOrdinal : null;
         pendingOrdinal = null;
         waitingForIndexedRole = null;
-        rejectedTypedPlaintiff = false;
+        rejectedPlaintiff = false;
         current = fact;
         continue;
       }
-      if ((rejectedTypedPlaintiff || waitingForIndexedRole != null) &&
+      if ((rejectedPlaintiff || waitingForIndexedRole != null) &&
           const {'father_name', 'address', 'opponent_address', 'person_relative',
             'person_witness_address', 'witness_phone', 'document_details'}.contains(key)) {
         continue;
       }
       final owner = current?.key;
       if (const {'person_pno','person_permanent_address'}.contains(key)) {
-        if (owner != null && !rejectedTypedPlaintiff && waitingForIndexedRole == null) {
+        if (owner != null && !rejectedPlaintiff && waitingForIndexedRole == null) {
           final number = SmartParserCore.digits(fact.value).replaceAll(RegExp(r'[ -]+'), '');
           if (key == 'person_permanent_address') {
             parts.add(DakLabelledValue('permanent', fact.label, fact.value, fact.evidence));

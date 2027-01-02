@@ -29,7 +29,6 @@ class OcrSourceSelection {
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(document) ||
         page is! int ||
         page < 1 ||
-        page > 20 ||
         line is! int ||
         line < 1 ||
         time == null ||
@@ -49,7 +48,6 @@ class OcrSourceSelection {
               RegExp(r'^[a-f0-9]{64}$').hasMatch(nextDocument) &&
               nextPage is int &&
               nextPage >= 1 &&
-              nextPage <= 20 &&
               nextLine is int &&
               nextLine > 0
           ? {'document': nextDocument, 'page': nextPage, 'line': nextLine}

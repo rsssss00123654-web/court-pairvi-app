@@ -98,7 +98,7 @@ class PortableBackupService {
       );
     }
     await SecureSettings.write('backup_retention_count', '$value');
-    await _rotateBackups();
+    // Prune only after the next successful, authenticated export.
   }
 
   Future<List<File>> localBackups() async {
@@ -136,8 +136,10 @@ class PortableBackupService {
         backupId: backupId,
         portableSettings: {
           'backupRetentionCount': await retentionCount(),
-          'caseParserRules': jsonEncode(await CaseParserLearning.read()),
-          'dakParserRules': (await DakLearning.load()).encode(),
+          'caseParserRules': PortablePreferences.portableRules(
+              CaseParserLearning.storageKey, jsonEncode(await CaseParserLearning.read())),
+          'dakParserRules': PortablePreferences.portableRules(
+              DakLearning.storageKey, (await DakLearning.load()).encode()),
           'preferences': await PortablePreferences.capture(),
         },
       );
@@ -218,7 +220,7 @@ class PortableBackupService {
       final finalFile = File(
         p.join(
           backupDirectory.path,
-          'court-pairvi-${DateTime.now().toUtc().microsecondsSinceEpoch}.pairvi',
+          'court-pairvi-${DateTime.now().toUtc().microsecondsSinceEpoch}-$backupId.pairvi',
         ),
       );
       await stagedContainer.rename(finalFile.path);
@@ -228,7 +230,7 @@ class PortableBackupService {
       await SecureSettings.write('health_last_full_backup_utc', successAt);
       await SecureSettings.write('backup_last_success_utc', successAt);
       await SecureSettings.write('backup_last_error_utc', '');
-      await _rotateBackups();
+      await _rotateBackups(finalFile);
       return finalFile;
     } catch (_) {
       try {
@@ -286,7 +288,10 @@ class PortableBackupService {
   /// Restores legacy V1 backups or V2 streamed backups. V2 is first fully
   /// decrypted and manifest-checked, then adapted to the existing transactional
   /// restore engine which performs row/link checks and durable vault staging.
-  Future<void> restore(File file, String password) async {
+  Future<void> restore(File file, String password, {
+    bool restorePreferences = true,
+    void Function(Object? settings)? onPreferencesReady,
+  }) async {
     _validatePassword(password);
     final prefix = await _readPrefix(file, _magic.length);
     if (!_sameBytes(prefix, _magic)) {
@@ -306,6 +311,18 @@ class PortableBackupService {
       payload['version'] = 2;
       await FullBackup.restorePayload(payload);
       final portableSettings = opened.payload['portableSettings'];
+      if (restorePreferences) await restorePortableSettings(portableSettings);
+      onPreferencesReady?.call(portableSettings);
+    } finally {
+      await _deleteQuietly(opened.plaintextFile);
+      await _deleteQuietly(opened.ciphertextFile);
+      await _deleteQuietly(opened.importCopy);
+    }
+  }
+
+  /// Applied only after a recovered generation is published. Optional settings
+  /// never make a committed restore report failure or overwrite local choices.
+  Future<void> restorePortableSettings(Object? portableSettings) async {
       if (portableSettings is Map) {
         final retention = portableSettings['backupRetentionCount'];
         String? localRetention;
@@ -314,28 +331,24 @@ class PortableBackupService {
             retention is int &&
             retention >= 1 &&
             retention <= 10) {
-          try { await setRetentionCount(retention); } catch (_) {}
+          try { await setRetentionCount(retention).timeout(const Duration(seconds: 1)); } catch (_) {}
         }
         // Settings are optional; never report that committed register rows
         // were lost if secure storage fails. Do not replace existing learning.
         try {
           final caseRules = portableSettings['caseParserRules'];
-          if (caseRules is String && await SecureSettings.read(CaseParserLearning.storageKey) == null) {
-            await SecureSettings.write(CaseParserLearning.storageKey,
-              jsonEncode(CaseParserLearning.decode(caseRules)));
+          if (caseRules is String) {
+            await PortablePreferences.restore({CaseParserLearning.storageKey:
+              PortablePreferences.portableRules(CaseParserLearning.storageKey, caseRules)});
           }
           final dakRules = portableSettings['dakParserRules'];
-          if (dakRules is String && await SecureSettings.read(DakLearning.storageKey) == null) {
-            await DakLearning.decode(dakRules).save();
+          if (dakRules is String) {
+            await PortablePreferences.restore({DakLearning.storageKey:
+                PortablePreferences.portableRules(DakLearning.storageKey, dakRules)});
           }
         } catch (_) { /* database restore already succeeded */ }
         await PortablePreferences.restore(portableSettings['preferences']);
       }
-    } finally {
-      await _deleteQuietly(opened.plaintextFile);
-      await _deleteQuietly(opened.ciphertextFile);
-      await _deleteQuietly(opened.importCopy);
-    }
   }
 
   /// Removes only stale files created by this service in its private work area.
@@ -418,19 +431,17 @@ class PortableBackupService {
 
     final work = await _workDirectory();
     final temp = await _temporaryDirectory();
-    final importCopy = File(
-      p.join(
-        work.path,
-        'import_${DateTime.now().microsecondsSinceEpoch}.pairvi',
-      ),
-    );
-    final ciphertextFile = File(
-      p.join(work.path, 'import_${DateTime.now().microsecondsSinceEpoch}.tink'),
-    );
+    final attemptId = _newId();
+    final importCopy = File(p.join(work.path, 'import_$attemptId.pairvi'));
+    final ciphertextFile = File(p.join(work.path, 'import_$attemptId.tink'));
     File? plaintextFile;
-    await input.copy(importCopy.path);
 
     try {
+      await input.copy(importCopy.path);
+      final copiedLength = await importCopy.length();
+      if (copiedLength != inputLength || copiedLength > maxContainerBytes) {
+        throw const FormatException('बैकअप container बदल गया है।');
+      }
       final headerInfo = await _readHeader(importCopy);
       final header = headerInfo.header;
       final backupId = _readString(header, 'backupId');
@@ -477,6 +488,7 @@ class PortableBackupService {
           final chunk = await raf.read(64 * 1024);
           if (chunk.isEmpty) break;
           sink.add(chunk);
+          await sink.flush();
         }
         await sink.flush();
         await sink.close();
@@ -495,7 +507,7 @@ class PortableBackupService {
         throw const FormatException('Backup ciphertext उपलब्ध नहीं है।');
       }
 
-      plaintextFile = File(p.join(temp.path, 'restore_$backupId.plain'));
+      plaintextFile = File(p.join(temp.path, 'restore_$attemptId.plain'));
       await _crypto.decryptFile(
         sourcePath: ciphertextFile.path,
         destinationPath: plaintextFile.path,
@@ -601,7 +613,7 @@ class PortableBackupService {
       gdReportCount: rows('gd_reports').length,
       gdItemCount: rows('gd_report_items').length,
       taskCount: rows('pairvi_tasks').length,
-      auditEventCount: rows('audit_trail').length,
+      auditEventCount: rows('audit_events').length,
     );
   }
 
@@ -661,10 +673,23 @@ class PortableBackupService {
     return attachments.length;
   }
 
-  Future<void> _rotateBackups() async {
+  /// [newestFirst] is ordered by modification time, which can go backwards
+  /// when the device clock changes. Always keep the newly verified export.
+  static List<File> backupsToPrune(List<File> newestFirst, File verified, int keep) {
+    if (keep < 1 || !newestFirst.any((file) => file.path == verified.path)) {
+      return [];
+    }
+    return newestFirst.where((file) => file.path != verified.path)
+        .skip(keep - 1).toList();
+  }
+
+  Future<void> _rotateBackups(File verified) async {
     final backups = await localBackups();
     final keep = await retentionCount();
-    for (final old in backups.skip(keep)) {
+    if (!await verified.exists()) {
+      throw StateError('Verified backup is no longer available.');
+    }
+    for (final old in backupsToPrune(backups, verified, keep)) {
       await _deleteQuietly(old);
     }
   }

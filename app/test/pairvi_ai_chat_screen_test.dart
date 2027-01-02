@@ -122,6 +122,11 @@ class _DisagreeingTransport implements PairviAiTransport {
       'fields': [
         field('case_no', caseNo),
         field('court', 'CJM 18'),
+        // CP-016 intentionally prevents fusion on a shared case number alone.
+        // Give the matching provider records the full composite identity.
+        field('crime_no', '112/2024'),
+        field('year', '2024'),
+        field('thana', 'Central'),
         field('sections', section),
       ],
       'people': [
@@ -285,6 +290,7 @@ void main() {
       await _send(
         tester,
         'कृपया तुलना करें: CJM 18; 99/2024, 88/2024; 323, 506, 504; '
+        'अपराध 112/2024, वर्ष 2024, थाना Central; '
         'साक्षी नमूना अ 123456789; साक्षी नमूना ब 987654321; अलग साक्षी 456789123।',
       );
       expect(transport.called, isEmpty);
@@ -318,7 +324,7 @@ void main() {
       final confirm = find.byKey(const ValueKey('pairvi-ai-review-confirm'));
       expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
       final person = find.byKey(const ValueKey('pairvi-ai-review-person-0'));
-      final sections = find.byKey(const ValueKey('pairvi-ai-review-field-2'));
+      final sections = find.byKey(const ValueKey('pairvi-ai-review-field-5'));
       expect(
         find.byKey(const ValueKey('pairvi-ai-review-person-1')),
         findsNothing,

@@ -9,7 +9,7 @@ abstract final class _CaseFormMapping {
           if (v.key == 'remarks' && old.isNotEmpty)
             PairviAiValue(v.key, [...old.split('\n'),
               ...v.value.split('\n').where((line) => !old.split('\n').contains(line))].join('\n'),
-              v.evidence,0)
+              v.evidence,0, confidence: v.confidence)
           else v,
       ];
       return PairviAiCase(fields, original.people);

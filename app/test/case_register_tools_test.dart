@@ -3,6 +3,15 @@ import 'package:court_pairvi_register/models/case_model.dart';
 import 'package:court_pairvi_register/models/case_register_tools.dart';
 
 void main() {
+  test('normalized FIR year must match the separate year', () {
+    bool valid(String number, int year) => CaseRegisterTools.validPartialIdentity(
+        thana: 'थाना', crimeNo: number, year: year, cnr: '');
+    expect(valid('१२／२०२५', 2025), isTrue);
+    expect(valid('१२／२०२५', 2026), isFalse);
+    expect(valid('12/2025', 2026), isFalse);
+    expect(valid('12', 2026), isTrue);
+  });
+
   test('unknown date and year are not fabricated', () {
     final c = CaseModel.fromMap({'id': 1, 'year': 'invalid', 'disposal_status': 'लंबित',
         'next_date': '', 'parties': 'राज्य बनाम अज्ञात'});

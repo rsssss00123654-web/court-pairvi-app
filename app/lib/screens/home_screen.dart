@@ -1,3 +1,4 @@
+import '../ui/confirm_delete.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -7,6 +8,7 @@ import '../models/case_model.dart';
 import '../models/pairvi_task.dart';
 import 'pairvi_task_editor_dialog.dart';
 import '../utils/notification_helper.dart';
+import '../services/reminder_lifecycle_service.dart';
 import '../utils/constants.dart';
 import 'register_screen.dart';
 import '../ui/app_actions.dart';
@@ -410,10 +412,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (!mounted || draft == null) return;
 
-    late final int taskId;
     try {
       if (task?.id == null) {
-        taskId = await DatabaseHelper.instance.addPairviTask(
+        await DatabaseHelper.instance.addPairviTask(
           title: draft.title,
           priority: draft.priority,
           dueDate: draft.dueDate,
@@ -428,7 +429,6 @@ class _HomeScreenState extends State<HomeScreen> {
           reminderAtUtc: draft.reminderAtUtc,
         );
         if (changed != 1) throw StateError('कार्य रिकॉर्ड नहीं मिला।');
-        taskId = task.id!;
       }
     } catch (error) {
       if (mounted) {
@@ -441,15 +441,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     var reminderReady = true;
     try {
-      if (task?.isDone == true || draft.reminderAtUtc == null) {
-        await NotificationHelper.cancelTaskReminder(taskId);
-      } else {
-        reminderReady = await NotificationHelper.scheduleTaskReminder(
-          taskId: taskId,
-          taskTitle: draft.title,
-          reminderAtUtc: DateTime.parse(draft.reminderAtUtc!),
-        );
+      if (task?.isDone != true && draft.reminderAtUtc != null) {
+        reminderReady = await NotificationHelper.requestNotificationPermission();
       }
+      await ReminderLifecycleService.reconcileTasks();
     } catch (_) {
       reminderReady = false;
     }
@@ -486,15 +481,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     var reminderReady = true;
     try {
-      if (isDone || task.reminderAtUtc == null) {
-        await NotificationHelper.cancelTaskReminder(taskId);
-      } else {
-        reminderReady = await NotificationHelper.scheduleTaskReminder(
-          taskId: taskId,
-          taskTitle: task.title,
-          reminderAtUtc: DateTime.parse(task.reminderAtUtc!),
-        );
+      if (!isDone && task.reminderAtUtc != null) {
+        reminderReady = await NotificationHelper.requestNotificationPermission();
       }
+      await ReminderLifecycleService.reconcileTasks();
     } catch (_) {
       reminderReady = false;
     }
@@ -513,23 +503,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _deleteTask(PairviTask task) async {
     if (task.id == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('कार्य हटाएँ?'),
-        content: const Text('यह कार्य और इसका रिमाइंडर हट जाएगा।'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('रद्द करें'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('हटाएँ'),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await confirmDelete(context,
+        title: 'कार्य हटाएँ?', message: 'यह कार्य और इसका रिमाइंडर हट जाएगा।');
     if (confirmed != true || !mounted) return;
     try {
       final deleted = await DatabaseHelper.instance.deletePairviTask(task.id!);
@@ -545,7 +520,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     var reminderCancelled = true;
     try {
-      await NotificationHelper.cancelTaskReminder(task.id!);
+      await ReminderLifecycleService.reconcileTasks();
     } catch (_) {
       reminderCancelled = false;
     }
