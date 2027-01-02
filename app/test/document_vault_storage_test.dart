@@ -229,6 +229,24 @@ void main() {
       expect(await vault.isAvailableVaultFile(outside.path), isFalse);
     });
 
+    test('vault aliases cannot redirect health checks or deletion to another attachment', () async {
+      final stored = await vault.encryptBytes([1, 2, 3], fileExtension: '.pdf');
+      final differentId = stored.id == 'a' * 32 ? 'b' * 32 : 'a' * 32;
+      final alias = Link(await vault.finalPathFor(differentId));
+      final outsideAlias = Link('${sourceDirectory.path}/v_${stored.id}.cpv');
+      try {
+        await alias.create(stored.filePath);
+        await outsideAlias.create(stored.filePath);
+      } on FileSystemException {
+        return;
+      }
+      for (final link in [alias, outsideAlias]) {
+        expect(await vault.isAvailableVaultFile(link.path), isFalse);
+        await expectLater(vault.deleteEncryptedFile(link.path), throwsA(isA<FileSystemException>()));
+      }
+      expect(await vault.isAvailableVaultFile(stored.filePath), isTrue);
+    });
+
     test('encryptBytes removes temporary plaintext after committing ciphertext', () async {
       final stored = await vault.encryptBytes([8, 7, 6, 5], fileExtension: '.pdf');
       expect(await File(stored.filePath).exists(), isTrue);

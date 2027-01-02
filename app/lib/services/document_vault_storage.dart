@@ -482,9 +482,18 @@ class DocumentVaultStorage {
       throw FileSystemException('Encrypted vault file is unavailable.', path);
     }
 
+    final lexicalRoot = p.normalize(p.absolute(root.path));
+    final lexicalPath = p.normalize(p.absolute(supplied.path));
     final rootReal = await root.resolveSymbolicLinks();
     final fileReal = await supplied.resolveSymbolicLinks();
-    if (!p.isWithin(rootReal, fileReal) || p.dirname(fileReal) != rootReal) {
+    // A metadata path must point to its own opaque file, never another
+    // attachment via an alias (including links inside the same vault).
+    if (p.dirname(lexicalPath) != lexicalRoot ||
+        !p.isWithin(rootReal, fileReal) ||
+        p.dirname(fileReal) != rootReal ||
+        p.basename(fileReal) != name ||
+        await FileSystemEntity.type(supplied.path, followLinks: false) !=
+            FileSystemEntityType.file) {
       throw FileSystemException('Attachment path is outside the private vault.', path);
     }
     return File(fileReal);
