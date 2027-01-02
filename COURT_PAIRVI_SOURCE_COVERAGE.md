@@ -8,13 +8,14 @@ All 203 tracked Dart source files were read by the static scan (UTF-8, local imp
 
 - Portable backup: unique per-attempt encrypted and decrypted scratch paths; cleanup also covers failed input copy; drain ciphertext chunks before reading the next. Concurrent inspection regression added.
 - OCR evidence: ignore blank single-page readings and out-of-range/overflowed marker numbers. Regression added.
+- Gateway: conflicting duplicate quota response headers no longer turn successful generation into a failure; ignore ambiguous numeric metadata. Loopback and parser regressions added.
 - Startup: delete interrupted app-owned OCR scratch directories before register loading; no unrelated cache paths removed. Regression added.
 
 ## Validation and remaining work
 
 - The 32 Python/source-hygiene checks passed. Dart/Flutter tests, native/device and live providers were not run in this workspace. CI was not tracked.
 - Prior fixes in PR #99 are retained and database columns unchanged. This report does not assert that all files have received line-by-line semantic review or that all defects are closed.
-- Detailed checks in this pass covered backup staging/restore, OCR workflow and evidence, startup/recovery, parser identity routines, recognition settings and witness/CSV models. The remaining source needs deeper review of control flow, error paths, lifecycle, persistence and cross-module integration.
+- Detailed checks in this pass covered backup staging/restore, OCR workflow and evidence, startup/recovery, parser identity routines, recognition settings, gateway transport and quota headers, and witness/CSV models. The remaining source needs deeper review of control flow, error paths, lifecycle, persistence and cross-module integration.
 
 ## File-by-file static coverage
 
@@ -149,7 +150,7 @@ All 203 tracked Dart source files were read by the static scan (UTF-8, local imp
 | app/lib/services/unified_ocr.dart | 181 | async |
 | app/lib/services/universal_ai_catalog.dart | 275 | async, decode |
 | app/lib/services/universal_ai_consensus.dart | 99 | — |
-| app/lib/services/universal_ai_gateway.dart | 1537 | network, file IO, async, SQL, decode |
+| app/lib/services/universal_ai_gateway.dart | 1540 | network, file IO, async, SQL, decode |
 | app/lib/services/universal_ai_legacy_migration.dart | 116 | async |
 | app/lib/services/universal_ai_pairvi.dart | 333 | async, SQL |
 | app/lib/services/universal_ai_usage.dart | 193 | async, decode |

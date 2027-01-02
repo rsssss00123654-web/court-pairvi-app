@@ -476,7 +476,12 @@ class UniversalAiQuotaSnapshot {
 
   static UniversalAiQuotaSnapshot? fromHeaders(Map<String, List<String>> headers) {
     final normalized = headers.map((name, values) => MapEntry(name.toLowerCase(), values));
-    String? header(String name) => normalized[name]?.firstOrNull;
+    String? header(String name) {
+      final values = normalized[name];
+      if (values == null || values.isEmpty) return null;
+      final distinct = values.map((value) => value.trim()).toSet();
+      return distinct.length == 1 ? distinct.single : null;
+    }
     int? parse(String? raw) {
       if (raw == null || !RegExp(r'^\d{1,12}$').hasMatch(raw.trim())) return null;
       final value = int.tryParse(raw.trim());
@@ -682,10 +687,8 @@ class UniversalAiGateway {
     void Function(UniversalAiTokenUsage usage)? onUsage,
     void Function(UniversalAiQuotaSnapshot quota)? onQuota,
     Future<void> Function()? beforeAttempt,
-    // Each attempt has its own durable reservation. The caller must establish
-    // pricing and a sufficient upper bound before enabling these callbacks.
-    // A timeout, cancellation, rejected response, or incomplete usage retains
-    // the reservation. Reported tokens are not necessarily the provider bill.
+    // Count each attempted request, including a retry. Reported token usage
+    // is separate telemetry, not a monetary charge or spending control.
   }) async {
     if (timeout <= Duration.zero || maxRequestBytes < 1 || maxResponseBytes < 1) {
       throw ArgumentError('Invalid local request limits');
@@ -1057,8 +1060,8 @@ class UniversalAiIoTransport implements UniversalAiCancelableTransport {
         'anthropic-ratelimit-requests-limit', 'anthropic-ratelimit-requests-remaining',
         'anthropic-ratelimit-tokens-limit', 'anthropic-ratelimit-tokens-remaining',
       ]) {
-        final value = response.headers.value(name);
-        if (value != null) quotaHeaders[name] = [value];
+        final values = response.headers[name];
+        if (values != null) quotaHeaders[name] = values;
       }
       return UniversalAiHttpResponse(response.statusCode, bytes.takeBytes(),
         retryAfter: response.headers['retry-after']?.firstOrNull,

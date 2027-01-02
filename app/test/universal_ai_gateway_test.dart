@@ -141,6 +141,12 @@ void main() {
     expect(quota?.requestsRemaining, 72);
     expect(quota?.tokenLimit, 1000000);
     expect(quota?.tokensRemaining, isNull);
+    expect(UniversalAiQuotaSnapshot.fromHeaders({
+      'x-ratelimit-remaining-requests': ['72', '73'],
+    }), isNull);
+    expect(UniversalAiQuotaSnapshot.fromHeaders({
+      'x-ratelimit-remaining-requests': ['72', '72'],
+    })?.requestsRemaining, 72);
     expect(UniversalAiQuotaSnapshot.fromHeaders({'x-ratelimit-remaining-requests': ['9999999999999']}), isNull);
     expect(UniversalAiQuotaSnapshot.fromHeaders({
       'Anthropic-RateLimit-Requests-Limit': ['25'],
@@ -382,6 +388,26 @@ void main() {
     cancellation.cancel();
     await expectLater(pending, throwsA(isA<UniversalAiException>()));
     expect(transport.aborted, isTrue);
+  });
+
+  test('built-in IO preserves successful body with duplicate quota headers', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      request.response.headers.add('x-ratelimit-remaining-requests', '72');
+      request.response.headers.add('x-ratelimit-remaining-requests', '73');
+      request.response.write('ok');
+      await request.response.close();
+    });
+    try {
+      final response = await const UniversalAiIoTransport().send(method: 'GET',
+        endpoint: Uri.parse('http://127.0.0.1:${server.port}/'), headers: const {},
+        body: const [], timeout: const Duration(seconds: 3), maxResponseBytes: 1000);
+      expect(response.statusCode, 200);
+      expect(utf8.decode(response.body), 'ok');
+      expect(response.quota?.requestsRemaining, isNull);
+    } finally {
+      await server.close(force: true);
+    }
   });
 
   test('built-in IO aborts a trickling response at the overall deadline', () async {
