@@ -146,7 +146,7 @@ class ImportedCasePerson {
       // parsing. Do not guess a phone from an unlabelled number or from PNO.
       final labelledPhone = RegExp(
         r'(?:^|[\s,;])(?:(?:मोबाइल|फोन)(?:\s*(?:नंबर|नम्बर))?|मो[०0.]?|(?:mobile|phone)(?:\s+(?:no\.?|number))?)'
-        r'\s*[:：.\-]?\s*((?:\+[9९][1१][ \t-]*)?(?:[0०](?=[0-9०-९]{10}))?'
+        r'\s*[:：.\-]?\s*((?:\+?[9९][1१][ \t-]*)?(?:[0०](?=[0-9०-९]{10}))?'
         r'(?:[0-9०-९]{5}[ \t-]?[0-9०-९]{5}|[0-9०-९]+))(?![0-9०-९])',
         caseSensitive:false,
       );

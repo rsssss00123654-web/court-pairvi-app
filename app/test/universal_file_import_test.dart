@@ -38,6 +38,13 @@ void main() {
     expect(ImportedCasePerson.normalizedPhone('०९८७६५४३२१०'), '9876543210');
     expect(ImportedCasePerson.normalizedPhone('929876543210'), isNull);
   });
+  test('labelled witness phone keeps a spaced Indian country code', () {
+    for (final number in ['91 98765 43210', '+91 98765 43210', '९१ ९८७६५ ४३२१०']) {
+      final person = ImportedCasePerson.parse('राम नमूना मोबाइल: $number', witness: true).single;
+      expect(person.phone, '9876543210');
+      expect(person.name, 'राम नमूना');
+    }
+  });
   test('DOCX table imports available fields and retains unknown columns',(){
     final result=CaseSpreadsheetImport.decode(wordFixture([
       ['थाना','मु0 अ0 सं0','धारा','बनाम','अग्रिम तिथि','विशेष विवरण'],
