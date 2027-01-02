@@ -349,7 +349,7 @@ class OcrHelper {
           : draft.sourcePageNumbers;
       return PrintedOcrParser.parseAlternatives([
             for (final page in sourcePages) alternatives[page]!,
-          ], hint: hint)
+          ], hint: hint, sourcePageNumbers: sourcePages)
           .withSourceDocuments(
             draft.sourceDocuments,
             previews: {
@@ -357,7 +357,6 @@ class OcrHelper {
                 if (previews.containsKey(sourcePages[i])) i + 1: previews[sourcePages[i]]!,
             },
           )
-          .withSourcePageNumbers(sourcePages)
           .withRecognition(cloud is UnifiedOcrSession ? cloud.mode.name : 'offline', notes, {
             for (var i = 0; i < sourcePages.length; i++)
               if (aiImages.containsKey(sourcePages[i])) i + 1: aiImages[sourcePages[i]]!,

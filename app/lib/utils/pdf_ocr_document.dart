@@ -106,9 +106,9 @@ class PdfOcrDocument {
       // Embedded-text fallback and raster OCR must carry the same physical
       // file identity; filenames and neighbouring pages alone don't prove it.
       final source = (await sha256.bind(file.openRead()).first).toString();
-      final draft = PrintedOcrParser.parsePages(texts)
+      final draft = PrintedOcrParser.parsePages(texts, sourcePageNumbers: selected)
           .withSourceDocuments(List.filled(pages.length, source));
-      return selected == null ? draft : draft.withSourcePageNumbers(selected);
+      return draft;
     } finally {
       await document.dispose();
     }

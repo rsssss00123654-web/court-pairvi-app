@@ -804,12 +804,12 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     final evidenceDetails = _ocrPersonDetails(evidence);
     final source = OcrSourceSelection(
       document: draft.sourceDocuments[c.page - 1],
-      page: c.page,
+      page: draft.originalPageNumber(c.page),
       line: c.line,
       confirmedAt: confirmedAt,
       continuation: c.continuedPage == null ? null : {
         'document': draft.sourceDocuments[c.continuedPage! - 1],
-        'page': c.continuedPage!,
+        'page': draft.originalPageNumber(c.continuedPage!),
         'line': c.continuedLine!,
       },
       accepted: {
@@ -1358,7 +1358,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     setState(() => _ocrProgress = (completed: completed, total: total));
   }
 
-  Future<void> _showOcrSource(OcrPagePreview preview, OcrCandidate candidate, {
+  Future<void> _showOcrSource(OcrPagePreview preview, OcrCandidate candidate, OcrDraft draft, {
     OcrPagePreview? continuation,
   }) async {
     final region = preview.lines[OcrPagePreview.lineKey(candidate.rawLine)];
@@ -1383,7 +1383,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
     var reading = false;
     await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
       builder:(ctx,refresh)=>AlertDialog(
-      title: Text('स्रोत पृष्ठ ${candidate.page}'),
+      title: Text('स्रोत पृष्ठ ${draft.originalPageNumber(candidate.page)}'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         if (!cropped) const Text('पूरा पृष्ठ देखें और नीचे लिखी पंक्ति मिलाएँ।'),
         InteractiveViewer(child: Image.memory(bytes)),
@@ -1393,7 +1393,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
           SelectableText(retryText!),
         ],
         if (continuation != null) ...[
-          Text('जारी स्रोत पृष्ठ ${candidate.continuedPage}'),
+          Text('जारी स्रोत पृष्ठ ${draft.originalPageNumber(candidate.continuedPage!)}'),
           InteractiveViewer(child: Image.memory(continuation.bytes)),
         ],
       ])),
@@ -1425,7 +1425,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
         content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
           const Text('केवल एक मुकदमे के संबंधित पृष्ठ चुनें। बाकी पृष्ठ इस फॉर्म में नहीं आएँगे।'),
           for(var page=1;page<=result.pageCount;page++)
-            CheckboxListTile(title:Text('पृष्ठ ${result.sourcePageNumbers.isEmpty ? page : result.sourcePageNumbers[page-1]}'),
+            CheckboxListTile(title:Text('पृष्ठ ${result.originalPageNumber(page)}'),
               subtitle:Text(result.candidates.where((c)=>c.page==page &&
                 const {'cnr','case_no','crime_no','year'}.contains(c.key)).map((c)=>c.value).toSet().join(' • ')),
               value:selected.contains(page),onChanged:(v)=>refresh(() {
@@ -1559,7 +1559,7 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                 onChanged: (v) { if (v != null) redraw(() => key = v); }),
               if (index == null && result.pageCount > 1) AppChoiceField<int>(
                 id: 'case.ocr.source_page', label: 'स्रोत पृष्ठ', value: page,
-                options: List.generate(result.pageCount, (i) => AppChoiceOption(value: i + 1, label: 'पृष्ठ ' + (i + 1).toString())),
+                options: List.generate(result.pageCount, (i) => AppChoiceOption(value: i + 1, label: 'पृष्ठ ' + result.originalPageNumber(i + 1).toString())),
                 onChanged: (v) { if (v != null) redraw(() => page = v); }),
               if (result.previews[page] case final preview?)
                 SizedBox(height: 160, child: InteractiveViewer(child: Image.memory(preview.bytes))),
@@ -1683,20 +1683,20 @@ class _CaseFormScreenState extends State<CaseFormScreen> {
                   tooltip: 'मूल स्रोत देखें',
                   icon: const Icon(Icons.image_search),
                   onPressed: () => unawaited(_showOcrSource(
-                    preview, c, continuation: result.previews[c.continuedPage],
+                    preview, c, result, continuation: result.previews[c.continuedPage],
                   )),
                 ),
                 controlAffinity: ListTileControlAffinity.trailing,
                 value: selected.contains(index),
                 title: Text('${PrintedOcrParser.labels[c.key]}: ${LegalAliasParser.withPno(c.value, c.pno)}'),
-                subtitle: Text('पृष्ठ ${c.page}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
+                subtitle: Text('पृष्ठ ${result.originalPageNumber(c.page)}, पंक्ति ${c.line}: ${c.rawLine}\nविश्वसनीयता: अज्ञात'
                     '${c.sourceType == 'charge_sheet' ? "\nस्रोत: आरोपपत्र" : c.sourceType == 'fir' ? "\nस्रोत: FIR" : ""}'
                     '${c.superseded ? "\nआरोपपत्र को प्राथमिकता — यह पुराना FIR विकल्प है" : ""}'
                     '${c.alternative ? "\nवैकल्पिक OCR — मूल से मिलाएँ" : ""}'
                     '${c.phone != null ? "\nमोबाइल: ${c.phone}" : ""}'
                     '${c.role != null ? "\nभूमिका: ${c.role}" : ""}'
                     '${c.identity != null ? "\n${c.identity!.reviewText}\nचयन पर नाम, संबंध और पता एक ही संपादन योग्य कॉलम में भरेंगे।" : ""}'
-                    '${c.continuedPage != null ? "\nजारी स्रोत: पृष्ठ ${c.continuedPage}, पंक्ति ${c.continuedLine}" : ""}'
+                    '${c.continuedPage != null ? "\nजारी स्रोत: पृष्ठ ${result.originalPageNumber(c.continuedPage!)}, पंक्ति ${c.continuedLine}" : ""}'
                     '${OcrFieldAudit.legalDocumentFields.contains(c.key) ? "\nचयन पर केस के रिकॉर्ड इतिहास में दस्तावेज़ विवरण जुड़ेंगे।" : ""}'
                     '${conflict ? "\nएक से अधिक अलग मान — केवल एक चुनें" : ""}'
                     '${current.isNotEmpty ? "\nवर्तमान: $current" : ""}'

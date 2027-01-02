@@ -17,6 +17,9 @@ void main() {
     expect(picked.sourcePageNumbers,[9]);
     expect(picked.sourceDocuments,['b']);
     expect(picked.candidates.single.page,1);
+    expect(picked.originalPageNumber(picked.candidates.single.page),9);
+    expect(draft.originalPageNumber(1),7);
+    expect(() => picked.originalPageNumber(2), throwsRangeError);
     expect(picked.rawText,contains('two'));
     expect(picked.rawText,isNot(contains('one')));
     expect(draft.selectPages({1}).candidates.length,1);

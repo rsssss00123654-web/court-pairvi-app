@@ -108,6 +108,24 @@ void main() {
     expect(draft.candidates.last.line, 3);
   });
 
+  test('nonconsecutive physical pages cannot continue a witness row', () {
+    final pages = [
+      'साक्षीगण:\n1. राम कुमार',
+      'जारी:\n1. निवासी ग्राम रामपुर\n2. मोहन लाल',
+    ];
+    final draft = PrintedOcrParser.parsePages(pages, sourcePageNumbers: [21, 23]);
+    final first = draft.candidates.firstWhere((c) => c.value == 'राम कुमार');
+    expect(first.continuedPage, isNull);
+    expect(first.identity?.residence, isNot('ग्राम रामपुर'));
+    final alternatives = PrintedOcrParser.parseAlternatives(
+      [[pages.first], [pages.last, pages.last]],
+      sourcePageNumbers: [21, 23],
+    );
+    expect(alternatives.candidates.where((c) => c.value == 'राम कुमार')
+        .every((c) => c.continuedPage == null), isTrue);
+    expect(alternatives.originalPageNumber(2), 23);
+  });
+
   test('page and text limits fail instead of truncating', () {
     expect(() => PrintedOcrParser.parsePages([]), throwsArgumentError);
     expect(

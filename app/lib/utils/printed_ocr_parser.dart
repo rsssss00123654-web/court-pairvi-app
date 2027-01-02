@@ -93,6 +93,15 @@ class OcrDraft {
     this.aiImages = const {},
   });
 
+  /// Translate a draft-local page index to its physical source page.
+  /// The OCR limit bounds the number of selected pages, not their numbers.
+  int originalPageNumber(int page) {
+    if (page < 1 || page > pageCount) {
+      throw RangeError.range(page, 1, pageCount, 'page');
+    }
+    return sourcePageNumbers.isEmpty ? page : sourcePageNumbers[page - 1];
+  }
+
   OcrDraft withSourceDocuments(
     List<String> documents, {
     bool fromPhotos = false,
@@ -152,7 +161,7 @@ class OcrDraft {
       text.add(rawText);
     } else {
       for (var i=0; i<matches.length; i++) {
-        final old = int.parse(matches[i][1]!);
+        final old = int.tryParse(matches[i][1]!);
         final page = mapping[old];
         if (page == null) continue;
         final body = rawText.substring(matches[i].end,
@@ -171,7 +180,7 @@ class OcrDraft {
             continuedLine:row.continuedLine),
     ],text.join('\n'),pageCount:picked.length,
       sourceDocuments:[for(final p in picked) sourceDocuments[p-1]],
-      sourcePageNumbers:[for(final p in picked) sourcePageNumbers.isEmpty ? p : sourcePageNumbers[p-1]],
+      sourcePageNumbers:[for(final p in picked) originalPageNumber(p)],
       repeatedPhotoDocuments:repeatedPhotoDocuments,
       previews:{for(final p in picked) if(previews.containsKey(p)) mapping[p]!:previews[p]!},
       // A mixed-document scan always returns to local human review first.
@@ -327,12 +336,19 @@ class PrintedOcrParser {
   static OcrDraft parsePages(
     List<String> pages, {
     OcrDocumentHint hint = OcrDocumentHint.automatic,
+    List<int>? sourcePageNumbers,
   }) {
     if (pages.isEmpty || pages.length > maxPages) {
       throw ArgumentError('OCR page count out of bounds');
     }
     if (pages.fold<int>(0, (sum, text) => sum + text.length) > maxTextChars) {
       throw ArgumentError('OCR text size out of bounds');
+    }
+    if (sourcePageNumbers != null &&
+        (sourcePageNumbers.length != pages.length ||
+            sourcePageNumbers.toSet().length != pages.length ||
+            sourcePageNumbers.any((page) => page < 1))) {
+      throw ArgumentError('OCR source page mapping is invalid');
     }
     final all = <OcrCandidate>[];
     final raw = <String>[];
@@ -341,12 +357,15 @@ class PrintedOcrParser {
     final ncrbPages = <_NcrbPage>[];
     for (var i = 0; i < pages.length; i++) {
       final input = pages[i];
+      final adjacent = i > 0 && (sourcePageNumbers == null ||
+          sourcePageNumbers[i] == sourcePageNumbers[i - 1] + 1);
+      if (!adjacent) previous = null;
       ncrbPages.add(
         _NcrbParser.parse(
           input,
           i + 1,
           hint: hint,
-          previous: ncrbPages.isEmpty ? null : ncrbPages.last,
+          previous: adjacent ? ncrbPages.last : null,
         ),
       );
       final lines = input.split(RegExp(r'\r?\n'));
@@ -495,6 +514,7 @@ class PrintedOcrParser {
       List.unmodifiable(combined),
       raw.join('\n\n'),
       pageCount: pages.length,
+      sourcePageNumbers: List.unmodifiable(sourcePageNumbers ?? const <int>[]),
       unresolvedPersonRows: unresolved,
     );
   }
@@ -503,6 +523,7 @@ class PrintedOcrParser {
   static OcrDraft parseAlternatives(
     List<List<String>> pages, {
     OcrDocumentHint hint = OcrDocumentHint.automatic,
+    List<int>? sourcePageNumbers,
   }) {
     if (pages.any((page) => page.isEmpty) ||
         pages
@@ -512,7 +533,7 @@ class PrintedOcrParser {
       throw ArgumentError('OCR alternatives out of bounds');
     }
     final primaryTexts = pages.map((p) => p.first).toList();
-    final primary = parsePages(primaryTexts, hint: hint);
+    final primary = parsePages(primaryTexts, hint: hint, sourcePageNumbers: sourcePageNumbers);
     final candidates = primary.candidates.toList();
     final raw = <String>[];
     String key(OcrCandidate c) => [
@@ -543,7 +564,7 @@ class PrintedOcrParser {
           // Keep the other primary pages in context so an alternative FIR
           // transcription cannot lose charge-sheet precedence or continuation.
           final inputs = primaryTexts.toList()..[page] = text;
-          final draft = parsePages(inputs, hint: hint);
+          final draft = parsePages(inputs, hint: hint, sourcePageNumbers: sourcePageNumbers);
           if (draft.unresolvedPersonRows > unresolved) {
             unresolved = draft.unresolvedPersonRows;
           }
@@ -574,6 +595,7 @@ class PrintedOcrParser {
       List.unmodifiable(_prioritizeAlternativeSources(candidates, pages, hint)),
       raw.join('\n\n'),
       pageCount: pages.length,
+      sourcePageNumbers: primary.sourcePageNumbers,
       unresolvedPersonRows: unresolved,
     );
   }
