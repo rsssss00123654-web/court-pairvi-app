@@ -4,9 +4,15 @@
 class RegisterCsvCodec {
   static const markerHeader = '__pairvi_csv_v1';
   static const markerValue = 'apostrophe-escaped';
-  static bool _needsEscape(String value) => value.startsWith("'") ||
+  static bool _formulaRisk(String value) =>
       RegExp(r'^[\s\x00-\x1f\ufeff]*[=+@-]').hasMatch(value) ||
       RegExp(r'^[\t\r\n]').hasMatch(value);
+  /// For report CSVs that are not imported using this codec's marker.
+  static String spreadsheetValue(Object? value) {
+    final text = value?.toString() ?? '';
+    return _formulaRisk(text) ? "'$text" : text;
+  }
+  static bool _needsEscape(String value) => value.startsWith("'") || _formulaRisk(value);
   static String encode(Object? value) {
     final text = value?.toString() ?? '';
     return _needsEscape(text) ? "'$text" : text;

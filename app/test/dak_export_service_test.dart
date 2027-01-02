@@ -299,6 +299,8 @@ void main() {
         '\t@A1',
         '\r-2',
         '\n+3',
+        '\u0001=1+1',
+        '\ufeff@SUM(A1)',
       ]) {
         expect(DakExportService.spreadsheetCell(value), "'$value");
       }

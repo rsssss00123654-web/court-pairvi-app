@@ -126,6 +126,13 @@ void main() {
     expect(CaseImportMerge.exact(record,record.copyWith(crimeNo:'7')),isTrue);
     expect(CaseImportMerge.exact(record,record.copyWith(mukadmaNo:'13/2025')),isFalse);
   });
+  test('FIR matching handles explicit station labels without merging different stations', () {
+    final base = record.copyWith(thana: 'जैदपुर');
+    for (final station in ['थाना:जैदपुर', 'थाना : जैदपुर', 'पुलिस स्टेशन-जैदपुर']) {
+      expect(CaseImportMerge.sameFir(base, base.copyWith(thana: station)), isTrue);
+    }
+    expect(CaseImportMerge.sameFir(base, base.copyWith(thana: 'थानापुर')), isFalse);
+  });
 
   test('selected CSV and XLSX include no unselected data and text is not a formula',(){
     final records=[OfficerReportRecord(record.copyWith(remarks:'=1+1'))];
@@ -138,6 +145,12 @@ void main() {
     expect(sheet.rows[1][0]!.value.toString(),'0007');
     expect(sheet.rows[1][1]!.value,isA<excel.TextCellValue>());
     expect(sheet.rows[1][1]!.value.toString(),'=1+1');
+  });
+  test('officer CSV protects formulas after control and byte-order characters', () {
+    expect(OfficerTableExport.safeCsvValue('\u0001=1+1'), "'\u0001=1+1");
+    expect(OfficerTableExport.safeCsvValue('\ufeff@SUM(A1)'), "'\ufeff@SUM(A1)");
+    expect(OfficerTableExport.safeCsvValue("'existing"), "'existing");
+    expect(OfficerTableExport.safeCsvValue('मुकदमा 12/2026'), 'मुकदमा 12/2026');
   });
   test('separate numbered person columns align only when unambiguous',(){
     final result=CaseSpreadsheetImport.fromSheets({'A':[

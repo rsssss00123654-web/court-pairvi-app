@@ -24,7 +24,8 @@ void main() {
     expect(parse('a,b,c', rows: 1, columns: 3), [['a','b','c']]);
   });
   test('CP-003 spreadsheet escaping round-trips exact values only with marker', () {
-    final values = ['=HYPERLINK("x")','  +CMD','\t@SUM(A1)','-20',"'literal",'सामान्य'];
+    final values = ['=HYPERLINK("x")','  +CMD','\t@SUM(A1)','-20',"'literal",'सामान्य',
+      '\u0001=1+1', '\ufeff@SUM(A1)'];
     final encoded = values.map(RegisterCsvCodec.encode).toList();
     expect(encoded.take(5), everyElement(startsWith("'")));
     final decoded = RegisterCsvCodec.decodeRows([

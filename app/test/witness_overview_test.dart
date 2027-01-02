@@ -122,6 +122,8 @@ void main() {
 
   test('CSV escapes formula injection and quotes', () {
     expect(WitnessOverview.csvCell('=1+1'), '"\'=1+1"');
+    expect(WitnessOverview.csvCell('\u0001=1+1'), '"\'\u0001=1+1"');
+    expect(WitnessOverview.csvCell('\ufeff@SUM(A1)'), '"\'\ufeff@SUM(A1)"');
     expect(WitnessOverview.csvCell('राम,"कुमार"'), '"राम,""कुमार"""');
   });
 }

@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../models/dak_record.dart';
 import '../utils/constants.dart';
 import '../utils/pdf_typography.dart';
+import '../utils/register_csv_codec.dart';
 import '../utils/secure_settings.dart';
 
 enum DakExportFormat {
@@ -179,15 +180,7 @@ class DakExportService {
     ];
   }
 
-  static String spreadsheetCell(String value) {
-    if (RegExp(r'^\s*[=+@\-]').hasMatch(value) ||
-        value.startsWith('\t') ||
-        value.startsWith('\r') ||
-        value.startsWith('\n')) {
-      return "'$value";
-    }
-    return value;
-  }
+  static String spreadsheetCell(String value) => RegisterCsvCodec.spreadsheetValue(value);
 
   static String csv(
     List<DakRecord> records, {

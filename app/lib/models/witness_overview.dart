@@ -1,5 +1,6 @@
 import 'witness_event.dart';
 import 'case_register_tools.dart';
+import '../utils/register_csv_codec.dart';
 
 class WitnessOverview {
   final int id;
@@ -72,12 +73,7 @@ class WitnessOverview {
   };
 
   static String csvCell(Object? value) {
-    var text = (value ?? '').toString();
-    // Prevent spreadsheet formula execution on user-controlled strings.
-    if (RegExp(r'^\s*[=+\-@]').hasMatch(text) ||
-        text.startsWith('\t') || text.startsWith('\r') || text.startsWith('\n')) {
-      text = "'$text";
-    }
+    final text = RegisterCsvCodec.spreadsheetValue(value);
     return '"${text.replaceAll('"', '""')}"';
   }
 
