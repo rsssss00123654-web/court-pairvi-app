@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -88,8 +87,7 @@ class UniversalAiPairviBatch {
   final UniversalAiGateway gateway;
   final UniversalAiExecution execution;
   final UniversalAiHealth? health;
-  static final Expando<UniversalAiHealth> _healthByStore = Expando<UniversalAiHealth>();
-  static final Map<(UniversalAiVaultStore, PairviAiSettingsStore?, String),
+  static final Map<(UniversalAiVaultStore, PairviAiSettingsStore?, UniversalAiTransport, UniversalAiRunCancellation?, String),
       Future<UniversalAiExecutionOutcome<PairviAiPlan>>> _inFlight = {};
 
   Future<UniversalAiExecutionOutcome<PairviAiPlan>> run({
@@ -114,7 +112,7 @@ class UniversalAiPairviBatch {
   }) async {
     List<List<Object?>> describe(List<UniversalAiCatalogEntry> values) => values.map((entry) => [entry.providerId,
       registry[entry.providerId]?.protocol.name, entry.modelId,
-      entry.credentialSlotId, entry.accountId, entry.enabled,
+      entry.credentialSlotId, entry.accountId ?? accountIds[entry.providerId], entry.enabled,
       entry.capabilities.map((capability) => capability.name).toList()..sort(),
       approvedDestinations[UniversalAiTarget(providerId: entry.providerId,
         modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key]]).toList();
@@ -136,25 +134,23 @@ class UniversalAiPairviBatch {
     ]))).toString();
     // Slot IDs may exist in distinct vaults; request limits may also belong
     // to different settings stores. Do not share results across either scope.
-    final inFlightKey = (vault.store, store, fingerprint);
+    cancellation?.throwIfCancelled();
+    final inFlightKey = (vault.store, store, transport, cancellation, fingerprint);
     final pending = _inFlight[inFlightKey];
     if (pending != null) return pending;
-    final shared = Completer<UniversalAiExecutionOutcome<PairviAiPlan>>();
-    _inFlight[inFlightKey] = shared.future;
-    try {
-      shared.complete(await _runInternal(entries: entries, registry: registry, vault: vault,
+    final shared = _runInternal(entries: entries, registry: registry, vault: vault,
         approvedDestinations: approvedDestinations, mode: mode, instruction: instruction,
         replacementEntries: replacementEntries,
         caseOnly: caseOnly, transport: transport, accountIds: accountIds,
         form: form, eventKind: eventKind, store: store,
         cancellation: cancellation, concurrencyLimit: concurrencyLimit, history: history,
-        attachments: attachments, onProgress: onProgress));
-    } catch (error, stack) {
-      shared.completeError(error, stack);
+        attachments: attachments, onProgress: onProgress);
+    _inFlight[inFlightKey] = shared;
+    try {
+      return await shared;
     } finally {
-      if (identical(_inFlight[inFlightKey], shared.future)) _inFlight.remove(inFlightKey);
+      if (identical(_inFlight[inFlightKey], shared)) _inFlight.remove(inFlightKey);
     }
-    return shared.future;
   }
 
   Future<UniversalAiExecutionOutcome<PairviAiPlan>> _runInternal({
@@ -177,7 +173,7 @@ class UniversalAiPairviBatch {
     List<PairviAiAttachment> attachments = const [],
     void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
   }) async {
-    final healthTracker = health ?? (_healthByStore[vault.store] ??= UniversalAiHealth(store: vault.store));
+    final healthTracker = health ?? UniversalAiHealth.shared(store: vault.store);
     final targets = <UniversalAiTarget>[];
     final replacementTargets = <UniversalAiTarget>[];
     final destinations = <String, UniversalAiProviderDefinition>{};

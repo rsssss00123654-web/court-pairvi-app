@@ -52,7 +52,9 @@ class UniversalAiLegacyMigration {
       for (final item in customDefinitions) {
         if (item.name == config.name && item.baseUrl == baseUrl &&
             item.protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
-            item.auth == UniversalAiAuth.bearer) {
+            item.auth == UniversalAiAuth.bearer &&
+            item.customRequestPath == null && item.customRequestTemplate == null &&
+            item.customResponseTextPath == null) {
           definition = item;
           break;
         }
@@ -81,36 +83,50 @@ class UniversalAiLegacyMigration {
     final catalog = UniversalAiCatalog(store: vaultStore);
     var added = 0;
     if (candidates.isEmpty) return 0;
-    await catalog.update((current) async {
-      final entries = current.toList();
-      for (final candidate in candidates) {
-        if (candidate.model == candidate.key) continue;
-        final provider = registry[candidate.provider]!;
-        String? slot;
-        for (final existing in entries.where((entry) => entry.providerId == candidate.provider &&
-            entry.accountId == candidate.account).map((entry) => entry.credentialSlotId).toSet()) {
-          if (await vault.read(slotId: existing, provider: provider, accountId: candidate.account) == candidate.key) {
-            slot = existing;
-            break;
+    final createdSlots = <String>[];
+    try {
+      await catalog.update((current) async {
+        final entries = current.toList();
+        for (final candidate in candidates) {
+          if (candidate.model == candidate.key) continue;
+          final provider = registry[candidate.provider]!;
+          String? slot;
+          for (final existing in entries.where((entry) => entry.providerId == candidate.provider &&
+              entry.accountId == candidate.account).map((entry) => entry.credentialSlotId).toSet()) {
+            if (await vault.read(slotId: existing, provider: provider, accountId: candidate.account) == candidate.key) {
+              slot = existing;
+              break;
+            }
           }
+          if (slot != null && entries.any((entry) => entry.providerId == candidate.provider &&
+              entry.modelId == candidate.model && entry.credentialSlotId == slot)) continue;
+          final newSlot = slot ?? 'legacy_${DateTime.now().microsecondsSinceEpoch}_$added';
+          final priority = entries.fold<int>(-1, (highest, entry) =>
+            entry.priority > highest ? entry.priority : highest) + 1;
+          final entry = UniversalAiCatalogEntry(providerId: candidate.provider, modelId: candidate.model,
+            credentialSlotId: newSlot, accountId: candidate.account, freeConfirmed: candidate.free,
+            priority: priority, capabilities: candidate.capabilities);
+          UniversalAiCatalog.exportEntries([...entries, entry]);
+          if (slot == null) {
+            createdSlots.add(newSlot);
+            await vault.save(slotId: newSlot, provider: provider, apiKey: candidate.key, accountId: candidate.account);
+          }
+          entries.add(entry);
+          added++;
         }
-        if (slot != null && entries.any((entry) => entry.providerId == candidate.provider &&
-            entry.modelId == candidate.model && entry.credentialSlotId == slot)) continue;
-        final newSlot = slot ?? 'legacy_${DateTime.now().microsecondsSinceEpoch}_$added';
-        final priority = entries.fold<int>(-1, (highest, entry) =>
-          entry.priority > highest ? entry.priority : highest) + 1;
-        final entry = UniversalAiCatalogEntry(providerId: candidate.provider, modelId: candidate.model,
-          credentialSlotId: newSlot, accountId: candidate.account, freeConfirmed: candidate.free,
-          priority: priority, capabilities: candidate.capabilities);
-        UniversalAiCatalog.exportEntries([...entries, entry]);
-        if (slot == null) {
-          await vault.save(slotId: newSlot, provider: provider, apiKey: candidate.key, accountId: candidate.account);
+        return entries;
+      });
+    } catch (_) {
+      // A catalog write can fail after key storage. Delete only slots proven
+      // absent from the saved catalog, never a key linked to an existing model.
+      try {
+        final linked = (await catalog.read()).map((entry) => entry.credentialSlotId).toSet();
+        for (final slot in createdSlots.where((slot) => !linked.contains(slot))) {
+          try { await vault.remove(slot); } catch (_) { /* preserve original import error */ }
         }
-        entries.add(entry);
-        added++;
-      }
-      return entries;
-    });
+      } catch (_) { /* catalog state unknown; keep keys rather than delete a linked one */ }
+      rethrow;
+    }
     return added;
   }
 }

@@ -360,6 +360,29 @@ void main() {
     expect(health.credentialAvailable('provider-slot-1'), isTrue);
   });
 
+  test('settings revalidation updates the running health tracker for the same store', () async {
+    final store = _Vault();
+    final running = UniversalAiHealth.shared(store: store);
+    await running.restore();
+    running.invalidateCredential('slot-a');
+    final settings = UniversalAiHealth.shared(store: store);
+    expect(settings.credentialAvailable('slot-a'), isFalse);
+    settings.resetCredential('slot-a');
+    expect(running.credentialAvailable('slot-a'), isTrue);
+    expect(identical(running, UniversalAiHealth.shared(store: _Vault())), isFalse);
+  });
+
+  test('contradictory quota counters do not invalidate other headers', () {
+    final quota = UniversalAiQuotaSnapshot.fromHeaders({
+      'x-ratelimit-limit-requests': ['10'],
+      'x-ratelimit-remaining-requests': ['20'],
+      'x-ratelimit-limit-tokens': ['100'],
+    });
+    expect(quota?.requestLimit, isNull);
+    expect(quota?.requestsRemaining, isNull);
+    expect(quota?.tokenLimit, 100);
+  });
+
   test('provider cooldown and rejected credential health persist without secrets', () async {
     var now = DateTime.utc(2026, 1, 1);
     final store = _Vault();

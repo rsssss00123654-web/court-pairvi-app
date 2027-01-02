@@ -81,7 +81,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
         ..sort((left, right) => left.priority.compareTo(right.priority));
       List<UniversalAiUsageEntry> usage = const [];
       try { usage = await UniversalAiUsage(store: widget.store).read(); } catch (_) { /* keep existing statistics untouched */ }
-      final health = UniversalAiHealth(store: widget.store);
+      final health = UniversalAiHealth.shared(store: widget.store);
       await health.restore();
       final healthStatuses = <String, String>{};
       for (final entry in entries) {
@@ -322,7 +322,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       }
       var healthCleaned = true;
       try {
-        final health = UniversalAiHealth(store: widget.store);
+        final health = UniversalAiHealth.shared(store: widget.store);
         await health.restore();
         for (final entry in linked) {
           final linkedProvider = _registry[entry.providerId];
@@ -427,7 +427,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       // A successful user-initiated test revalidates only the exact saved
       // provider/model/key slot that supplied the same typed key.
       final endpoint = provider.rootUri(accountId: accountId).toString();
-      final health = UniversalAiHealth(store: widget.store);
+      final health = UniversalAiHealth.shared(store: widget.store);
       await health.restore();
       final revalidatedTargets = <String>{};
       for (final entry in await _catalog.read()) {

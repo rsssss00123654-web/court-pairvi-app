@@ -442,8 +442,8 @@ class UniversalAiCredentialVault {
     // Invalidate legacy bindings first so interrupted deletion cannot revive
     // an obsolete credential after the current record is removed.
     await store.delete(_bindingName(slotId));
-    await store.delete(_recordName(slotId));
     await store.delete(_v3RecordName(slotId));
+    await store.delete(_recordName(slotId));
     await store.delete(_keyName(slotId));
   }
 }
@@ -487,11 +487,17 @@ class UniversalAiQuotaSnapshot {
       final value = int.tryParse(raw.trim());
       return value != null && value <= 1000000000000 ? value : null;
     }
+    final requestLimit = parse(header('x-ratelimit-limit-requests') ?? header('anthropic-ratelimit-requests-limit'));
+    final requestsRemaining = parse(header('x-ratelimit-remaining-requests') ?? header('anthropic-ratelimit-requests-remaining'));
+    final tokenLimit = parse(header('x-ratelimit-limit-tokens') ?? header('anthropic-ratelimit-tokens-limit'));
+    final tokensRemaining = parse(header('x-ratelimit-remaining-tokens') ?? header('anthropic-ratelimit-tokens-remaining'));
+    final badRequests = requestLimit != null && requestsRemaining != null && requestsRemaining > requestLimit;
+    final badTokens = tokenLimit != null && tokensRemaining != null && tokensRemaining > tokenLimit;
     final value = UniversalAiQuotaSnapshot(
-      requestLimit: parse(header('x-ratelimit-limit-requests') ?? header('anthropic-ratelimit-requests-limit')),
-      requestsRemaining: parse(header('x-ratelimit-remaining-requests') ?? header('anthropic-ratelimit-requests-remaining')),
-      tokenLimit: parse(header('x-ratelimit-limit-tokens') ?? header('anthropic-ratelimit-tokens-limit')),
-      tokensRemaining: parse(header('x-ratelimit-remaining-tokens') ?? header('anthropic-ratelimit-tokens-remaining')),
+      requestLimit: badRequests ? null : requestLimit,
+      requestsRemaining: badRequests ? null : requestsRemaining,
+      tokenLimit: badTokens ? null : tokenLimit,
+      tokensRemaining: badTokens ? null : tokensRemaining,
     );
     return value.requestLimit == null && value.requestsRemaining == null &&
         value.tokenLimit == null && value.tokensRemaining == null ? null : value;
@@ -554,6 +560,12 @@ class UniversalAiTokenUsage {
 /// Cooldowns are persisted separately from model usage counters.
 class UniversalAiHealth {
   UniversalAiHealth({DateTime Function()? clock, this.store}) : _clock = clock ?? DateTime.now;
+  // Settings revalidation and execution must see the same in-memory status.
+  static final _shared = Expando<UniversalAiHealth>();
+  static UniversalAiHealth shared({UniversalAiVaultStore? store}) {
+    final scope = store ?? const _UniversalAiSecureVaultStore();
+    return _shared[scope] ??= UniversalAiHealth(store: scope);
+  }
   final DateTime Function() _clock;
   final UniversalAiVaultStore? store;
   final Map<String, DateTime> _cooldowns = {};
@@ -569,7 +581,8 @@ class UniversalAiHealth {
 
   Future<void> _restore() async {
     try {
-      final raw = await (store?.read(_storageKey) ?? SecureSettings.read(_storageKey));
+      final raw = await (store?.read(_storageKey) ?? SecureSettings.read(_storageKey))
+        .timeout(const Duration(seconds: 2));
       if (raw == null || utf8.encode(raw).length > 300000) return;
       final decoded = jsonDecode(raw);
       if (decoded is! Map || decoded['version'] != 1 ||
@@ -597,7 +610,8 @@ class UniversalAiHealth {
       'cooldowns': {for (final entry in _cooldowns.entries.take(200))
         entry.key: entry.value.toUtc().toIso8601String()},
       'invalidCredentials': _invalidCredentials.take(200).toList()});
-    try { await (store?.write(_storageKey, json) ?? SecureSettings.write(_storageKey, json)); }
+    try { await (store?.write(_storageKey, json) ?? SecureSettings.write(_storageKey, json))
+        .timeout(const Duration(seconds: 2)); }
     catch (_) { /* health persistence is best-effort and never stores secrets */ }
     } finally {
       done.complete();

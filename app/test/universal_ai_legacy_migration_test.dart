@@ -60,6 +60,6 @@ void main() {
     store.failCatalog = true;
     await expectLater(UniversalAiLegacyMigration(legacyStore: store, vaultStore: store).copy(),
       throwsA(isA<StateError>()));
-    for (final entry in originals.entries) { expect(store.values[entry.key], entry.value); }
+    expect(store.values, originals);
   });
 }

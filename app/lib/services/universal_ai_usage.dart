@@ -39,7 +39,7 @@ class UniversalAiUsageEntry {
     if (raw is! Map || !const {7, 10, 15, 17}.contains(raw.length) || raw['providerId'] is! String ||
         raw['modelId'] is! String || raw['credentialSlotId'] is! String ||
         raw['requests'] is! int || raw['successes'] is! int || raw['failures'] is! int ||
-        raw['totalLatencyMs'] is! int || (raw.length == 10 &&
+        raw['totalLatencyMs'] is! int || (raw.length >= 10 &&
           (raw['inputTokens'] is! int || raw['outputTokens'] is! int ||
            raw['tokenizedRequests'] is! int)) || ((raw.length == 15 || raw.length == 17) &&
           ([raw['requestLimit'], raw['requestsRemaining'], raw['tokenLimit'], raw['tokensRemaining']]
@@ -137,10 +137,10 @@ class UniversalAiUsage {
         inputTokens: addBounded(old.inputTokens, tokens?.inputTokens ?? 0),
         outputTokens: addBounded(old.outputTokens, tokens?.outputTokens ?? 0),
         tokenizedRequests: old.tokenizedRequests + (tokens == null ? 0 : 1),
-        requestLimit: quota?.requestLimit ?? old.requestLimit,
-        requestsRemaining: quota?.requestsRemaining ?? old.requestsRemaining,
-        tokenLimit: quota?.tokenLimit ?? old.tokenLimit,
-        tokensRemaining: quota?.tokensRemaining ?? old.tokensRemaining,
+        requestLimit: quota == null ? old.requestLimit : quota.requestLimit,
+        requestsRemaining: quota == null ? old.requestsRemaining : quota.requestsRemaining,
+        tokenLimit: quota == null ? old.tokenLimit : quota.tokenLimit,
+        tokensRemaining: quota == null ? old.tokensRemaining : quota.tokensRemaining,
         quotaObservedAtUtc: quota == null ? old.quotaObservedAtUtc :
           DateTime.now().toUtc().toIso8601String(),
         reviewedFields: old.reviewedFields, acceptedFields: old.acceptedFields);
@@ -168,7 +168,7 @@ class UniversalAiUsage {
     _tail = complete.future;
     if (previous != null) await previous;
     try {
-      final entries = (await read()).toList();
+      final entries = (await read().timeout(const Duration(seconds: 2))).toList();
       final index = entries.indexWhere((item) => item.key ==
         jsonEncode([target.providerId, target.modelId, target.credentialSlotId]));
       if (index < 0) return;
@@ -184,7 +184,9 @@ class UniversalAiUsage {
         acceptedFields: (old.acceptedFields + accepted).clamp(0, 1000000000).toInt());
       entries[index] = next;
       final encoded = jsonEncode({'version': 1, 'stats': entries.map((item) => item.toJson()).toList()});
-      if (utf8.encode(encoded).length <= _maxBytes) await _write(encoded);
+      if (utf8.encode(encoded).length <= _maxBytes) {
+        await _write(encoded).timeout(const Duration(seconds: 2));
+      }
     } finally {
       complete.complete();
       if (identical(_tail, complete.future)) _tail = null;

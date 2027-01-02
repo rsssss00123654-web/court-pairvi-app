@@ -437,6 +437,36 @@ void main() {
     expect((await UniversalAiUsage(store: storage).read()).single.requests, 1);
   });
 
+  test('deduplication does not share cancellation between independent submissions', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final vault = UniversalAiCredentialVault(store: _Vault());
+    await vault.save(slotId: 'slot-a', provider: provider, apiKey: 'synthetic-openai-key');
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'model-a',
+      credentialSlotId: 'slot-a');
+    const target = UniversalAiTarget(providerId: 'openai', modelId: 'model-a', credentialSlotId: 'slot-a');
+    final transport = _DelayedTransport(jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 0}], 'people': []},
+    ]}));
+    final batch = UniversalAiPairviBatch(health: UniversalAiHealth(store: vault.store));
+    final settings = _Store();
+    final firstToken = UniversalAiRunCancellation(), secondToken = UniversalAiRunCancellation();
+    Future<UniversalAiExecutionOutcome<PairviAiPlan>> submit(UniversalAiRunCancellation token) => batch.run(
+      entries: const [entry], registry: registry, vault: vault,
+      approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+      mode: UniversalAiExecutionMode.single, instruction: 'case 123/2026', caseOnly: true,
+      transport: transport, store: settings, cancellation: token);
+    final first = submit(firstToken), second = submit(secondToken);
+    for (var attempt = 0; attempt < 100 && transport.calls < 2; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    firstToken.cancel();
+    transport.release.complete();
+    expect((await first).successCount, 0);
+    expect((await second).successCount, 1);
+    expect(transport.calls, 2);
+  });
+
   test('deduplication isolates independent vaults and request-limit stores', () async {
     final registry = UniversalAiProviderRegistry();
     final provider = registry['openai']!;

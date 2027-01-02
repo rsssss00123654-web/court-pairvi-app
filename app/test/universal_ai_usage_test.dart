@@ -13,6 +13,19 @@ class _Store implements UniversalAiVaultStore {
 }
 
 void main() {
+  test('partial quota response does not combine with stale limits', () async {
+    final usage = UniversalAiUsage(store: _Store());
+    const target = UniversalAiTarget(providerId: 'openai', modelId: 'model-a', credentialSlotId: 'slot1');
+    await usage.record(target, success: true, latency: Duration.zero,
+      quota: const UniversalAiQuotaSnapshot(requestLimit: 10, requestsRemaining: 5));
+    await usage.record(target, success: true, latency: Duration.zero,
+      quota: const UniversalAiQuotaSnapshot(requestsRemaining: 20));
+    final stats = (await usage.read()).single;
+    expect(stats.requests, 2);
+    expect(stats.requestLimit, isNull);
+    expect(stats.requestsRemaining, 20);
+  });
+
   test('concurrent model usage updates retain counts and no request content', () async {
     final store = _Store();
     final usage = UniversalAiUsage(store: store);

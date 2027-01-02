@@ -170,3 +170,30 @@ Targeted integration changes (not counted as full screen reviews): backup screen
 Previously counted portable backup service: corrected legacy backup inspection to count the actual audit_events table. New regression tests cover duplicate/invalid row IDs, modified cached APK rejection, exact release asset path and cancellation with an already-started failing future. No new feature or dependency added.
 
 **Cumulative deep review: 97/203; remaining 106.** 32/32 local Python/source-hygiene checks passed; git diff --check passed. Added Dart regressions NOT RUN (Flutter SDK absent). Native install and backup recovery remain device acceptance tasks. CI not queried.
+
+## Batch 8 — AI catalog/dispatch, usage, legacy migration and form bridges
+
+| File (under app/lib/) | Logic and integration review | Status |
+|---|---|---|
+| services/universal_ai_catalog.dart | Validates serialized model identities, capabilities, unique target slots and provider mappings; rejects noncustom request path at export as well as import. | Reviewed/fixed |
+| services/universal_ai_consensus.dart | Reciprocal unique identity correspondence, conflicting scalar omission, whole-person agreement and separate unmatched proposals; no automatic write. | Reviewed |
+| services/universal_ai_usage.dart | Historical usage shapes, serialized counters, explicit review totals and privacy; new quota snapshots no longer combine with stale limits; bound review storage waits. | Reviewed/fixed |
+| services/universal_ai_legacy_migration.dart | Existing key/model mapping, endpoint binding, repeat import and priority; do not reuse an incompatible custom mapping; clean newly orphaned key slots only if absent from stored catalog. | Reviewed/fixed |
+| services/universal_ai_pairvi.dart | Form-specific request assembly, document limits, destination consent, multi-model execution, user cancellation and local fallback; isolate deduplication by transport/cancellation/account and avoid unattached error completer. | Reviewed/fixed |
+| services/pairvi_ai_dispatch.dart | Local navigation/blank-form bypass, OCR review length check and explicit cloud intent. | Reviewed |
+| services/pairvi_ai_errors.dart | Typed network, quota, storage and validation errors consumed by gateway/form. | Reviewed |
+| services/pairvi_ai_transport.dart | Legacy Gemini explicit resource IDs, bounded response IO, disabled redirects, cancellation and client disposal. | Reviewed |
+| services/pairvi_ai_form_policy.dart | Existing case/witness/event identity, selected-field subset, Dak category allowlist and explicit event-status compatibility. | Reviewed |
+| services/pairvi_ai_context.dart | Immutable local-only form identity and missing-field composer suggestions; no current-value cloud inclusion. | Reviewed |
+| services/pairvi_ai_registry.dart | Stable actions and field IDs, form-specific allowlists, normalized date/identity/options and explicit source phrase checks. | Reviewed |
+| screens/pairvi_ai_form.dart | Receiving form review, final before/after confirmation, single witness identity replacement and no implicit save. | Reviewed |
+| services/case_text_scalar_fields.dart | Source-preserving scalar normalization and conflict tracking; caller omits disputed fields. | Reviewed |
+| services/case_text_learning_labels.dart | Safe generic labels and explicit ambiguity removal; enforce size cap only after checking conflicts in already accepted labels. | Reviewed/fixed |
+| services/case_import_people.dart | Person-local PNO/phone normalization, ordinal alignment, no inferred phone and role-scoped spreadsheet import; caller preserves original text and conflict notes. | Reviewed |
+| services/case_import_draft.dart | Incomplete identity draft projection, existing form fields, original people and supplementary source remarks; DB persists draft rather than active case. | Reviewed |
+| services/ocr_workflow_error.dart | Shared typed OCR/cancellation errors without exposing unknown exception paths or source text. | Reviewed |
+| utils/google_api_key.dart | Opaque key normalization, boundary clipboard marks and printable HTTP-header safety; explicit provider request determines validity. | Reviewed |
+
+Targeted gateway/settings review (not counted as full-file review): the connection test and active batch now share the same per-store key health status, contradicted quota header pairs are ignored, secure storage waits for advisory health are bounded, and interrupted removal cannot revive a historical v3 credential. Added regression coverage for shared health, inconsistent quota headers, partial quota updates, independent cancellation and failed legacy migration. No monetary controls, new provider integration, or new feature added.
+
+**Cumulative deep review: 115/203; remaining 88.** 32/32 Python/source-hygiene checks passed; git diff --check passed. Added Dart regression tests NOT RUN (Flutter SDK absent). CI not queried; live-provider/native testing remains separate.

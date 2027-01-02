@@ -147,7 +147,7 @@ class UniversalAiCustomProviders {
           RegExp(r'[\x00-\x1f\x7f]').hasMatch(item.name)) {
         throw const FormatException('Invalid custom provider configuration');
       }
-      if ((item.customRequestTemplate != null || item.customResponseTextPath != null) &&
+      if ((item.customRequestPath != null || item.customRequestTemplate != null || item.customResponseTextPath != null) &&
           item.protocol != UniversalAiProtocol.customOpenAiChatCompletions) {
         throw const FormatException('REST mapping requires the custom Chat protocol');
       }
