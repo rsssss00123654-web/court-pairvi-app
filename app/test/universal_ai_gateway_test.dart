@@ -92,6 +92,37 @@ class _SequenceTransport implements UniversalAiTransport {
 }
 
 void main() {
+  test('direct image and PDF payloads preserve source order across supported protocols', () {
+    final request = UniversalAiRequest(model: 'vision', instruction: 'Extract facts', prompt: 'Read',
+      documents: [
+        UniversalAiDocument(mimeType: 'image/png', bytes: [1, 2, 3], pages: 1),
+        UniversalAiDocument(mimeType: 'application/pdf', bytes: [4, 5], pages: 2),
+      ]);
+    const adapter = UniversalAiProtocolAdapter();
+    final openai = adapter.encode(UniversalAiProtocol.openAiChatCompletions, request);
+    final openaiParts = ((openai['messages'] as List).last as Map)['content'] as List;
+    expect(jsonEncode(openaiParts), contains('data:image/png;base64,AQID'));
+    expect(jsonEncode(openaiParts), contains('data:application/pdf;base64,BAU='));
+    expect(jsonEncode(openaiParts), contains('pages 2 through 3'));
+    final gemini = adapter.encode(UniversalAiProtocol.geminiGenerateContent, request);
+    expect(jsonEncode(gemini['contents']), contains('inlineData'));
+    expect(jsonEncode(gemini['contents']), contains('application/pdf'));
+    final anthropic = adapter.encode(UniversalAiProtocol.anthropicMessages, request);
+    expect(jsonEncode(anthropic['messages']), contains('media_type'));
+    expect(jsonEncode(anthropic['messages']), contains('document'));
+    expect(() => adapter.encode(UniversalAiProtocol.cohereChat, request), throwsFormatException);
+  });
+
+  test('unverified provider cannot receive document bytes', () async {
+    final transport = _Transport(200, {});
+    final provider = UniversalAiProviderRegistry()['groq']!;
+    final request = UniversalAiRequest(model: 'model-x', instruction: 'Read', prompt: 'Read',
+      documents: [UniversalAiDocument(mimeType: 'image/png', bytes: [1, 2], pages: 1)]);
+    await expectLater(const UniversalAiGateway().execute(provider: provider, apiKey: 'test-key',
+      request: request, transport: transport), throwsFormatException);
+    expect(transport.calls, 0);
+  });
+
   const adapter = UniversalAiProtocolAdapter();
   const request = UniversalAiRequest(
     model: 'model-x', instruction: 'Return only supported facts.',

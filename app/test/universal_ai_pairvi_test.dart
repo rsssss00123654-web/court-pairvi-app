@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:court_pairvi_register/services/pairvi_ai.dart';
 import 'package:court_pairvi_register/services/universal_ai_catalog.dart';
@@ -25,12 +26,14 @@ class _Transport implements UniversalAiTransport {
   final Map<String, Object?>? usage;
   int calls = 0;
   Uri? uri;
+  Map<String, dynamic>? payload;
   @override
   Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
       required Map<String, String> headers, required List<int> body,
       required Duration timeout, required int maxResponseBytes}) async {
     uri = endpoint;
     calls++;
+    payload = jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
     return UniversalAiHttpResponse(status, utf8.encode(jsonEncode({
       'choices': [{'finish_reason': 'stop', 'message': {'content': content}}],
       if (usage != null) 'usage': usage,
@@ -149,6 +152,53 @@ void main() {
       caseOnly: true, transport: _Transport(content), store: _Store(), history: history);
     expect(result.selected!.cases.single.value('case_no'), '123/2026');
     expect(result.selected!.cases.single.value('crime_no'), isEmpty);
+  });
+
+  test('direct vision routes document bytes and validates global page evidence', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final storage = _Vault();
+    final vault = UniversalAiCredentialVault(store: storage);
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-openai-key');
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'vision-model',
+      credentialSlotId: 'key1', capabilities: {UniversalAiCapability.text, UniversalAiCapability.vision});
+    final target = UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
+      credentialSlotId: entry.credentialSlotId);
+    final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [{'key': 'case_no', 'value': '123/2026', 'evidence': '123/2026', 'page': 1}], 'people': []},
+    ]});
+    final attachment = PairviAiAttachment(name: 'image.png', bytes: Uint8List.fromList([1, 2, 3]),
+      mimeType: 'image/png', pages: 1);
+    final transport = _Transport(content);
+    final outcome = await UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+      entries: [entry], registry: registry, vault: vault,
+      approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+      mode: UniversalAiExecutionMode.single, instruction: 'फोटो पढ़ें', caseOnly: true,
+      transport: transport, store: _Store(), attachments: [attachment]);
+    expect(transport.calls, 1);
+    expect(jsonEncode(transport.payload), contains('data:image/png;base64,AQID'));
+    expect(outcome.selected!.cases.single.value('case_no'), '123/2026');
+    expect(outcome.selected!.cases.single.fields.single.page, 1);
+  });
+
+  test('PDF cannot be sent when model capability is not enabled', () async {
+    final registry = UniversalAiProviderRegistry();
+    final provider = registry['openai']!;
+    final vault = UniversalAiCredentialVault(store: _Vault());
+    await vault.save(slotId: 'key1', provider: provider, apiKey: 'synthetic-openai-key');
+    const entry = UniversalAiCatalogEntry(providerId: 'openai', modelId: 'text-model',
+      credentialSlotId: 'key1');
+    final target = UniversalAiTarget(providerId: entry.providerId, modelId: entry.modelId,
+      credentialSlotId: entry.credentialSlotId);
+    final attachment = PairviAiAttachment(name: 'file.pdf', bytes: Uint8List.fromList([1, 2, 3]),
+      mimeType: 'application/pdf', pages: 1);
+    final transport = _Transport('{}');
+    await expectLater(UniversalAiPairviBatch(health: UniversalAiHealth()).run(
+      entries: [entry], registry: registry, vault: vault,
+      approvedDestinations: {target.key: provider.endpoint(entry.modelId).toString()},
+      mode: UniversalAiExecutionMode.single, instruction: 'दस्तावेज़ पढ़ें', caseOnly: true,
+      transport: transport, store: _Store(), attachments: [attachment]), throwsArgumentError);
+    expect(transport.calls, 0);
   });
 
   test('batch accepts a paid model without pricing configuration', () async {

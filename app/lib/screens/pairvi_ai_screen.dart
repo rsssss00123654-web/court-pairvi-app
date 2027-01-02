@@ -116,12 +116,13 @@ class _AiTurn {
 
 class _UniversalSelection {
   const _UniversalSelection(this.entries, this.registry, this.mode,
-      this.concurrencyLimit, this.replacementEntries);
+      this.concurrencyLimit, this.replacementEntries, this.sendDocuments);
   final List<UniversalAiCatalogEntry> entries;
   final List<UniversalAiCatalogEntry> replacementEntries;
   final UniversalAiProviderRegistry registry;
   final UniversalAiExecutionMode mode;
   final int concurrencyLimit;
+  final bool sendDocuments;
 }
 
 /// A session-only conversation. Form context stays on the phone; only explicit
@@ -862,7 +863,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     await _run(turn);
   }
 
-  Future<_UniversalSelection?> _chooseUniversalTargets({required bool usingOcr, required int historyCount}) async {
+  Future<_UniversalSelection?> _chooseUniversalTargets({required bool usingOcr,
+      required int historyCount, required List<PairviAiAttachment> attachments}) async {
     final registry = UniversalAiProviderRegistry();
     for (final provider in await UniversalAiCustomProviders(store: widget.universalStore).read()) {
       registry.add(provider);
@@ -881,6 +883,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
     var mode = UniversalAiExecutionMode.single;
     var concurrencyLimit = 3;
     var allowReplacement = false;
+    var sendDocuments = attachments.isNotEmpty && !usingOcr;
     var status = '';
     return showDialog<_UniversalSelection>(context: context, builder: (ctx) =>
       StatefulBuilder(builder: (ctx, update) => AlertDialog(
@@ -888,7 +891,14 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         content: SizedBox(width: 560, child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (usingOcr) const Text('केवल निकाला हुआ OCR पाठ भेजा जाएगा; मूल फोटो/PDF नहीं।'),
+            if (attachments.isNotEmpty)
+              CheckboxListTile(key: const ValueKey('universal-ai-send-documents'),
+                value: sendDocuments,
+                title: const Text('मूल फोटो/PDF सीधे चुने Vision मॉडल को भेजें'),
+                subtitle: const Text('चुनी हुई फाइलें और पाठ नीचे दिखाए गए providers को भेजे जाएंगे।'),
+                onChanged: usingOcr ? (value) => update(() => sendDocuments = value ?? false) : null),
+            if (usingOcr && !sendDocuments) const Text('केवल निकाला हुआ OCR पाठ भेजा जाएगा; मूल फोटो/PDF नहीं।'),
+            if (sendDocuments) for (final doc in attachments) Text('${doc.name} · ${doc.pages} पृष्ठ'),
             if (historyCount > 0) Text('पिछले $historyCount संदेश और संबंधित प्रस्ताव चुने मॉडल को भेजे जाएंगे।'),
             DropdownButton<UniversalAiExecutionMode>(key: const ValueKey('universal-ai-mode'),
               value: mode, isExpanded: true,
@@ -939,14 +949,24 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             }
             final primary = entries.map((entry) => UniversalAiTarget(providerId: entry.providerId,
               modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key).toSet();
+            bool supportsDocument(UniversalAiCatalogEntry entry) =>
+              const {'openai', 'gemini', 'anthropic', 'openrouter'}.contains(entry.providerId) &&
+              entry.capabilities.contains(UniversalAiCapability.vision) &&
+              (!attachments.any((doc) => doc.mimeType == 'application/pdf') ||
+                entry.capabilities.contains(UniversalAiCapability.pdf));
+            if (sendDocuments && entries.any((entry) => !supportsDocument(entry))) {
+              update(() => status = 'चुने मॉडल में फोटो/PDF क्षमता सेट करें या OCR पाठ चुनें।');
+              return;
+            }
             final replacements = mode == UniversalAiExecutionMode.parallel && allowReplacement
               ? [for (final entry in models)
                   if (!primary.contains(UniversalAiTarget(providerId: entry.providerId,
-                    modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key)) entry]
+                    modelId: entry.modelId, credentialSlotId: entry.credentialSlotId).key) &&
+                    (!sendDocuments || supportsDocument(entry))) entry]
               : const <UniversalAiCatalogEntry>[];
             Navigator.pop(ctx, _UniversalSelection(entries, registry, mode,
-              concurrencyLimit, replacements));
-          }, child: const Text('चुने मॉडल को पाठ भेजें')),
+              concurrencyLimit, replacements, sendDocuments));
+          }, child: Text(sendDocuments ? 'चुने मॉडल को दस्तावेज़ भेजें' : 'चुने मॉडल को पाठ भेजें')),
         ],
       )),
     );
@@ -1002,11 +1022,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         turn.evidence = evidence;
         if (evidence != null) {
           final online = ocrMode.usesCloud &&
-              (ocrMode.allEngines || evidence.needsAi);
+              (request.universal || ocrMode.allEngines || evidence.needsAi);
           final augmented = evidence.instruction(request.instruction,
               withAttachments: !request.universal && request.attachments.isNotEmpty);
           final send = request.universal
-              ? online && evidence.hasText && augmented != null
+              ? online && ((evidence.hasText && augmented != null) || request.attachments.isNotEmpty)
               : online && (augmented != null || request.attachments.isNotEmpty);
           request = _AiRequest(instruction: augmented ?? request.instruction,
             cloud: send, segment: request.segment, attachments: request.attachments,
@@ -1019,11 +1039,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         }
       }
       if (request.cloud && cachedDakPlan == null && request.universal) {
-        if (request.attachments.isNotEmpty && evidence?.hasText != true) {
-          throw const PairviAiException('दस्तावेज़ से OCR पाठ उपलब्ध नहीं है।');
-        }
         final selection = await _chooseUniversalTargets(usingOcr: evidence?.hasText == true,
-          historyCount: request.history.length);
+          historyCount: request.history.length, attachments: request.attachments);
         if (!current()) return;
         if (selection == null) {
           setState(() { turn.status = _TurnStatus.stopped; turn.message = 'भेजना रद्द किया गया।'; });
@@ -1046,13 +1063,16 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             vault: widget.universalStore == null ? const UniversalAiCredentialVault()
               : UniversalAiCredentialVault(store: widget.universalStore!),
             approvedDestinations: approved, mode: selection.mode,
-            instruction: request.instruction, caseOnly: widget.caseOnly,
+            instruction: selection.sendDocuments
+              ? (evidence?.instruction(turn.request.instruction, withAttachments: true) ?? turn.request.instruction)
+              : request.instruction, caseOnly: widget.caseOnly,
             form: widget.form, eventKind: widget.eventKind,
             transport: widget.universalTransport ?? const UniversalAiIoTransport(),
             store: widget.settingsStore,
             accountIds: {for (final entry in selection.entries)
               if (entry.accountId != null) entry.providerId: entry.accountId!},
             concurrencyLimit: selection.concurrencyLimit, history: request.history,
+            attachments: selection.sendDocuments ? request.attachments : const [],
             cancellation: gatewayCancellation,
             onProgress: (completed, total, _) {
               if (current()) setState(() => turn.providerLabel = 'Universal AI · $completed/$total');
@@ -1062,7 +1082,8 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             final withAttachments = request.attachments.isNotEmpty;
             final mapped = [for (final result in outcome.results)
               if (result.value != null)
-                evidence.mapTextReview(result.value!, withAttachments: withAttachments)];
+                if (selection.sendDocuments) result.value!
+                else evidence.mapTextReview(result.value!, withAttachments: withAttachments)];
             if (mapped.isEmpty) {
               plan = evidence.localPlan(withAttachments: withAttachments);
             } else if (selection.mode == UniversalAiExecutionMode.combined) {

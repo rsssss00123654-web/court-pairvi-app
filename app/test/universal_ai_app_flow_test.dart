@@ -57,6 +57,25 @@ class _Transport implements UniversalAiTransport {
   }
 }
 
+class _VisionTransport implements UniversalAiTransport {
+  int calls = 0;
+  String? bodyText;
+  @override
+  Future<UniversalAiHttpResponse> send({required String method, required Uri endpoint,
+      required Map<String, String> headers, required List<int> body,
+      required Duration timeout, required int maxResponseBytes}) async {
+    calls++;
+    bodyText = utf8.decode(body);
+    final content = jsonEncode({'action': 'caseDraft', 'query': '', 'cases': [
+      {'fields': [{'key': 'case_no', 'value': '123/2026',
+        'evidence': '123/2026', 'page': 1}], 'people': []},
+    ]});
+    return UniversalAiHttpResponse(200, utf8.encode(jsonEncode({'choices': [
+      {'finish_reason': 'stop', 'message': {'content': content}},
+    ]})));
+  }
+}
+
 class _ReplacementTransport implements UniversalAiTransport {
   final models = <String>[];
   @override
@@ -113,6 +132,15 @@ Future<void> _waitFor(WidgetTester tester, Finder finder) async {
     }
   }
   expect(finder, findsWidgets);
+}
+
+Future<void> _revealSettingsItem(WidgetTester tester, Finder item) async {
+  if (item.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(item, 300,
+      scrollable: find.descendant(of: find.byType(ListView).first,
+        matching: find.byType(Scrollable)).first);
+  }
+  await tester.ensureVisible(item);
 }
 
 Future<void> _openAdvancedIfClosed(WidgetTester tester) async {
@@ -256,7 +284,7 @@ void main() {
     expect(find.text('चुने मॉडल: 1 / 1 · अधिकतम 3 साथ में'), findsOneWidget);
     await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
-    await tester.pumpAndSettle();
+    await _waitFor(tester, find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
     expect(transport.calls, 1);
     expect(find.textContaining('123/2026'), findsWidgets);
     await tester.tap(find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
@@ -339,7 +367,7 @@ void main() {
     expect(find.text('चुने मॉडल: 2 / 2 · अधिकतम 2 साथ में'), findsOneWidget);
     await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
-    await tester.pumpAndSettle();
+    await _waitFor(tester, find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
     expect(transport.calls, 2);
     expect(find.textContaining('123/2026'), findsWidgets);
   });
@@ -381,7 +409,7 @@ void main() {
     expect(transport.models, isEmpty);
     await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
-    await tester.pumpAndSettle();
+    await _waitFor(tester, find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
     expect(transport.models, ['broken-model', 'replacement-model']);
     expect(find.textContaining('123/2026'), findsWidgets);
   });
@@ -455,7 +483,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('model-a'));
+    await _revealSettingsItem(tester, find.text('model-a'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Key को provider ने अस्वीकार किया'), findsOneWidget);
   });
@@ -571,7 +599,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
     await tester.pumpAndSettle();
     final second = find.byKey(const ValueKey('universal-model-menu-1'));
-    await tester.ensureVisible(second);
+    await _revealSettingsItem(tester, second);
     await tester.tap(second);
     await tester.pumpAndSettle();
     await tester.tap(find.text('प्राथमिकता बढ़ाएँ'));
@@ -606,7 +634,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
     await tester.pumpAndSettle();
     final menu = find.byKey(const ValueKey('universal-model-menu-0'));
-    await tester.ensureVisible(menu);
+    await _revealSettingsItem(tester, menu);
     await tester.tap(menu);
     await tester.pumpAndSettle();
     await tester.tap(find.text('इस API Key और जुड़े मॉडल हटाएँ'));
@@ -632,7 +660,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: UniversalAiSettingsScreen(store: store)));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const ValueKey('universal-model-menu-0')));
+    await _revealSettingsItem(tester, find.byKey(const ValueKey('universal-model-menu-0')));
     await tester.tap(find.byKey(const ValueKey('universal-model-menu-0')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('इस API Key और जुड़े मॉडल हटाएँ'));
@@ -642,6 +670,48 @@ void main() {
     expect((await UniversalAiCatalog(store: store).read()).single.modelId, 'model-a');
     expect(await vault.read(slotId: 'shared-slot', provider: provider), 'synthetic-shared-key');
     expect(find.text('API Key नहीं हटाई गई; मॉडल सूची सुरक्षित है।'), findsOneWidget);
+  });
+
+  testWidgets('document bytes reach a selected vision model only after consent', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
+      apiKey: 'synthetic-key-12345');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'vision-a', credentialSlotId: 'slot1',
+        capabilities: {UniversalAiCapability.text, UniversalAiCapability.vision}),
+    ]);
+    final evidence = OcrAiEvidence.fromDraft(PrintedOcrParser.parseAlternatives([
+      ['मुकदमा संख्या: 123/2026'],
+    ]), form: PairviAiForm.caseDraft);
+    final attachment = PairviAiAttachment(name: 'scan.png', bytes: Uint8List.fromList([1, 2, 3]),
+      mimeType: 'image/png', pages: 1);
+    final transport = _VisionTransport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
+      settingsStore: store, universalStore: store, universalTransport: transport,
+      initialAttachments: [attachment], initialOcrEvidence: evidence,
+      initialOcrMode: UnifiedOcrMode.combined)));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
+    await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'दस्तावेज़ पढ़ें');
+    await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
+    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
+    expect(transport.calls, 0);
+    final direct = find.byKey(const ValueKey('universal-ai-send-documents'));
+    await tester.tap(find.descendant(of: direct, matching: find.byType(Checkbox)));
+    await tester.pump(const Duration(milliseconds: 100));
+    final model = find.byKey(const ValueKey('universal-ai-target-0'));
+    await tester.ensureVisible(model);
+    await tester.tap(find.descendant(of: model, matching: find.byType(Checkbox)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(transport.calls, 0);
+    await tester.tap(find.text('चुने मॉडल को दस्तावेज़ भेजें'));
+    await _waitFor(tester, find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
+    expect(transport.calls, 1);
+    expect(transport.bodyText, contains('data:image/png;base64,AQID'));
   });
 
   testWidgets('document flow sends OCR text only after endpoint consent', (tester) async {
@@ -676,7 +746,7 @@ void main() {
     await tester.tap(find.textContaining('OpenAI · model-a'));
     await tester.ensureVisible(find.text('चुने मॉडल को पाठ भेजें'));
     await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
-    await tester.pumpAndSettle();
+    await _waitFor(tester, find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
     expect(transport.calls, 1);
     expect(transport.bodyText, contains('123/2026'));
     expect(transport.bodyText, isNot(contains('inlineData')));

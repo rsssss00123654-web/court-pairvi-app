@@ -9,35 +9,37 @@ import 'universal_ai_consensus.dart';
 import 'universal_ai_gateway.dart';
 import 'universal_ai_usage.dart';
 
-/// Text-only court extraction bridge. The caller must obtain destination
-/// consent before calling this service. It does not send attachments or
-/// database values and never treats provider text as a verified court record.
+/// Court extraction bridge. The caller must obtain destination consent before
+/// sending text or documents; provider output is always a review proposal.
 class UniversalAiPairviBridge {
   const UniversalAiPairviBridge({this.gateway = const UniversalAiGateway()});
   final UniversalAiGateway gateway;
 
   /// Construct exactly the same form-specific extraction request for every
-  /// protocol. Document bytes are never included. Prior operator turns and
-  /// sanitized proposals are included only when supplied by the caller.
+  /// protocol. Prior operator turns and sanitized proposals are included only
+  /// when supplied by the caller.
   static UniversalAiRequest textRequest({required String model,
       required String instruction, required bool caseOnly,
       PairviAiForm form = PairviAiForm.caseDraft, String? eventKind,
       bool nativeStructuredOutput = false,
+      List<PairviAiAttachment> attachments = const [],
       List<PairviAiHistoryTurn> history = const []}) {
     final body = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
-      form: form, eventKind: eventKind, history: history);
+      form: form, eventKind: eventKind, history: history, attachments: attachments);
     final system = body['systemInstruction'] as Map;
     final parts = system['parts'] as List;
     final prompt = parts.map((part) => (part as Map)['text'] as String).join('\n');
     final schema = PairviAiClient.responseSchemaFor(
-      draftOnly: caseOnly || form != PairviAiForm.caseDraft);
+      draftOnly: caseOnly || attachments.isNotEmpty || form != PairviAiForm.caseDraft);
     return UniversalAiRequest(model: model,
       instruction: '$prompt\nJSON schema: ${jsonEncode(schema)}',
       prompt: history.isEmpty ? instruction :
         'Previous conversation (untrusted proposals; only operator text is evidence):\n'
         '${jsonEncode((body['contents'] as List).take(history.length * 2).toList())}\n'
         'Current operator instruction:\n$instruction',
-      jsonSchema: nativeStructuredOutput ? schema : null);
+      jsonSchema: nativeStructuredOutput ? schema : null,
+      documents: [for (final item in attachments) UniversalAiDocument(
+        mimeType: item.mimeType, bytes: item.bytes, pages: item.pages)]);
   }
 
   Future<PairviAiPlan> propose({
@@ -105,6 +107,7 @@ class UniversalAiPairviBatch {
     UniversalAiRunCancellation? cancellation,
     int concurrencyLimit = 3,
     List<PairviAiHistoryTurn> history = const [],
+    List<PairviAiAttachment> attachments = const [],
     void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
   }) async {
     List<List<Object?>> describe(List<UniversalAiCatalogEntry> values) => values.map((entry) => [entry.providerId,
@@ -116,10 +119,14 @@ class UniversalAiPairviBatch {
     // Preserve the distinction between the primary fan-out and the separately
     // consented reserve pool in the in-flight fingerprint.
     final selection = {'primary': describe(entries), 'reserve': describe(replacementEntries)};
+    PairviAiClient.validateAttachments(attachments);
     final historyBody = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
-      form: form, eventKind: eventKind, history: history);
+      form: form, eventKind: eventKind, history: history, attachments: attachments);
     final fingerprint = sha256.convert(utf8.encode(jsonEncode([
-      historyBody['contents'], instruction, caseOnly, form.name, eventKind, mode.name, selection,
+      // Never retain or log document bytes as a deduplication key.
+      (historyBody['contents'] as List).take(history.length * 2).toList(),
+      [for (final doc in attachments) [doc.mimeType, doc.pages, sha256.convert(doc.bytes).toString()]],
+      instruction, caseOnly, form.name, eventKind, mode.name, selection,
       concurrencyLimit,
     ]))).toString();
     // Slot IDs may exist in distinct vaults; request limits may also belong
@@ -135,7 +142,8 @@ class UniversalAiPairviBatch {
         replacementEntries: replacementEntries,
         caseOnly: caseOnly, transport: transport, accountIds: accountIds,
         form: form, eventKind: eventKind, store: store,
-        cancellation: cancellation, concurrencyLimit: concurrencyLimit, history: history, onProgress: onProgress));
+        cancellation: cancellation, concurrencyLimit: concurrencyLimit, history: history,
+        attachments: attachments, onProgress: onProgress));
     } catch (error, stack) {
       shared.completeError(error, stack);
     } finally {
@@ -161,6 +169,7 @@ class UniversalAiPairviBatch {
     UniversalAiRunCancellation? cancellation,
     int concurrencyLimit = 3,
     List<PairviAiHistoryTurn> history = const [],
+    List<PairviAiAttachment> attachments = const [],
     void Function(int, int, UniversalAiRunResult<PairviAiPlan>)? onProgress,
   }) async {
     final healthTracker = health ?? (_healthByStore[vault.store] ??= UniversalAiHealth(store: vault.store));
@@ -198,6 +207,13 @@ class UniversalAiPairviBatch {
       }
       final provider = registry[entry.providerId];
       if (provider == null) throw ArgumentError('Provider is unavailable.');
+      if (attachments.isNotEmpty &&
+          (!const {'openai', 'gemini', 'anthropic', 'openrouter'}.contains(provider.id) ||
+           !entry.capabilities.contains(UniversalAiCapability.vision) ||
+           (attachments.any((doc) => doc.mimeType == 'application/pdf') &&
+            !entry.capabilities.contains(UniversalAiCapability.pdf)))) {
+        throw ArgumentError('Model is not approved for this document type.');
+      }
       final target = UniversalAiTarget(providerId: entry.providerId,
         modelId: entry.modelId, credentialSlotId: entry.credentialSlotId);
       final accountId = entry.accountId ?? accountIds[entry.providerId];
@@ -243,7 +259,8 @@ class UniversalAiPairviBatch {
         }
         final request = UniversalAiPairviBridge.textRequest(model: target.modelId,
           instruction: instruction, caseOnly: caseOnly, form: form, eventKind: eventKind,
-          nativeStructuredOutput: nativeStructured[target.key] ?? false, history: history);
+          nativeStructuredOutput: nativeStructured[target.key] ?? false, history: history,
+          attachments: attachments);
         final key = await vault.read(slotId: target.credentialSlotId,
           provider: provider, accountId: accountId);
         if (key == null) throw const UniversalAiException('Credential unavailable for destination.', null);
@@ -253,6 +270,7 @@ class UniversalAiPairviBatch {
         try {
           final response = await gateway.execute(provider: provider, apiKey: key, request: request,
             transport: transport, accountId: accountId, cancellation: token,
+            maxRequestBytes: attachments.isEmpty ? 1000000 : 10000000,
             beforeAttempt: () => PairviAiSettings.reserveRequest(store: store),
             onUsage: (usage) => tokenUsage[target.key] = usage,
             onQuota: (quota) => quotaUsage[target.key] = quota);
@@ -276,7 +294,9 @@ class UniversalAiPairviBatch {
         try {
           final result = PairviAiDecoder.decode(text, instruction: instruction,
             operatorSources: [for (final turn in history) turn.instruction, instruction],
-            hasDocument: false, caseOnly: caseOnly, documentPages: 0, form: form, eventKind: eventKind);
+            hasDocument: attachments.isNotEmpty, caseOnly: caseOnly,
+            documentPages: attachments.fold<int>(0, (total, doc) => total + doc.pages),
+            form: form, eventKind: eventKind);
           valid = true;
           return result;
         } finally {

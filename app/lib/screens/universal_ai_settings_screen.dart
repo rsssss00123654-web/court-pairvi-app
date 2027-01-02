@@ -235,11 +235,12 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
     ));
   }
 
-  UniversalAiCatalogEntry _copy(UniversalAiCatalogEntry entry, {bool? enabled, int? priority}) =>
+  UniversalAiCatalogEntry _copy(UniversalAiCatalogEntry entry, {bool? enabled, int? priority,
+      Set<UniversalAiCapability>? capabilities}) =>
     UniversalAiCatalogEntry(providerId: entry.providerId, modelId: entry.modelId,
       credentialSlotId: entry.credentialSlotId, enabled: enabled ?? entry.enabled,
       priority: priority ?? entry.priority, freeConfirmed: entry.freeConfirmed,
-      capabilities: entry.capabilities, accountId: entry.accountId);
+      capabilities: capabilities ?? entry.capabilities, accountId: entry.accountId);
 
   Future<void> _changeModel(UniversalAiCatalogEntry item, String action) async {
     if (_busy) return;
@@ -257,6 +258,11 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
       if (index < 0) throw const FormatException('Model changed');
       if (action == 'toggle') {
         entries[index] = _copy(entries[index], enabled: !entries[index].enabled);
+      } else if (action == 'vision' || action == 'pdf') {
+        final cap = action == 'vision' ? UniversalAiCapability.vision : UniversalAiCapability.pdf;
+        final updated = Set<UniversalAiCapability>.of(entries[index].capabilities);
+        if (!updated.remove(cap)) updated.add(cap);
+        entries[index] = _copy(entries[index], capabilities: updated);
       } else if (action == 'remove') {
         // A credential may be shared by other models or an in-flight task.
         // Remove only this model; never silently delete the key slot.
@@ -668,7 +674,7 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
               final stats = _usage.where((item) => item.providerId == entry.providerId &&
                 item.modelId == entry.modelId && item.credentialSlotId == entry.credentialSlotId).firstOrNull;
               return ListTile(title: Text(entry.modelId),
-                subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"}'
+                subtitle: Text('${_registry[entry.providerId]?.name ?? entry.providerId} · ${entry.enabled ? "चालू" : "बंद"} · ${_capabilityLabel(entry.capabilities)}'
                   '${stats == null ? "" : "\nअनुरोध ${stats.requests} · सफल ${stats.successes} · असफल ${stats.failures} · प्रमाण-जाँच पास ${stats.validatedResponsePercent}% · औसत ${stats.averageLatencyMs.round()} ms"}'
                   '${stats == null || stats.reviewedFields == 0 ? "" : " · समीक्षा में रखा ${stats.reviewAcceptancePercent}% (${stats.acceptedFields}/${stats.reviewedFields})"}'
                   '${stats == null || stats.tokenizedRequests == 0 ? "" : " · Tokens ${stats.inputTokens + stats.outputTokens}"}'
@@ -679,6 +685,10 @@ class _UniversalAiSettingsScreenState extends State<UniversalAiSettingsScreen> {
                     PopupMenuItem(value: 'toggle', child: Text(entry.enabled ? 'बंद करें' : 'चालू करें')),
                     const PopupMenuItem(value: 'up', child: Text('प्राथमिकता बढ़ाएँ')),
                     const PopupMenuItem(value: 'down', child: Text('प्राथमिकता घटाएँ')),
+                    PopupMenuItem(value: 'vision', child: Text(entry.capabilities.contains(UniversalAiCapability.vision)
+                      ? 'फोटो क्षमता हटाएँ' : 'फोटो क्षमता जोड़ें')),
+                    PopupMenuItem(value: 'pdf', child: Text(entry.capabilities.contains(UniversalAiCapability.pdf)
+                      ? 'PDF क्षमता हटाएँ' : 'PDF क्षमता जोड़ें')),
                     const PopupMenuItem(value: 'remove', child: Text('मॉडल हटाएँ')),
                     const PopupMenuItem(value: 'remove_key', child: Text('इस API Key और जुड़े मॉडल हटाएँ')),
                   ]));

@@ -448,13 +448,23 @@ class UniversalAiCredentialVault {
   }
 }
 
+/// A bounded in-memory upload; never included in logs or persisted settings.
+class UniversalAiDocument {
+  UniversalAiDocument({required this.mimeType, required List<int> bytes,
+      required this.pages}) : bytes = Uint8List.fromList(bytes).asUnmodifiableView();
+  final String mimeType;
+  final Uint8List bytes;
+  final int pages;
+}
+
 class UniversalAiRequest {
   const UniversalAiRequest({required this.model, required this.instruction,
-    required this.prompt, this.jsonSchema});
+    required this.prompt, this.jsonSchema, this.documents = const []});
   final String model;
   final String instruction;
   final String prompt;
   final Map<String, Object?>? jsonSchema;
+  final List<UniversalAiDocument> documents;
 }
 
 /// Numeric provider quota metadata; it is advisory, scoped to the credential
@@ -681,12 +691,19 @@ class UniversalAiGateway {
       throw ArgumentError('Invalid local request limits');
     }
     final endpoint = provider.endpoint(request.model, accountId: accountId);
+    if (request.documents.isNotEmpty && !const {'openai', 'gemini', 'anthropic', 'openrouter'}.contains(provider.id)) {
+      throw const FormatException('Direct document upload is not verified for this provider');
+    }
     final payload = adapter.encode(provider.protocol, request,
       customRequestTemplate: provider.customRequestTemplate);
     if (provider.id == 'openrouter' && provider.verified) {
       // Preserve the existing OpenRouter privacy policy when migrating text
       // requests to the gateway. Model availability may be narrower.
       payload['provider'] = {'data_collection': 'deny', 'zdr': true, 'require_parameters': true};
+      if (request.documents.any((doc) => doc.mimeType == 'application/pdf')) {
+        // Do not silently fall back to a separately billed external OCR engine.
+        payload['plugins'] = [{'id': 'file-parser', 'pdf': {'engine': 'native'}}];
+      }
     }
     cancellation?.throwIfCancelled();
     final headers = {...provider.headers(apiKey), 'Accept': 'application/json'};
@@ -1263,6 +1280,49 @@ class UniversalAiProtocolAdapter {
         request.instruction.length > 24000 || request.prompt.length > 24000) {
       throw const FormatException('AI request exceeds local limits');
     }
+    var totalBytes = 0, totalPages = 0;
+    if (request.documents.length > 6) throw const FormatException('Too many documents');
+    for (final doc in request.documents) {
+      totalBytes += doc.bytes.length;
+      totalPages += doc.pages;
+      if (doc.bytes.isEmpty || doc.pages < 1 ||
+          !const {'image/jpeg', 'image/png', 'application/pdf'}.contains(doc.mimeType) ||
+          (doc.mimeType != 'application/pdf' && doc.pages != 1) ||
+          totalBytes > 7000000 || totalPages > 20) {
+        throw const FormatException('Invalid or oversized document');
+      }
+    }
+    if (request.documents.isNotEmpty && !const {
+      UniversalAiProtocol.openAiChatCompletions, UniversalAiProtocol.geminiGenerateContent,
+      UniversalAiProtocol.anthropicMessages,
+    }.contains(protocol)) throw const FormatException('Document protocol is not supported');
+    final documentParts = <Map<String, Object?>>[];
+    var page = 1;
+    for (var i = 0; i < request.documents.length; i++) {
+      final doc = request.documents[i];
+      final data = base64Encode(doc.bytes);
+      final label = 'Attachment ${i + 1}: use global evidence pages $page through ${page + doc.pages - 1}.';
+      page += doc.pages;
+      switch (protocol) {
+        case UniversalAiProtocol.openAiChatCompletions:
+          documentParts.add({'type': 'text', 'text': label});
+          documentParts.add(doc.mimeType == 'application/pdf'
+            ? {'type': 'file', 'file': {'filename': 'document-${i + 1}.pdf', 'file_data': 'data:application/pdf;base64,$data'}}
+            : {'type': 'image_url', 'image_url': {'url': 'data:${doc.mimeType};base64,$data'}});
+          break;
+        case UniversalAiProtocol.anthropicMessages:
+          documentParts.add({'type': 'text', 'text': label});
+          documentParts.add({'type': doc.mimeType == 'application/pdf' ? 'document' : 'image',
+            'source': {'type': 'base64', 'media_type': doc.mimeType, 'data': data}});
+          break;
+        case UniversalAiProtocol.geminiGenerateContent:
+          documentParts.add({'text': label});
+          documentParts.add({'inlineData': {'mimeType': doc.mimeType, 'data': data}});
+          break;
+        default:
+          break;
+      }
+    }
     if (protocol == UniversalAiProtocol.customOpenAiChatCompletions &&
         customRequestTemplate != null) {
       validateCustomRequestTemplate(customRequestTemplate);
@@ -1301,7 +1361,9 @@ class UniversalAiProtocolAdapter {
         'model': request.model,
         'messages': [
           {'role': 'system', 'content': request.instruction},
-          {'role': 'user', 'content': request.prompt},
+          {'role': 'user', 'content': request.documents.isEmpty ? request.prompt : [
+            {'type': 'text', 'text': request.prompt}, ...documentParts,
+          ]},
         ],
         if (schema != null) 'response_format': {'type': 'json_schema', 'json_schema': {
           'name': 'court_pairvi_output', 'strict': true, 'schema': schema,
@@ -1318,11 +1380,13 @@ class UniversalAiProtocolAdapter {
       UniversalAiProtocol.anthropicMessages => {
         'model': request.model, 'max_tokens': 4096,
         'system': request.instruction,
-        'messages': [{'role': 'user', 'content': request.prompt}],
+        'messages': [{'role': 'user', 'content': request.documents.isEmpty ? request.prompt : [
+          {'type': 'text', 'text': request.prompt}, ...documentParts,
+        ]}],
       },
       UniversalAiProtocol.geminiGenerateContent => {
         'systemInstruction': {'parts': [{'text': request.instruction}]},
-        'contents': [{'role': 'user', 'parts': [{'text': request.prompt}]}],
+        'contents': [{'role': 'user', 'parts': [{'text': request.prompt}, ...documentParts]}],
         'generationConfig': {
           if (schema != null) 'responseMimeType': 'application/json',
           if (schema != null) 'responseJsonSchema': schema,
