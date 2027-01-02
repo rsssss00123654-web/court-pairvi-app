@@ -123,7 +123,7 @@ if sorted(overdue_ids) != [5, 16]:
 week_rows = db.execute(
     f"""SELECT id FROM cases
        WHERE archived_at_utc IS NULL AND deleted_at_utc IS NULL
-         AND date(next_date) = next_date
+         AND date(next_date, '+0 days') = next_date
          AND next_date >= ? AND next_date <= ?
          AND {hearing_predicate}
        ORDER BY next_date ASC, id DESC""",
@@ -137,3 +137,25 @@ print(
     "Dashboard/register SQL regression tests passed:",
     {"dashboard": actual, "overdue_ids": overdue_ids, "week_ids": week_ids},
 )
+
+# Grouped statistics and drilldown must agree for blank, padded and
+# non-empty values, and must never include archived or deleted rows.
+db.execute("ALTER TABLE cases ADD COLUMN prosecution_officer TEXT")
+db.execute("UPDATE cases SET prosecution_officer = ' Officer A ' WHERE id = 1")
+db.execute("UPDATE cases SET prosecution_officer = 'Officer A' WHERE id = 2")
+db.execute("UPDATE cases SET prosecution_officer = 'Officer AB' WHERE id = 3")
+db.execute("UPDATE cases SET prosecution_officer = ' ' WHERE id = 4")
+db.execute("UPDATE cases SET prosecution_officer = 'Officer A' WHERE id IN (13,14)")
+group_expr = re.search(r"COALESCE\(NULLIF\(TRIM\(\$column\), ''\), 'अनिर्दिष्ट'\)", report_source)
+filter_expr = re.search(r"COALESCE\(NULLIF\(TRIM\(\$\{entry.key\}\), ''\), 'अनिर्दिष्ट'\) = \?", database_source)
+if group_expr is None or filter_expr is None:
+    raise SystemExit("Statistics/drilldown SQL expressions missing")
+group_sql = group_expr.group().replace('$column', 'prosecution_officer')
+filter_sql = filter_expr.group().replace('${entry.key}', 'prosecution_officer')
+scope = 'archived_at_utc IS NULL AND deleted_at_utc IS NULL'
+counts = dict(db.execute(f'SELECT {group_sql}, COUNT(*) FROM cases WHERE {scope} GROUP BY {group_sql}'))
+assert counts == {'Officer A': 2, 'Officer AB': 1, 'अनिर्दिष्ट': 13}, counts
+for label, count in counts.items():
+    ids = db.execute(f'SELECT id FROM cases WHERE {scope} AND {filter_sql}', (label,)).fetchall()
+    assert len(ids) == count, (label, ids, count)
+print("Statistics group-to-register drilldown regression passed.")

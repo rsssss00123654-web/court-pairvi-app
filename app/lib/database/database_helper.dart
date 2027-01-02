@@ -2972,6 +2972,7 @@ class DatabaseHelper {
     String? thana,
     String? courtName, String? caseStage, String? fileCategory,
     String? custodyStatus, String? disposalStatus, String? summonStatus,
+    String? prosecutionOfficer,
     int? year, bool ascending = true, bool smartSearch = false,
   }) async {
     final db = await database;
@@ -2979,13 +2980,13 @@ class DatabaseHelper {
     final args = <Object?>[];
 
     if (overdueOnly) {
-      where.add("date(next_date) = next_date AND next_date < ? AND ${CaseRegisterTools.hearingReviewSql()} AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
+      where.add("date(next_date, '+0 days') = next_date AND next_date < ? AND ${CaseRegisterTools.hearingReviewSql()} AND COALESCE(NULLIF(TRIM(pairvi_done_date), ''), '') < next_date");
       args.add(AppConstants.todayYmd());
     } else {
       // Date-bounded register lists use the same valid ISO-date rule as the dashboard.
       if ((dateFrom != null && dateFrom.isNotEmpty) ||
           (dateTo != null && dateTo.isNotEmpty)) {
-        where.add('date(next_date) = next_date');
+        where.add("date(next_date, '+0 days') = next_date");
       }
       if (dateFrom != null && dateFrom.isNotEmpty) { where.add('next_date >= ?'); args.add(dateFrom); }
       if (dateTo != null && dateTo.isNotEmpty) { where.add('next_date <= ?'); args.add(dateTo); }
@@ -2996,14 +2997,20 @@ class DatabaseHelper {
     if (thana != null && thana.trim().isNotEmpty) {
       where.add('TRIM(thana) = ?'); args.add(thana.trim());
     }
-    if (courtName != null && courtName.isNotEmpty) { where.add('court_name = ?'); args.add(courtName); }
-    if (caseStage != null && caseStage.isNotEmpty) { where.add('case_stage = ?'); args.add(caseStage); }
-    if (fileCategory != null && fileCategory.isNotEmpty) { where.add('file_category = ?'); args.add(fileCategory); }
-    if (custodyStatus != null && custodyStatus.isNotEmpty) { where.add('custody_status = ?'); args.add(custodyStatus); }
-    if (disposalStatus != null && disposalStatus.isNotEmpty) { where.add('disposal_status = ?'); args.add(disposalStatus); }
-    if (summonStatus != null && summonStatus.isNotEmpty) {
-      where.add("COALESCE(NULLIF(TRIM(summon_status), ''), 'अनिर्दिष्ट') = ?");
-      args.add(summonStatus);
+    for (final entry in <String, String?>{
+      'court_name': courtName,
+      'case_stage': caseStage,
+      'file_category': fileCategory,
+      'custody_status': custodyStatus,
+      'disposal_status': disposalStatus,
+      'summon_status': summonStatus,
+      'prosecution_officer': prosecutionOfficer,
+    }.entries) {
+      final value = entry.value?.trim();
+      if (value == null || value.isEmpty) continue;
+      // Match the exact same labels as the grouped statistics query.
+      where.add("COALESCE(NULLIF(TRIM(${entry.key}), ''), 'अनिर्दिष्ट') = ?");
+      args.add(value);
     }
     if (year != null) { where.add('year = ?'); args.add(year); }
     String priority = '';
@@ -3280,10 +3287,16 @@ class DatabaseHelper {
   }
 
   Future<DashboardSummary> getDashboardSummary() async =>
-      _CaseReportQueries.getDashboardSummary(await database);
+      (await database).transaction(_CaseReportQueries.getDashboardSummary);
 
-  Future<List<StatItem>> getGroupedCounts(String column) =>
-      _CaseReportQueries.getGroupedCounts(() => database, column);
+  Future<List<StatItem>> getGroupedCounts(String column) async =>
+      _CaseReportQueries.getGroupedCounts(await database, column);
+
+  Future<Map<String, List<StatItem>>> getStatisticsGroups() async =>
+      (await database).transaction((txn) async => {
+        for (final column in _CaseReportQueries.groupedColumns)
+          column: await _CaseReportQueries.getGroupedCounts(txn, column),
+      });
 
   Future<List<int>> getDistinctYears() async =>
       _CaseReportQueries.getDistinctYears(await database);

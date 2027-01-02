@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../models/case_model.dart';
+import '../models/case_register_tools.dart';
 import '../utils/constants.dart';
 import '../utils/pdf_typography.dart';
 
@@ -34,8 +35,8 @@ class WitnessSummonsDraft {
       if (witness.details.district.isNotEmpty)
         'जनपद ${witness.details.district}',
     ].where((s) => s.trim().isNotEmpty).join(', '));
-    add('तारीख पेशी', item.nextDate.isEmpty
-        ? '' : AppConstants.formatDisplayDate(item.nextDate));
+    add('तारीख पेशी', CaseRegisterTools.validDate(item.nextDate)
+        ? AppConstants.formatDisplayDate(item.nextDate) : '');
     return lines.join('\n');
   }
 
@@ -45,7 +46,7 @@ class WitnessSummonsDraft {
     if (item.courtName.trim().isEmpty) 'न्यायालय',
     if (item.mukadmaNo.trim().isEmpty && item.crimeNo.trim().isEmpty)
       'मुकदमा / अपराध संख्या',
-    if (item.nextDate.trim().isEmpty) 'तारीख पेशी',
+    if (!CaseRegisterTools.validDate(item.nextDate)) 'तारीख पेशी',
   ];
 
   static Future<Uint8List> pdf(String body) async {

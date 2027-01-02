@@ -51,6 +51,8 @@ class BackupRestoreFileService {
       if (stream != null) {
         await for (final chunk in stream) {
           writeChunk(chunk, output);
+          // Drain each chunk before requesting the next one.
+          await output.flush();
         }
       } else {
         final sourcePath = picked.path;
@@ -69,6 +71,8 @@ class BackupRestoreFileService {
         }
         await for (final chunk in source.openRead()) {
           writeChunk(chunk, output);
+          // Drain each chunk before requesting the next one.
+          await output.flush();
         }
       }
 

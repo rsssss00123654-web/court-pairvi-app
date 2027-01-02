@@ -29,6 +29,7 @@ class RegisterFilter {
   final String? custodyStatus;
   final String? disposalStatus;
   final String? summonStatus;
+  final String? prosecutionOfficer;
   final int? year;
   final bool ascending;
 
@@ -44,6 +45,7 @@ class RegisterFilter {
     this.custodyStatus,
     this.disposalStatus,
     this.summonStatus,
+    this.prosecutionOfficer,
     this.year,
     this.ascending = true,
   });
@@ -60,6 +62,7 @@ class RegisterFilter {
     String? custodyStatus,
     String? disposalStatus,
     String? summonStatus,
+    String? prosecutionOfficer,
     int? year,
     bool? ascending,
     bool clearDates = false,
@@ -75,6 +78,7 @@ class RegisterFilter {
     custodyStatus: custodyStatus ?? this.custodyStatus,
     disposalStatus: disposalStatus ?? this.disposalStatus,
     summonStatus: summonStatus ?? this.summonStatus,
+    prosecutionOfficer: prosecutionOfficer ?? this.prosecutionOfficer,
     year: year ?? this.year,
     ascending: ascending ?? this.ascending,
   );
@@ -128,6 +132,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           'caseStage': _filter.caseStage, 'fileCategory': _filter.fileCategory,
           'custodyStatus': _filter.custodyStatus, 'disposalStatus': _filter.disposalStatus,
           'summonStatus': _filter.summonStatus, 'year': _filter.year,
+          'prosecutionOfficer': _filter.prosecutionOfficer,
           'ascending': _filter.ascending, 'missingOnly': _missingOnly,
         }));
       } else if (action == 'delete') {
@@ -155,6 +160,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             caseStage: value('caseStage'), fileCategory: value('fileCategory'),
             custodyStatus: value('custodyStatus'), disposalStatus: value('disposalStatus'),
             summonStatus: value('summonStatus'),
+            prosecutionOfficer: value('prosecutionOfficer'),
             year: year is int && year >= 1900 && year <= 2100 ? year : null,
             ascending: data['ascending'] != false,
           );
@@ -309,6 +315,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           custodyStatus: filter.custodyStatus,
           disposalStatus: filter.disposalStatus,
           summonStatus: filter.summonStatus,
+          prosecutionOfficer: filter.prosecutionOfficer,
           year: filter.year,
           smartSearch: true,
           ascending: filter.ascending, limit: limit, offset: offset,
@@ -1792,7 +1799,7 @@ class _RegisterFiltersDialog extends StatefulWidget {
 
 class _RegisterFiltersDialogState extends State<_RegisterFiltersDialog> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController thana, court, year, from, to;
+  late final TextEditingController thana, court, officer, year, from, to;
   String? stage;
 
   @override
@@ -1801,6 +1808,7 @@ class _RegisterFiltersDialogState extends State<_RegisterFiltersDialog> {
     final filter = widget.initialFilter;
     thana = TextEditingController(text: filter.thana ?? '');
     court = TextEditingController(text: filter.courtName ?? '');
+    officer = TextEditingController(text: filter.prosecutionOfficer ?? '');
     year = TextEditingController(text: filter.year?.toString() ?? '');
     from = TextEditingController(text: filter.dateFrom ?? '');
     to = TextEditingController(text: filter.dateTo ?? '');
@@ -1810,7 +1818,7 @@ class _RegisterFiltersDialogState extends State<_RegisterFiltersDialog> {
   @override
   void dispose() {
     // Dispose with the route's widget, after all closing frames complete.
-    for (final controller in [thana, court, year, from, to]) {
+    for (final controller in [thana, court, officer, year, from, to]) {
       controller.dispose();
     }
     super.dispose();
@@ -1834,6 +1842,10 @@ class _RegisterFiltersDialogState extends State<_RegisterFiltersDialog> {
               decoration: const InputDecoration(
                 labelText: 'न्यायालय (पूरा नाम)',
               ),
+            ),
+            TextFormField(
+              controller: officer,
+              decoration: const InputDecoration(labelText: 'अभियोजन अधिकारी (पूरा नाम)'),
             ),
             AppChoiceGroup<String>(
               id: 'register-stage',
@@ -1908,6 +1920,7 @@ class _RegisterFiltersDialogState extends State<_RegisterFiltersDialog> {
               custodyStatus: widget.initialFilter.custodyStatus,
               disposalStatus: widget.initialFilter.disposalStatus,
               summonStatus: widget.initialFilter.summonStatus,
+              prosecutionOfficer: officer.text.trim(),
             ),
           );
         },

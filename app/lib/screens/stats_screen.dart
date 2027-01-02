@@ -37,28 +37,18 @@ class _StatsScreenState extends State<StatsScreen> {
     });
     try {
       final db = DatabaseHelper.instance;
-      final all = await db.getAllCases();
-      final res = await Future.wait([
-        db.getGroupedCounts('court_name'),
-        db.getGroupedCounts('case_stage'),
-        db.getGroupedCounts('file_category'),
-        db.getGroupedCounts('year'),
-        db.getGroupedCounts('disposal_status'),
-        db.getGroupedCounts('custody_status'),
-        db.getGroupedCounts('summon_status'),
-        db.getGroupedCounts('prosecution_officer'),
-      ]);
+      final groups = await db.getStatisticsGroups();
       if (!mounted) return;
       setState(() {
-        _totalCases = all.length;
-        _byCourt = res[0];
-        _byStage = res[1];
-        _byCategory = res[2];
-        _byYear = res[3];
-        _byDisposal = res[4];
-        _byCustody = res[5];
-        _bySummon = res[6];
-        _byOfficer = res[7];
+        _byCourt = groups['court_name']!;
+        _totalCases = _byCourt.fold<int>(0, (sum, item) => sum + item.count);
+        _byStage = groups['case_stage']!;
+        _byCategory = groups['file_category']!;
+        _byYear = groups['year']!;
+        _byDisposal = groups['disposal_status']!;
+        _byCustody = groups['custody_status']!;
+        _bySummon = groups['summon_status']!;
+        _byOfficer = groups['prosecution_officer']!;
       });
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -167,7 +157,7 @@ class _StatsScreenState extends State<StatsScreen> {
             'अभियोजन अधिकारी के अनुसार',
             _byOfficer,
             (l) => widget.onSelectFilter(
-              RegisterFilter(search: l == 'अनिर्दिष्ट' ? '' : l),
+              RegisterFilter(prosecutionOfficer: l),
             ),
           ),
           _card(
