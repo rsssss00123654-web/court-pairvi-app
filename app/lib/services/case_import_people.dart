@@ -28,6 +28,7 @@ class ImportedCasePerson {
     var digits = SmartParserCore.digits(raw.trim())
         .replaceAll(RegExp(r'[\s()-]'), '');
     if (digits.startsWith('+91')) digits=digits.substring(3);
+    else if (digits.length==12 && digits.startsWith('91')) digits=digits.substring(2);
     else if (digits.length==11 && digits.startsWith('0')) digits=digits.substring(1);
     return RegExp(r'^[0-9]{10}$').hasMatch(digits) ? digits : null;
   }

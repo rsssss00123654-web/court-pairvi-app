@@ -32,6 +32,12 @@ List<int> wordFixture(List<List<String>> rows) {
 }
 
 void main() {
+  test('imported phone accepts explicit Indian country code without plus', () {
+    expect(ImportedCasePerson.normalizedPhone('919876543210'), '9876543210');
+    expect(ImportedCasePerson.normalizedPhone('+91 98765 43210'), '9876543210');
+    expect(ImportedCasePerson.normalizedPhone('०९८७६५४३२१०'), '9876543210');
+    expect(ImportedCasePerson.normalizedPhone('929876543210'), isNull);
+  });
   test('DOCX table imports available fields and retains unknown columns',(){
     final result=CaseSpreadsheetImport.decode(wordFixture([
       ['थाना','मु0 अ0 सं0','धारा','बनाम','अग्रिम तिथि','विशेष विवरण'],
