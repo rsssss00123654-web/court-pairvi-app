@@ -59,6 +59,6 @@ class PendingSummonsRow {
 
   List<String> cells(int serial) => [
     '$serial', crimeNo, sections, parties, courtName, witnessName, fileCategory,
-    nextDate.length == 10 ? '${nextDate.substring(8,10)}-${nextDate.substring(5,7)}-${nextDate.substring(0,4)}' : nextDate,
+    WitnessEvent.validDate(nextDate) ? '${nextDate.substring(8,10)}-${nextDate.substring(5,7)}-${nextDate.substring(0,4)}' : nextDate,
   ];
 }

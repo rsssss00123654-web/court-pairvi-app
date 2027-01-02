@@ -19,11 +19,12 @@ class CaseRegisterTools {
   static String hearingReviewSql([String prefix='']) =>
       "COALESCE(TRIM(${prefix}disposal_status),'') NOT IN ('सज़ा (Conviction)','दोषमुक्ति (Acquittal)','अन्य निस्तारण')";
   static bool validPartialIdentity({required String thana,required String crimeNo,
-      required int? year,required String cnr}) =>
-      SmartParserCore.cnr(cnr) != null ||
-      (thana.trim().isNotEmpty && validYear(year) &&
-        SmartParserCore.caseNumber(crimeNo) != null &&
-        (!crimeNo.contains('/') || SmartParserCore.caseNumber(crimeNo)!.endsWith('/$year')));
+      required int? year,required String cnr}) {
+    if (SmartParserCore.cnr(cnr) != null) return true;
+    final number = SmartParserCore.caseNumber(crimeNo);
+    return thana.trim().isNotEmpty && validYear(year) && number != null &&
+        (!number.contains('/') || number.endsWith('/$year'));
+  }
 
   static List<String> missingFields(CaseModel item) => [
     if (item.thana.trim().isEmpty) 'थाना',

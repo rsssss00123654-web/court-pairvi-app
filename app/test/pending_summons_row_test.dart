@@ -29,6 +29,12 @@ void main() {
     expect(pending([const WitnessEvent(kind: 'summons', status: 'issued',
         date: '2026-12-11')]), isFalse);
   });
+  test('does not format malformed hearing date into a false date', () {
+    const row = PendingSummonsRow(witnessId: 1, caseId: 2, thana: '',
+        crimeNo: '', sections: '', parties: '', courtName: '',
+        witnessName: '', fileCategory: '', nextDate: '2026-02-30', legacy: true);
+    expect(row.cells(1).last, '2026-02-30');
+  });
   test('uses IST day and exact column order', () {
     expect(PendingSummonsRow.istDate(DateTime.utc(2026,12,10,19)), '2026-12-11');
     const row = PendingSummonsRow(witnessId: 1, caseId: 2, thana: 'थाना',
