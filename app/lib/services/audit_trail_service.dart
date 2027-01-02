@@ -25,13 +25,14 @@ class AuditTrailService {
   }
 
   static Future<void> initialize(Database db, {SecureValueStore? store}) async {
+    _key = null;
     final keyStore = store ?? SecureSettings.valueStore;
     final stored = await keyStore.read(_keyName);
     final count = Sqflite.firstIntValue(
       await db.rawQuery('SELECT COUNT(*) FROM $tableName'),
     ) ?? 0;
 
-    if (stored == null || stored.isEmpty) {
+    if (stored == null) {
       if (count != 0) {
         throw StateError(
           'Audit signing key is missing while audit records exist. Restore a verified encrypted backup.',
@@ -39,7 +40,11 @@ class AuditTrailService {
       }
       final random = Random.secure();
       final generated = List<int>.generate(32, (_) => random.nextInt(256));
-      await keyStore.write(_keyName, base64UrlEncode(generated));
+      final encoded = base64UrlEncode(generated);
+      await keyStore.write(_keyName, encoded);
+      if (await keyStore.read(_keyName) != encoded) {
+        throw StateError('Audit signing key could not be persisted safely.');
+      }
       _key = generated;
     } else {
       _key = _decodeKey(stored);
@@ -68,6 +73,9 @@ class AuditTrailService {
     }
     final keyStore = store ?? SecureSettings.valueStore;
     await keyStore.write(_keyName, encodedKey);
+    if (await keyStore.read(_keyName) != encodedKey) {
+      throw StateError('Restored audit signing key could not be persisted safely.');
+    }
     _key = key;
   }
 
@@ -133,7 +141,10 @@ class AuditTrailService {
     if (key == null) return false;
     return verifyPages(encodedKey: base64UrlEncode(key),
         loadPage: (afterId, size) => db.query(tableName,
-          where: 'id > ?', whereArgs: [afterId], orderBy: 'id ASC', limit: size));
+          // Start at the actual first row so tampered non-positive IDs cannot
+          // disappear from verification behind the pagination predicate.
+          where: afterId == 0 ? null : 'id > ?',
+          whereArgs: afterId == 0 ? null : [afterId], orderBy: 'id ASC', limit: size));
   }
 
   static Future<bool> verifyPages({

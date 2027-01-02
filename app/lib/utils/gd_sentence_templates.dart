@@ -126,6 +126,16 @@ class GdSentenceTemplates {
     }, timeout: const Duration(seconds: 4));
   }
 
+  /// Called only with the validated portable template preference.
+  static Future<void> restoreIfMissing(String raw, {SecureValueStore? store}) {
+    final target = store ?? SecureSettings.valueStore;
+    return _writes.run(target, () async {
+      if (await target.read(storageKey).timeout(const Duration(seconds: 2)) == null) {
+        await target.write(storageKey, raw);
+      }
+    }, timeout: const Duration(seconds: 4));
+  }
+
   /// Batch preview reads protected preferences once. Existing approved
   /// information is authoritative, including its original whitespace.
   static Future<Map<int, String>> prepareSources(Iterable<DakRecord> records,

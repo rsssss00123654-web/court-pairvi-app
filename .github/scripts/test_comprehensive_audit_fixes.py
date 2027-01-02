@@ -38,7 +38,7 @@ class AuditFixContracts(unittest.TestCase):
         self.assertGreaterEqual(s.count('PortablePreferences.portableRules'), 4)
         a = s.index('Future<void> setRetentionCount')
         b = s.index('Future<List<File>> localBackups', a)
-        self.assertNotIn('await _rotateBackups()', s[a:b])
+        self.assertNotIn('await _rotateBackups(', s[a:b])
         self.assertIn("'dak_intake_sources'", source('app/lib/utils/health_check_service.dart'))
 
     def test_fusion_and_ocr_share_complete_identity(self):
@@ -56,6 +56,10 @@ class AuditFixContracts(unittest.TestCase):
         s = source('app/lib/services/reminder_lifecycle_service.dart')
         self.assertIn('_tasks, WitnessReminderService.reconcile, DakReminderService.reconcile', s)
         self.assertNotIn('requestNotificationPermission', s)
+        home = source('app/lib/screens/home_screen.dart')
+        self.assertEqual(home.count('ReminderLifecycleService.reconcileTasks()'), 3)
+        self.assertNotIn('NotificationHelper.scheduleTaskReminder(', home)
+        self.assertNotIn('NotificationHelper.cancelTaskReminder(', home)
         s = source('app/lib/utils/notification_helper.dart')
         self.assertNotIn('$todayCaseCount', s)
         self.assertGreaterEqual(s.count('ReminderReconciler.reconcile('), 3)

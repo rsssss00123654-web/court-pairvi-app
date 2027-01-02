@@ -27,7 +27,6 @@ import '../utils/full_backup.dart';
 import '../utils/register_csv_codec.dart';
 import '../utils/health_check_service.dart';
 import '../models/case_model.dart';
-import '../models/pairvi_task.dart';
 import '../utils/constants.dart';
 import '../utils/notification_helper.dart';
 import '../utils/officer_report_pdf.dart';
@@ -65,7 +64,8 @@ class _BackupScreenState extends State<BackupScreen> {
   Future<void> _loadBackupPreferences() async {
     try {
       final service = PortableBackupService.instance;
-      await service.cleanupTemporaryFiles();
+      // Startup owns interrupted restore cleanup; opening this screen must
+      // not delete an input staged by another active recovery operation.
       final count = await service.retentionCount();
       final backups = await service.localBackups();
       final lastSuccess = await service.lastSuccessfulBackupAt();
@@ -230,29 +230,6 @@ class _BackupScreenState extends State<BackupScreen> {
     }
   }
 
-  Future<List<PairviTask>> _getPendingReminderTasksForRestore() async {
-    const pageSize = 500;
-    final eligibleTasks = <PairviTask>[];
-    var offset = 0;
-
-    // Keep reading pages until every restored task has been considered.
-    while (true) {
-      final page = await DatabaseHelper.instance.getPairviTasks(
-        limit: pageSize,
-        offset: offset,
-      );
-      eligibleTasks.addAll(
-        page.where(
-          (task) =>
-              task.id != null && !task.isDone && task.reminderAtUtc != null,
-        ),
-      );
-      if (page.length < pageSize) break;
-      offset += page.length;
-    }
-    return eligibleTasks;
-  }
-
   // Keep restore/export entry points stable; verification shares the bounded
   // picker and authenticated inspection, but never writes into the register.
   Future<void> _fullBackup(bool restore) => _backupOperation(restore);
@@ -369,7 +346,7 @@ class _BackupScreenState extends State<BackupScreen> {
               'GD स्रोत सूचनाएँ: ${inspection.gdItemCount}\n'
               'कार्य: ${inspection.taskCount}\n'
               'Audit events: ${inspection.auditEventCount}\n\n'
-              'यह Restore केवल खाली रजिस्टर में होगा। आगे बढ़ने पर डेटा इस डिवाइस में जोड़ा जाएगा।',
+              'पुराना रजिस्टर सुरक्षित रहेगा। नया रजिस्टर ऐप दोबारा खोलने पर सक्रिय होगा।',
             ),
             actions: [
               TextButton(
@@ -390,38 +367,9 @@ class _BackupScreenState extends State<BackupScreen> {
           return;
         }
         if (!mounted) return;
-        widget.onDataChanged();
-
-        final reminderTasks = await _getPendingReminderTasksForRestore();
-        var remindersReady = true;
-        if (reminderTasks.isNotEmpty) {
-          final notificationsAllowed =
-              await NotificationHelper.requestNotificationPermission();
-          if (notificationsAllowed) {
-            for (final task in reminderTasks) {
-              try {
-                final scheduled = await NotificationHelper.scheduleTaskReminder(
-                  taskId: task.id!,
-                  taskTitle: task.title,
-                  reminderAtUtc: DateTime.parse(task.reminderAtUtc!),
-                );
-                if (!scheduled) remindersReady = false;
-              } catch (_) {
-                remindersReady = false;
-              }
-            }
-          } else {
-            remindersReady = false;
-          }
-        }
-
-        _snack(
-          !remindersReady
-              ? 'बैकअप Restore हो गया। कुछ कार्य रिमाइंडर फिर से सेट नहीं हो सके; Notification अनुमति और समय जाँचें।'
-              : reminderTasks.isEmpty
-              ? 'एन्क्रिप्टेड बैकअप Restore हो गया। कोई लंबित कार्य रिमाइंडर नहीं था।'
-              : 'एन्क्रिप्टेड बैकअप Restore हो गया और कार्य रिमाइंडर फिर से सेट हो गए।',
-        );
+        // The verified generation is published, not yet active. Do not
+        // reload or schedule reminders against the previous register.
+        _snack('Restore पूरा हुआ। नया रजिस्टर खोलने के लिए ऐप बंद करके दोबारा खोलें।');
       } else {
         final file = await PortableBackupService.instance.export(password);
         if (!mounted) return;

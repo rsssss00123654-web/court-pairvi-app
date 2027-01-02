@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/utils/portable_preferences.dart';
@@ -5,7 +6,34 @@ import 'package:court_pairvi_register/utils/printed_ocr_parser.dart';
 import 'package:court_pairvi_register/services/case_parser_learning.dart';
 import 'support/dak_learning_store.dart';
 
+class _DelayedLearningStore extends TestDakLearningStore {
+  final started = Completer<void>();
+  final release = Completer<void>();
+  @override
+  Future<void> write(String key, String value) async {
+    if (key == CaseParserLearning.storageKey && !started.isCompleted) {
+      started.complete();
+      await release.future;
+    }
+    await super.write(key, value);
+  }
+}
+
 void main() {
+  test('portable restore cannot overwrite an in-flight learning write', () async {
+    final store = _DelayedLearningStore();
+    final learned = CaseParserLearning.rememberBatch([
+      (sources:['case numbe: 18/2026'],saved:{'case_no':'18/2026'}),
+    ],store:store);
+    await store.started.future;
+    final restore = PortablePreferences.restore(
+        {CaseParserLearning.storageKey: '{}'}, store: store);
+    await Future<void>.delayed(Duration.zero);
+    store.release.complete();
+    await Future.wait([learned, restore]);
+    expect(jsonDecode((await store.read(CaseParserLearning.storageKey))!),
+        {'case numbe':'case_no'});
+  });
   test('separate pages preserve origin and remove cross-page facts', () {
     final draft = OcrDraft(const [
       OcrCandidate('case_no','1/2026','one',1,page:1),

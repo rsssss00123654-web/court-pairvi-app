@@ -20,6 +20,15 @@ class ReminderLifecycleService {
     _queue = next.catchError((Object _) {});
     return _queue;
   }
+  /// Task edits and startup/resume use the same queue and read the current
+  /// committed register after acquiring it; a stale resume cannot overwrite
+  /// a reminder that was edited or deleted during its earlier snapshot.
+  static Future<void> reconcileTasks() {
+    final next = _queue.then((_) => _tasks());
+    _queue = next.catchError((Object _) {});
+    return next;
+  }
+
   static Future<void> _tasks() async {
     final db = await DatabaseHelper.instance.database;
     final desired = <int, ({DateTime time, String title})>{};

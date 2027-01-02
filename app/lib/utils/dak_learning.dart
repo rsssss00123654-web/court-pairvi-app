@@ -392,6 +392,15 @@ class DakLearning {
     return result;
   }
 
+  static Future<void> restoreIfMissing(DakLearning rules, {SecureValueStore? store}) {
+    final target = store ?? SecureSettings.valueStore;
+    return _writes.run(target, () async {
+      if (await target.read(storageKey).timeout(const Duration(seconds: 2)) == null) {
+        await rules.save(store: target);
+      }
+    }, timeout: const Duration(seconds: 4));
+  }
+
   Future<void> save({SecureValueStore? store}) =>
       (store ?? SecureSettings.valueStore).write(storageKey, encode());
   Future<void> backup() => SecureSettings.write(backupKey, encode());

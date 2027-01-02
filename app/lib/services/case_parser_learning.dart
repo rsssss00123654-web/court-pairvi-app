@@ -352,6 +352,19 @@ class CaseParserLearning {
     });
   }
 
+  /// Restore must use the same queue as learning edits; a native write may
+  /// still be in flight even if the caller has stopped waiting for it.
+  static Future<void> restoreIfMissing(String key, String raw, {SecureValueStore? store}) {
+    if (!const {storageKey, pasteStorageKey}.contains(key) ||
+        !validPortableRules(key, raw)) return Future<void>.value();
+    final target = store ?? SecureSettings.valueStore;
+    return _enqueue(target, () async {
+      if (await target.read(key).timeout(const Duration(seconds: 1)) == null) {
+        await target.write(key, raw);
+      }
+    });
+  }
+
   static Future<void> _enqueue(SecureValueStore target, Future<void> Function() work) =>
       _writes.run(target, work, timeout: const Duration(seconds: 3));
 

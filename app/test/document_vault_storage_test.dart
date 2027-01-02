@@ -1,3 +1,4 @@
+import 'package:court_pairvi_register/services/register_profile.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -259,6 +260,15 @@ void main() {
           .where((entity) => entity is File)
           .toList();
       expect(remaining, isEmpty);
+    });
+
+    test('candidate initialization does not delete the active register preview', () async {
+      final previewFolder = await Directory(
+        '${temporary.path}/court_pairvi_vault_previews').create(recursive: true);
+      final activePreview = await File('${previewFolder.path}/preview_active.pdf')
+          .writeAsBytes([1, 2, 3]);
+      await RegisterProfile.run(RegisterProfile.newId(), () => vault.initialize());
+      expect(await activePreview.readAsBytes(), [1, 2, 3]);
     });
 
     test('startup preserves interrupted staging for database reconciliation', () async {

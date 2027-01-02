@@ -220,7 +220,7 @@ class PortableBackupService {
       final finalFile = File(
         p.join(
           backupDirectory.path,
-          'court-pairvi-${DateTime.now().toUtc().microsecondsSinceEpoch}.pairvi',
+          'court-pairvi-${DateTime.now().toUtc().microsecondsSinceEpoch}-$backupId.pairvi',
         ),
       );
       await stagedContainer.rename(finalFile.path);
@@ -230,7 +230,7 @@ class PortableBackupService {
       await SecureSettings.write('health_last_full_backup_utc', successAt);
       await SecureSettings.write('backup_last_success_utc', successAt);
       await SecureSettings.write('backup_last_error_utc', '');
-      await _rotateBackups();
+      await _rotateBackups(finalFile);
       return finalFile;
     } catch (_) {
       try {
@@ -337,14 +337,14 @@ class PortableBackupService {
         // were lost if secure storage fails. Do not replace existing learning.
         try {
           final caseRules = portableSettings['caseParserRules'];
-          if (caseRules is String && await SecureSettings.read(CaseParserLearning.storageKey).timeout(const Duration(seconds: 1)) == null) {
-            await SecureSettings.write(CaseParserLearning.storageKey,
-              PortablePreferences.portableRules(CaseParserLearning.storageKey, caseRules)).timeout(const Duration(seconds: 1));
+          if (caseRules is String) {
+            await PortablePreferences.restore({CaseParserLearning.storageKey:
+              PortablePreferences.portableRules(CaseParserLearning.storageKey, caseRules)});
           }
           final dakRules = portableSettings['dakParserRules'];
-          if (dakRules is String && await SecureSettings.read(DakLearning.storageKey).timeout(const Duration(seconds: 1)) == null) {
-            await SecureSettings.write(DakLearning.storageKey,
-                PortablePreferences.portableRules(DakLearning.storageKey, dakRules)).timeout(const Duration(seconds: 1));
+          if (dakRules is String) {
+            await PortablePreferences.restore({DakLearning.storageKey:
+                PortablePreferences.portableRules(DakLearning.storageKey, dakRules)});
           }
         } catch (_) { /* database restore already succeeded */ }
         await PortablePreferences.restore(portableSettings['preferences']);
@@ -673,10 +673,23 @@ class PortableBackupService {
     return attachments.length;
   }
 
-  Future<void> _rotateBackups() async {
+  /// [newestFirst] is ordered by modification time, which can go backwards
+  /// when the device clock changes. Always keep the newly verified export.
+  static List<File> backupsToPrune(List<File> newestFirst, File verified, int keep) {
+    if (keep < 1 || !newestFirst.any((file) => file.path == verified.path)) {
+      return [];
+    }
+    return newestFirst.where((file) => file.path != verified.path)
+        .skip(keep - 1).toList();
+  }
+
+  Future<void> _rotateBackups(File verified) async {
     final backups = await localBackups();
     final keep = await retentionCount();
-    for (final old in backups.skip(keep)) {
+    if (!await verified.exists()) {
+      throw StateError('Verified backup is no longer available.');
+    }
+    for (final old in backupsToPrune(backups, verified, keep)) {
       await _deleteQuietly(old);
     }
   }

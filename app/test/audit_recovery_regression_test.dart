@@ -72,6 +72,15 @@ void main() {
     expect(jsonDecode(safe), isEmpty);
     expect(PortablePreferences.valid(DakLearning.storageKey, safe), isTrue);
   });
+  test('CP-020 newest verified export survives clock rollback', () {
+    final olderA = File('/private/old-a.pairvi');
+    final olderB = File('/private/old-b.pairvi');
+    final verified = File('/private/new.pairvi');
+    final backups = [olderA, olderB, verified];
+    expect(PortableBackupService.backupsToPrune(backups, verified, 1), [olderA, olderB]);
+    expect(PortableBackupService.backupsToPrune(backups, verified, 2), [olderB]);
+    expect(PortableBackupService.backupsToPrune([olderA], verified, 1), isEmpty);
+  });
   test('CP-020 reducing retention never deletes existing backups immediately', () async {
     FlutterSecureStorage.setMockInitialValues({});
     final directory = await Directory.systemTemp.createTemp('retention-test');

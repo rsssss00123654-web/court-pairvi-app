@@ -54,7 +54,7 @@ class SecureSettings {
     final keyStore = store ?? _defaultStore;
     final stored = await keyStore.read('sqlcipher_key');
 
-    if (stored != null && stored.isNotEmpty) {
+    if (stored != null) {
       if (!_isValidDatabaseKey(stored)) {
         // A malformed stored secret may indicate corruption. Do not rotate it:
         // an existing encrypted database could still depend on its old value.
@@ -75,6 +75,9 @@ class SecureSettings {
     final bytes = List<int>.generate(32, (_) => random.nextInt(256));
     final key = base64UrlEncode(bytes);
     await keyStore.write('sqlcipher_key', key);
+    if (await keyStore.read('sqlcipher_key') != key) {
+      throw StateError('Encrypted database key could not be persisted safely.');
+    }
     return key;
   }
 

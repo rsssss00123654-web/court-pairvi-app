@@ -242,7 +242,10 @@ class DocumentVaultStorage {
     // Remove stale plaintext previews even if key validation below blocks
     // vault recovery. Preview cleanup is independent of encrypted staging.
     final previews = await _previewDirectory();
-    if (await previews.exists()) {
+    // Candidate recovery runs while the active register may still be
+    // displaying or exporting a preview. Only actual startup of the active
+    // generation may remove shared stale plaintext previews.
+    if (RegisterProfile.current == RegisterProfile.active && await previews.exists()) {
       await for (final entity in previews.list(followLinks: false)) {
         if (entity is File && p.basename(entity.path).startsWith('preview_')) {
           await entity.delete();

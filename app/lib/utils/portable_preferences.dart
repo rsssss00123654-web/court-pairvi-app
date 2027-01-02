@@ -5,6 +5,7 @@ import 'secure_settings.dart';
 import '../services/case_parser_learning.dart';
 import 'dak_learning.dart';
 import 'dak_auto_learning.dart';
+import 'gd_sentence_templates.dart';
 
 /// Explicit, backwards-compatible allowlist. Credentials, operator identity,
 /// device permissions and cloud activation must never migrate silently.
@@ -111,8 +112,15 @@ class PortablePreferences {
     for (final entry in (raw as Map).entries) {
       try {
         final key = entry.key as String;
-        if (await target.read(key).timeout(const Duration(seconds:1)) == null) {
-          await target.write(key, entry.value as String).timeout(const Duration(seconds:1));
+        final value = entry.value as String;
+        if (key == CaseParserLearning.storageKey || key == CaseParserLearning.pasteStorageKey) {
+          await CaseParserLearning.restoreIfMissing(key, value, store: target);
+        } else if (key == DakLearning.storageKey) {
+          await DakLearning.restoreIfMissing(DakLearning.decode(value), store: target);
+        } else if (key == GdSentenceTemplates.storageKey) {
+          await GdSentenceTemplates.restoreIfMissing(value, store: target);
+        } else if (await target.read(key).timeout(const Duration(seconds:1)) == null) {
+          await target.write(key, value).timeout(const Duration(seconds:1));
         }
       } catch (_) {}
     }

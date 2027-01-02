@@ -120,3 +120,31 @@ Targeted integration: Dak intake AI recipient evidence must identify a witness b
 Previously counted models revisited: witness history decoding now produces a format error rather than an unchecked type cast for malformed persisted event fields; case pending-age calendar arithmetic uses UTC date-only subtraction, preserving day counts across device daylight-saving transitions. New targeted Dart regressions cover malformed event types, equivalent docket/FIR formatting, unknown/inconsistent FIR identity and long summons PDF rows. Valid CNR duplicate identification remains intact.
 
 **Cumulative deep review: 65/203; remaining 138.** 32/32 local Python/source-hygiene checks passed; git diff --check passed. Added Dart regressions NOT RUN (SDK absent). Flutter/native/live tests not run; CI not queried.
+
+## Batch 6 — Backup integrity, encryption keys, recovery isolation and reminder lifecycle
+
+| File (under app/lib/) | Logic and integration review | Status |
+|---|---|---|
+| utils/backup_manifest.dart | Authenticated table manifest, schema compatibility, attachment byte bounds, portable preference allowlist and unknown-table rejection; inspection feeds transactional restore. | Reviewed |
+| utils/backup_stream_crypto.dart | Native Tink method bridge with explicit independent per-backup keyset and associated data; no secret persistence. | Reviewed |
+| utils/portable_preferences.dart | Explicit portable-only allowlist and canonical learning normalization; restored rule/template preferences now use their existing write queues. | Reviewed/fixed |
+| utils/secure_settings.dart | Profile-bound SQLCipher key lifecycle; refuses corrupted empty key and checks persistence before DB initialization. | Reviewed/fixed |
+| utils/tink_file_channel.dart | Shared native encryption parameter mapping; vault and backup maintain separate associated data and key ownership. | Reviewed |
+| utils/attachment_storage.dart | Lexical and resolved path containment; rejects symlink aliases that could delete another managed attachment. | Reviewed/fixed |
+| services/backup_restore_file_service.dart | Bounded stream/path staging, provider-reported length and partial cleanup; random attempt filename avoids collision. | Reviewed/fixed |
+| services/register_recovery_service.dart | Serialized prepare/publish, isolated candidate generation, password/manifest preflight, DB integrity and audit verification before pointer publication. | Reviewed |
+| services/register_profile.dart | Zone-scoped DB/vault/key ownership, validated opaque pointer and delayed activation; previous pointer retained. | Reviewed |
+| services/attachment_vault_service.dart | Per-profile vault delegation, preview/open/deletion and restored attachment byte staging. | Reviewed |
+| services/reminder_lifecycle_service.dart | Startup/resume queue, paged desired task schedules, independent namespace failures; task edits now share the same queue. | Reviewed/fixed |
+| services/reminder_reconciler.dart | Future-date filtering, stable schedule replacement, independent failure handling and selective stale cancellation. | Reviewed |
+| services/witness_reminder_service.dart | Serialized current witness snapshot, explicit testimony-date rules and stable slot IDs. | Reviewed |
+| services/document_vault_storage.dart | Opaque IDs, keyset validation/persistence, pending journal promotion, authenticated available-file verification and private path guard; candidate initialization no longer deletes active-generation plaintext previews. | Reviewed/fixed |
+| utils/portable_backup_service.dart | Password-wrapped keyset, bounded container/header, authenticated payload, legacy adaptation, cleanup and retention; newly verified backup preserved even when device clock goes backwards. | Reviewed/fixed |
+| utils/diagnostics_service.dart | Allowlisted privacy-safe local diagnostic events, bounded early buffer and sanitized technical metadata; no free-form case text or upload. | Reviewed |
+| utils/health_check_service.dart | Read-only database, foreign-key/application link, vault/source-file and legacy attachment, backup age and storage probes; individual error isolation. | Reviewed |
+| services/audit_trail_service.dart | Per-register HMAC chain, canonical event envelope, batched verification, restore key replacement restricted to empty chain; verifies key persistence and includes non-positive IDs when reading first DB page. | Reviewed/fixed |
+| utils/notification_helper.dart | IST schedules, disjoint notification IDs, eligibility/permission handling and namespace reconciliation; task edit callers now use latest committed DB snapshot. | Reviewed |
+
+Targeted integration changes (not counted as full screen reviews): backup screen no longer runs startup-only staged restore cleanup on screen entry, or reloads/re-schedules the previous register after publishing a new generation. Home task edit/complete/delete paths queue reconciliation rather than applying a stale direct schedule. Previously reviewed case/Dak learning and GD template modules now serialize optional backup restore with existing writes. No data columns or new dependencies added; Self-Learning remains on.
+
+**Cumulative deep review: 84/203; remaining 119.** 32/32 Python/source-hygiene checks passed; git diff --check passed. Focused Dart regressions added for failed key persistence, empty stored keys, legacy attachment aliases, candidate preview preservation, newest-backup retention during clock rollback and concurrent learning restore; NOT RUN (Flutter SDK unavailable). CI not queried; native SQLCipher/Tink and notification acceptance remain separate.

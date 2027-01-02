@@ -65,6 +65,16 @@ void main() {
       }
     });
 
+    test('a managed alias cannot delete another managed attachment', () async {
+      final original = File('${attachments.path}/original.txt');
+      await original.writeAsString('keep');
+      final link = Link('${attachments.path}/alias.txt');
+      try { await link.create(original.path); } on FileSystemException { return; }
+      expect(await AttachmentStorage.deleteManagedFile(
+        documentsDirectoryPath: documents.path, filePath: link.path), isFalse);
+      expect(await original.readAsString(), 'keep');
+    });
+
     test('does not follow a symlink from attachments to an outside file', () async {
       final outside = File('${documents.path}/outside.txt');
       await outside.writeAsString('keep this file');
