@@ -490,6 +490,8 @@ class PairviAiClient {
     List<PairviAiHistoryTurn> history = const [],
     PairviAiForm form = PairviAiForm.caseDraft,
     String? eventKind,
+    // Only for callers that separately encode the validated attachments.
+    bool encodeAttachmentBytes = true,
   }) {
     final documents = _documents(
       file: file,
@@ -548,7 +550,7 @@ class PairviAiClient {
     }
     var firstPage = 1;
     final documentParts = <Map<String, Object>>[];
-    for (var index = 0; index < documents.length; index++) {
+    for (var index = 0; encodeAttachmentBytes && index < documents.length; index++) {
       final document = documents[index];
       final lastPage = firstPage + document.pages - 1;
       documentParts.addAll([

@@ -154,6 +154,21 @@ void main() {
     expect(result.selected!.cases.single.value('crime_no'), isEmpty);
   });
 
+  test('vision prompt construction does not encode document bytes twice', () {
+    final attachment = PairviAiAttachment(name: 'image.png', bytes: Uint8List.fromList([1, 2, 3]),
+      mimeType: 'image/png', pages: 1);
+    final promptOnly = PairviAiClient.requestBody('फोटो पढ़ें', caseOnly: true,
+      attachments: [attachment], encodeAttachmentBytes: false);
+    final legacy = PairviAiClient.requestBody('फोटो पढ़ें', caseOnly: true,
+      attachments: [attachment]);
+    expect(jsonEncode(promptOnly['contents']), isNot(contains('inlineData')));
+    expect(jsonEncode(legacy['contents']), contains('inlineData'));
+    expect(promptOnly['systemInstruction'], legacy['systemInstruction']);
+    final request = UniversalAiPairviBridge.textRequest(model: 'vision', instruction: 'फोटो पढ़ें',
+      caseOnly: true, attachments: [attachment]);
+    expect(request.documents.single.bytes, orderedEquals([1, 2, 3]));
+  });
+
   test('direct vision routes document bytes and validates global page evidence', () async {
     final registry = UniversalAiProviderRegistry();
     final provider = registry['openai']!;

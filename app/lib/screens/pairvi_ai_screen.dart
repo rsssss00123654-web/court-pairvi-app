@@ -1039,7 +1039,11 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
         }
       }
       if (request.cloud && cachedDakPlan == null && request.universal) {
-        final selection = await _chooseUniversalTargets(usingOcr: evidence?.hasText == true,
+        // Long OCR output may exist but be too large to send. In that case
+        // never offer an OCR-only request that would silently omit the source.
+        final usableOcr = evidence?.hasText == true &&
+            evidence?.instruction(turn.request.instruction, withAttachments: false) != null;
+        final selection = await _chooseUniversalTargets(usingOcr: usableOcr,
           historyCount: request.history.length, attachments: request.attachments);
         if (!current()) return;
         if (selection == null) {

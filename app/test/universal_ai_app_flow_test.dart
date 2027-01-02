@@ -714,6 +714,40 @@ void main() {
     expect(transport.bodyText, contains('data:image/png;base64,AQID'));
   });
 
+  testWidgets('oversized OCR cannot silently become a text-only request', (tester) async {
+    final store = _Store();
+    final provider = UniversalAiProviderRegistry()['openai']!;
+    await UniversalAiCredentialVault(store: store).save(slotId: 'slot1', provider: provider,
+      apiKey: 'synthetic-key-12345');
+    await UniversalAiCatalog(store: store).save(const [
+      UniversalAiCatalogEntry(providerId: 'openai', modelId: 'vision-a', credentialSlotId: 'slot1',
+        capabilities: {UniversalAiCapability.text, UniversalAiCapability.vision}),
+    ]);
+    final text = 'मुकदमा संख्या: 123/2026\n${List.filled(12500, 'x').join()}';
+    final evidence = OcrAiEvidence.fromDraft(OcrDraft(const [], text), form: PairviAiForm.caseDraft);
+    expect(evidence.hasText, isTrue);
+    expect(evidence.instruction('दस्तावेज़ पढ़ें', withAttachments: false), isNull);
+    final attachment = PairviAiAttachment(name: 'scan.png', bytes: Uint8List.fromList([1, 2, 3]),
+      mimeType: 'image/png', pages: 1);
+    final transport = _VisionTransport();
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: PairviAiScreen(caseOnly: true,
+      settingsStore: store, universalStore: store, universalTransport: transport,
+      initialAttachments: [attachment], initialOcrEvidence: evidence,
+      initialOcrMode: UnifiedOcrMode.combined)));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-universal-review')));
+    await tester.enterText(find.byKey(const ValueKey('pairvi-ai-input')), 'दस्तावेज़ पढ़ें');
+    await tester.ensureVisible(find.byKey(const ValueKey('pairvi-ai-send')));
+    await tester.tap(find.byKey(const ValueKey('pairvi-ai-send')));
+    await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
+    final direct = find.byKey(const ValueKey('universal-ai-send-documents'));
+    expect(tester.widget<CheckboxListTile>(direct).value, isTrue);
+    expect(find.text('चुने मॉडल को दस्तावेज़ भेजें'), findsOneWidget);
+    expect(transport.calls, 0);
+  });
+
   testWidgets('document flow sends OCR text only after endpoint consent', (tester) async {
     final store = _Store();
     final provider = UniversalAiProviderRegistry()['openai']!;

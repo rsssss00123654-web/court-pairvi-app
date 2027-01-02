@@ -25,7 +25,9 @@ class UniversalAiPairviBridge {
       List<PairviAiAttachment> attachments = const [],
       List<PairviAiHistoryTurn> history = const []}) {
     final body = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
-      form: form, eventKind: eventKind, history: history, attachments: attachments);
+      form: form, eventKind: eventKind, history: history, attachments: attachments,
+      // The gateway adapter encodes the approved bytes once for its protocol.
+      encodeAttachmentBytes: false);
     final system = body['systemInstruction'] as Map;
     final parts = system['parts'] as List;
     final prompt = parts.map((part) => (part as Map)['text'] as String).join('\n');
@@ -120,8 +122,11 @@ class UniversalAiPairviBatch {
     // consented reserve pool in the in-flight fingerprint.
     final selection = {'primary': describe(entries), 'reserve': describe(replacementEntries)};
     PairviAiClient.validateAttachments(attachments);
+    // Only historical turns are needed here. Do not base64-encode every
+    // document merely to discard its current-turn content from the hash.
     final historyBody = PairviAiClient.requestBody(instruction, caseOnly: caseOnly,
-      form: form, eventKind: eventKind, history: history, attachments: attachments);
+      form: form, eventKind: eventKind, history: history, attachments: attachments,
+      encodeAttachmentBytes: false);
     final fingerprint = sha256.convert(utf8.encode(jsonEncode([
       // Never retain or log document bytes as a deduplication key.
       (historyBody['contents'] as List).take(history.length * 2).toList(),
