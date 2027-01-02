@@ -59,6 +59,7 @@ class _DakSourceSelectionState extends State<DakSourceSelection> {
   }
 
   Future<void> _assign() async {
+    if (_busy) return;
     final key = _field;
     if (key == null || !widget.category.fieldsForSubject(widget.subject).contains(key)) {
       setState(() => _message = 'पहले कॉलम चुनें।');
@@ -72,8 +73,8 @@ class _DakSourceSelectionState extends State<DakSourceSelection> {
     setState(() { _busy = true; _message = ''; });
     try {
       final applied = await widget.onAssign(key, value);
-      if (mounted && applied) {
-        setState(() => _message = 'मान समीक्षा के लिए भरा गया।');
+      if (mounted) {
+        setState(() => _message = applied ? 'मान समीक्षा के लिए भरा गया।' : 'मान नहीं बदला गया।');
         // The reviewed record will automatically teach safe generic labels
         // after saving; no separate learning confirmation is needed.
       }

@@ -33,6 +33,7 @@ class _WitnessSummonsDraftScreenState extends State<WitnessSummonsDraftScreen> {
   }
 
   Future<void> _preview() async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       final bytes = await WitnessSummonsDraft.pdf(_body.text);

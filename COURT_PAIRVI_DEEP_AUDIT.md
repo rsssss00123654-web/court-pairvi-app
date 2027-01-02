@@ -197,3 +197,41 @@ Previously counted portable backup service: corrected legacy backup inspection t
 Targeted gateway/settings review (not counted as full-file review): the connection test and active batch now share the same per-store key health status, contradicted quota header pairs are ignored, secure storage waits for advisory health are bounded, and interrupted removal cannot revive a historical v3 credential. Added regression coverage for shared health, inconsistent quota headers, partial quota updates, independent cancellation and failed legacy migration. No monetary controls, new provider integration, or new feature added.
 
 **Cumulative deep review: 115/203; remaining 88.** 32/32 Python/source-hygiene checks passed; git diff --check passed. Added Dart regression tests NOT RUN (Flutter SDK absent). CI not queried; live-provider/native testing remains separate.
+
+## Batch 9 — OCR source handling, document upload and focused register UI
+
+| File (under app/lib/) | Logic and integration review | Status |
+|---|---|---|
+| services/local_ocr.dart | Native channel response limits, coordinate validation, recognition readiness, self-test and per-scan cancellation/page count. | Reviewed |
+| services/unified_ocr.dart | Independent local/cloud readings, explicit authorization, partial success and smart completeness; offline mode now discards a late result after cancellation. | Reviewed/fixed |
+| services/cloud_vision_ocr.dart | Fixed TLS endpoint, bounded response, explicit credential, no redirects, valid text fallback and cancellation between connection/body/response stages; malformed geometry no longer loses valid text. | Reviewed/fixed |
+| utils/scan_compression.dart | Dimensions, PNG transport copy, pixel equality, optional high-quality JPEG and bounded output; original file never modified. | Reviewed |
+| utils/ocr_document_crop.dart | Bounded thumbnail, conservative paper rectangle, margin checks and explicit user acceptance. | Reviewed |
+| utils/ocr_image_tools.dart | Bounded decode, resource disposal, quality/deskew heuristic, selected crop and opaque PNG; respect sampled byte-buffer offset. | Reviewed/fixed |
+| services/pairvi_ai_scan_upload.dart | Explicit selected PDF pages, raster-only subset, shared page/byte budget, cancellation and native document disposal; original retains ownership. | Reviewed |
+| utils/ocr_page_layout.dart | Stable line geometry, explicit table schema, conservative ambiguous-row handling and duplicate-highlight exclusion. | Reviewed |
+| screens/ocr_session_access.dart | Independent cloud consent, key lookup, optional embedded PDF text, local mode fallback and disposed-context guards. | Reviewed |
+| screens/local_ocr_setup.dart | Native status and synthetic recognition self-test, separate readiness versus quality, no remote operation. | Reviewed |
+| screens/cloud_ocr_settings_screen.dart | Encrypted key read/save/remove, safe UI feedback and guarded repeated actions. | Reviewed/fixed |
+| screens/unified_ocr_settings.dart | Persisted mode, explicit legacy OCR-model choice and permission reminder; mode selection does not grant network consent. | Reviewed |
+| screens/ocr_photo_review.dart | Manual selected crop, bounded range sliders, rotation, quality warnings and image disposal. | Reviewed |
+| utils/ocr_helper.dart | File picker ownership, source hash, bounded multi-page raster/text handling and original page positions; filesystem cleanup failure no longer masks recognition. | Reviewed/fixed |
+| services/ocr_ai_evidence.dart | Per-page readings, exact source quote mapping, conflicts and local proposal constraints; image attachments preserve original PDF page numbers and cleanup cannot mask recognized evidence. | Reviewed/fixed |
+| screens/dak_source_selection.dart | Selected source text, category allowlist, normalized value, explicit assignment and no direct DB write; guard duplicate assign and show declined assignment feedback. | Reviewed/fixed |
+| screens/case_date_tile.dart | Controlled date picker/clear controls and ISO display; caller owns saved date. | Reviewed |
+| screens/bulk_case_delete_screen.dart | Eligible immutable case snapshot, maximum selection cap and explicit return; register owns confirmation and transaction. | Reviewed |
+| screens/case_form_drafts.dart | Witness retained ID, draft controller ownership, combined person details and injected read access; case form owns disposal and persistence. | Reviewed |
+| screens/case_form_mapping.dart | Existing remark preservation, explicit new lines and saved learning-field projection. | Reviewed |
+| screens/dak_form_mapping.dart | Active/storage-only fields and separation of hearing date from administrative deadline; retains existing historical 173(4) data. | Reviewed |
+| screens/dak_document_card.dart | Staged versus saved attachment state, explicit scan/open and rename/discard callbacks. | Reviewed |
+| screens/dak_case_picker.dart | Advisory match ranking, async generation checks and explicit link-only confirmation; disable stale results while search pending or failed. | Reviewed/fixed |
+| screens/gd_ui.dart | Production repository/export binding, expected revision arguments and IST entered-time formatting. | Reviewed |
+| screens/register_recovery_screen.dart | Staged backup inspection, explicit isolated-restore consent, password snapshot, mounted checks and committed publication callback; reject duplicate restore request. | Reviewed/fixed |
+| screens/officer_report_column_picker.dart | User-selected export columns, group display and copied selection; parent prevents empty export. | Reviewed |
+| screens/witness_summons_draft_screen.dart | Editable draft-only text, explicit PDF preview and no issuance/database update; prevent duplicate preview starts. | Reviewed/fixed |
+| services/witness_summons_draft.dart | Selected witness belongs to case, valid hearing date, missing-field hints, shaped PDF and draft-only labeling. | Reviewed |
+| services/gd_export.dart | Exact frozen report body, bounded line/character export, shaped PDF, explicit print/share/clipboard and no report mutation. | Reviewed |
+
+Focused regressions added for malformed Cloud Vision geometry, offline cancellation after recognition, and physical PDF page numbers on raster image attachments. No additional OCR mode, new provider, dependency, or database column added. Explicit Cloud Vision-only scans still use existing review flow rather than automatically invoking another AI provider.
+
+**Cumulative deep review: 144/203; remaining 59.** 32/32 local Python/source-hygiene checks passed; git diff --check passed. Added Flutter regressions NOT RUN (SDK absent). CI not queried; Android OCR/native and live-provider acceptance remain separate.

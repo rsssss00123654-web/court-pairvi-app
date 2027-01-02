@@ -19,14 +19,17 @@ class _RegisterRecoveryScreenState extends State<RegisterRecoveryScreen> {
   @override
   void dispose() { _password.dispose(); super.dispose(); }
   Future<void> _restore() async {
+    if (_busy) return;
+    final password = _password.text;
+    final onRecovered = widget.onRecovered;
     setState(() { _busy = true; _error = null; });
     File? staged;
     try {
       final picked = await FilePicker.platform.pickFiles(type: FileType.any,
           allowMultiple: false, withData: false, withReadStream: true);
-      if (picked == null) return;
+      if (picked == null || !mounted) return;
       staged = await BackupRestoreFileService().stage(picked.files.single);
-      final password = _password.text;
+      if (!mounted) return;
       final inspection = await PortableBackupService.instance.inspect(staged, password);
       if (!mounted) return;
       final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -36,11 +39,11 @@ class _RegisterRecoveryScreenState extends State<RegisterRecoveryScreen> {
         actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('रद्द करें')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restore करें'))],
       ));
-      if (confirm != true) return;
+      if (confirm != true || !mounted) return;
       await RegisterRecoveryService.restore(staged, password);
       if (mounted) _password.clear();
       // Publication has committed. Show completion even if the old route was disposed.
-      widget.onRecovered();
+      onRecovered();
     } catch (_) {
       if (mounted) setState(() => _error = 'Restore पूरा नहीं हुआ। पुराना रजिस्टर सुरक्षित है। पासवर्ड, बैकअप और खाली जगह जाँचें।');
     } finally {

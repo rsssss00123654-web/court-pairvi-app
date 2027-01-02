@@ -94,7 +94,7 @@ class _DakCasePickerState extends State<_DakCasePicker> {
                   '${item.thana.isEmpty ? '' : ' • थाना ${item.thana}'}'
                   '${DakIdentity.caseScore(widget.dak,item) > 0 ? '\nसंभावित मिलान — जाँचें' : ''}',
                 ),
-                onTap: () async {
+                onTap: _busy || _failed ? null : () async {
                   if (await confirmDakAction(context, title: 'इस मुकदमे से लिंक करें?',
                     message: '${item.mukadmaNo} • ${item.parties}\n${item.courtName} • ${item.thana}\nकेवल लिंक बनेगा; मुकदमे की जानकारी या तारीख नहीं बदलेगी।',
                     action: 'लिंक करें') && context.mounted) Navigator.pop(context, item);

@@ -88,14 +88,16 @@ class OcrAiEvidence {
           }
           notes.add('दस्तावेज़ ' + (i + 1).toString() + ': OCR पूरा नहीं हुआ। मूल सुरक्षित है।');
         } finally {
-          if (await file.exists()) await file.delete();
+          try { if (await file.exists()) await file.delete(); }
+          on FileSystemException { /* startup clears interrupted evidence work */ }
         }
         offset += doc.pages;
       }
       return OcrAiEvidence._(pages, notes, weak || pages.isEmpty ||
         pages.any((p) => p.conflicts.isNotEmpty || p.peopleConflict), form);
     } finally {
-      if (await directory.exists()) await directory.delete(recursive: true);
+      try { if (await directory.exists()) await directory.delete(recursive: true); }
+      on FileSystemException { /* do not discard recognized evidence */ }
     }
   }
 
@@ -304,7 +306,8 @@ class OcrAiEvidence {
       for (final i in indexes)
         PairviAiAttachment(name: 'चुना पृष्ठ ' +
             (draft.sourcePageNumbers.isEmpty ? i : draft.sourcePageNumbers[i - 1]).toString(),
-          bytes: draft.aiImages[i]!.bytes, mimeType: draft.aiImages[i]!.mimeType, pages: 1),
+          bytes: draft.aiImages[i]!.bytes, mimeType: draft.aiImages[i]!.mimeType, pages: 1,
+          sourcePages: draft.sourcePageNumbers.isEmpty ? const [] : [draft.originalPageNumber(i)]),
     ];
     try { PairviAiClient.validateAttachments(result); }
     on PairviAiException { return const []; }

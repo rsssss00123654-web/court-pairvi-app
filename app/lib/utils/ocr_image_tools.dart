@@ -36,7 +36,8 @@ class OcrImageTools {
     try {
       final sample = await picture.toImage(side, side);
       try {
-        final bytes = (await sample.toByteData())!.buffer.asUint8List();
+        final data = (await sample.toByteData())!;
+        final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
         final levels = List<int>.filled(256, 0);
         final luminance = <int>[];
         for (var index = 0; index < bytes.length; index += 4) {

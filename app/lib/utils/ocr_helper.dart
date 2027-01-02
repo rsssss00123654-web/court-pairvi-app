@@ -207,6 +207,8 @@ class OcrHelper {
     } finally {
       try {
         await work?.delete(recursive: true);
+      } on FileSystemException {
+        // Startup cleanup owns these work directories; keep the OCR result.
       } finally {
         if (cleanupSources) {
           for (final photo in photos) {
@@ -340,7 +342,8 @@ class OcrHelper {
             alternatives[page.pageNumber] = [''];
             return '';
           } finally {
-            if (await image.exists()) await image.delete();
+            try { if (await image.exists()) await image.delete(); }
+            on FileSystemException { /* containing work directory is cleaned below */ }
           }
         },
       );
@@ -363,9 +366,11 @@ class OcrHelper {
           });
     } finally {
       final directory = work;
-      if (directory != null && await directory.exists()) {
-        await directory.delete(recursive: true);
-      }
+      try {
+        if (directory != null && await directory.exists()) {
+          await directory.delete(recursive: true);
+        }
+      } on FileSystemException { /* startup retries; preserve the recognition result */ }
     }
   }
 }

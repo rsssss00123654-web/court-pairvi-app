@@ -27,6 +27,16 @@ void main() {
     expect(result.layout.text, contains('राम'));
     expect(result.width, 100);
   });
+  test('malformed geometry preserves valid OCR text without guessed regions', () {
+    final result = CloudVisionOcr.decodeResponse({'responses': [
+      {'fullTextAnnotation': {'text': 'मूल पाठ', 'pages': [
+        {'width': 'invalid', 'height': 100},
+      ]}},
+    ]});
+    expect(result.rawText, 'मूल पाठ');
+    expect(result.layout.text, 'मूल पाठ');
+    expect(result.layout.lines, isEmpty);
+  });
   test('API errors and invalid response are not treated as empty success', () {
     expect(() => CloudVisionOcr.decodeResponse({'responses': [{'error': {'code': 7, 'message': 'secret'}}]}),
       throwsA(isA<CloudOcrException>()));

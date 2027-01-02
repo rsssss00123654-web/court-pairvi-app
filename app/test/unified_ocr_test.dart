@@ -58,6 +58,26 @@ void main() {
     expect(local.calls, 1);
   });
 
+  test('offline cancellation after recognition discards the late result', () async {
+    var cancelled = false;
+    final engine = FakeEngine(() async {
+      cancelled = true;
+      return reading('late result');
+    });
+    final session = UnifiedOcrSession(mode: UnifiedOcrMode.offline,
+      local: engine, authorizeCloud: () async => throw StateError('must not authorize'),
+      cancelled: () => cancelled);
+    await expectLater(session.recognize(image), throwsA(isA<OcrScanCancelled>()));
+  });
+
+  test('rasterized selected PDF pages keep their original page numbers', () {
+    final draft = OcrDraft(const [], '', pageCount: 2, sourcePageNumbers: const [8, 14],
+      aiImages: {1: OcrPageImage(image, 'image/png'), 2: OcrPageImage(image, 'image/png')});
+    final attachments = OcrAiEvidence.images(draft);
+    expect(attachments.map((item) => item.originalPage(1)), [8, 14]);
+    expect(OcrAiEvidence.images(draft, page: 2).single.originalPage(1), 14);
+  });
+
   test('combined preserves distinct readings and refuses conflicting FIR selection', () async {
     final local = FakeEngine(() async => reading('FIR No: 344/2025'));
     final cloud = FakeEngine(() async => reading('FIR No: 344/2026'), isLocal: false);
