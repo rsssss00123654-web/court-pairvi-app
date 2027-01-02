@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/services/app_update_service.dart';
 
@@ -20,6 +21,15 @@ Map<String, dynamic> validManifest({
 }
 
 void main() {
+  test('installer retry rejects modified cached bytes before platform calls', () async {
+    final directory = await Directory.systemTemp.createTemp('pairvi-apk-test');
+    addTearDown(() => directory.delete(recursive: true));
+    final apk = await File('${directory.path}/update.apk').writeAsBytes([1, 2, 3]);
+    final release = AppUpdateRelease.fromJson(validManifest());
+    await expectLater(AppUpdateService().launchInstaller(apk, release),
+        throwsFormatException);
+  });
+
   group('AppUpdateRelease manifest validation', () {
     test('accepts trusted release manifest', () {
       final release = AppUpdateRelease.fromJson(validManifest());
@@ -35,6 +45,12 @@ void main() {
         ),
         throwsFormatException,
       );
+    });
+
+    test('rejects nested asset paths', () {
+      expect(() => AppUpdateRelease.fromJson(validManifest(
+        apkUrl: 'https://github.com/rsssss00123654-web/court-pairvi-app/releases/download/v2.2.0/extra/court-pairvi-register.apk',
+      )), throwsFormatException);
     });
 
     test('rejects a malformed SHA-256 digest', () {

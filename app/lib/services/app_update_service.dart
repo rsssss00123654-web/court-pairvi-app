@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'update_transfer.dart';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:convert/convert.dart';
@@ -52,8 +53,7 @@ class AppUpdateRelease {
     if (apkUrl == null ||
         apkUrl.scheme != 'https' ||
         apkUrl.host != 'github.com' ||
-        !apkUrl.toString().startsWith(expectedPrefix) ||
-        !apkUrl.path.endsWith('/court-pairvi-register.apk') ||
+        apkUrl.toString() != '${expectedPrefix}court-pairvi-register.apk' ||
         apkUrl.hasQuery ||
         apkUrl.hasFragment) {
       throw const FormatException('अपडेट APK का डाउनलोड पता मान्य नहीं है।');
@@ -182,19 +182,26 @@ class AppUpdateService {
   }) async {
     final transfer = UpdateTransfer(cancellation: cancellation);
     HttpClientRequest? activeRequest;
-    final client = _httpClient ?? HttpClient();
-    client.connectionTimeout = const Duration(seconds: 20);
     final temporaryDirectory = await getTemporaryDirectory();
+    if (!RegExp(r'^[0-9]+(?:\.[0-9]+){1,3}$').hasMatch(release.version) ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(release.sha256)) {
+      throw const FormatException('अपडेट manifest का प्रारूप अमान्य है।');
+    }
     final safeVersion = release.version.replaceAll('.', '_');
     final outputFile = File(
-      p.join(temporaryDirectory.path, 'court-pairvi-update-$safeVersion.apk'),
+      p.join(temporaryDirectory.path, 'court-pairvi-update-$safeVersion-${release.buildNumber}-${release.sha256.substring(0, 16)}.apk'),
     );
 
-    // Keep the current verified APK for an installer retry, but reclaim old
-    // versioned APKs and interrupted partial downloads before starting a new one.
+    // Keep the current verified APK and recent active attempts for retries.
+    // Reclaim stale versioned APKs and interrupted partial downloads.
     await _cleanupStaleUpdateApks(temporaryDirectory, keep: outputFile);
 
-    final partialFile = File('${outputFile.path}.part');
+    final random = Random.secure();
+    final attempt = List.generate(16, (_) => random.nextInt(256)
+        .toRadixString(16).padLeft(2, '0')).join();
+    final partialFile = File('${outputFile.path}.$attempt.part');
+    final client = _httpClient ?? HttpClient();
+    client.connectionTimeout = const Duration(seconds: 20);
 
     try {
       if (await partialFile.exists()) await partialFile.delete();
@@ -256,7 +263,8 @@ class AppUpdateService {
         );
       }
 
-      if (await outputFile.exists()) await outputFile.delete();
+      // The completed SHA-verified file replaces the same release atomically.
+      // Never delete the existing verified copy before promoting the new one.
       return await partialFile.rename(outputFile.path);
     } catch (_) {
       activeRequest?.abort();
@@ -279,11 +287,14 @@ class AppUpdateService {
       if (entity is! File) continue;
       final name = p.basename(entity.path);
       if (!name.startsWith('court-pairvi-update-') ||
-          (!name.endsWith('.apk') && !name.endsWith('.apk.part')) ||
+          (!name.endsWith('.apk') && !name.endsWith('.part')) ||
           p.equals(entity.path, keep.path)) {
         continue;
       }
       try {
+        // A different screen/session may still be downloading or installing.
+        // Do not delete active/recent cache files.
+        if (DateTime.now().difference(await entity.lastModified()) < const Duration(days: 1)) continue;
         await entity.delete();
       } on FileSystemException {
         // A stale cache file must not prevent checking or downloading updates.
@@ -291,13 +302,20 @@ class AppUpdateService {
     }
   }
 
-  Future<AppUpdateInstallResult> launchInstaller(File apk) async {
+  Future<AppUpdateInstallResult> launchInstaller(File apk, AppUpdateRelease release) async {
     if (!await apk.exists() ||
         !apk.path.toLowerCase().endsWith('.apk') ||
-        await apk.length() == 0) {
+        await apk.length() == 0 ||
+        await apk.length() > _maxApkBytes) {
       throw const FileSystemException('सत्यापित APK फ़ाइल उपलब्ध नहीं है।');
     }
 
+    // Installation can be retried after returning from Android settings.
+    // Re-authenticate the actual cached bytes before every installer request.
+    final currentDigest = await sha256.bind(apk.openRead(0, _maxApkBytes + 1)).first;
+    if (currentDigest.toString() != release.sha256) {
+      throw const FormatException('APK का SHA-256 बदल गया है। अपडेट फिर डाउनलोड करें।');
+    }
     final allowed = await _installerChannel.invokeMethod<bool>(
           'canRequestPackageInstalls',
         ) ??

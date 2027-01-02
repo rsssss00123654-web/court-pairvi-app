@@ -27,6 +27,7 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
   File? _verifiedApk;
   bool _checking = false;
   bool _downloading = false;
+  bool _installing = false;
   AppUpdateDownloadProgress? _progress;
   String? _message;
   bool _isError = false;
@@ -38,12 +39,13 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
   }
 
   Future<void> _checkForUpdates({bool silent = false}) async {
-    if (!mounted || _checking || _downloading) return;
+    if (!mounted || _checking || _downloading || _installing) return;
     setState(() {
       _checking = true;
       _message = silent ? null : 'नए संस्करण की जाँच हो रही है...';
       _isError = false;
       _verifiedApk = null;
+      _release = null;
     });
 
     final cancellation = _cancellation = UpdateCancellation();
@@ -69,11 +71,11 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
 
   Future<void> _downloadAndInstall() async {
     final release = _release;
-    if (release == null || _downloading) return;
+    if (release == null || _checking || _downloading || _installing) return;
 
     final existingApk = _verifiedApk;
     if (existingApk != null) {
-      await _openInstaller(existingApk);
+      await _openInstaller(existingApk, release);
       return;
     }
 
@@ -99,7 +101,7 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
         _downloading = false;
         _message = 'APK डाउनलोड और SHA-256 सत्यापन सफल।';
       });
-      await _openInstaller(apk);
+      await _openInstaller(apk, release);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -110,9 +112,11 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
     }
   }
 
-  Future<void> _openInstaller(File apk) async {
+  Future<void> _openInstaller(File apk, AppUpdateRelease release) async {
+    if (_installing || !mounted) return;
+    setState(() => _installing = true);
     try {
-      final result = await _service.launchInstaller(apk);
+      final result = await _service.launchInstaller(apk, release);
       if (!mounted) return;
       setState(() {
         _message = result == AppUpdateInstallResult.permissionRequired
@@ -125,7 +129,13 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
       setState(() {
         _message = 'Installer नहीं खुल सका: $error';
         _isError = true;
+        // A missing or modified file must be downloaded again, not retried forever.
+        if (error is FormatException || error is FileSystemException) {
+          _verifiedApk = null;
+        }
       });
+    } finally {
+      if (mounted) setState(() => _installing = false);
     }
   }
 
@@ -213,7 +223,7 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
               runSpacing: 8,
               children: [
                 OutlinedButton.icon(
-                  onPressed: _checking || _downloading
+                  onPressed: _checking || _downloading || _installing
                       ? null
                       : () => _checkForUpdates(),
                   icon: const Icon(Icons.refresh),
@@ -223,7 +233,7 @@ class _AppUpdateCardState extends State<AppUpdateCard> {
                   TextButton(onPressed: () => _cancellation?.cancel(), child: const Text('डाउनलोड रोकें')),
                 if (release != null)
                   FilledButton.icon(
-                    onPressed: _downloading ? null : _downloadAndInstall,
+                    onPressed: _checking || _downloading || _installing ? null : _downloadAndInstall,
                     icon: Icon(
                       _verifiedApk == null
                           ? Icons.download

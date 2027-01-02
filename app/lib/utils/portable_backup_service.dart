@@ -613,7 +613,7 @@ class PortableBackupService {
       gdReportCount: rows('gd_reports').length,
       gdItemCount: rows('gd_report_items').length,
       taskCount: rows('pairvi_tasks').length,
-      auditEventCount: rows('audit_trail').length,
+      auditEventCount: rows('audit_events').length,
     );
   }
 

@@ -26,6 +26,14 @@ void main() {
     await expectation;
     await body.close();
   });
+  test('pre-cancelled transfer consumes a late operation failure', () async {
+    final cancellation = UpdateCancellation()..cancel();
+    final operation = Completer<int>();
+    await expectLater(UpdateTransfer(cancellation: cancellation).wait(operation.future),
+        throwsA(isA<UpdateCancelled>()));
+    operation.completeError(StateError('late operation failed'));
+    await Future<void>.delayed(Duration.zero);
+  });
   test('CP-006 ordinary bounded bytes survive unchanged', () async {
     final bytes = await UpdateTransfer().read(Stream.fromIterable([[1, 2], [3]])).toList();
     expect(bytes, [[1, 2], [3]]);

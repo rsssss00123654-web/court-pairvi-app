@@ -148,3 +148,25 @@ Previously counted models revisited: witness history decoding now produces a for
 Targeted integration changes (not counted as full screen reviews): backup screen no longer runs startup-only staged restore cleanup on screen entry, or reloads/re-schedules the previous register after publishing a new generation. Home task edit/complete/delete paths queue reconciliation rather than applying a stale direct schedule. Previously reviewed case/Dak learning and GD template modules now serialize optional backup restore with existing writes. No data columns or new dependencies added; Self-Learning remains on.
 
 **Cumulative deep review: 84/203; remaining 119.** 32/32 Python/source-hygiene checks passed; git diff --check passed. Focused Dart regressions added for failed key persistence, empty stored keys, legacy attachment aliases, candidate preview preservation, newest-backup retention during clock rollback and concurrent learning restore; NOT RUN (Flutter SDK unavailable). CI not queried; native SQLCipher/Tink and notification acceptance remain separate.
+
+## Batch 7 — Full backup, updater and shared UI contracts
+
+| File (under app/lib/) | Logic and integration review | Status |
+|---|---|---|
+| utils/full_backup.dart | Transactional snapshot and restore preflight, related-record validation, audit authentication and attachment staging; enforce unique positive row IDs before writes, bounded streaming/flush and legacy crypto parameter lengths. | Reviewed/fixed |
+| services/app_update_service.dart | Trusted manifest asset URL, bounded transfer, SHA-256 and installer permission; isolate partial attempts and rehash actual cached APK on every install retry. | Reviewed/fixed |
+| services/update_transfer.dart | Deadline, idle timeout, cancellation and iterator cleanup; consume late errors from already-started futures and preserve original cancellation errors. | Reviewed/fixed |
+| widgets/app_update_card.dart | Update check/download/install state and disposed-screen cancellation; prevent duplicate installer requests and stale release retries. | Reviewed/fixed |
+| services/app_access_guard.dart | Optional operator attribution, bounded name and explicit selection; no app lock or screenshot protection. | Reviewed |
+| ui/app_actions.dart | Stable action allowlist, aliases, labels, routes and explicit user selection; recovery description now reflects isolated-register restore. | Reviewed/fixed |
+| ui/app_action_tile.dart | Scaled labels, responsive action sizing and disabled semantics. | Reviewed |
+| ui/app_fields.dart | Stable field IDs, label and choice mapping; case/task editors use existing values and field policy. | Reviewed |
+| ui/confirm_delete.dart | Explicit destructive confirmation and false on dismissal; calling screens retain transaction ownership. | Reviewed |
+| ui/app_choices.dart | Typed option selection, responsive group/sheet layout, clear/cancel and disabled option behavior. | Reviewed |
+| ui/register_table.dart | Validated display preferences, pinned column layout, pagination and row identity callbacks in both registers. | Reviewed |
+| ui/app_theme.dart | Material themes, platform-aware idempotent text scaling and independent bounded preference reads, settings save feedback. | Reviewed |
+| utils/constants.dart | Calendar validation, date conversion and shared stored option values; existing case/Dak screens and parser use stable values. | Reviewed |
+
+Previously counted portable backup service: corrected legacy backup inspection to count the actual audit_events table. New regression tests cover duplicate/invalid row IDs, modified cached APK rejection, exact release asset path and cancellation with an already-started failing future. No new feature or dependency added.
+
+**Cumulative deep review: 97/203; remaining 106.** 32/32 local Python/source-hygiene checks passed; git diff --check passed. Added Dart regressions NOT RUN (Flutter SDK absent). Native install and backup recovery remain device acceptance tasks. CI not queried.

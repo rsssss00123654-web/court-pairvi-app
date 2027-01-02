@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:crypto/crypto.dart' as digest;
+import 'package:convert/convert.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' show DatabaseExecutor;
@@ -121,6 +122,13 @@ class FullBackup {
     final tableFiles = <String, File>{};
     final tableManifest = <String, dynamic>{};
     var attachmentBytes = 0;
+    var tableBytes = 0;
+    void reserveTableBytes(int count) {
+      if (count > _maxPayloadBytes - tableBytes) {
+        throw StateError('बैकअप का कुल आकार 64 MiB से अधिक है।');
+      }
+      tableBytes += count;
+    }
 
     try {
       final createdAt = DateTime.now().toUtc().toIso8601String();
@@ -142,9 +150,14 @@ class FullBackup {
           var firstRow = true;
           var offset = 0;
           var rowCount = 0;
-          sink.write('[');
+          void writeText(String text) {
+            final bytes = utf8.encode(text);
+            reserveTableBytes(bytes.length);
+            sink.add(bytes);
+          }
 
           try {
+            writeText('[');
             while (true) {
               final page = await txn.query(
                 table,
@@ -153,7 +166,7 @@ class FullBackup {
                 offset: offset,
               );
               for (final sourceRow in page) {
-                if (!firstRow) sink.write(',');
+                if (!firstRow) writeText(',');
                 firstRow = false;
                 final row = Map<String, dynamic>.from(sourceRow);
 
@@ -204,23 +217,26 @@ class FullBackup {
                     if (!encodedRow.endsWith('}')) {
                       throw StateError('अटैचमेंट metadata अमान्य है।');
                     }
-                    sink.write(encodedRow.substring(0, encodedRow.length - 1));
-                    if (row.isNotEmpty) sink.write(',');
-                    sink.write('"content":"');
-                    await _writeBase64ToJson(sink, sourceFile);
-                    sink.write('"}');
+                    writeText(encodedRow.substring(0, encodedRow.length - 1));
+                    if (row.isNotEmpty) writeText(',');
+                    writeText('"content":"');
+                    reserveTableBytes(((fileLength + 2) ~/ 3) * 4);
+                    await _writeBase64ToJson(sink, sourceFile, fileLength);
+                    writeText('"}');
                   } finally {
                     await preview?.dispose();
                   }
                 } else {
-                  sink.write(jsonEncode(row));
+                  writeText(jsonEncode(row));
                 }
+                // Drain disk writes before reading more database rows.
+                await sink.flush();
                 rowCount++;
               }
               if (page.length < 200) break;
               offset += page.length;
             }
-            sink.write(']');
+            writeText(']');
             await sink.flush();
           } finally {
             await sink.close();
@@ -295,15 +311,24 @@ class FullBackup {
     }
   }
 
-  static Future<void> _writeBase64ToJson(IOSink sink, File file) async {
+  static Future<void> _writeBase64ToJson(IOSink sink, File file, int expectedLength) async {
     var carry = <int>[];
+    var received = 0;
     await for (final chunk in file.openRead()) {
+      received += chunk.length;
+      if (received > expectedLength) {
+        throw StateError('Attachment changed while creating backup.');
+      }
       final combined = <int>[...carry, ...chunk];
       final completeLength = combined.length - (combined.length % 3);
       if (completeLength > 0) {
         sink.write(base64Encode(combined.sublist(0, completeLength)));
       }
       carry = combined.sublist(completeLength);
+      await sink.flush();
+    }
+    if (received != expectedLength) {
+      throw StateError('Attachment changed while creating backup.');
     }
     if (carry.isNotEmpty) sink.write(base64Encode(carry));
   }
@@ -465,9 +490,15 @@ class FullBackup {
       return base64Decode(value);
     }
 
+    final salt = bytes('salt');
+    final nonce = bytes('nonce');
+    final mac = bytes('mac');
+    if (salt.length != 16 || nonce.length != 12 || mac.length != 16) {
+      throw const FormatException('बैकअप key parameters अमान्य हैं।');
+    }
     final clearText = await AesGcm.with256bits().decrypt(
-      SecretBox(bytes('data'), nonce: bytes('nonce'), mac: Mac(bytes('mac'))),
-      secretKey: await _deriveKey(password, bytes('salt')),
+      SecretBox(bytes('data'), nonce: nonce, mac: Mac(mac)),
+      secretKey: await _deriveKey(password, salt),
     );
     if (clearText.length > _maxPayloadBytes) {
       throw const FormatException('बैकअप का खुला हुआ आकार सीमा से अधिक है।');
@@ -506,6 +537,7 @@ class FullBackup {
       final match = RegExp(r'^DAK/(\d{4})/(\d{6,})$')
           .firstMatch(record.serialNumber);
       if (record.id == null ||
+          record.id! <= 0 ||
           !ids.add(record.id!) ||
           !serials.add(record.serialNumber) ||
           match == null ||
@@ -636,14 +668,13 @@ class FullBackup {
           throw invalid;
         final pages = List<int>.from(rawPages);
         final bytes = base64Decode(content);
-        if (bytes.isEmpty ||
-            bytes.length > _maxAttachmentBytes ||
-            digest.sha256.convert([
-                  ...bytes,
-                  ...utf8.encode(jsonEncode(pages)),
-                ]).toString() !=
-                row['fingerprint'])
-          throw invalid;
+        if (bytes.isEmpty || bytes.length > _maxAttachmentBytes) throw invalid;
+        final output = AccumulatorSink<digest.Digest>();
+        final input = digest.sha256.startChunkedConversion(output);
+        input.add(bytes);
+        input.add(utf8.encode(jsonEncode(pages)));
+        input.close();
+        if (output.events.single.toString() != row['fingerprint']) throw invalid;
         sources[id] = (batch: batch, pages: pages);
       } on FormatException {
         rethrow;
@@ -859,6 +890,10 @@ class FullBackup {
       }
     }
 
+    if (rawTables.keys.any((key) => !_tables.contains(key)) ||
+        rawTables.values.any((rows) => rows != null && rows is! List)) {
+      throw const FormatException('बैकअप में अमान्य table data मिला।');
+    }
     final rowsByTable = <String, List<Map<String, dynamic>>>{};
     for (final table in _tables) {
       final rawRows =
@@ -872,9 +907,14 @@ class FullBackup {
                   rawTables[table] == null)
           ? const <dynamic>[]
           : rawTables[table] as List;
+      final ids = <int>{};
       rowsByTable[table] = rawRows.map((raw) {
         if (raw is! Map)
           throw const FormatException('बैकअप रिकॉर्ड अमान्य है।');
+        final id = raw['id'];
+        if (id is! int || id <= 0 || !ids.add(id)) {
+          throw FormatException('बैकअप में $table रिकॉर्ड ID अमान्य या दोहराई गई है।');
+        }
         return Map<String, dynamic>.from(raw);
       }).toList();
     }

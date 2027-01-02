@@ -30,9 +30,18 @@ class UpdateTransfer {
   bool _failed = false;
   bool get stopped => _failed || cancellation?.cancelled == true || _elapsed.elapsed >= totalTimeout;
   Future<T> wait<T>(Future<T> operation) async {
-    if (cancellation?.cancelled == true) throw UpdateCancelled();
+    if (_failed || cancellation?.cancelled == true) {
+      // The caller may already have started the future. Consume a late
+      // failure instead of letting it escape as an unhandled async error.
+      operation.ignore();
+      throw UpdateCancelled();
+    }
     final remaining = totalTimeout - _elapsed.elapsed;
-    if (remaining <= Duration.zero) throw TimeoutException('Update transfer deadline exceeded');
+    if (remaining <= Duration.zero) {
+      operation.ignore();
+      _failed = true;
+      throw TimeoutException('Update transfer deadline exceeded');
+    }
     final cancelled = Completer<T>();
     void cancel() { if (!cancelled.isCompleted) cancelled.completeError(UpdateCancelled()); }
     cancellation?._add(cancel);
@@ -51,7 +60,11 @@ class UpdateTransfer {
     try {
       while (await wait(iterator.moveNext())) { yield iterator.current; }
     } finally {
-      await iterator.cancel().timeout(idleTimeout);
+      try {
+        await iterator.cancel().timeout(idleTimeout);
+      } catch (_) {
+        if (!stopped) rethrow; // Preserve the original timeout/cancellation.
+      }
     }
   }
 }

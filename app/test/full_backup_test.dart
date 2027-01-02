@@ -5,6 +5,21 @@ import 'package:cryptography/cryptography.dart';
 import 'package:court_pairvi_register/utils/full_backup.dart';
 
 void main() {
+  test('restore rejects non-positive and duplicate row IDs before database I/O', () async {
+    Map<String, dynamic> payload(List<Map<String, dynamic>> witnesses) => {
+      'format': 'court-pairvi-encrypted-backup', 'version': 1,
+      'tables': {
+        'cases': [{'id': 1}], 'hearing_history': [], 'accused': [],
+        'case_attachments': [], 'witnesses': witnesses,
+      },
+    };
+    await expectLater(FullBackup.restorePayload(payload([{'id': 0, 'case_id': 1}])),
+        throwsFormatException);
+    await expectLater(FullBackup.restorePayload(payload([
+      {'id': 1, 'case_id': 1}, {'id': 1, 'case_id': 1},
+    ])), throwsFormatException);
+  });
+
   group('FullBackup password validation', () {
     test('export rejects passwords shorter than 12 characters', () async {
       await expectLater(
