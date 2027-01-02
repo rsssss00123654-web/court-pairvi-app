@@ -1051,6 +1051,7 @@ class _PairviAiScreenState extends State<PairviAiScreen> {
             instruction: request.instruction, caseOnly: widget.caseOnly,
             form: widget.form, eventKind: widget.eventKind,
             transport: widget.universalTransport ?? const UniversalAiIoTransport(),
+            store: widget.settingsStore,
             accountIds: {for (final entry in selection.entries)
               if (entry.accountId != null) entry.providerId: entry.accountId!},
             concurrencyLimit: selection.concurrencyLimit,

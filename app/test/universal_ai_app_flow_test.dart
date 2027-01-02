@@ -271,6 +271,13 @@ void main() {
     await _waitFor(tester, find.text('पाठ भेजने के मॉडल चुनें'));
     expect(find.textContaining('model-a'), findsWidgets);
     expect(transport.calls, 0);
+    final target = find.byKey(const ValueKey('universal-ai-target-0'));
+    await tester.tap(find.descendant(of: target, matching: find.byType(Checkbox)));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('चुने मॉडल को पाठ भेजें'));
+    await _waitFor(tester, find.byKey(const ValueKey('pairvi-ai-proposal-1-0')));
+    expect(transport.calls, 1);
+    expect(transport.bodyText, contains('model-a'));
   });
 
   testWidgets('parallel picker can select all models and cap network concurrency', (tester) async {
