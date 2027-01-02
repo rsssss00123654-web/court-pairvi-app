@@ -16,6 +16,10 @@ void main() {
     expect(matches(complete, {...complete, 'case_no':'13/2025'}), isFalse);
     expect(matches(complete, {...complete, 'court':'Court B'}), isFalse);
   });
+  test('equivalent FIR and docket formatting does not block matching', () {
+    expect(matches(complete, {...complete,'crime_no':'0020/2025','case_no':'0012/2025'}), isTrue);
+    expect(matches(complete, {...complete,'crime_no':'0020/2024'}), isFalse);
+  });
   test('CP-016 valid shared CNR permits partial data but conflicts block fusion', () {
     const cnr = 'UPAB010000012025';
     expect(matches({'cnr':cnr}, {'cnr':cnr,'sections':'420'}), isTrue);

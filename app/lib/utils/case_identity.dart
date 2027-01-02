@@ -8,10 +8,12 @@ class CaseIdentity {
       SmartParserCore.canonicalNumber((value ?? '').toString()) ?? normalize(value);
 
   static String _crime(Map<String,Object?> row) {
-    final value = _number(row['crime_no']);
+    final value = SmartParserCore.canonicalNumber((row['crime_no'] ?? '').toString());
+    if (value == null) return '';
     if (!value.contains('/')) return value;
     final parts = value.split('/');
-    return parts.length == 2 && parts.last == normalize(row['year']) ? parts.first : value;
+    // A mismatched or abbreviated FIR year is not a complete identity.
+    return parts.length == 2 && parts.last == normalize(row['year']) ? parts.first : '';
   }
 
   // Existing remarks carry explicit source FIR district; no schema change.
@@ -40,7 +42,8 @@ class CaseIdentity {
     if (x('cnr_no').isNotEmpty && y('cnr_no').isNotEmpty) return false;
     if (districtConflict(a['remarks'], b['remarks'])) return false;
 
-    return same('year') &&
+    final year = int.tryParse(x('year'));
+    return year != null && year >= 1900 && year <= 2100 && same('year') &&
         same('court_name') &&
         _number(a['mukadma_no']).isNotEmpty && _number(a['mukadma_no']) == _number(b['mukadma_no']) &&
         same('thana') &&

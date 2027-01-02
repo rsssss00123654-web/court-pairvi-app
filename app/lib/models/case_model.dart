@@ -229,9 +229,10 @@ class CaseModel {
         '${parsed.day.toString().padLeft(2, '0')}';
     if (canonical != pendingSinceDate) return null;
 
-    final start = DateTime(parsed.year, parsed.month, parsed.day);
+    // Date-only calendar arithmetic must not lose a day across DST.
+    final start = DateTime.utc(parsed.year, parsed.month, parsed.day);
     final reference = asOf ?? DateTime.now();
-    final end = DateTime(reference.year, reference.month, reference.day);
+    final end = DateTime.utc(reference.year, reference.month, reference.day);
     if (start.isAfter(end)) return null;
     return end.difference(start).inDays;
   }

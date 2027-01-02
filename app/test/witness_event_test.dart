@@ -2,6 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:court_pairvi_register/models/witness_event.dart';
 
 void main() {
+  test('malformed persisted event types raise a recoverable format error', () {
+    expect(() => WitnessEvent.decode('[{"kind":1}]'), throwsFormatException);
+    expect(() => WitnessEvent.decode(
+      '[{"kind":"attendance","status":"present","date":"2026-01-01","reason":"","hearing_id":"1"}]'),
+      throwsFormatException);
+  });
   test('presence does not imply examination completion', () {
     const attendance = WitnessEvent(kind: 'attendance', status: 'present',
         date: '2026-12-10', hearingId: 5);

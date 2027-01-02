@@ -95,3 +95,28 @@ Follow-up on already-counted models/dak_intake.dart: filtered invalid candidate 
 Targeted integration: Dak intake AI recipient evidence must identify a witness before populating witness name/phone, rather than relying on a plaintiff label. The intake service is not yet counted as fully reviewed. Added focused Dart regression coverage for delayed learning writes, simultaneous template saves, role separation, invalid physical page mappings, GD field length and export bounds.
 
 **Cumulative deep review: 49/203; remaining 154.** 32/32 local Python/source-hygiene checks passed; git diff --check passed. Added Flutter regression tests NOT RUN (SDK absent); no CI tracking, native or live-provider testing.
+
+## Batch 5 — Shared case identity, parser primitives and report utilities
+
+| File (under app/lib/) | Logic and integration review | Status |
+|---|---|---|
+| utils/case_identity.dart | Duplicate matching in register database/import; valid CNR decisive, complete composite only otherwise. Reject unknown year or contradictory FIR-year composite. | Reviewed/fixed |
+| utils/case_extraction_identity.dart | Provider fusion, local OCR recovery and user-selected case matching require no conflicting evidence. Normalize equivalent numeric docket and FIR presentation before comparing. | Reviewed/fixed |
+| utils/parser_conflicts.dart | Grouping and unanimous evidence comparison; no arrival-order conflict winner. | Reviewed |
+| utils/parser_date_engine.dart | Explicit date grammar, opt-in short-year interpretation, real calendar validation. | Reviewed |
+| utils/parser_number_engine.dart | CNR shape and bounded numeric serial/year parsing; no inferred year. | Reviewed |
+| utils/parser_person_match.dart | Exact role-local evidence comparison, ordinal validation and non-destructive fill. | Reviewed |
+| utils/legal_alias_parser.dart | Explicit PNO, relationship/address boundaries, bounded input, district alias and person-local identity. | Reviewed |
+| utils/flexible_paste_text.dart | Loss-preserving source/line structure, markup, quoted cells, vertical typed scalars and conservative table detection. | Reviewed |
+| utils/smart_parser_core.dart | Digit normalization, bounded generic-label fuzzy matching, exact table registry and typed field checks. | Reviewed |
+| utils/register_csv_codec.dart | Formula-risk prefix and explicit backup marker, legacy compatibility, exact apostrophe handling. | Reviewed |
+| utils/bounded_csv.dart | Quoting state, CRLF normalization (existing contract), row/column/cell limits before allocations. | Reviewed |
+| utils/pending_summons_pdf.dart | Single police-station/date projection, shaped PDF, long party/witness text now split into continuation rows without repeating serial numbers. | Reviewed/fixed |
+| utils/pdf_typography.dart | Font acquisition, offset-aware byte access, disposal on failure, header repetition and validation of table dimensions. | Reviewed |
+| utils/officer_report_pdf.dart | Column bands, grapheme-preserving continuation rows, per-record header, font lifecycle and selected fields only. | Reviewed |
+| services/case_spreadsheet_source.dart | Shared decoder dispatch, formula cached results, Unicode CSV/BOM, bounded dimensions, import preview boundary. | Reviewed |
+| services/officer_table_export.dart | Allowlisted record/column projection and formula-safe CSV/text-only XLSX. | Reviewed |
+
+Previously counted models revisited: witness history decoding now produces a format error rather than an unchecked type cast for malformed persisted event fields; case pending-age calendar arithmetic uses UTC date-only subtraction, preserving day counts across device daylight-saving transitions. New targeted Dart regressions cover malformed event types, equivalent docket/FIR formatting, unknown/inconsistent FIR identity and long summons PDF rows. Valid CNR duplicate identification remains intact.
+
+**Cumulative deep review: 65/203; remaining 138.** 32/32 local Python/source-hygiene checks passed; git diff --check passed. Added Dart regressions NOT RUN (SDK absent). Flutter/native/live tests not run; CI not queried.

@@ -88,6 +88,12 @@ class WitnessEvent {
   };
 
   factory WitnessEvent.fromMap(Map<String, dynamic> row) {
+    if (row['kind'] is! String || row['status'] is! String ||
+        row['date'] is! String || row['reason'] is! String ||
+        (row['hearing_id'] != null && row['hearing_id'] is! int) ||
+        (row['document_id'] != null && row['document_id'] is! int)) {
+      throw const FormatException('साक्षी इतिहास अमान्य है।');
+    }
     final event = WitnessEvent(kind: row['kind'] as String,
         status: row['status'] as String, date: row['date'] as String,
         hearingId: row['hearing_id'] as int?, documentId: row['document_id'] as int?,

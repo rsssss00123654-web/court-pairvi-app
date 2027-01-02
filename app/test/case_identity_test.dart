@@ -73,6 +73,15 @@ void main() {
       );
     });
 
+    test('unknown or contradictory FIR years cannot establish a duplicate', () {
+      final noYear = {...existing, 'cnr_no': '', 'year': 0, 'crime_no': '34'};
+      expect(CaseIdentity.matches(noYear, noYear), isFalse);
+      final conflict = {...existing, 'cnr_no': '', 'crime_no': '34/2025'};
+      expect(CaseIdentity.matches(conflict, conflict), isFalse);
+      final blank = {...existing, 'cnr_no': '', 'crime_no': 'unknown'};
+      expect(CaseIdentity.matches(blank, blank), isFalse);
+    });
+
     test('incomplete identities are not duplicates', () {
       expect(CaseIdentity.matches({}, {}), isFalse);
     });
