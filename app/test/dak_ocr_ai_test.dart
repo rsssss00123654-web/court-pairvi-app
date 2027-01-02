@@ -133,6 +133,7 @@ void main() {
         'उच्च न्यायालय: इलाहाबाद\nअपील संख्या: 12/2026',
       );
       expect(missing.category, DakCategory.highCourt);
+      expect(missing.missingReviewKeys, contains('court_name'));
       expect(missing.fields['court_name'], isNull);
       final explicit = DakOcrParser.parse(
         'उच्च न्यायालय: इलाहाबाद\nप्राप्तकर्ता न्यायालय: ACJM-12\nअपील संख्या: 12/2026',

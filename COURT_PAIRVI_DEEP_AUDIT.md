@@ -47,3 +47,27 @@ Case form OCR review, preview, manual page labels and saved provenance now use o
 
 **Cumulative deep review: 20/203; remaining 183.** This records substantive source review, not Flutter/device acceptance.
 - Batch 2: 32/32 Python/source-hygiene checks passed; git diff --check passed; newly added Flutter tests NOT RUN (SDK absent).
+
+## Batch 3 — Dak/GD persistence and core Dak utilities
+
+| File (under app/lib/) | Logic and integration review | Status |
+|---|---|---|
+| database/dak_repository.dart | Transactional serial allocation, attachment journal ownership, case link validation, quick edit/version checks, grouped results/pagination and reconciliation, GD unlink and deletion. Full saves now require matching version; version advances despite clock rollback. Grouped pages and reconciliation use consistent snapshots; reconciliation scans drafts in bounded batches. | Reviewed/fixed |
+| database/dak_intake_repository.dart | Source retention, hashing and selective PDF reconstruction, candidate replacement, review/merge, staged-copy commit, atomic saved marker, explicit child deletion. Consistent batch reads, retained page order, stale review rejection, monotonic versions, duplicate merge IDs rejected. | Reviewed/fixed |
+| database/gd_repository.dart | Report/item schema, transactionally consistent reads, duplicate acknowledgement, immutable entered/voided snapshots, changed-source notification, stale version/revision, draft deletion and audit. Cross-checked Dak unlink and source identity validation. | Reviewed |
+| utils/dak_quick_edit.dart | Only notes/canonical information edit allowed; old value/version guarded by repository; validation retains identity. | Reviewed |
+| utils/dak_search.dart | Separate search normalization, conservative Roman Hindi variant, bound SQL search and exact-first ranking in repository. | Reviewed |
+| utils/dak_identity.dart | Advisory matching, role-by-role conflicts, linked fill, previous role suggestions, unique case candidate. Shared case number normalization and inconsistent stored FIR year rejection added. | Reviewed/fixed |
+| utils/dak_court_match.dart | Transliteration equivalence and deterministic suggestion ranking; form and import call sites checked. | Reviewed |
+| utils/dak_field_policy.dart | Category field value checks, strict hearing-date round-trip, number/section validation and procedural text exclusion; parser call sites checked. | Reviewed |
+| utils/dak_page_selection.dart | Explicit page/range grammar, duplicate/out-of-bound and 20-page count limits; form and AI source picker consumers. | Reviewed |
+| utils/dak_mapping_engine.dart | Subject/type evidence, BW amount reconciliation, conflicting headings and field allowlist propagation in parser. | Reviewed |
+| utils/dak_ocr_result.dart | Evidence points are heuristic; category-specific review keys, conflict/missing flags. High Court review now includes missing receiving court without inventing its value. | Reviewed/fixed |
+| utils/dak_person_edit.dart | Explicit role edits, legacy component ownership and safe clearing, labelled multiline parsing; Dak editor consumer. | Reviewed |
+| utils/dak_person_identity.dart | Compatible legacy component projection, numbered person alignment, conservative name-only export, phone validation and field/role integrations. | Reviewed |
+| utils/dak_category_engine.dart | Explicit category headings, bounded fuzzy generic headings, learned aliases and conflict-aware ranking; Dak parser caller. | Reviewed |
+
+Follow-up on already-counted models/dak_intake.dart: filtered invalid candidate dates should not be mistaken for a manually edited draft. Regression covers this false-positive retry block. New Dart tests also cover rollback/equal-clock version advancement, duplicate merge IDs, unsorted physical-page provenance, shared FIR normalization and High Court receiving court review.
+
+**Cumulative deep review: 34/203; remaining 169.** Source review is not runtime acceptance. Native SQLCipher and provider/device behaviour not tested.
+- Batch 3 local verification: 32/32 Python/source-hygiene checks passed after all fixes; git diff --check passed. Added Dart regressions not run (Flutter SDK absent). CI not queried.

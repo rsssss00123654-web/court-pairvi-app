@@ -58,7 +58,7 @@ class DakOcrResult {
     if (type == null) return const {};
     return switch (type) {
       DakCategory.application1734 => {'applicant_name','opponent_name'},
-      DakCategory.highCourt => {'appeal_no','parties','next_date'},
+      DakCategory.highCourt => {'court_name','appeal_no','parties','next_date'},
       DakCategory.mediation => {'recipient_name','next_date'},
       DakCategory.suretyVerification => {'court_name','crime_no','sections','accused_name','surety_name','next_date'},
       DakCategory.witnessSummons => {'court_name','recipient_name','case_no','next_date'},

@@ -40,6 +40,14 @@ CaseModel item({
 );
 
 void main() {
+  test('identity normalization uses shared FIR rules and rejects contradictory years', () {
+    expect(DakIdentity.number('०१२५／२०२६'), '125/2026');
+    expect(DakIdentity.number('125/202'), isEmpty);
+    expect(DakIdentity.number('125/1800'), isEmpty);
+    final contradictory = item(year: 2025).copyWith(crimeNo:'125/2026');
+    expect(DakIdentity.caseScore(letter(), contradictory), 0);
+    expect(DakIdentity.linkedFill(letter().copyWith(caseId: 1), contradictory), isEmpty);
+  });
   test('unique matching never chooses between two plausible cases', () {
     final a = item();
     expect(DakIdentity.uniqueCase(letter(), [a]), a);

@@ -82,6 +82,14 @@ class DakRepository {
     );
   }
 
+  /// Keep optimistic versions strictly increasing even after clock rollback.
+  static String nextVersion(String previous, {DateTime? clock}) {
+    final now = (clock ?? DateTime.now()).toUtc();
+    final last = DateTime.tryParse(previous)?.toUtc();
+    return (last != null && !now.isAfter(last)
+        ? last.add(const Duration(microseconds: 1)) : now).toIso8601String();
+  }
+
   Future<int> save(
     DakRecord record, {
     List<AttachmentItem> stagedAttachments = const [],
@@ -123,7 +131,6 @@ class DakRepository {
           );
         }
       }
-      final now = DateTime.now().toUtc().toIso8601String();
       DakRecord? previous;
       if (record.id != null) {
         final rows = await txn.query(
@@ -134,13 +141,13 @@ class DakRepository {
         );
         if (rows.isEmpty) throw StateError('डाक प्रविष्टि अब उपलब्ध नहीं है।');
         previous = DakRecord.fromMap(rows.single);
-        if (record.updatedAt.isNotEmpty &&
-            record.updatedAt != previous.updatedAt) {
+        if (record.updatedAt != previous.updatedAt) {
           throw StateError(
             'इस डाक में दूसरे बदलाव हो चुके हैं; दोबारा खोलकर जाँचें।',
           );
         }
       }
+      final now = nextVersion(previous?.updatedAt ?? '');
       if (stagedAttachments.isNotEmpty) {
         final attachedCount =
             Sqflite.firstIntValue(
@@ -258,7 +265,7 @@ class DakRepository {
       if (intakeDraftId != null) {
         final changed = await txn.rawUpdate(DakIntakeRepository.markSavedSql, [
           id,
-          now,
+          nextVersion(intakeDraftVersion ?? ''),
           intakeDraftId,
           intakeDraftVersion,
         ]);
@@ -300,10 +307,7 @@ class DakRepository {
         throw StateError('डाक में नया बदलाव हो चुका है। पुराना मान वापस नहीं किया गया।');
       }
       if (previous == value) return current;
-      final now = DateTime.now().toUtc();
-      final last = DateTime.tryParse(current.updatedAt);
-      final version = (last != null && !now.isAfter(last)
-        ? last.toUtc().add(const Duration(microseconds: 1)) : now).toIso8601String();
+      final version = nextVersion(current.updatedAt);
       final next = DakQuickEdit.apply(current, key, value, version);
       final changed = await txn.update(tableRecords,
         {key: DakQuickEdit.value(next, key), 'updated_at_utc': version},
@@ -400,7 +404,7 @@ class DakRepository {
         ? 'CASE WHEN instr($normalizedSql, ?) > 0 THEN 0 ELSE 1 END, ' : '';
     final pageLimit = limit.clamp(1, 500).toInt();
     final start = offset < 0 ? 0 : offset;
-    Future<List<Map<String, Object?>>> readPage(int skip, int count) => db.query(
+    Future<List<Map<String, Object?>>> readPage(DatabaseExecutor executor, int skip, int count) => executor.query(
       tableRecords,
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: [...args, if (variants.length > 1) variants.first],
@@ -409,28 +413,30 @@ class DakRepository {
       offset: skip,
     );
     if (!musannaOnly && warrantGroup == null) {
-      final rows = await readPage(start, pageLimit);
+      final rows = await readPage(db, start, pageLimit);
       return rows.map(DakRecord.fromMap).toList();
     }
     // Match legacy Other subjects with exactly the display grouping rule,
     // before offset and limit. No SQL schema change or JSON1 dependency.
-    final result = <DakRecord>[];
-    var scanned = 0;
-    var matched = 0;
-    const batchSize = 200;
-    while (result.length < pageLimit) {
-      final rows = await readPage(scanned, batchSize);
-      for (final row in rows) {
-        final record = DakRecord.fromMap(row);
-        if (record.mainCategoryLabel != (warrantGroup ?? 'मुसन्ना')) continue;
-        if (matched++ < start) continue;
-        result.add(record);
-        if (result.length == pageLimit) break;
+    return db.transaction((txn) async {
+      final result = <DakRecord>[];
+      var scanned = 0;
+      var matched = 0;
+      const batchSize = 200;
+      while (result.length < pageLimit) {
+        final rows = await readPage(txn, scanned, batchSize);
+        for (final row in rows) {
+          final record = DakRecord.fromMap(row);
+          if (record.mainCategoryLabel != (warrantGroup ?? 'मुसन्ना')) continue;
+          if (matched++ < start) continue;
+          result.add(record);
+          if (result.length == pageLimit) break;
+        }
+        if (rows.length < batchSize) break;
+        scanned += rows.length;
       }
-      if (rows.length < batchSize) break;
-      scanned += rows.length;
-    }
-    return result;
+      return result;
+    });
   }
 
   Future<List<DakRecord>> dueInMonth(int year, int month) async {
@@ -476,21 +482,30 @@ class DakRepository {
   Future<({int total, int entered, int reviewPending})> reconciliation(String day) async {
     if (!DakRecord.validDate(day)) throw ArgumentError('Invalid receipt date');
     final db = await DatabaseHelper.instance.database;
-    final rows = await db.rawQuery(reconciliationSql, [day]);
-    final drafts = await db.query(
-      DakIntakeRepository.tableDrafts, columns: ['record_json'],
-      where: 'saved_dak_id IS NULL AND reviewed = 0',
-    );
-    var pending = 0;
-    for (final draft in drafts) {
-      final data = jsonDecode(draft['record_json'] as String);
-      if (data is Map && data['received_date'] == day) pending++;
-    }
-    return (
-      total: (rows.single['total'] as num?)?.toInt() ?? 0,
-      entered: (rows.single['entered'] as num?)?.toInt() ?? 0,
-      reviewPending: pending,
-    );
+    return db.transaction((txn) async {
+      final rows = await txn.rawQuery(reconciliationSql, [day]);
+      var pending = 0;
+      var offset = 0;
+      const limit = 200;
+      while (true) {
+        final drafts = await txn.query(
+          DakIntakeRepository.tableDrafts, columns: ['record_json'],
+          where: 'saved_dak_id IS NULL AND reviewed = 0',
+          orderBy: 'id ASC', limit: limit, offset: offset,
+        );
+        for (final draft in drafts) {
+          final data = jsonDecode(draft['record_json'] as String);
+          if (data is Map && data['received_date'] == day) pending++;
+        }
+        if (drafts.length < limit) break;
+        offset += drafts.length;
+      }
+      return (
+        total: (rows.single['total'] as num?)?.toInt() ?? 0,
+        entered: (rows.single['entered'] as num?)?.toInt() ?? 0,
+        reviewPending: pending,
+      );
+    });
   }
 
   // Named separately from reconciliationSql: dashboard counts and GD

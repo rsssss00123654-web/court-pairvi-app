@@ -34,7 +34,6 @@ class DakIntakeDraft {
         record.caseId != null || record.notes.isNotEmpty ||
         record.status != DakStatus.received || record.reminderAtUtc != null ||
         record.sourceText != candidate.originalText ||
-        record.effectiveDueDate != (candidate.fields['next_date'] ?? '') ||
         record.informationText != (candidate.originalText.length <= DakRecord.maxInformationLength
           ? candidate.originalText : '')) return true;
     final initial = {
@@ -43,6 +42,7 @@ class DakIntakeDraft {
             (entry.key != 'next_date' || DakRecord.validDate(entry.value)))
           entry.key: entry.value,
     };
+    if (record.effectiveDueDate != (initial['next_date'] ?? '')) return true;
     final keys = {...initial.keys, ...record.fields.keys};
     return keys.any((key) => (initial[key] ?? '').trim() != record.value(key).trim());
   }
