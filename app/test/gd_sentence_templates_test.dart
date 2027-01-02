@@ -10,6 +10,16 @@ void main() {
     category: DakCategory.application1734,
     fields: {'applicant_name': 'परीक्षण', 'next_date': '2026-12-25'},
   );
+  test('simultaneous template edits preserve both categories', () async {
+    final store = TestDakLearningStore();
+    final other = record.copyWith(category: DakCategory.highCourt, fields: {});
+    await Future.wait([
+      GdSentenceTemplates.save(record, 'प्रार्थी {applicant_name}', store: store),
+      GdSentenceTemplates.save(other, '{letter_type}', store: store),
+    ]);
+    expect(await GdSentenceTemplates.load(record, store: store), 'प्रार्थी {applicant_name}');
+    expect(await GdSentenceTemplates.load(other, store: store), '{letter_type}');
+  });
   test('GD templates can select combined identity without broadening old name slots', () {
     const witness = DakRecord(
       receivedDate: '2026-12-13',

@@ -71,3 +71,27 @@ Follow-up on already-counted models/dak_intake.dart: filtered invalid candidate 
 
 **Cumulative deep review: 34/203; remaining 169.** Source review is not runtime acceptance. Native SQLCipher and provider/device behaviour not tested.
 - Batch 3 local verification: 32/32 Python/source-hygiene checks passed after all fixes; git diff --check passed. Added Dart regressions not run (Flutter SDK absent). CI not queried.
+
+## Batch 4 — Learning, OCR roles, GD text and Dak export
+
+| File (under app/lib/) | Logic and integration review | Status |
+|---|---|---|
+| utils/dak_auto_learning.dart | Reviewed saved typed/OCR input inference, generic vocabulary, role/category conflict exclusion and serialized learning writes. | Reviewed |
+| utils/dak_learning.dart | Scope/category aliases, precedence, bounded portable decoding and read/mutation serialization. Preserve serialization until native write settles. | Reviewed/fixed |
+| utils/parser_learning_queue.dart | Bounded caller wait must not release write ownership prematurely; expired queued operations no longer execute. | Reviewed/fixed |
+| utils/paste_learning_label.dart | Generic explicit label shape and formatting normalization; excludes raw source/value. | Reviewed |
+| services/case_parser_learning.dart | Safe semantic targets, label validation, fallback supplements and form identity separation; real write serialization and best-effort learning preserved. | Reviewed/fixed |
+| utils/gd_sentence_templates.dart | Scoped template validation, canonical saved text precedence, serialized saves; final punctuation respects output cap. | Reviewed/fixed |
+| utils/gd_text_builder.dart | Explicit role wording, canonical information, real dates, field and item bounds; preserves valid long person fields and legacy other-category vehicle numbers. | Reviewed/fixed |
+| utils/dak_ocr_parser.dart | Category, field policy, alternate evidence, physical source page mapping; rejects invalid marker integers and plaintiff-to-witness table projection. | Reviewed/fixed |
+| utils/dak_fact_engine.dart | Explicit labels, ambiguous tables, historical dates, adjacent labels and letter segmentation. | Reviewed |
+| utils/dak_identity_engine.dart | Explicit role evidence, numbered person/contact association and conflicting identity rejection; witness-only evidence no longer accepts plaintiff aliases. | Reviewed/fixed |
+| services/dak_export_service.dart | Common PDF/CSV/XLSX projection, formula-safe CSV/text XLSX, selected columns and records; limits cumulative projected text before encoding. | Reviewed/fixed |
+| services/dak_reminder_service.dart | Serialized latest database snapshot, open future reminders and startup/edit reconciliation callers. | Reviewed |
+| services/dak_witness_contact.dart | Single witness identity, normalized phone and hearing date; draft-only message. | Reviewed |
+| services/witness_contact.dart | Phone normalization, hearing validation and URI-encoded draft; no implicit send. | Reviewed |
+| utils/universal_parser_labels.dart | Bounded explicit role/hearing aliases, historical date and dispatch exclusions. | Reviewed |
+
+Targeted integration: Dak intake AI recipient evidence must identify a witness before populating witness name/phone, rather than relying on a plaintiff label. The intake service is not yet counted as fully reviewed. Added focused Dart regression coverage for delayed learning writes, simultaneous template saves, role separation, invalid physical page mappings, GD field length and export bounds.
+
+**Cumulative deep review: 49/203; remaining 154.** 32/32 local Python/source-hygiene checks passed; git diff --check passed. Added Flutter regression tests NOT RUN (SDK absent); no CI tracking, native or live-provider testing.

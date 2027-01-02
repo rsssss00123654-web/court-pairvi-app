@@ -465,8 +465,14 @@ class DakIntakeService {
           if (sourceType != DakRecord.letterSubjectType(normalized)) continue;
           normalized = DakRecord.letterSubjectValue(value.evidence)!;
         }
+        if (category == DakCategory.witnessSummons &&
+            value.key == 'recipient_name' &&
+            !DakOcrParser.hasFieldRole(value.key, normalized, value.evidence, witnessOnly: true)) {
+          continue;
+        }
         if (value.key == 'witness_phone') {
-          final witness = record.fields.where((fact) => fact.key == 'recipient_name').toList();
+          final witness = record.fields.where((fact) => fact.key == 'recipient_name' &&
+              DakOcrParser.hasFieldRole(fact.key, fact.value, fact.evidence, witnessOnly: true)).toList();
           if (category != DakCategory.witnessSummons || witness.length != 1 ||
               witness.single.value.contains('\n') || witness.single.page != value.page ||
               !DakOcrParser.hasFieldRole(value.key, normalized, value.evidence)) continue;

@@ -30,6 +30,15 @@ void main() {
     ),
   ];
 
+  test('export rejects oversized selected document text before encoding', () {
+    final large = 'x' * DakRecord.maxSourceTextLength;
+    final many = List.generate(50, (i) => DakRecord(id: i + 1,
+      receivedDate: '2026-12-13', sourceText: large));
+    expect(() => DakExportService.table(many, columns: ['source_text']),
+      throwsFormatException);
+    expect(DakExportService.table(many, columns: ['received_date']), hasLength(51));
+  });
+
   test(
     'only selected record IDs and ordered columns reach the exported grid',
     () {

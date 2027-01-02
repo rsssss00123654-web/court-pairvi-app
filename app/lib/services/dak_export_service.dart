@@ -58,6 +58,10 @@ class DakExportPreferences {
 /// All three formats use the same explicit row/column projection. The PDF
 /// never adds an unselected case number, name, date, note or other record field.
 class DakExportService {
+  // The row limit alone cannot bound memory: each original document may
+  // contain 200,000 characters and encoders allocate additional copies.
+  static const maxProjectedCharacters = 8 * 1024 * 1024;
+
   // New projection keys do not expand older saved name-only selections.
   // The raw storage fields and the mobile number remain separately selectable.
   static const identityRoles = <String, String>{
@@ -173,11 +177,23 @@ class DakExportService {
         'तिथि या श्रेणी का फिल्टर लगाकर 5,000 तक डाक चुनें।',
       );
     }
-    return [
-      keys.map((key) => columnLabels[key]!).toList(),
-      for (final record in selected)
-        keys.map((key) => value(record, key)).toList(),
-    ];
+    final rows = <List<String>>[keys.map((key) => columnLabels[key]!).toList()];
+    var characters = rows.single.fold<int>(0, (n, cell) => n + cell.length + 1);
+    for (final record in selected) {
+      final row = <String>[];
+      for (final key in keys) {
+        final cell = value(record, key);
+        characters += cell.length + 1;
+        if (characters > maxProjectedCharacters) {
+          throw const FormatException(
+            'रिपोर्ट का पाठ बहुत बड़ा है। कम डाक या कम कॉलम चुनकर अलग-अलग रिपोर्ट बनाएँ।',
+          );
+        }
+        row.add(cell);
+      }
+      rows.add(row);
+    }
+    return rows;
   }
 
   static String spreadsheetCell(String value) => RegisterCsvCodec.spreadsheetValue(value);

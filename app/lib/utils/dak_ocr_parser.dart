@@ -27,8 +27,8 @@ class DakOcrParser {
   static bool hasHearingDateRole(String evidence, {String? expectedDate}) =>
       UniversalParserLabels.hasHearingDateRole(evidence, expectedDate: expectedDate);
 
-  static bool hasFieldRole(String key, String value, String evidence) =>
-      _DakIdentityEngine.hasFieldRole(key, value, evidence);
+  static bool hasFieldRole(String key, String value, String evidence, {bool witnessOnly = false}) =>
+      _DakIdentityEngine.hasFieldRole(key, value, evidence, witnessOnly: witnessOnly);
   static List<DakCategory> categoriesIn(String text, {DakLearning learning = DakLearning.empty}) =>
       _DakCategoryEngine.categoriesIn(text, learning: learning);
   static Map<DakCategory, int> categoryScores(String text, {DakLearning learning = DakLearning.empty}) =>
@@ -130,7 +130,11 @@ class DakOcrParser {
       values['subject']?.keys.singleOrNull ?? '', table.scalarText, warnings,
       typed: typed,
     );
-    for (final item in [...identityFacts, ...table.facts]) {
+    final plaintiffTable = chosen == DakCategory.witnessSummons &&
+        table.facts.any((fact) => fact.key == 'recipient_name' && isPlaintiffLabel(fact.label));
+    for (final item in [...identityFacts, ...table.facts.where((fact) =>
+        !plaintiffTable || !const {'recipient_name', 'father_name', 'address',
+          'person_witness_address', 'witness_phone'}.contains(fact.key))]) {
       final key = item.key;
       if (!allowed.contains(key) || _DakFieldPolicy._procedural1734(chosen, key, item.value) ||
           _DakFieldPolicy._bailHeadingSection(chosen, key, item.evidence, text)) continue;
@@ -269,7 +273,11 @@ class DakOcrParser {
     final markers = _pageMarker.allMatches(draft.rawText).toList();
     if (draft.pageCount < 1 ||
         draft.pageCount > PrintedOcrParser.maxPages ||
-        draft.rawText.length > PrintedOcrParser.maxTextChars) {
+        draft.rawText.length > PrintedOcrParser.maxTextChars ||
+        (draft.sourcePageNumbers.isNotEmpty &&
+          (draft.sourcePageNumbers.length != draft.pageCount ||
+            draft.sourcePageNumbers.toSet().length != draft.pageCount ||
+            draft.sourcePageNumbers.any((page) => page < 1 || page > 100000)))) {
       throw const FormatException('डाक OCR दस्तावेज़ की सीमा अमान्य है।');
     }
     if (markers.isEmpty) {
@@ -290,8 +298,8 @@ class DakOcrParser {
     }
     final pages = <int, List<String>>{};
     for (var i = 0; i < markers.length; i++) {
-      final number = int.parse(markers[i].group(1)!);
-      if (number < 1 || number > draft.pageCount) {
+      final number = int.tryParse(markers[i].group(1)!);
+      if (number == null || number < 1 || number > draft.pageCount) {
         throw const FormatException('डाक OCR पृष्ठ पहचान अमान्य है।');
       }
       pages
